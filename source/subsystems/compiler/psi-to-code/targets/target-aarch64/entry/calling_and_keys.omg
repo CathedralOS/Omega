@@ -4,10 +4,10 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/constraint_keys.rs`,
 // `register_model/calling/*.rs`, and `register_model/operation_keys.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
-use {backend_register_model}/register_vocabulary.omg as rv;
-use {backend_register_model}/constraint_catalog.omg as cc;
-use model/physical_model.omg as pm;
+use {backend_target}/target_profile.omg;
+use {backend_register_model}/register_vocabulary.omg;
+use {backend_register_model}/constraint_catalog.omg;
+use model/physical_model.omg;
 
 // Aarch64SelectedAbi tags (`constraint_keys.rs`).
 public const ABI_NONE: u8 = 0u8;
@@ -34,32 +34,32 @@ const UNIT_PC: u16 = 100u16;
 
 public machine key_call(
     variant: u32
-) -> |cc|::RegisterConstraintKey {
-    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, variant)
+) -> |constraint_catalog|::RegisterConstraintKey {
+    |constraint_catalog|::constraint_key(|constraint_catalog|::CONSTRAINT_FAMILY_CALL, variant)
 }
 
 public machine key_ret(
     variant: u32
-) -> |cc|::RegisterConstraintKey {
-    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_RETURN, variant)
+) -> |constraint_catalog|::RegisterConstraintKey {
+    |constraint_catalog|::constraint_key(|constraint_catalog|::CONSTRAINT_FAMILY_RETURN, variant)
 }
 
 public machine key_syscall(
     variant: u32
-) -> |cc|::RegisterConstraintKey {
-    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, variant)
+) -> |constraint_catalog|::RegisterConstraintKey {
+    |constraint_catalog|::constraint_key(|constraint_catalog|::CONSTRAINT_FAMILY_SYSTEM_CALL, variant)
 }
 
 public machine key_insn(
     variant: u32
-) -> |cc|::RegisterConstraintKey {
-    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, variant)
+) -> |constraint_catalog|::RegisterConstraintKey {
+    |constraint_catalog|::constraint_key(|constraint_catalog|::CONSTRAINT_FAMILY_INSTRUCTION, variant)
 }
 
 public machine key_inline_asm(
     variant: u32
-) -> |cc|::RegisterConstraintKey {
-    |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INLINE_ASSEMBLY, variant)
+) -> |constraint_catalog|::RegisterConstraintKey {
+    |constraint_catalog|::constraint_key(|constraint_catalog|::CONSTRAINT_FAMILY_INLINE_ASSEMBLY, variant)
 }
 
 public const CALL_AAPCS64_BASE: u32 = 0u32;
@@ -153,7 +153,7 @@ public const INSN_COUNT_ONES_U32: u32 = 2000u32;
 
 public data OptKey [copy] {
     some: bool8;
-    key: |cc|::RegisterConstraintKey;
+    key: |constraint_catalog|::RegisterConstraintKey;
 }
 
 public data TargetCallKeyCounts [copy] {
@@ -169,8 +169,8 @@ public data TargetCallKeyCounts [copy] {
     return_float_count: u64;
     ordinary_call_count: u64;
     has_hosted_io: bool8;
-    return_i64: |cc|::RegisterConstraintKey;
-    return_unit: |cc|::RegisterConstraintKey;
+    return_i64: |constraint_catalog|::RegisterConstraintKey;
+    return_unit: |constraint_catalog|::RegisterConstraintKey;
 }
 
 public data CallRowPoolCursor [copy] {
@@ -183,15 +183,15 @@ public data CallRowPoolCursor [copy] {
 // --- ABI & target-key selection (`constraint_keys.rs`) ---
 
 public machine aarch64_selected_abi(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> u8 {
-    let outcome: u8 = match target.architecture != |tp|::ARCH_AARCH64 {
+    let outcome: u8 = match target.architecture != |target_profile|::ARCH_AARCH64 {
         true -> ABI_NONE,
         false -> {
-            match target.object_format == |tp|::FMT_ELF {
+            match target.object_format == |target_profile|::FMT_ELF {
                 true -> ABI_AAPCS64,
                 false -> {
-                    match target.object_format == |tp|::FMT_MACHO || target.object_format == |tp|::FMT_COFF {
+                    match target.object_format == |target_profile|::FMT_MACHO || target.object_format == |target_profile|::FMT_COFF {
                         true -> ABI_DARWIN,
                         false -> ABI_NONE
                     }
@@ -203,18 +203,18 @@ public machine aarch64_selected_abi(
 }
 
 public machine aarch64_reserves_platform_register(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> bool8 {
     aarch64_selected_abi(target) == ABI_DARWIN
 }
 
 public machine aarch64_hosted_exit_process_key(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> OptKey {
-    let outcome: OptKey = match |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
+    let outcome: OptKey = match |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64()) {
         true -> OptKey { some: true, key: key_insn(INSN_HOSTED_EXIT_LINUX) },
         false -> {
-            match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+            match |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) {
                 true -> OptKey { some: true, key: key_insn(INSN_DARWIN_HOSTED_EXIT) },
                 false -> OptKey { some: false, key: key_insn(0u32) }
             }
@@ -224,12 +224,12 @@ public machine aarch64_hosted_exit_process_key(
 }
 
 public machine aarch64_hosted_write_byte_key(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> OptKey {
-    let outcome: OptKey = match |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
+    let outcome: OptKey = match |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64()) {
         true -> OptKey { some: true, key: key_insn(INSN_HOSTED_WRITE_LINUX) },
         false -> {
-            match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+            match |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) {
                 true -> OptKey { some: true, key: key_insn(INSN_DARWIN_HOSTED_WRITE) },
                 false -> OptKey { some: false, key: key_insn(0u32) }
             }
@@ -239,7 +239,7 @@ public machine aarch64_hosted_write_byte_key(
 }
 
 public machine aarch64_target_call_key_counts(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> TargetCallKeyCounts {
     let abi: u8 = aarch64_selected_abi(target);
     let outcome: TargetCallKeyCounts = match abi == ABI_NONE {
@@ -262,7 +262,7 @@ public machine aarch64_target_call_key_counts(
             },
         false -> {
             let darwin: bool8 = abi == ABI_DARWIN;
-            let syscalls: u64 = match target.object_format == |tp|::FMT_ELF {
+            let syscalls: u64 = match target.object_format == |target_profile|::FMT_ELF {
                 true -> LINUX_SYSCALL_KEY_COUNT,
                 false -> 0u64
             };
@@ -271,15 +271,18 @@ public machine aarch64_target_call_key_counts(
             let call_scalar: u64 = REG_CALL_KEY_COUNT + FLOAT_SCALAR_CALL_KEY_COUNT + VEC128_SCALAR_CALL_KEY_COUNT;
             let call_norm: u64 = 1u64 + syscalls;
             let call_agg: u64 = REG_AGG_CALL_KEY_COUNT + MIXED_AGG_CALL_KEY_COUNT + INDIRECT_AGG_CALL_KEY_COUNT + VEC128_AGG_CALL_KEY_COUNT;
-            let ret_i64: |cc|::RegisterConstraintKey = match darwin {
+            let ret_i64: |constraint_catalog|::RegisterConstraintKey = match darwin {
                 true -> key_ret(RET_DARWIN_I64),
                 false -> key_ret(RET_AAPCS64_I64)
             };
-            let ret_unit: |cc|::RegisterConstraintKey = match darwin {
+            let ret_unit: |constraint_catalog|::RegisterConstraintKey = match darwin {
                 true -> key_ret(RET_DARWIN_UNIT),
                 false -> key_ret(RET_AAPCS64_UNIT)
             };
-            let hosted_io: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_arm64()) || |tp|::native_target_eq(target, |tp|::target_macos_arm64());
+            let hosted_io: bool8 = |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64()) || |target_profile|::native_target_eq(
+                target,
+                |target_profile|::target_macos_arm64()
+            );
             TargetCallKeyCounts {
                 valid: true,
                 abi: abi,
@@ -306,7 +309,7 @@ public machine aarch64_target_call_key_counts(
 public machine register_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < REG_CALL_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -319,7 +322,7 @@ public machine register_call_key_at(
 public machine register_unit_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < REG_UNIT_CALL_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -332,7 +335,7 @@ public machine register_unit_call_key_at(
 public machine register_aggregate_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < REG_AGG_CALL_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -345,7 +348,7 @@ public machine register_aggregate_call_key_at(
 public machine register_aggregate_return_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < REG_AGG_RET_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -358,7 +361,7 @@ public machine register_aggregate_return_key_at(
 public machine mixed_unit_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < MIXED_UNIT_CALL_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -371,7 +374,7 @@ public machine mixed_unit_call_key_at(
 public machine mixed_aggregate_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < MIXED_AGG_CALL_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -384,7 +387,7 @@ public machine mixed_aggregate_call_key_at(
 public machine float_scalar_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < FLOAT_SCALAR_CALL_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -396,7 +399,7 @@ public machine float_scalar_call_key_at(
 
 public machine float_scalar_return_key(
     darwin: bool8
-) -> |cc|::RegisterConstraintKey {
+) -> |constraint_catalog|::RegisterConstraintKey {
     transition darwin {
         true -> key_ret(RET_FLOAT_DARWIN),
         false -> key_ret(RET_FLOAT_AAPCS64)
@@ -406,7 +409,7 @@ public machine float_scalar_return_key(
 public machine indirect_aggregate_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < INDIRECT_AGG_CALL_KEY_COUNT
 {
     let base: u32 = match darwin {
@@ -418,7 +421,7 @@ public machine indirect_aggregate_call_key_at(
 
 public machine linux_system_call_key_at(
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < LINUX_SYSCALL_KEY_COUNT
 {
     key_syscall(100u32 + (index as u32))
@@ -428,7 +431,7 @@ machine vector128_private_key_at(
     darwin: bool8,
     family: u32,
     private_index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires family <= 2u32 && private_index < VEC128_PRIVATE_INPUT_KEY_COUNT
 {
     let abi_offset: u32 = match darwin {
@@ -441,10 +444,10 @@ machine vector128_private_key_at(
 public machine vector128_unit_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < VEC128_UNIT_CALL_KEY_COUNT
 {
-    let outcome: |cc|::RegisterConstraintKey = match index < VEC128_ORDINARY_UNIT_CALL_KEY_COUNT {
+    let outcome: |constraint_catalog|::RegisterConstraintKey = match index < VEC128_ORDINARY_UNIT_CALL_KEY_COUNT {
         true -> {
             let base: u32 = match darwin {
                 true -> 5000u32,
@@ -460,10 +463,10 @@ public machine vector128_unit_call_key_at(
 public machine vector128_scalar_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < VEC128_SCALAR_CALL_KEY_COUNT
 {
-    let outcome: |cc|::RegisterConstraintKey = match index < VEC128_ORDINARY_SCALAR_CALL_KEY_COUNT {
+    let outcome: |constraint_catalog|::RegisterConstraintKey = match index < VEC128_ORDINARY_SCALAR_CALL_KEY_COUNT {
         true -> {
             let base: u32 = match darwin {
                 true -> 5100u32,
@@ -479,10 +482,10 @@ public machine vector128_scalar_call_key_at(
 public machine vector128_aggregate_call_key_at(
     darwin: bool8,
     index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires index < VEC128_AGG_CALL_KEY_COUNT
 {
-    let outcome: |cc|::RegisterConstraintKey = match index < VEC128_ORDINARY_AGG_CALL_KEY_COUNT {
+    let outcome: |constraint_catalog|::RegisterConstraintKey = match index < VEC128_ORDINARY_AGG_CALL_KEY_COUNT {
         true -> {
             let base: u32 = match darwin {
                 true -> 5300u32,
@@ -497,7 +500,7 @@ public machine vector128_aggregate_call_key_at(
 
 public machine vector128_return_key(
     darwin: bool8
-) -> |cc|::RegisterConstraintKey {
+) -> |constraint_catalog|::RegisterConstraintKey {
     transition darwin {
         true -> key_ret(RET_VEC128_DARWIN),
         false -> key_ret(RET_VEC128_AAPCS64)
@@ -506,7 +509,7 @@ public machine vector128_return_key(
 
 public machine normalized_foreign_call_key(
     darwin: bool8
-) -> |cc|::RegisterConstraintKey {
+) -> |constraint_catalog|::RegisterConstraintKey {
     transition darwin {
         true -> key_call(CALL_NORM_FOREIGN_DARWIN),
         false -> key_call(CALL_NORM_FOREIGN_AAPCS64)
@@ -520,8 +523,8 @@ machine fixed_op(
     access: u8,
     class_id: u16,
     view_id: u16
-) -> |cc|::RegisterOperandConstraint {
-    |cc|::RegisterOperandConstraint {
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    |constraint_catalog|::RegisterOperandConstraint {
         operand: operand,
         access: access,
         class_id: class_id,
@@ -553,54 +556,54 @@ data FilterClobbersResult [copy] {
 
 machine copy_filtered_clobbers(
     unit_pool: @mutable [u16],
-    dst_start: u64,
-    src_start: u64,
+    destination_start: u64,
+    source_start: u64,
     src_end: u64,
     drop_lo: u16,
     drop_hi: u16
 ) -> FilterClobbersResult
-    requires src_start <= src_end && src_end <= unit_pool.length && dst_start <= unit_pool.length
-    ensures result.end_pos >= dst_start && result.end_pos <= unit_pool.length
+    requires source_start <= src_end && src_end <= unit_pool.length && destination_start <= unit_pool.length
+    ensures result.end_pos >= destination_start && result.end_pos <= unit_pool.length
 {
-    walk(unit_pool, src_start, src_end, dst_start, drop_lo, drop_hi)
+    walk(unit_pool, source_start, src_end, destination_start, drop_lo, drop_hi)
 
     machine walk(
         unit_pool: @mutable [u16],
         unit_index: u64,
-        src_end: u64,
-        out_pos: u64,
+        source_end: u64,
+        output_position: u64,
         drop_lo: u16,
         drop_hi: u16
     ) -> FilterClobbersResult
-        requires unit_index <= src_end && src_end <= unit_pool.length && out_pos <= unit_pool.length
-        ensures result.end_pos >= out_pos && result.end_pos <= unit_pool.length
-        terminates by src_end - unit_index
+        requires unit_index <= source_end && source_end <= unit_pool.length && output_position <= unit_pool.length
+        ensures result.end_pos >= output_position && result.end_pos <= unit_pool.length
+        terminates by source_end - unit_index
     {
-        let outcome: FilterClobbersResult = match unit_index < src_end {
+        let outcome: FilterClobbersResult = match unit_index < source_end {
             true -> {
                 let unit_value: u16 = unit_pool[unit_index];
                 let drop: bool8 = unit_value >= drop_lo && unit_value <= drop_hi;
                 match drop {
-                    true -> walk(unit_pool, unit_index + 1u64, src_end, out_pos, drop_lo, drop_hi),
+                    true -> walk(unit_pool, unit_index + 1u64, source_end, output_position, drop_lo, drop_hi),
                     false -> {
-                        match out_pos < unit_pool.length {
+                        match output_position < unit_pool.length {
                             true -> {
-                                unit_pool[out_pos] = unit_value;
-                                walk(unit_pool, unit_index + 1u64, src_end, out_pos + 1u64, drop_lo, drop_hi)
+                                unit_pool[output_position] = unit_value;
+                                walk(unit_pool, unit_index + 1u64, source_end, output_position + 1u64, drop_lo, drop_hi)
                             },
-                            false -> FilterClobbersResult { ok: false, end_pos: out_pos }
+                            false -> FilterClobbersResult { ok: false, end_pos: output_position }
                         }
                     }
                 }
             },
-            false -> FilterClobbersResult { ok: true, end_pos: out_pos }
+            false -> FilterClobbersResult { ok: true, end_pos: output_position }
         };
         outcome
     }
 }
 
 machine copy_ops(
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     dst_start: u64,
     src_start: u64,
     count: u64
@@ -615,28 +618,28 @@ machine copy_ops(
     walk(op_pool, src_start, dst_start, count, 0u64)
 
     machine walk(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        src_start: u64,
-        dst_start: u64,
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+        source_start: u64,
+        destination_start: u64,
         count: u64,
         operand_index: u64
     ) -> u64
-        requires src_start <= 1000000000u64
-            && dst_start <= 1000000000u64
+        requires source_start <= 1000000000u64
+            && destination_start <= 1000000000u64
             && count <= 1000000u64
-            && src_start + count <= op_pool.length
-            && dst_start + count <= op_pool.length
+            && source_start + count <= operand_pool.length
+            && destination_start + count <= operand_pool.length
             && operand_index <= count
-        ensures result == dst_start + count && result <= op_pool.length
+        ensures result == destination_start + count && result <= operand_pool.length
         terminates by count - operand_index
     {
         let outcome: u64 = match operand_index < count {
             true -> {
-                op_pool[dst_start + operand_index] = op_pool[src_start + operand_index];
-                walk(op_pool, src_start, dst_start, count, operand_index + 1u64)
+                operand_pool[destination_start + operand_index] = operand_pool[source_start + operand_index];
+                walk(operand_pool, source_start, destination_start, count, operand_index + 1u64)
             },
             false -> {
-                dst_start + count
+                destination_start + count
             }
         };
         outcome
@@ -646,11 +649,11 @@ machine copy_ops(
 // Emits 72 mixed-unit rows (0..=8 x-regs x 1..=8 d-regs) or vector128-unit rows
 // (0..=8 x-regs x 1..=8 q-regs) using O(1) canonical view arithmetic (`view_x`, `view_d`, `view_q`).
 public machine append_bank_unit_call_rows(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_cap: u64,
     current: CallRowPoolCursor,
-    base_row: |cc|::RegisterInstructionConstraint,
+    base_row: |constraint_catalog|::RegisterInstructionConstraint,
     darwin: bool8,
     is_vector128: bool8
 ) -> CallRowPoolCursor
@@ -660,26 +663,41 @@ public machine append_bank_unit_call_rows(
     emit_outer(rows, op_pool, unit_cap, current, base_row, darwin, is_vector128, 0u64, 0u64)
 
     machine emit_outer(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        unit_cap: u64,
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+        unit_capacity: u64,
         current: CallRowPoolCursor,
-        base_row: |cc|::RegisterInstructionConstraint,
+        base_row: |constraint_catalog|::RegisterInstructionConstraint,
         darwin: bool8,
         is_vector128: bool8,
         g_count: u64,
         ordinal: u64
     ) -> CallRowPoolCursor
-        requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_cap && g_count <= 9u64 && ordinal <= 72u64
-        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+        requires current.row_len <= rows.length
+            && current.op_len <= operand_pool.length
+            && current.unit_len <= unit_capacity
+            && g_count <= 9u64
+            && ordinal <= 72u64
+        ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
         terminates by 9u64 - g_count
     {
         let outcome: CallRowPoolCursor = match current.ok && g_count <= 8u64 && ordinal < 72u64 {
             true -> {
-                let c1: CallRowPoolCursor = emit_inner(rows, op_pool, unit_cap, current, base_row, darwin, is_vector128, g_count, 1u64, ordinal);
-                match c1.ok && ordinal + 8u64 <= 72u64 {
-                    true -> emit_outer(rows, op_pool, unit_cap, c1, base_row, darwin, is_vector128, g_count + 1u64, ordinal + 8u64),
-                    false -> c1
+                let cursor_after_inner: CallRowPoolCursor = emit_inner(
+                    rows,
+                    operand_pool,
+                    unit_capacity,
+                    current,
+                    base_row,
+                    darwin,
+                    is_vector128,
+                    g_count,
+                    1u64,
+                    ordinal
+                );
+                match cursor_after_inner.ok && ordinal + 8u64 <= 72u64 {
+                    true -> emit_outer(rows, operand_pool, unit_capacity, cursor_after_inner, base_row, darwin, is_vector128, g_count + 1u64, ordinal + 8u64),
+                    false -> cursor_after_inner
                 }
             },
             false -> current
@@ -688,11 +706,11 @@ public machine append_bank_unit_call_rows(
     }
 
     machine emit_inner(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        unit_cap: u64,
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+        unit_capacity: u64,
         current: CallRowPoolCursor,
-        base_row: |cc|::RegisterInstructionConstraint,
+        base_row: |constraint_catalog|::RegisterInstructionConstraint,
         darwin: bool8,
         is_vector128: bool8,
         g_count: u64,
@@ -700,34 +718,34 @@ public machine append_bank_unit_call_rows(
         ordinal: u64
     ) -> CallRowPoolCursor
         requires current.row_len <= rows.length
-            && current.op_len <= op_pool.length
-            && current.unit_len <= unit_cap
+            && current.op_len <= operand_pool.length
+            && current.unit_len <= unit_capacity
             && g_count <= 8u64
             && v_count >= 1u64
             && v_count <= 9u64
             && ordinal <= 72u64
-        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+        ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
         terminates by 9u64 - v_count
     {
         let outcome: CallRowPoolCursor = match current.ok && v_count <= 8u64 && ordinal < 72u64 {
             true -> {
-                let total_ops: u64 = g_count + v_count;
-                let op_start: u64 = current.op_len;
-                match current.row_len < rows.length && current.row_len < 65535u64 && op_start <= 1000000000u64 {
+                let total_operands: u64 = g_count + v_count;
+                let operand_start: u64 = current.op_len;
+                match current.row_len < rows.length && current.row_len < 65535u64 && operand_start <= 1000000000u64 {
                     true -> {
-                        let op_end: u64 = op_start + total_ops;
-                        match op_end <= op_pool.length {
+                        let operand_end: u64 = operand_start + total_operands;
+                        match operand_end <= operand_pool.length {
                             true -> {
-                                write_x_ops(op_pool, op_start, 0u64, g_count);
-                                write_v_ops(op_pool, op_start + g_count, g_count, 0u64, v_count, is_vector128);
-                                let key: |cc|::RegisterConstraintKey = match is_vector128 {
+                                write_x_ops(operand_pool, operand_start, 0u64, g_count);
+                                write_v_ops(operand_pool, operand_start + g_count, g_count, 0u64, v_count, is_vector128);
+                                let key: |constraint_catalog|::RegisterConstraintKey = match is_vector128 {
                                     true -> vector128_unit_call_key_at(darwin, ordinal),
                                     false -> mixed_unit_call_key_at(darwin, ordinal)
                                 };
-                                rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                                rows[current.row_len] = |constraint_catalog|::RegisterInstructionConstraint {
                                     id: current.row_len as u16,
                                     key: key,
-                                    operands: |rv|::SliceRange { start: op_start, end: op_end },
+                                    operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
                                     implicit_uses: base_row.implicit_uses,
                                     implicit_defs: base_row.implicit_defs,
                                     clobbers: base_row.clobbers
@@ -735,10 +753,10 @@ public machine append_bank_unit_call_rows(
                                 let next_c: CallRowPoolCursor = CallRowPoolCursor {
                                     ok: true,
                                     row_len: current.row_len + 1u64,
-                                    op_len: op_end,
+                                    op_len: operand_end,
                                     unit_len: current.unit_len
                                 };
-                                emit_inner(rows, op_pool, unit_cap, next_c, base_row, darwin, is_vector128, g_count, v_count + 1u64, ordinal + 1u64)
+                                emit_inner(rows, operand_pool, unit_capacity, next_c, base_row, darwin, is_vector128, g_count, v_count + 1u64, ordinal + 1u64)
                             },
                             false -> fail_cur(current)
                         }
@@ -752,46 +770,51 @@ public machine append_bank_unit_call_rows(
     }
 
     machine write_x_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
         gpr_index: u64,
         count: u64
     )
-        requires base <= 1000000000u64 && count <= 8u64 && gpr_index <= count && base + count <= op_pool.length
+        requires base <= 1000000000u64 && count <= 8u64 && gpr_index <= count && base + count <= operand_pool.length
         terminates by count - gpr_index
     {
         match gpr_index < count {
             true -> {
-                op_pool[base + gpr_index] = fixed_op(gpr_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(gpr_index as u8));
-                write_x_ops(op_pool, base, gpr_index + 1u64, count)
+                operand_pool[base + gpr_index] = fixed_op(
+                    gpr_index as u16,
+                    |constraint_catalog|::OP_ACCESS_USE,
+                    |physical_model|::CLASS_GPR64,
+                    |physical_model|::view_x(gpr_index as u8)
+                );
+                write_x_ops(operand_pool, base, gpr_index + 1u64, count)
             },
             false -> {}
         };
     }
 
     machine write_v_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
-        op_base: u64,
+        operand_base: u64,
         vec_index: u64,
         count: u64,
         is_vector128: bool8
     )
-        requires base <= 1000000008u64 && op_base <= 8u64 && count <= 8u64 && vec_index <= count && base + count <= op_pool.length
+        requires base <= 1000000008u64 && operand_base <= 8u64 && count <= 8u64 && vec_index <= count && base + count <= operand_pool.length
         terminates by count - vec_index
     {
         match vec_index < count {
             true -> {
                 let cls: u16 = match is_vector128 {
-                    true -> |pm|::CLASS_VECTOR128,
-                    false -> |pm|::CLASS_FLOAT64
+                    true -> |physical_model|::CLASS_VECTOR128,
+                    false -> |physical_model|::CLASS_FLOAT64
                 };
                 let vid: u16 = match is_vector128 {
-                    true -> |pm|::view_q(vec_index as u8),
-                    false -> |pm|::view_d(vec_index as u8)
+                    true -> |physical_model|::view_q(vec_index as u8),
+                    false -> |physical_model|::view_d(vec_index as u8)
                 };
-                op_pool[base + vec_index] = fixed_op((op_base + vec_index) as u16, |cc|::OP_ACCESS_USE, cls, vid);
-                write_v_ops(op_pool, base, op_base, vec_index + 1u64, count, is_vector128)
+                operand_pool[base + vec_index] = fixed_op((operand_base + vec_index) as u16, |constraint_catalog|::OP_ACCESS_USE, cls, vid);
+                write_v_ops(operand_pool, base, operand_base, vec_index + 1u64, count, is_vector128)
             },
             false -> {}
         };
@@ -802,9 +825,9 @@ public machine append_bank_unit_call_rows(
 // (Def) or indirect-pointer (Use) operands and stripping written result units from clobbers.
 machine with_operand_index(
     operand_index: u16,
-    source: |cc|::RegisterOperandConstraint
-) -> |cc|::RegisterOperandConstraint {
-    |cc|::RegisterOperandConstraint {
+    source: |constraint_catalog|::RegisterOperandConstraint
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    |constraint_catalog|::RegisterOperandConstraint {
         operand: operand_index,
         access: source.access,
         class_id: source.class_id,
@@ -817,15 +840,15 @@ machine with_operand_index(
 }
 
 public machine derive_call_row_with_extra_ops(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     current: CallRowPoolCursor,
-    src_row: |cc|::RegisterInstructionConstraint,
-    new_key: |cc|::RegisterConstraintKey,
+    src_row: |constraint_catalog|::RegisterInstructionConstraint,
+    new_key: |constraint_catalog|::RegisterConstraintKey,
     extra_count: u8,
-    extra0: |cc|::RegisterOperandConstraint,
-    extra1: |cc|::RegisterOperandConstraint,
+    extra0: |constraint_catalog|::RegisterOperandConstraint,
+    extra1: |constraint_catalog|::RegisterOperandConstraint,
     strip_clobbers: bool8,
     drop_lo: u16,
     drop_hi: u16
@@ -842,19 +865,19 @@ public machine derive_call_row_with_extra_ops(
     let cs: u64 = src_row.clobbers.start;
     let ce: u64 = src_row.clobbers.end;
     let op_start: u64 = current.op_len;
-    let extra_len: u64 = extra_count as u64;
+    let extra_length: u64 = extra_count as u64;
     let outcome: CallRowPoolCursor = match current.ok && current.row_len < rows.length && current.row_len < 65535u64 && op_start <= 1000000000u64
             && os <= oe && oe <= op_start && cs <= ce && ce <= current.unit_len {
         true -> {
-            let base_ops: u64 = oe - os;
-            let mid: u64 = op_start + base_ops;
-            let op_end: u64 = mid + extra_len;
-            match base_ops <= 65530u64 && mid < op_pool.length && op_end <= op_pool.length {
+            let base_operands: u64 = oe - os;
+            let extra_operands_start: u64 = op_start + base_operands;
+            let operand_end: u64 = extra_operands_start + extra_length;
+            match base_operands <= 65530u64 && extra_operands_start < op_pool.length && operand_end <= op_pool.length {
                 true -> {
-                    op_pool[mid] = with_operand_index(base_ops as u16, extra0);
-                    write_second_extra(op_pool, mid + 1u64, base_ops + 1u64, extra_count == 2u8, extra1);
-                    _ = copy_ops(op_pool, op_start, os, base_ops);
-                    finish_derive(rows, unit_pool, op_pool.length, current, src_row, new_key, op_start, op_end, cs, ce, strip_clobbers, drop_lo, drop_hi)
+                    op_pool[extra_operands_start] = with_operand_index(base_operands as u16, extra0);
+                    write_second_extra(op_pool, extra_operands_start + 1u64, base_operands + 1u64, extra_count == 2u8, extra1);
+                    _ = copy_ops(op_pool, op_start, os, base_operands);
+                    finish_derive(rows, unit_pool, op_pool.length, current, src_row, new_key, op_start, operand_end, cs, ce, strip_clobbers, drop_lo, drop_hi)
                 },
                 false -> fail_cur(current)
             }
@@ -864,31 +887,31 @@ public machine derive_call_row_with_extra_ops(
     outcome
 
     machine write_second_extra(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         destination: u64,
         operand_index: u64,
         should_write: bool8,
-        extra: |cc|::RegisterOperandConstraint
+        extra: |constraint_catalog|::RegisterOperandConstraint
     )
         requires operand_index <= 65531u64
     {
-        match should_write && destination < op_pool.length {
+        match should_write && destination < operand_pool.length {
             true -> {
-                op_pool[destination] = with_operand_index(operand_index as u16, extra);
+                operand_pool[destination] = with_operand_index(operand_index as u16, extra);
             },
             false -> {}
         };
     }
 
     machine finish_derive(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
         unit_pool: @mutable [u16],
-        op_cap: u64,
+        operand_capacity: u64,
         current: CallRowPoolCursor,
-        src_row: |cc|::RegisterInstructionConstraint,
-        new_key: |cc|::RegisterConstraintKey,
-        op_start: u64,
-        op_end: u64,
+        source_row: |constraint_catalog|::RegisterInstructionConstraint,
+        new_key: |constraint_catalog|::RegisterConstraintKey,
+        operand_start: u64,
+        operand_end: u64,
         cs: u64,
         ce: u64,
         strip_clobbers: bool8,
@@ -897,57 +920,80 @@ public machine derive_call_row_with_extra_ops(
     ) -> CallRowPoolCursor
         requires current.row_len < rows.length
             && current.row_len < 65535u64
-            && current.op_len <= op_cap
-            && op_end <= op_cap
+            && current.op_len <= operand_capacity
+            && operand_end <= operand_capacity
             && cs <= ce
             && ce <= unit_pool.length
             && current.unit_len <= unit_pool.length
-        ensures result.row_len <= rows.length && result.op_len <= op_cap && result.unit_len <= unit_pool.length
+        ensures result.row_len <= rows.length && result.op_len <= operand_capacity && result.unit_len <= unit_pool.length
     {
         let outcome: CallRowPoolCursor = match strip_clobbers {
             true -> {
                 let filtered: FilterClobbersResult = copy_filtered_clobbers(unit_pool, current.unit_len, cs, ce, drop_lo, drop_hi);
                 match filtered.ok {
                     true -> {
-                        let clob_range: |rv|::SliceRange = |rv|::SliceRange { start: current.unit_len, end: filtered.end_pos };
-                        commit_row(rows, op_cap, unit_pool.length, current.row_len, new_key, op_start, op_end, src_row, clob_range, filtered.end_pos)
+                        let clob_range: |register_vocabulary|::SliceRange = |register_vocabulary|::SliceRange { start: current.unit_len, end: filtered.end_pos };
+                        commit_row(
+                            rows,
+                            operand_capacity,
+                            unit_pool.length,
+                            current.row_len,
+                            new_key,
+                            operand_start,
+                            operand_end,
+                            source_row,
+                            clob_range,
+                            filtered.end_pos
+                        )
                     },
                     false -> fail_cur(current)
                 }
             },
-            false -> commit_row(rows, op_cap, unit_pool.length, current.row_len, new_key, op_start, op_end, src_row, src_row.clobbers, current.unit_len)
+            false ->
+                commit_row(
+                    rows,
+                    operand_capacity,
+                    unit_pool.length,
+                    current.row_len,
+                    new_key,
+                    operand_start,
+                    operand_end,
+                    source_row,
+                    source_row.clobbers,
+                    current.unit_len
+                )
         };
         outcome
     }
 
     machine commit_row(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_cap: u64,
-        unit_cap: u64,
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_capacity: u64,
+        unit_capacity: u64,
         row_index: u64,
-        new_key: |cc|::RegisterConstraintKey,
-        op_start: u64,
-        op_end: u64,
-        src_row: |cc|::RegisterInstructionConstraint,
-        clobbers: |rv|::SliceRange,
-        unit_len: u64
+        new_key: |constraint_catalog|::RegisterConstraintKey,
+        operand_start: u64,
+        operand_end: u64,
+        source_row: |constraint_catalog|::RegisterInstructionConstraint,
+        clobbers: |register_vocabulary|::SliceRange,
+        unit_length: u64
     ) -> CallRowPoolCursor
-        requires row_index < rows.length && row_index < 65535u64 && op_end <= op_cap && unit_len <= unit_cap
-        ensures result.row_len <= rows.length && result.op_len <= op_cap && result.unit_len <= unit_cap
+        requires row_index < rows.length && row_index < 65535u64 && operand_end <= operand_capacity && unit_length <= unit_capacity
+        ensures result.row_len <= rows.length && result.op_len <= operand_capacity && result.unit_len <= unit_capacity
     {
-        rows[row_index] = |cc|::RegisterInstructionConstraint {
+        rows[row_index] = |constraint_catalog|::RegisterInstructionConstraint {
             id: row_index as u16,
             key: new_key,
-            operands: |rv|::SliceRange { start: op_start, end: op_end },
-            implicit_uses: src_row.implicit_uses,
-            implicit_defs: src_row.implicit_defs,
+            operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
+            implicit_uses: source_row.implicit_uses,
+            implicit_defs: source_row.implicit_defs,
             clobbers: clobbers
         };
         CallRowPoolCursor {
             ok: true,
             row_len: row_index + 1u64,
-            op_len: op_end,
-            unit_len: unit_len
+            op_len: operand_end,
+            unit_len: unit_length
         }
     }
 }
@@ -955,8 +1001,8 @@ public machine derive_call_row_with_extra_ops(
 // Emits all 14 Linux AArch64 system call rows (`system_calls.rs`):
 // 0..=6 args in x0..x5, result in x0 (or unit), clobbers x0..x5 + x8 + nzcv, implicit PC use/def.
 public machine append_linux_system_call_rows(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     current: CallRowPoolCursor
 ) -> CallRowPoolCursor
@@ -970,7 +1016,7 @@ public machine append_linux_system_call_rows(
             match unit_end <= unit_pool.length {
                 true -> {
                     unit_pool[pc_start] = UNIT_PC;
-                    let pc_range: |rv|::SliceRange = |rv|::SliceRange { start: pc_start, end: pc_start + 1u64 };
+                    let pc_range: |register_vocabulary|::SliceRange = |register_vocabulary|::SliceRange { start: pc_start, end: pc_start + 1u64 };
 
                     // Clobbers for unit-returning syscalls: x0..x5, x8, nzcv (8 units).
                     let c_unit_start: u64 = pc_start + 1u64;
@@ -982,7 +1028,7 @@ public machine append_linux_system_call_rows(
                     unit_pool[c_unit_start + 5u64] = UNIT_X5;
                     unit_pool[c_unit_start + 6u64] = UNIT_X8;
                     unit_pool[c_unit_start + 7u64] = UNIT_NZCV;
-                    let c_unit_range: |rv|::SliceRange = |rv|::SliceRange { start: c_unit_start, end: c_unit_start + 8u64 };
+                    let c_unit_range: |register_vocabulary|::SliceRange = |register_vocabulary|::SliceRange { start: c_unit_start, end: c_unit_start + 8u64 };
 
                     // Clobbers for x0-returning syscalls: x1..x5, x8, nzcv (7 units).
                     let c_res_start: u64 = c_unit_start + 8u64;
@@ -993,15 +1039,15 @@ public machine append_linux_system_call_rows(
                     unit_pool[c_res_start + 4u64] = UNIT_X5;
                     unit_pool[c_res_start + 5u64] = UNIT_X8;
                     unit_pool[c_res_start + 6u64] = UNIT_NZCV;
-                    let c_res_range: |rv|::SliceRange = |rv|::SliceRange { start: c_res_start, end: unit_end };
+                    let c_res_range: |register_vocabulary|::SliceRange = |register_vocabulary|::SliceRange { start: c_res_start, end: unit_end };
 
-                    let c0: CallRowPoolCursor = CallRowPoolCursor {
+                    let initial_call_row_pool_cursor: CallRowPoolCursor = CallRowPoolCursor {
                         ok: true,
                         row_len: current.row_len,
                         op_len: current.op_len,
                         unit_len: unit_end
                     };
-                    emit_loop(rows, op_pool, unit_pool.length, c0, pc_range, c_unit_range, c_res_range, 0u64)
+                    emit_loop(rows, op_pool, unit_pool.length, initial_call_row_pool_cursor, pc_range, c_unit_range, c_res_range, 0u64)
                 },
                 false -> fail_cur(current)
             }
@@ -1011,36 +1057,44 @@ public machine append_linux_system_call_rows(
     outcome
 
     machine emit_loop(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        unit_cap: u64,
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+        unit_capacity: u64,
         current: CallRowPoolCursor,
-        pc_range: |rv|::SliceRange,
-        c_unit_range: |rv|::SliceRange,
-        c_res_range: |rv|::SliceRange,
+        pc_range: |register_vocabulary|::SliceRange,
+        c_unit_range: |register_vocabulary|::SliceRange,
+        c_res_range: |register_vocabulary|::SliceRange,
         row_offset: u64
     ) -> CallRowPoolCursor
-        requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_cap && row_offset <= LINUX_SYSCALL_KEY_COUNT
-        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+        requires current.row_len <= rows.length
+            && current.op_len <= operand_pool.length
+            && current.unit_len <= unit_capacity
+            && row_offset <= LINUX_SYSCALL_KEY_COUNT
+        ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
         terminates by LINUX_SYSCALL_KEY_COUNT - row_offset
     {
         let outcome: CallRowPoolCursor = match current.ok && row_offset < LINUX_SYSCALL_KEY_COUNT {
             true -> {
-                let op_start: u64 = current.op_len;
-                match current.row_len < rows.length && current.row_len < 65535u64 && op_start <= 1000000000u64 {
+                let operand_start: u64 = current.op_len;
+                match current.row_len < rows.length && current.row_len < 65535u64 && operand_start <= 1000000000u64 {
                     true -> {
                         match row_offset >= 7u64 {
                             true -> {
                                 let argc: u64 = row_offset - 7u64;
-                                let mid: u64 = op_start + argc;
-                                match mid < op_pool.length && mid + 1u64 <= op_pool.length {
+                                let result_operand_index: u64 = operand_start + argc;
+                                match result_operand_index < operand_pool.length && result_operand_index + 1u64 <= operand_pool.length {
                                     true -> {
-                                        op_pool[mid] = fixed_op(argc as u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, |pm|::view_x(0u8));
-                                        write_args(op_pool, op_start, 0u64, argc);
-                                        rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                                        operand_pool[result_operand_index] = fixed_op(
+                                            argc as u16,
+                                            |constraint_catalog|::OP_ACCESS_DEF,
+                                            |physical_model|::CLASS_GPR64,
+                                            |physical_model|::view_x(0u8)
+                                        );
+                                        write_args(operand_pool, operand_start, 0u64, argc);
+                                        rows[current.row_len] = |constraint_catalog|::RegisterInstructionConstraint {
                                             id: current.row_len as u16,
                                             key: linux_system_call_key_at(row_offset),
-                                            operands: |rv|::SliceRange { start: op_start, end: mid + 1u64 },
+                                            operands: |register_vocabulary|::SliceRange { start: operand_start, end: result_operand_index + 1u64 },
                                             implicit_uses: pc_range,
                                             implicit_defs: pc_range,
                                             clobbers: c_res_range
@@ -1048,10 +1102,10 @@ public machine append_linux_system_call_rows(
                                         let next_c: CallRowPoolCursor = CallRowPoolCursor {
                                             ok: true,
                                             row_len: current.row_len + 1u64,
-                                            op_len: mid + 1u64,
+                                            op_len: result_operand_index + 1u64,
                                             unit_len: current.unit_len
                                         };
-                                        emit_loop(rows, op_pool, unit_cap, next_c, pc_range, c_unit_range, c_res_range, row_offset + 1u64)
+                                        emit_loop(rows, operand_pool, unit_capacity, next_c, pc_range, c_unit_range, c_res_range, row_offset + 1u64)
                                     },
                                     false -> CallRowPoolCursor {
                                             ok: false,
@@ -1063,14 +1117,14 @@ public machine append_linux_system_call_rows(
                             },
                             false -> {
                                 let argc: u64 = row_offset;
-                                let op_end: u64 = op_start + argc;
-                                match op_end <= op_pool.length {
+                                let operand_end: u64 = operand_start + argc;
+                                match operand_end <= operand_pool.length {
                                     true -> {
-                                        write_args(op_pool, op_start, 0u64, argc);
-                                        rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                                        write_args(operand_pool, operand_start, 0u64, argc);
+                                        rows[current.row_len] = |constraint_catalog|::RegisterInstructionConstraint {
                                             id: current.row_len as u16,
                                             key: linux_system_call_key_at(row_offset),
-                                            operands: |rv|::SliceRange { start: op_start, end: op_end },
+                                            operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
                                             implicit_uses: pc_range,
                                             implicit_defs: pc_range,
                                             clobbers: c_unit_range
@@ -1078,10 +1132,10 @@ public machine append_linux_system_call_rows(
                                         let next_c: CallRowPoolCursor = CallRowPoolCursor {
                                             ok: true,
                                             row_len: current.row_len + 1u64,
-                                            op_len: op_end,
+                                            op_len: operand_end,
                                             unit_len: current.unit_len
                                         };
-                                        emit_loop(rows, op_pool, unit_cap, next_c, pc_range, c_unit_range, c_res_range, row_offset + 1u64)
+                                        emit_loop(rows, operand_pool, unit_capacity, next_c, pc_range, c_unit_range, c_res_range, row_offset + 1u64)
                                     },
                                     false -> CallRowPoolCursor {
                                             ok: false,
@@ -1107,18 +1161,23 @@ public machine append_linux_system_call_rows(
     }
 
     machine write_args(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base: u64,
-        arg_index: u64,
+        argument_index: u64,
         argc: u64
     )
-        requires base <= 1000000000u64 && argc <= 6u64 && arg_index <= argc && base + argc <= op_pool.length
-        terminates by argc - arg_index
+        requires base <= 1000000000u64 && argc <= 6u64 && argument_index <= argc && base + argc <= operand_pool.length
+        terminates by argc - argument_index
     {
-        match arg_index < argc {
+        match argument_index < argc {
             true -> {
-                op_pool[base + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(arg_index as u8));
-                write_args(op_pool, base, arg_index + 1u64, argc)
+                operand_pool[base + argument_index] = fixed_op(
+                    argument_index as u16,
+                    |constraint_catalog|::OP_ACCESS_USE,
+                    |physical_model|::CLASS_GPR64,
+                    |physical_model|::view_x(argument_index as u8)
+                );
+                write_args(operand_pool, base, argument_index + 1u64, argc)
             },
             false -> {}
         };
@@ -1127,28 +1186,28 @@ public machine append_linux_system_call_rows(
 
 // Convenience fixed-operand constructors for x0, x1, x8, d0, q0 result/indirect derivations.
 public machine op_def_x0(
-) -> |cc|::RegisterOperandConstraint {
-    fixed_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, |pm|::view_x(0u8))
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    fixed_op(0u16, |constraint_catalog|::OP_ACCESS_DEF, |physical_model|::CLASS_GPR64, |physical_model|::view_x(0u8))
 }
 
 public machine op_def_x1(
-) -> |cc|::RegisterOperandConstraint {
-    fixed_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, |pm|::view_x(1u8))
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    fixed_op(0u16, |constraint_catalog|::OP_ACCESS_DEF, |physical_model|::CLASS_GPR64, |physical_model|::view_x(1u8))
 }
 
 public machine op_use_x8(
-) -> |cc|::RegisterOperandConstraint {
-    fixed_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(8u8))
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    fixed_op(0u16, |constraint_catalog|::OP_ACCESS_USE, |physical_model|::CLASS_GPR64, |physical_model|::view_x(8u8))
 }
 
 public machine op_def_d0(
-) -> |cc|::RegisterOperandConstraint {
-    fixed_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_FLOAT64, |pm|::view_d(0u8))
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    fixed_op(0u16, |constraint_catalog|::OP_ACCESS_DEF, |physical_model|::CLASS_FLOAT64, |physical_model|::view_d(0u8))
 }
 
 public machine op_def_q0(
-) -> |cc|::RegisterOperandConstraint {
-    fixed_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, |pm|::view_q(0u8))
+) -> |constraint_catalog|::RegisterOperandConstraint {
+    fixed_op(0u16, |constraint_catalog|::OP_ACCESS_DEF, |physical_model|::CLASS_VECTOR128, |physical_model|::view_q(0u8))
 }
 
 public machine unit_range_x0_lo(
@@ -1181,18 +1240,18 @@ public machine unit_range_v0_hi(
 public data SelectedConstraintKeysResult [copy] {
     ok: bool8;
     abi: u8;
-    call_unit_range: |rv|::SliceRange;
-    call_unit_mixed_range: |rv|::SliceRange;
-    call_scalar_range: |rv|::SliceRange;
-    call_normalized_foreign_range: |rv|::SliceRange;
-    call_aggregate_range: |rv|::SliceRange;
-    return_aggregate_range: |rv|::SliceRange;
-    return_float_key: |cc|::RegisterConstraintKey;
-    return_i64_key: |cc|::RegisterConstraintKey;
-    return_unit_key: |cc|::RegisterConstraintKey;
+    call_unit_range: |register_vocabulary|::SliceRange;
+    call_unit_mixed_range: |register_vocabulary|::SliceRange;
+    call_scalar_range: |register_vocabulary|::SliceRange;
+    call_normalized_foreign_range: |register_vocabulary|::SliceRange;
+    call_aggregate_range: |register_vocabulary|::SliceRange;
+    return_aggregate_range: |register_vocabulary|::SliceRange;
+    return_float_key: |constraint_catalog|::RegisterConstraintKey;
+    return_i64_key: |constraint_catalog|::RegisterConstraintKey;
+    return_unit_key: |constraint_catalog|::RegisterConstraintKey;
     hosted_exit_process: OptKey;
     hosted_write_byte: OptKey;
-    vector_copy_bytes: |cc|::RegisterConstraintKey;
+    vector_copy_bytes: |constraint_catalog|::RegisterConstraintKey;
     total_len: u64;
 }
 
@@ -1203,7 +1262,7 @@ public data RequiredKeysResult [copy] {
 
 machine empty_selected_constraint_keys(
 ) -> SelectedConstraintKeysResult {
-    let empty_range: |rv|::SliceRange = |rv|::SliceRange { start: 0u64, end: 0u64 };
+    let empty_range: |register_vocabulary|::SliceRange = |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 };
     SelectedConstraintKeysResult {
         ok: false,
         abi: ABI_NONE,
@@ -1224,11 +1283,11 @@ machine empty_selected_constraint_keys(
 }
 
 public machine aarch64_selected_constraint_keys(
-    target: |tp|::NativeTarget,
-    keys_out: @mutable [|cc|::RegisterConstraintKey]
+    target: |target_profile|::NativeTarget,
+    keys_out: @mutable [|constraint_catalog|::RegisterConstraintKey]
 ) -> SelectedConstraintKeysResult {
     let counts: TargetCallKeyCounts = aarch64_target_call_key_counts(target);
-    let include_syscalls: bool8 = target.object_format == |tp|::FMT_ELF;
+    let include_syscalls: bool8 = target.object_format == |target_profile|::FMT_ELF;
     let total_needed: u64 = match include_syscalls {
         true -> 1278u64,
         false -> 1264u64
@@ -1243,8 +1302,8 @@ public machine aarch64_selected_constraint_keys(
             let mixed_mid: u64 = write_key_bank_low(keys_out, mixed_start, darwin, 1u8, MIXED_UNIT_CALL_KEY_COUNT, 0u64);
             let mixed_end: u64 = write_key_bank_low(keys_out, mixed_mid, darwin, 2u8, VEC128_UNIT_CALL_KEY_COUNT, 0u64);
             let scalar_start: u64 = mixed_end;
-            let scalar_after_reg: u64 = write_key_bank_low(keys_out, scalar_start, darwin, 3u8, REG_CALL_KEY_COUNT, 0u64);
-            let scalar_after_float: u64 = write_key_bank_low(keys_out, scalar_after_reg, darwin, 4u8, FLOAT_SCALAR_CALL_KEY_COUNT, 0u64);
+            let scalar_after_register: u64 = write_key_bank_low(keys_out, scalar_start, darwin, 3u8, REG_CALL_KEY_COUNT, 0u64);
+            let scalar_after_float: u64 = write_key_bank_low(keys_out, scalar_after_register, darwin, 4u8, FLOAT_SCALAR_CALL_KEY_COUNT, 0u64);
             let scalar_end: u64 = write_key_bank_low(keys_out, scalar_after_float, darwin, 5u8, VEC128_SCALAR_CALL_KEY_COUNT, 0u64);
             let norm_start: u64 = scalar_end;
             keys_out[norm_start] = normalized_foreign_call_key(darwin);
@@ -1254,8 +1313,8 @@ public machine aarch64_selected_constraint_keys(
                 false -> norm_after_base
             };
             let agg_start: u64 = norm_end;
-            let agg_after_reg: u64 = write_key_bank_high(keys_out, agg_start, darwin, 7u8, REG_AGG_CALL_KEY_COUNT, 0u64);
-            let agg_after_mixed: u64 = write_key_bank_high(keys_out, agg_after_reg, darwin, 8u8, MIXED_AGG_CALL_KEY_COUNT, 0u64);
+            let agg_after_register: u64 = write_key_bank_high(keys_out, agg_start, darwin, 7u8, REG_AGG_CALL_KEY_COUNT, 0u64);
+            let agg_after_mixed: u64 = write_key_bank_high(keys_out, agg_after_register, darwin, 8u8, MIXED_AGG_CALL_KEY_COUNT, 0u64);
             let agg_after_indirect: u64 = write_key_bank_high(keys_out, agg_after_mixed, darwin, 9u8, INDIRECT_AGG_CALL_KEY_COUNT, 0u64);
             let agg_end: u64 = write_key_bank_high(keys_out, agg_after_indirect, darwin, 10u8, VEC128_AGG_CALL_KEY_COUNT, 0u64);
             let ret_agg_start: u64 = agg_end;
@@ -1265,12 +1324,12 @@ public machine aarch64_selected_constraint_keys(
             SelectedConstraintKeysResult {
                 ok: true,
                 abi: counts.abi,
-                call_unit_range: |rv|::SliceRange { start: unit_start, end: unit_end },
-                call_unit_mixed_range: |rv|::SliceRange { start: mixed_start, end: mixed_end },
-                call_scalar_range: |rv|::SliceRange { start: scalar_start, end: scalar_end },
-                call_normalized_foreign_range: |rv|::SliceRange { start: norm_start, end: norm_end },
-                call_aggregate_range: |rv|::SliceRange { start: agg_start, end: agg_end },
-                return_aggregate_range: |rv|::SliceRange { start: ret_agg_start, end: ret_agg_end },
+                call_unit_range: |register_vocabulary|::SliceRange { start: unit_start, end: unit_end },
+                call_unit_mixed_range: |register_vocabulary|::SliceRange { start: mixed_start, end: mixed_end },
+                call_scalar_range: |register_vocabulary|::SliceRange { start: scalar_start, end: scalar_end },
+                call_normalized_foreign_range: |register_vocabulary|::SliceRange { start: norm_start, end: norm_end },
+                call_aggregate_range: |register_vocabulary|::SliceRange { start: agg_start, end: agg_end },
+                return_aggregate_range: |register_vocabulary|::SliceRange { start: ret_agg_start, end: ret_agg_end },
                 return_float_key: float_scalar_return_key(darwin),
                 return_i64_key: counts.return_i64,
                 return_unit_key: counts.return_unit,
@@ -1287,7 +1346,7 @@ public machine aarch64_selected_constraint_keys(
         darwin: bool8,
         bank_id: u8,
         entry_index: u64
-    ) -> |cc|::RegisterConstraintKey
+    ) -> |constraint_catalog|::RegisterConstraintKey
         requires bank_id <= 5u8
             && (bank_id != 0u8 || entry_index < REG_UNIT_CALL_KEY_COUNT)
             && (bank_id != 1u8 || entry_index < MIXED_UNIT_CALL_KEY_COUNT)
@@ -1310,7 +1369,7 @@ public machine aarch64_selected_constraint_keys(
         darwin: bool8,
         bank_id: u8,
         entry_index: u64
-    ) -> |cc|::RegisterConstraintKey
+    ) -> |constraint_catalog|::RegisterConstraintKey
         requires bank_id >= 6u8
             && (bank_id != 6u8 || entry_index < LINUX_SYSCALL_KEY_COUNT)
             && (bank_id != 7u8 || entry_index < REG_AGG_CALL_KEY_COUNT)
@@ -1330,7 +1389,7 @@ public machine aarch64_selected_constraint_keys(
     }
 
     machine write_key_bank_low(
-        keys_out: @mutable [|cc|::RegisterConstraintKey],
+        keys_output: @mutable [|constraint_catalog|::RegisterConstraintKey],
         base_offset: u64,
         darwin: bool8,
         bank_id: u8,
@@ -1341,7 +1400,7 @@ public machine aarch64_selected_constraint_keys(
             && bank_id <= 5u8
             && bank_count <= 200u64
             && entry_index <= bank_count
-            && base_offset + bank_count <= keys_out.length
+            && base_offset + bank_count <= keys_output.length
             && (bank_id != 0u8 || bank_count <= REG_UNIT_CALL_KEY_COUNT)
             && (bank_id != 1u8 || bank_count <= MIXED_UNIT_CALL_KEY_COUNT)
             && (bank_id != 2u8 || bank_count <= VEC128_UNIT_CALL_KEY_COUNT)
@@ -1353,8 +1412,8 @@ public machine aarch64_selected_constraint_keys(
     {
         let outcome: u64 = match entry_index < bank_count {
             true -> {
-                keys_out[base_offset + entry_index] = key_bank_low(darwin, bank_id, entry_index);
-                write_key_bank_low(keys_out, base_offset, darwin, bank_id, bank_count, entry_index + 1u64)
+                keys_output[base_offset + entry_index] = key_bank_low(darwin, bank_id, entry_index);
+                write_key_bank_low(keys_output, base_offset, darwin, bank_id, bank_count, entry_index + 1u64)
             },
             false -> base_offset + bank_count
         };
@@ -1362,7 +1421,7 @@ public machine aarch64_selected_constraint_keys(
     }
 
     machine write_key_bank_high(
-        keys_out: @mutable [|cc|::RegisterConstraintKey],
+        keys_output: @mutable [|constraint_catalog|::RegisterConstraintKey],
         base_offset: u64,
         darwin: bool8,
         bank_id: u8,
@@ -1373,7 +1432,7 @@ public machine aarch64_selected_constraint_keys(
             && bank_id >= 6u8
             && bank_count <= 425u64
             && entry_index <= bank_count
-            && base_offset + bank_count <= keys_out.length
+            && base_offset + bank_count <= keys_output.length
             && (bank_id != 6u8 || bank_count <= LINUX_SYSCALL_KEY_COUNT)
             && (bank_id != 7u8 || bank_count <= REG_AGG_CALL_KEY_COUNT)
             && (bank_id != 8u8 || bank_count <= MIXED_AGG_CALL_KEY_COUNT)
@@ -1385,8 +1444,8 @@ public machine aarch64_selected_constraint_keys(
     {
         let outcome: u64 = match entry_index < bank_count {
             true -> {
-                keys_out[base_offset + entry_index] = key_bank_high(darwin, bank_id, entry_index);
-                write_key_bank_high(keys_out, base_offset, darwin, bank_id, bank_count, entry_index + 1u64)
+                keys_output[base_offset + entry_index] = key_bank_high(darwin, bank_id, entry_index);
+                write_key_bank_high(keys_output, base_offset, darwin, bank_id, bank_count, entry_index + 1u64)
             },
             false -> base_offset + bank_count
         };
@@ -1396,7 +1455,7 @@ public machine aarch64_selected_constraint_keys(
 
 public machine aarch64_required_base_key_at(
     entry_index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires entry_index < AARCH64_REQUIRED_CONSTRAINT_COUNT
 {
     transition {
@@ -1425,7 +1484,7 @@ public machine aarch64_required_base_key_at(
 }
 
 public machine aarch64_required_register_constraints(
-    keys_out: @mutable [|cc|::RegisterConstraintKey]
+    keys_out: @mutable [|constraint_catalog|::RegisterConstraintKey]
 ) -> RequiredKeysResult {
     let outcome: RequiredKeysResult = match keys_out.length < AARCH64_REQUIRED_CONSTRAINT_COUNT {
         true -> RequiredKeysResult { ok: false, count: 0u64 },
@@ -1437,16 +1496,16 @@ public machine aarch64_required_register_constraints(
     outcome
 
     machine fill_keys(
-        keys_out: @mutable [|cc|::RegisterConstraintKey],
+        keys_output: @mutable [|constraint_catalog|::RegisterConstraintKey],
         entry_index: u64
     )
-        requires keys_out.length >= AARCH64_REQUIRED_CONSTRAINT_COUNT && entry_index <= AARCH64_REQUIRED_CONSTRAINT_COUNT
+        requires keys_output.length >= AARCH64_REQUIRED_CONSTRAINT_COUNT && entry_index <= AARCH64_REQUIRED_CONSTRAINT_COUNT
         terminates by AARCH64_REQUIRED_CONSTRAINT_COUNT - entry_index
     {
         match entry_index < AARCH64_REQUIRED_CONSTRAINT_COUNT {
             true -> {
-                keys_out[entry_index] = aarch64_required_base_key_at(entry_index);
-                fill_keys(keys_out, entry_index + 1u64)
+                keys_output[entry_index] = aarch64_required_base_key_at(entry_index);
+                fill_keys(keys_output, entry_index + 1u64)
             },
             false -> {}
         };
@@ -1456,9 +1515,9 @@ public machine aarch64_required_register_constraints(
 // --- Calling-convention constraint row emitters (`calling/{mixed_calls,float_scalar_calls,indirect_results,vector_calls}.rs`) ---
 
 machine find_row_index_by_key(
-    rows: @[|cc|::RegisterInstructionConstraint],
+    rows: @[|constraint_catalog|::RegisterInstructionConstraint],
     row_count: u64,
-    target_key: |cc|::RegisterConstraintKey
+    target_key: |constraint_catalog|::RegisterConstraintKey
 ) -> u64
     requires row_count <= rows.length
     ensures result <= row_count
@@ -1466,9 +1525,9 @@ machine find_row_index_by_key(
     scan_rows(rows, row_count, target_key, 0u64)
 
     machine scan_rows(
-        rows: @[|cc|::RegisterInstructionConstraint],
+        rows: @[|constraint_catalog|::RegisterInstructionConstraint],
         row_count: u64,
-        target_key: |cc|::RegisterConstraintKey,
+        target_key: |constraint_catalog|::RegisterConstraintKey,
         row_index: u64
     ) -> u64
         requires row_count <= rows.length && row_index <= row_count
@@ -1477,7 +1536,7 @@ machine find_row_index_by_key(
     {
         let outcome: u64 = match row_index < row_count {
             true -> {
-                match |cc|::constraint_key_eq(rows[row_index].key, target_key) {
+                match |constraint_catalog|::constraint_key_eq(rows[row_index].key, target_key) {
                     true -> row_index,
                     false -> scan_rows(rows, row_count, target_key, row_index + 1u64)
                 }
@@ -1489,39 +1548,39 @@ machine find_row_index_by_key(
 }
 
 machine derive_row_with_preset_clobbers(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
-    unit_cap: u64,
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+    unit_capacity: u64,
     current: CallRowPoolCursor,
-    source_row: |cc|::RegisterInstructionConstraint,
-    new_key: |cc|::RegisterConstraintKey,
+    source_row: |constraint_catalog|::RegisterInstructionConstraint,
+    new_key: |constraint_catalog|::RegisterConstraintKey,
     extra_count: u8,
-    extra_first: |cc|::RegisterOperandConstraint,
-    extra_second: |cc|::RegisterOperandConstraint,
-    clobber_range: |rv|::SliceRange
+    extra_first: |constraint_catalog|::RegisterOperandConstraint,
+    extra_second: |constraint_catalog|::RegisterOperandConstraint,
+    clobber_range: |register_vocabulary|::SliceRange
 ) -> CallRowPoolCursor
-    requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_cap && extra_count >= 1u8 && extra_count <= 2u8
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+    requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_capacity && extra_count >= 1u8 && extra_count <= 2u8
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_capacity
 {
     let source_start: u64 = source_row.operands.start;
     let source_end: u64 = source_row.operands.end;
-    let op_start: u64 = current.op_len;
-    let outcome: CallRowPoolCursor = match !current.ok || current.row_len >= rows.length || current.row_len >= 65535u64 || op_start > 1000000000u64
-            || source_start > source_end || source_end > op_start {
+    let operand_start: u64 = current.op_len;
+    let outcome: CallRowPoolCursor = match !current.ok || current.row_len >= rows.length || current.row_len >= 65535u64 || operand_start > 1000000000u64
+            || source_start > source_end || source_end > operand_start {
         true -> fail_cur(current),
         false -> {
             let base_count: u64 = source_end - source_start;
             match base_count > 65530u64 {
                 true -> fail_cur(current),
                 false -> {
-                    let mid_offset: u64 = op_start + base_count;
+                    let mid_offset: u64 = operand_start + base_count;
                     let extra_u64: u64 = extra_count as u64;
-                    let op_end: u64 = mid_offset + extra_u64;
-                    match mid_offset >= op_pool.length || op_end > op_pool.length {
+                    let operand_end: u64 = mid_offset + extra_u64;
+                    match mid_offset >= op_pool.length || operand_end > op_pool.length {
                         true -> fail_cur(current),
                         false -> {
-                            _ = copy_ops(op_pool, op_start, source_start, base_count);
-                            op_pool[mid_offset] = |cc|::RegisterOperandConstraint {
+                            _ = copy_ops(op_pool, operand_start, source_start, base_count);
+                            op_pool[mid_offset] = |constraint_catalog|::RegisterOperandConstraint {
                                 operand: base_count as u16,
                                 access: extra_first.access,
                                 class_id: extra_first.class_id,
@@ -1532,10 +1591,10 @@ machine derive_row_with_preset_clobbers(
                                 early_clobber: false
                             };
                             write_optional_second(op_pool, mid_offset, base_count, extra_count, extra_second);
-                            rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                            rows[current.row_len] = |constraint_catalog|::RegisterInstructionConstraint {
                                 id: current.row_len as u16,
                                 key: new_key,
-                                operands: |rv|::SliceRange { start: op_start, end: op_end },
+                                operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
                                 implicit_uses: source_row.implicit_uses,
                                 implicit_defs: source_row.implicit_defs,
                                 clobbers: clobber_range
@@ -1543,7 +1602,7 @@ machine derive_row_with_preset_clobbers(
                             CallRowPoolCursor {
                                 ok: true,
                                 row_len: current.row_len + 1u64,
-                                op_len: op_end,
+                                op_len: operand_end,
                                 unit_len: current.unit_len
                             }
                         }
@@ -1555,21 +1614,21 @@ machine derive_row_with_preset_clobbers(
     outcome
 
     machine write_optional_second(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         mid_offset: u64,
         base_count: u64,
         extra_count: u8,
-        extra_second: |cc|::RegisterOperandConstraint
+        extra_second: |constraint_catalog|::RegisterOperandConstraint
     )
         requires base_count <= 65530u64
             && mid_offset <= 1000065530u64
-            && mid_offset + (extra_count as u64) <= op_pool.length
+            && mid_offset + (extra_count as u64) <= operand_pool.length
             && extra_count >= 1u8
             && extra_count <= 2u8
     {
-        match extra_count == 2u8 && mid_offset + 1u64 < op_pool.length {
+        match extra_count == 2u8 && mid_offset + 1u64 < operand_pool.length {
             true -> {
-                op_pool[mid_offset + 1u64] = |cc|::RegisterOperandConstraint {
+                operand_pool[mid_offset + 1u64] = |constraint_catalog|::RegisterOperandConstraint {
                     operand: (base_count + 1u64) as u16,
                     access: extra_second.access,
                     class_id: extra_second.class_id,
@@ -1587,60 +1646,60 @@ machine derive_row_with_preset_clobbers(
 
 data PrecomputedClobbers [copy] {
     ok: bool8;
-    range: |rv|::SliceRange;
+    range: |register_vocabulary|::SliceRange;
     unit_len: u64;
 }
 
 machine precompute_stripped_clobbers(
     unit_pool: @mutable [u16],
-    unit_len: u64,
-    source_clobbers: |rv|::SliceRange,
+    unit_length: u64,
+    source_clobbers: |register_vocabulary|::SliceRange,
     drop_lo: u16,
     drop_hi: u16
 ) -> PrecomputedClobbers
-    requires unit_len <= unit_pool.length
+    requires unit_length <= unit_pool.length
     ensures result.unit_len <= unit_pool.length
 {
-    let outcome: PrecomputedClobbers = match source_clobbers.start <= source_clobbers.end && source_clobbers.end <= unit_len {
+    let outcome: PrecomputedClobbers = match source_clobbers.start <= source_clobbers.end && source_clobbers.end <= unit_length {
         true -> {
-            let filtered: FilterClobbersResult = copy_filtered_clobbers(unit_pool, unit_len, source_clobbers.start, source_clobbers.end, drop_lo, drop_hi);
+            let filtered: FilterClobbersResult = copy_filtered_clobbers(unit_pool, unit_length, source_clobbers.start, source_clobbers.end, drop_lo, drop_hi);
             PrecomputedClobbers {
                 ok: filtered.ok,
-                range: |rv|::SliceRange { start: unit_len, end: filtered.end_pos },
+                range: |register_vocabulary|::SliceRange { start: unit_length, end: filtered.end_pos },
                 unit_len: filtered.end_pos
             }
         },
-        false -> PrecomputedClobbers { ok: false, range: source_clobbers, unit_len: unit_len }
+        false -> PrecomputedClobbers { ok: false, range: source_clobbers, unit_len: unit_length }
     };
     outcome
 }
 
 machine append_single_fixed_return_row(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
-    unit_cap: u64,
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+    unit_capacity: u64,
     current: CallRowPoolCursor,
-    return_base_key: |cc|::RegisterConstraintKey,
-    new_return_key: |cc|::RegisterConstraintKey,
-    return_operand: |cc|::RegisterOperandConstraint
+    return_base_key: |constraint_catalog|::RegisterConstraintKey,
+    new_return_key: |constraint_catalog|::RegisterConstraintKey,
+    return_operand: |constraint_catalog|::RegisterOperandConstraint
 ) -> CallRowPoolCursor
-    requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_cap
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+    requires current.row_len <= rows.length && current.op_len <= operand_pool.length && current.unit_len <= unit_capacity
+    ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
 {
-    let outcome: CallRowPoolCursor = match !current.ok || current.row_len >= rows.length || current.row_len >= 65535u64 || current.op_len >= op_pool.length {
+    let outcome: CallRowPoolCursor = match !current.ok || current.row_len >= rows.length || current.row_len >= 65535u64 || current.op_len >= operand_pool.length {
         true -> fail_cur(current),
         false -> {
             let base_index: u64 = find_row_index_by_key(@rows[..], current.row_len, return_base_key);
             match base_index >= current.row_len {
                 true -> fail_cur(current),
                 false -> {
-                    let base_row: |cc|::RegisterInstructionConstraint = rows[base_index];
-                    let op_start: u64 = current.op_len;
-                    op_pool[op_start] = return_operand;
-                    rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                    let base_row: |constraint_catalog|::RegisterInstructionConstraint = rows[base_index];
+                    let operand_start: u64 = current.op_len;
+                    operand_pool[operand_start] = return_operand;
+                    rows[current.row_len] = |constraint_catalog|::RegisterInstructionConstraint {
                         id: current.row_len as u16,
                         key: new_return_key,
-                        operands: |rv|::SliceRange { start: op_start, end: op_start + 1u64 },
+                        operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_start + 1u64 },
                         implicit_uses: base_row.implicit_uses,
                         implicit_defs: base_row.implicit_defs,
                         clobbers: base_row.clobbers
@@ -1648,7 +1707,7 @@ machine append_single_fixed_return_row(
                     CallRowPoolCursor {
                         ok: true,
                         row_len: current.row_len + 1u64,
-                        op_len: op_start + 1u64,
+                        op_len: operand_start + 1u64,
                         unit_len: current.unit_len
                     }
                 }
@@ -1666,16 +1725,16 @@ data BatchDeriveSpec [copy] {
     darwin: bool8;
     key_offset: u64;
     extra_count: u8;
-    extra_first: |cc|::RegisterOperandConstraint;
-    extra_second: |cc|::RegisterOperandConstraint;
-    clobber_range: |rv|::SliceRange;
+    extra_first: |constraint_catalog|::RegisterOperandConstraint;
+    extra_second: |constraint_catalog|::RegisterOperandConstraint;
+    clobber_range: |register_vocabulary|::SliceRange;
     use_source_clobbers: bool8;
 }
 
 machine batch_output_key(
     spec: BatchDeriveSpec,
     slot_index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires spec.key_offset <= 300u64
         && slot_index < spec.batch_count
         && spec.batch_count <= 72u64
@@ -1698,7 +1757,7 @@ machine batch_output_key(
 machine batch_source_key(
     spec: BatchDeriveSpec,
     slot_index: u64
-) -> |cc|::RegisterConstraintKey
+) -> |constraint_catalog|::RegisterConstraintKey
     requires slot_index < spec.batch_count
         && (spec.source_kind != 0u8 || spec.batch_count <= REG_UNIT_CALL_KEY_COUNT)
         && (spec.source_kind == 0u8 || spec.batch_count <= MIXED_UNIT_CALL_KEY_COUNT)
@@ -1710,16 +1769,16 @@ machine batch_source_key(
 }
 
 machine derive_batch_rows(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
-    unit_cap: u64,
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+    unit_capacity: u64,
     current: CallRowPoolCursor,
     spec: BatchDeriveSpec,
     slot_index: u64
 ) -> CallRowPoolCursor
     requires current.row_len <= rows.length
-        && current.op_len <= op_pool.length
-        && current.unit_len <= unit_cap
+        && current.op_len <= operand_pool.length
+        && current.unit_len <= unit_capacity
         && spec.unit_start <= 1000000u64
         && spec.batch_count <= 72u64
         && spec.key_offset <= 300u64
@@ -1733,7 +1792,7 @@ machine derive_batch_rows(
         && (spec.output_kind <= 3u8 || spec.key_offset + spec.batch_count <= VEC128_AGG_CALL_KEY_COUNT)
         && (spec.source_kind != 0u8 || spec.batch_count <= REG_UNIT_CALL_KEY_COUNT)
         && (spec.source_kind != 1u8 || spec.batch_count <= MIXED_UNIT_CALL_KEY_COUNT)
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+    ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
     terminates by spec.batch_count - slot_index
 {
     let outcome: CallRowPoolCursor = match current.ok && slot_index < spec.batch_count {
@@ -1745,15 +1804,15 @@ machine derive_batch_rows(
             match source_index >= current.row_len {
                 true -> fail_cur(current),
                 false -> {
-                    let source_row: |cc|::RegisterInstructionConstraint = rows[source_index];
-                    let clobbers: |rv|::SliceRange = match spec.use_source_clobbers {
+                    let source_row: |constraint_catalog|::RegisterInstructionConstraint = rows[source_index];
+                    let clobbers: |register_vocabulary|::SliceRange = match spec.use_source_clobbers {
                         true -> source_row.clobbers,
                         false -> spec.clobber_range
                     };
                     let next_cursor: CallRowPoolCursor = derive_row_with_preset_clobbers(
                         rows,
-                        op_pool,
-                        unit_cap,
+                        operand_pool,
+                        unit_capacity,
                         current,
                         source_row,
                         batch_output_key(spec, slot_index),
@@ -1762,7 +1821,7 @@ machine derive_batch_rows(
                         spec.extra_second,
                         clobbers
                     );
-                    derive_batch_rows(rows, op_pool, unit_cap, next_cursor, spec, slot_index + 1u64)
+                    derive_batch_rows(rows, operand_pool, unit_capacity, next_cursor, spec, slot_index + 1u64)
                 }
             }
         },
@@ -1777,9 +1836,9 @@ machine unit_slice_spec(
     output_kind: u8,
     key_offset: u64,
     extra_count: u8,
-    extra_first: |cc|::RegisterOperandConstraint,
-    extra_second: |cc|::RegisterOperandConstraint,
-    clobber_range: |rv|::SliceRange
+    extra_first: |constraint_catalog|::RegisterOperandConstraint,
+    extra_second: |constraint_catalog|::RegisterOperandConstraint,
+    clobber_range: |register_vocabulary|::SliceRange
 ) -> BatchDeriveSpec
     ensures result.unit_start == unit_start
         && result.batch_count == 72u64
@@ -1809,8 +1868,8 @@ machine lookup_batch_spec(
     output_kind: u8,
     darwin: bool8,
     key_offset: u64,
-    extra_first: |cc|::RegisterOperandConstraint,
-    clobber_range: |rv|::SliceRange,
+    extra_first: |constraint_catalog|::RegisterOperandConstraint,
+    clobber_range: |register_vocabulary|::SliceRange,
     use_source_clobbers: bool8
 ) -> BatchDeriveSpec
     ensures result.unit_start == 0u64
@@ -1837,7 +1896,7 @@ machine lookup_batch_spec(
 
 machine return_i64_base_key(
     darwin: bool8
-) -> |cc|::RegisterConstraintKey {
+) -> |constraint_catalog|::RegisterConstraintKey {
     transition darwin {
         true -> key_ret(RET_DARWIN_I64),
         false -> key_ret(RET_AAPCS64_I64)
@@ -1846,8 +1905,8 @@ machine return_i64_base_key(
 
 // Emits 72 mixed-unit rows + 144 mixed-aggregate rows (216 total) for one ABI (`mixed_calls.rs`).
 public machine append_aarch64_mixed_call_constraints(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     current: CallRowPoolCursor,
     darwin: bool8
@@ -1862,7 +1921,7 @@ public machine append_aarch64_mixed_call_constraints(
             match base_index >= current.row_len {
                 true -> fail_cur(current),
                 false -> {
-                    let base_row: |cc|::RegisterInstructionConstraint = rows[base_index];
+                    let base_row: |constraint_catalog|::RegisterInstructionConstraint = rows[base_index];
                     let unit_start: u64 = current.row_len;
                     let after_units: CallRowPoolCursor = append_bank_unit_call_rows(rows, op_pool, unit_pool.length, current, base_row, darwin, false);
                     match !after_units.ok || unit_start > 1000000u64 || unit_start + MIXED_UNIT_CALL_KEY_COUNT > after_units.row_len {
@@ -1923,8 +1982,8 @@ public machine append_aarch64_mixed_call_constraints(
 
 // Emits the normalized foreign-call row (`3000` / `3300`) for one ABI (`mixed_calls.rs`).
 public machine append_aarch64_normalized_foreign_constraints(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     current: CallRowPoolCursor,
     darwin: bool8
@@ -1939,8 +1998,8 @@ public machine append_aarch64_normalized_foreign_constraints(
             match base_index >= current.row_len {
                 true -> fail_cur(current),
                 false -> {
-                    let base_row: |cc|::RegisterInstructionConstraint = rows[base_index];
-                    rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                    let base_row: |constraint_catalog|::RegisterInstructionConstraint = rows[base_index];
+                    rows[current.row_len] = |constraint_catalog|::RegisterInstructionConstraint {
                         id: current.row_len as u16,
                         key: normalized_foreign_call_key(darwin),
                         operands: base_row.operands,
@@ -1963,8 +2022,8 @@ public machine append_aarch64_normalized_foreign_constraints(
 
 // Emits 153 float-scalar call rows (9 reg+d0, 72 mixed+d0, 72 mixed+x0) + 1 float return row (154 total) for one ABI (`float_scalar_calls.rs`).
 public machine append_aarch64_float_scalar_call_constraints(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     current: CallRowPoolCursor,
     darwin: bool8
@@ -1979,7 +2038,7 @@ public machine append_aarch64_float_scalar_call_constraints(
             match base_index >= current.row_len {
                 true -> fail_cur(current),
                 false -> {
-                    let base_clobbers: |rv|::SliceRange = rows[base_index].clobbers;
+                    let base_clobbers: |register_vocabulary|::SliceRange = rows[base_index].clobbers;
                     let clob_v0: PrecomputedClobbers = precompute_stripped_clobbers(unit_pool, current.unit_len, base_clobbers, UNIT_V0_LO, UNIT_V0_HI);
                     let clob_x0: PrecomputedClobbers = match clob_v0.ok {
                         true -> precompute_stripped_clobbers(unit_pool, clob_v0.unit_len, base_clobbers, UNIT_X0, UNIT_X0),
@@ -1994,13 +2053,18 @@ public machine append_aarch64_float_scalar_call_constraints(
                                 op_len: current.op_len,
                                 unit_len: clob_x0.unit_len
                             };
-                            let s0: BatchDeriveSpec = lookup_batch_spec(9u64, 0u8, 1u8, darwin, 0u64, op_def_d0(), clob_v0.range, false);
-                            let after_reg_d0: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, seeded, s0, 0u64);
-                            let s1: BatchDeriveSpec = lookup_batch_spec(72u64, 1u8, 1u8, darwin, 9u64, op_def_d0(), clob_v0.range, false);
-                            let after_mixed_d0: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, after_reg_d0, s1, 0u64);
-                            let s2: BatchDeriveSpec = lookup_batch_spec(72u64, 1u8, 1u8, darwin, 81u64, op_def_x0(), clob_x0.range, false);
-                            let after_mixed_x0: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, after_mixed_d0, s2, 0u64);
-                            let d0_use: |cc|::RegisterOperandConstraint = fixed_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, |pm|::view_d(0u8));
+                            let row_batch_0: BatchDeriveSpec = lookup_batch_spec(9u64, 0u8, 1u8, darwin, 0u64, op_def_d0(), clob_v0.range, false);
+                            let after_register_d0: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, seeded, row_batch_0, 0u64);
+                            let row_batch_1: BatchDeriveSpec = lookup_batch_spec(72u64, 1u8, 1u8, darwin, 9u64, op_def_d0(), clob_v0.range, false);
+                            let after_mixed_d0: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, after_register_d0, row_batch_1, 0u64);
+                            let row_batch_2: BatchDeriveSpec = lookup_batch_spec(72u64, 1u8, 1u8, darwin, 81u64, op_def_x0(), clob_x0.range, false);
+                            let after_mixed_x0: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, after_mixed_d0, row_batch_2, 0u64);
+                            let d0_use: |constraint_catalog|::RegisterOperandConstraint = fixed_op(
+                                0u16,
+                                |constraint_catalog|::OP_ACCESS_USE,
+                                |physical_model|::CLASS_FLOAT64,
+                                |physical_model|::view_d(0u8)
+                            );
                             append_single_fixed_return_row(
                                 rows,
                                 op_pool,
@@ -2021,8 +2085,8 @@ public machine append_aarch64_float_scalar_call_constraints(
 
 // Emits 81 indirect-aggregate call rows (9 reg + 72 mixed, each appending Use x8) for one ABI (`indirect_results.rs`).
 public machine append_aarch64_indirect_result_constraints(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     current: CallRowPoolCursor,
     darwin: bool8
@@ -2033,11 +2097,11 @@ public machine append_aarch64_indirect_result_constraints(
     let outcome: CallRowPoolCursor = match !current.ok {
         true -> fail_cur(current),
         false -> {
-            let empty_clob: |rv|::SliceRange = |rv|::SliceRange { start: 0u64, end: 0u64 };
-            let s0: BatchDeriveSpec = lookup_batch_spec(9u64, 0u8, 2u8, darwin, 0u64, op_use_x8(), empty_clob, true);
-            let after_reg: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, current, s0, 0u64);
-            let s1: BatchDeriveSpec = lookup_batch_spec(72u64, 1u8, 2u8, darwin, 9u64, op_use_x8(), empty_clob, true);
-            derive_batch_rows(rows, op_pool, unit_pool.length, after_reg, s1, 0u64)
+            let empty_clob: |register_vocabulary|::SliceRange = |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 };
+            let row_batch_0: BatchDeriveSpec = lookup_batch_spec(9u64, 0u8, 2u8, darwin, 0u64, op_use_x8(), empty_clob, true);
+            let after_register: CallRowPoolCursor = derive_batch_rows(rows, op_pool, unit_pool.length, current, row_batch_0, 0u64);
+            let row_batch_1: BatchDeriveSpec = lookup_batch_spec(72u64, 1u8, 2u8, darwin, 9u64, op_use_x8(), empty_clob, true);
+            derive_batch_rows(rows, op_pool, unit_pool.length, after_register, row_batch_1, 0u64)
         }
     };
     outcome
@@ -2045,11 +2109,11 @@ public machine append_aarch64_indirect_result_constraints(
 
 // Emits 56 private vector128 unit-call rows (9..=15 GPR inputs `x0..x7, x9..x15` x 1..=8 `q0..q7`).
 machine append_private_vector128_unit_rows(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_cap: u64,
     current: CallRowPoolCursor,
-    base_row: |cc|::RegisterInstructionConstraint,
+    base_row: |constraint_catalog|::RegisterInstructionConstraint,
     darwin: bool8
 ) -> CallRowPoolCursor
     requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_cap
@@ -2058,29 +2122,39 @@ machine append_private_vector128_unit_rows(
     emit_outer(rows, op_pool, unit_cap, current, base_row, darwin, 9u64, 0u64)
 
     machine emit_outer(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        unit_cap: u64,
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+        unit_capacity: u64,
         current: CallRowPoolCursor,
-        base_row: |cc|::RegisterInstructionConstraint,
+        base_row: |constraint_catalog|::RegisterInstructionConstraint,
         darwin: bool8,
         general_count: u64,
         private_ordinal: u64
     ) -> CallRowPoolCursor
         requires current.row_len <= rows.length
-            && current.op_len <= op_pool.length
-            && current.unit_len <= unit_cap
+            && current.op_len <= operand_pool.length
+            && current.unit_len <= unit_capacity
             && general_count >= 9u64
             && general_count <= 16u64
             && private_ordinal <= VEC128_PRIVATE_INPUT_KEY_COUNT
-        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+        ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
         terminates by 16u64 - general_count
     {
         let outcome: CallRowPoolCursor = match current.ok && general_count <= 15u64 && private_ordinal < VEC128_PRIVATE_INPUT_KEY_COUNT {
             true -> {
-                let after_inner: CallRowPoolCursor = emit_inner(rows, op_pool, unit_cap, current, base_row, darwin, general_count, 1u64, private_ordinal);
+                let after_inner: CallRowPoolCursor = emit_inner(
+                    rows,
+                    operand_pool,
+                    unit_capacity,
+                    current,
+                    base_row,
+                    darwin,
+                    general_count,
+                    1u64,
+                    private_ordinal
+                );
                 match after_inner.ok && private_ordinal + 8u64 <= VEC128_PRIVATE_INPUT_KEY_COUNT {
-                    true -> emit_outer(rows, op_pool, unit_cap, after_inner, base_row, darwin, general_count + 1u64, private_ordinal + 8u64),
+                    true -> emit_outer(rows, operand_pool, unit_capacity, after_inner, base_row, darwin, general_count + 1u64, private_ordinal + 8u64),
                     false -> after_inner
                 }
             },
@@ -2090,42 +2164,42 @@ machine append_private_vector128_unit_rows(
     }
 
     machine emit_inner(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        unit_cap: u64,
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+        unit_capacity: u64,
         current: CallRowPoolCursor,
-        base_row: |cc|::RegisterInstructionConstraint,
+        base_row: |constraint_catalog|::RegisterInstructionConstraint,
         darwin: bool8,
         general_count: u64,
         vector_count: u64,
         private_ordinal: u64
     ) -> CallRowPoolCursor
         requires current.row_len <= rows.length
-            && current.op_len <= op_pool.length
-            && current.unit_len <= unit_cap
+            && current.op_len <= operand_pool.length
+            && current.unit_len <= unit_capacity
             && general_count >= 9u64
             && general_count <= 15u64
             && vector_count >= 1u64
             && vector_count <= 9u64
             && private_ordinal <= VEC128_PRIVATE_INPUT_KEY_COUNT
-        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+        ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
         terminates by 9u64 - vector_count
     {
         let outcome: CallRowPoolCursor = match current.ok && vector_count <= 8u64 && private_ordinal < VEC128_PRIVATE_INPUT_KEY_COUNT {
             true -> {
-                let total_ops: u64 = general_count + vector_count;
-                let op_start: u64 = current.op_len;
-                match current.row_len < rows.length && current.row_len < 65535u64 && op_start <= 1000000000u64 {
+                let total_operands: u64 = general_count + vector_count;
+                let operand_start: u64 = current.op_len;
+                match current.row_len < rows.length && current.row_len < 65535u64 && operand_start <= 1000000000u64 {
                     true -> {
-                        let op_end: u64 = op_start + total_ops;
-                        match op_end <= op_pool.length {
+                        let operand_end: u64 = operand_start + total_operands;
+                        match operand_end <= operand_pool.length {
                             true -> {
-                                write_private_x_ops(op_pool, op_start, 0u64, general_count);
-                                write_q_ops(op_pool, op_start + general_count, general_count, 0u64, vector_count);
-                                rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                                write_private_x_ops(operand_pool, operand_start, 0u64, general_count);
+                                write_q_ops(operand_pool, operand_start + general_count, general_count, 0u64, vector_count);
+                                rows[current.row_len] = |constraint_catalog|::RegisterInstructionConstraint {
                                     id: current.row_len as u16,
                                     key: vector128_unit_call_key_at(darwin, VEC128_ORDINARY_UNIT_CALL_KEY_COUNT + private_ordinal),
-                                    operands: |rv|::SliceRange { start: op_start, end: op_end },
+                                    operands: |register_vocabulary|::SliceRange { start: operand_start, end: operand_end },
                                     implicit_uses: base_row.implicit_uses,
                                     implicit_defs: base_row.implicit_defs,
                                     clobbers: base_row.clobbers
@@ -2133,10 +2207,20 @@ machine append_private_vector128_unit_rows(
                                 let next_cursor: CallRowPoolCursor = CallRowPoolCursor {
                                     ok: true,
                                     row_len: current.row_len + 1u64,
-                                    op_len: op_end,
+                                    op_len: operand_end,
                                     unit_len: current.unit_len
                                 };
-                                emit_inner(rows, op_pool, unit_cap, next_cursor, base_row, darwin, general_count, vector_count + 1u64, private_ordinal + 1u64)
+                                emit_inner(
+                                    rows,
+                                    operand_pool,
+                                    unit_capacity,
+                                    next_cursor,
+                                    base_row,
+                                    darwin,
+                                    general_count,
+                                    vector_count + 1u64,
+                                    private_ordinal + 1u64
+                                )
                             },
                             false -> fail_cur(current)
                         }
@@ -2150,29 +2234,34 @@ machine append_private_vector128_unit_rows(
     }
 
     machine write_private_x_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base_offset: u64,
         gpr_index: u64,
         general_count: u64
     )
-        requires base_offset <= 1000000000u64 && general_count <= 15u64 && gpr_index <= general_count && base_offset + general_count <= op_pool.length
+        requires base_offset <= 1000000000u64 && general_count <= 15u64 && gpr_index <= general_count && base_offset + general_count <= operand_pool.length
         terminates by general_count - gpr_index
     {
         match gpr_index < general_count {
             true -> {
-                let reg_number: u8 = match gpr_index < 8u64 {
+                let register_number: u8 = match gpr_index < 8u64 {
                     true -> gpr_index as u8,
                     false -> (gpr_index + 1u64) as u8
                 };
-                op_pool[base_offset + gpr_index] = fixed_op(gpr_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(reg_number));
-                write_private_x_ops(op_pool, base_offset, gpr_index + 1u64, general_count)
+                operand_pool[base_offset + gpr_index] = fixed_op(
+                    gpr_index as u16,
+                    |constraint_catalog|::OP_ACCESS_USE,
+                    |physical_model|::CLASS_GPR64,
+                    |physical_model|::view_x(register_number)
+                );
+                write_private_x_ops(operand_pool, base_offset, gpr_index + 1u64, general_count)
             },
             false -> {}
         };
     }
 
     machine write_q_ops(
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         base_offset: u64,
         operand_base: u64,
         vec_index: u64,
@@ -2182,18 +2271,18 @@ machine append_private_vector128_unit_rows(
             && operand_base <= 15u64
             && vector_count <= 8u64
             && vec_index <= vector_count
-            && base_offset + vector_count <= op_pool.length
+            && base_offset + vector_count <= operand_pool.length
         terminates by vector_count - vec_index
     {
         match vec_index < vector_count {
             true -> {
-                op_pool[base_offset + vec_index] = fixed_op(
+                operand_pool[base_offset + vec_index] = fixed_op(
                     (operand_base + vec_index) as u16,
-                    |cc|::OP_ACCESS_USE,
-                    |pm|::CLASS_VECTOR128,
-                    |pm|::view_q(vec_index as u8)
+                    |constraint_catalog|::OP_ACCESS_USE,
+                    |physical_model|::CLASS_VECTOR128,
+                    |physical_model|::view_q(vec_index as u8)
                 );
-                write_q_ops(op_pool, base_offset, operand_base, vec_index + 1u64, vector_count)
+                write_q_ops(operand_pool, base_offset, operand_base, vec_index + 1u64, vector_count)
             },
             false -> {}
         };
@@ -2203,8 +2292,8 @@ machine append_private_vector128_unit_rows(
 // Emits all 754 vector128 call & return rows for one ABI (`vector_calls.rs`):
 // 128 unit (72 ordinary + 56 private) + 144 ordinary scalar + 369 ordinary aggregate + 56 private scalar + 56 private aggregate + 1 return.
 public machine append_aarch64_vector_call_constraints(
-    rows: @mutable [|cc|::RegisterInstructionConstraint],
-    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+    op_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     current: CallRowPoolCursor,
     darwin: bool8
@@ -2219,7 +2308,7 @@ public machine append_aarch64_vector_call_constraints(
             match base_index >= current.row_len {
                 true -> fail_cur(current),
                 false -> {
-                    let base_row: |cc|::RegisterInstructionConstraint = rows[base_index];
+                    let base_row: |constraint_catalog|::RegisterInstructionConstraint = rows[base_index];
                     let unit_start: u64 = current.row_len;
                     let after_ordinary_units: CallRowPoolCursor = append_bank_unit_call_rows(rows, op_pool, unit_pool.length, current, base_row, darwin, true);
                     let after_all_units: CallRowPoolCursor = append_private_vector128_unit_rows(
@@ -2241,20 +2330,20 @@ public machine append_aarch64_vector_call_constraints(
     outcome
 
     machine emit_derived_vector_families(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
         unit_pool: @mutable [u16],
         current: CallRowPoolCursor,
-        base_row: |cc|::RegisterInstructionConstraint,
+        base_row: |constraint_catalog|::RegisterInstructionConstraint,
         unit_start: u64,
         darwin: bool8
     ) -> CallRowPoolCursor
         requires current.row_len <= rows.length
-            && current.op_len <= op_pool.length
+            && current.op_len <= operand_pool.length
             && current.unit_len <= unit_pool.length
             && unit_start <= 1000000u64
             && unit_start + VEC128_UNIT_CALL_KEY_COUNT <= rows.length
-        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length
+        ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_pool.length
     {
         let clob_x0: PrecomputedClobbers = precompute_stripped_clobbers(unit_pool, current.unit_len, base_row.clobbers, UNIT_X0, UNIT_X0);
         let clob_x0_x1: PrecomputedClobbers = match clob_x0.ok {
@@ -2268,111 +2357,136 @@ public machine append_aarch64_vector_call_constraints(
         let outcome: CallRowPoolCursor = match !clob_v0.ok {
             true -> fail_cur(current),
             false -> {
-                let c0: CallRowPoolCursor = CallRowPoolCursor {
+                let initial_call_row_pool_cursor: CallRowPoolCursor = CallRowPoolCursor {
                     ok: true,
                     row_len: current.row_len,
                     op_len: current.op_len,
                     unit_len: clob_v0.unit_len
                 };
-                let c1: CallRowPoolCursor = derive_batch_rows(
+                let after_x0_rows: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c0,
+                    initial_call_row_pool_cursor,
                     unit_slice_spec(unit_start, darwin, 3u8, 0u64, 1u8, op_def_x0(), op_def_x0(), clob_x0.range),
                     0u64
                 );
-                let c2: CallRowPoolCursor = derive_batch_rows(
+                let after_v0_rows: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c1,
+                    after_x0_rows,
                     unit_slice_spec(unit_start, darwin, 3u8, 72u64, 1u8, op_def_d0(), op_def_d0(), clob_v0.range),
                     0u64
                 );
-                let c3: CallRowPoolCursor = derive_batch_rows(
+                let after_x0_rows_2: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c2,
+                    after_v0_rows,
                     unit_slice_spec(unit_start, darwin, 4u8, 0u64, 1u8, op_def_x0(), op_def_x0(), clob_x0.range),
                     0u64
                 );
-                let c4: CallRowPoolCursor = derive_batch_rows(
+                let after_x0_x1_rows: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c3,
+                    after_x0_rows_2,
                     unit_slice_spec(unit_start, darwin, 4u8, 72u64, 2u8, op_def_x0(), op_def_x1(), clob_x0_x1.range),
                     0u64
                 );
-                let c5: CallRowPoolCursor = derive_batch_rows(
+                let after_v0_rows_2: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c4,
+                    after_x0_x1_rows,
                     lookup_batch_spec(9u64, 0u8, 4u8, darwin, 144u64, op_def_q0(), clob_v0.range, false),
                     0u64
                 );
-                let c6: CallRowPoolCursor = derive_batch_rows(
+                let after_v0_rows_3: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c5,
+                    after_v0_rows_2,
                     lookup_batch_spec(72u64, 1u8, 4u8, darwin, 153u64, op_def_q0(), clob_v0.range, false),
                     0u64
                 );
-                let c7: CallRowPoolCursor = derive_batch_rows(
+                let after_v0_rows_4: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c6,
+                    after_v0_rows_3,
                     unit_slice_spec(unit_start, darwin, 4u8, 225u64, 1u8, op_def_q0(), op_def_q0(), clob_v0.range),
                     0u64
                 );
-                let c8: CallRowPoolCursor = derive_batch_rows(
+                let call_row_pool_cursor_8: CallRowPoolCursor = derive_batch_rows(
                     rows,
-                    op_pool,
+                    operand_pool,
                     unit_pool.length,
-                    c7,
+                    after_v0_rows_4,
                     unit_slice_spec(unit_start, darwin, 4u8, 297u64, 1u8, op_use_x8(), op_use_x8(), base_row.clobbers),
                     0u64
                 );
-                let c9: CallRowPoolCursor = emit_private_results(rows, op_pool, unit_pool.length, c8, unit_start, darwin, clob_x0.range, 0u64);
-                let q0_use: |cc|::RegisterOperandConstraint = fixed_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, |pm|::view_q(0u8));
-                append_single_fixed_return_row(rows, op_pool, unit_pool.length, c9, return_i64_base_key(darwin), vector128_return_key(darwin), q0_use)
+                let cursor_after_private_results: CallRowPoolCursor = emit_private_results(
+                    rows,
+                    operand_pool,
+                    unit_pool.length,
+                    call_row_pool_cursor_8,
+                    unit_start,
+                    darwin,
+                    clob_x0.range,
+                    0u64
+                );
+                let q0_use: |constraint_catalog|::RegisterOperandConstraint = fixed_op(
+                    0u16,
+                    |constraint_catalog|::OP_ACCESS_USE,
+                    |physical_model|::CLASS_VECTOR128,
+                    |physical_model|::view_q(0u8)
+                );
+                append_single_fixed_return_row(
+                    rows,
+                    operand_pool,
+                    unit_pool.length,
+                    cursor_after_private_results,
+                    return_i64_base_key(darwin),
+                    vector128_return_key(darwin),
+                    q0_use
+                )
             }
         };
         outcome
     }
 
     machine emit_private_results(
-        rows: @mutable [|cc|::RegisterInstructionConstraint],
-        op_pool: @mutable [|cc|::RegisterOperandConstraint],
-        unit_cap: u64,
+        rows: @mutable [|constraint_catalog|::RegisterInstructionConstraint],
+        operand_pool: @mutable [|constraint_catalog|::RegisterOperandConstraint],
+        unit_capacity: u64,
         current: CallRowPoolCursor,
         unit_start: u64,
         darwin: bool8,
-        clobber_range: |rv|::SliceRange,
+        clobber_range: |register_vocabulary|::SliceRange,
         private_index: u64
     ) -> CallRowPoolCursor
         requires current.row_len <= rows.length
-            && current.op_len <= op_pool.length
-            && current.unit_len <= unit_cap
+            && current.op_len <= operand_pool.length
+            && current.unit_len <= unit_capacity
             && unit_start <= 1000000u64
             && unit_start + VEC128_UNIT_CALL_KEY_COUNT <= rows.length
             && private_index <= VEC128_PRIVATE_INPUT_KEY_COUNT
-        ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
+        ensures result.row_len <= rows.length && result.op_len <= operand_pool.length && result.unit_len <= unit_capacity
         terminates by VEC128_PRIVATE_INPUT_KEY_COUNT - private_index
     {
         let outcome: CallRowPoolCursor = match current.ok && private_index < VEC128_PRIVATE_INPUT_KEY_COUNT {
             true -> {
-                let source_row: |cc|::RegisterInstructionConstraint = rows[unit_start + VEC128_ORDINARY_UNIT_CALL_KEY_COUNT + private_index];
-                let scalar_key: |cc|::RegisterConstraintKey = vector128_scalar_call_key_at(darwin, VEC128_ORDINARY_SCALAR_CALL_KEY_COUNT + private_index);
+                let source_row: |constraint_catalog|::RegisterInstructionConstraint = rows[unit_start + VEC128_ORDINARY_UNIT_CALL_KEY_COUNT + private_index];
+                let scalar_key: |constraint_catalog|::RegisterConstraintKey = vector128_scalar_call_key_at(
+                    darwin,
+                    VEC128_ORDINARY_SCALAR_CALL_KEY_COUNT + private_index
+                );
                 let after_scalar: CallRowPoolCursor = derive_row_with_preset_clobbers(
                     rows,
-                    op_pool,
-                    unit_cap,
+                    operand_pool,
+                    unit_capacity,
                     current,
                     source_row,
                     scalar_key,
@@ -2381,11 +2495,14 @@ public machine append_aarch64_vector_call_constraints(
                     op_def_x0(),
                     clobber_range
                 );
-                let agg_key: |cc|::RegisterConstraintKey = vector128_aggregate_call_key_at(darwin, VEC128_ORDINARY_AGG_CALL_KEY_COUNT + private_index);
+                let agg_key: |constraint_catalog|::RegisterConstraintKey = vector128_aggregate_call_key_at(
+                    darwin,
+                    VEC128_ORDINARY_AGG_CALL_KEY_COUNT + private_index
+                );
                 let after_agg: CallRowPoolCursor = derive_row_with_preset_clobbers(
                     rows,
-                    op_pool,
-                    unit_cap,
+                    operand_pool,
+                    unit_capacity,
                     after_scalar,
                     source_row,
                     agg_key,
@@ -2394,7 +2511,7 @@ public machine append_aarch64_vector_call_constraints(
                     op_def_x0(),
                     clobber_range
                 );
-                emit_private_results(rows, op_pool, unit_cap, after_agg, unit_start, darwin, clobber_range, private_index + 1u64)
+                emit_private_results(rows, operand_pool, unit_capacity, after_agg, unit_start, darwin, clobber_range, private_index + 1u64)
             },
             false -> current
         };

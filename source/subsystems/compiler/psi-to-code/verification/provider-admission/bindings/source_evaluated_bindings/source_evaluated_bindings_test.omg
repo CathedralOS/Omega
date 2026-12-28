@@ -1,6 +1,6 @@
 use verify_settlements.omg as verify;
-use source_evaluated_bindings.omg as seb;
-use {wire}/hashes/digest_encoder.omg as de;
+use source_evaluated_bindings.omg;
+use {wire}/hashes/digest_encoder.omg;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg as stack;
 
 public trait SourceEvaluatedBindingsTests {
@@ -71,21 +71,21 @@ machine filled(
 machine imported(
     key: u32,
     bytes: u64
-) -> |seb|::PlanRow {
-    |seb|::PlanRow {
+) -> |source_evaluated_bindings|::PlanRow {
+    |source_evaluated_bindings|::PlanRow {
         requirement: key,
         commitment: filled(3u8),
-        binding: |seb|::Binding::Import { locator_digest: filled(7u8), stack_bytes: bytes }
+        binding: |source_evaluated_bindings|::Binding::Import { locator_digest: filled(7u8), stack_bytes: bytes }
     }
 }
 
 machine syscall(
     key: u32
-) -> |seb|::PlanRow {
-    |seb|::PlanRow {
+) -> |source_evaluated_bindings|::PlanRow {
+    |source_evaluated_bindings|::PlanRow {
         requirement: key,
         commitment: filled(3u8),
-        binding: |seb|::Binding::SystemCall { number: 4660u32 }
+        binding: |source_evaluated_bindings|::Binding::SystemCall { number: 4660u32 }
     }
 }
 
@@ -93,46 +93,46 @@ public machine test_import_and_syscall_execution_reports()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
 {
-    mutable enc: |de|::DomainDigestEncoder;
-    let names: [|seb|::Name; 3] = [
-        |seb|::Name { start: 0, end: 0 },
-        |seb|::Name { start: 0, end: 7 },
-        |seb|::Name { start: 7, end: 14 }
+    mutable digest_encoder: |digest_encoder|::DomainDigestEncoder;
+    let names: [|source_evaluated_bindings|::Name; 3] = [
+        |source_evaluated_bindings|::Name { start: 0, end: 0 },
+        |source_evaluated_bindings|::Name { start: 0, end: 7 },
+        |source_evaluated_bindings|::Name { start: 7, end: 14 }
     ];
-    let rows: [|seb|::PlanRow; 2] = [syscall(2u32), imported(1u32, 0)];
+    let rows: [|source_evaluated_bindings|::PlanRow; 2] = [syscall(2u32), imported(1u32, 0)];
     let demand: [u32; 3] = [2u32, 1u32, 2u32];
-    mutable scratch: [|seb|::Demand; 3];
-    mutable out: [|seb|::Settlement; 2];
-    let status: |seb|::Result = |seb|::prepare_source_evaluated_bindings(
+    mutable scratch: [|source_evaluated_bindings|::Demand; 3];
+    mutable output: [|source_evaluated_bindings|::Settlement; 2];
+    let status: |source_evaluated_bindings|::Result = |source_evaluated_bindings|::prepare_source_evaluated_bindings(
         "io::logos::run",
         @names[..],
         @rows[..],
         @demand[..],
         @mutable scratch[..],
-        @mutable out[..]
+        @mutable output[..]
     );
     match status {
-        |seb|::Result::Prepared { count } -> require_true(count == 2),
+        |source_evaluated_bindings|::Result::Prepared { count } -> require_true(count == 2),
         _ -> require_true(false)
     };
     // Rust's import reports use the locator. Syscalls bind the plan and the
     // little-endian i64 syscall number. The first eight plan bytes give its report key.
-    require_true(out[0].selected.requirement == 1u32 && out[0].execution.plan_report == 0x0303030303030303u64);
-    require_true(out[0].execution.identity == 0x2fbf8d552476b176u64 && out[0].execution.fingerprint == 0xa1ccbc57ec7ad0f4u64 && out[0].execution.contract == 0x78cb1fef08160e51u64);
-    match out[0].realization {
-        |seb|::Realization::Foreign { contribution } -> {
+    require_true(output[0].selected.requirement == 1u32 && output[0].execution.plan_report == 0x0303030303030303u64);
+    require_true(output[0].execution.identity == 0x2fbf8d552476b176u64 && output[0].execution.fingerprint == 0xa1ccbc57ec7ad0f4u64 && output[0].execution.contract == 0x78cb1fef08160e51u64);
+    match output[0].realization {
+        |source_evaluated_bindings|::Realization::Foreign { contribution } -> {
             require_true(contribution.candidate.bytes == 262144 && contribution.candidate.alignment == 16);
             require_true(contribution.candidate.requirement_identity == 1u32 && contribution.candidate.receipt == 0x84e3f8179e640b74u64);
             require_true(|stack|::digest_eq(@contribution.candidate.provider_plan_commitment, @rows[1].commitment));
-            let expected: [u8; 32] = |stack|::admitted_contribution_commitment(@mutable enc, @contribution.candidate);
+            let expected: [u8; 32] = |stack|::admitted_contribution_commitment(@mutable digest_encoder, @contribution.candidate);
             require_true(|stack|::digest_eq(@contribution.commitment, @expected));
         },
         _ -> require_true(false)
     };
-    require_true(out[1].selected.requirement == 2u32 && out[1].execution.identity == 0x43951d7559fe601du64);
-    require_true(out[1].execution.fingerprint == 0xc7e3f821706fe33eu64 && out[1].execution.contract == 0x75e6be5f8c4b4412u64);
-    match out[1].realization {
-        |seb|::Realization::SystemCall -> {},
+    require_true(output[1].selected.requirement == 2u32 && output[1].execution.identity == 0x43951d7559fe601du64);
+    require_true(output[1].execution.fingerprint == 0xc7e3f821706fe33eu64 && output[1].execution.contract == 0x75e6be5f8c4b4412u64);
+    match output[1].realization {
+        |source_evaluated_bindings|::Realization::SystemCall -> {},
         _ -> require_true(false)
     };
 }
@@ -141,99 +141,141 @@ public machine test_rejoin_full_execution_and_stack_evidence()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
 {
-    let names: [|seb|::Name; 3] = [
-        |seb|::Name { start: 0, end: 0 },
-        |seb|::Name { start: 0, end: 7 },
-        |seb|::Name { start: 7, end: 14 }
+    let names: [|source_evaluated_bindings|::Name; 3] = [
+        |source_evaluated_bindings|::Name { start: 0, end: 0 },
+        |source_evaluated_bindings|::Name { start: 0, end: 7 },
+        |source_evaluated_bindings|::Name { start: 7, end: 14 }
     ];
-    let rows: [|seb|::PlanRow; 2] = [imported(1u32, 4096), syscall(2u32)];
+    let rows: [|source_evaluated_bindings|::PlanRow; 2] = [imported(1u32, 4096), syscall(2u32)];
     let demand: [u32; 2] = [1u32, 2u32];
-    mutable scratch: [|seb|::Demand; 3];
-    mutable out: [|seb|::Settlement; 2];
-    mutable prepared: [|seb|::Settlement; 2];
-    let status: |seb|::Result = |seb|::prepare_source_evaluated_bindings(
+    mutable scratch: [|source_evaluated_bindings|::Demand; 3];
+    mutable output: [|source_evaluated_bindings|::Settlement; 2];
+    mutable prepared: [|source_evaluated_bindings|::Settlement; 2];
+    let status: |source_evaluated_bindings|::Result = |source_evaluated_bindings|::prepare_source_evaluated_bindings(
         "io::logos::run",
         @names[..],
         @rows[..],
         @demand[..],
         @mutable scratch[..],
-        @mutable out[..]
+        @mutable output[..]
     );
     match status {
-        |seb|::Result::Prepared { count } -> require_true(count == 2),
+        |source_evaluated_bindings|::Result::Prepared { count } -> require_true(count == 2),
         _ -> require_true(false)
     };
-    let original: |seb|::Settlement = out[0];
-    out[0] = out[1];
-    out[1] = original;
-    require_true(|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @out[..], @mutable scratch[..], @mutable prepared[..]));
-    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @out[0..1], @mutable scratch[..], @mutable prepared[..]));
-    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[0..1], @out[..], @mutable scratch[..], @mutable prepared[..]));
-    out[1] = out[0];
-    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @out[..], @mutable scratch[..], @mutable prepared[..]));
-    out[1] = original;
-    out[1].selected.commitment[31] = 1u8;
-    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @out[..], @mutable scratch[..], @mutable prepared[..]));
-    out[1] = original;
-    out[1].execution.contract = 0;
-    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @out[..], @mutable scratch[..], @mutable prepared[..]));
-    out[1] = original;
+    let original: |source_evaluated_bindings|::Settlement = output[0];
+    output[0] = output[1];
+    output[1] = original;
+    require_true(|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @output[..], @mutable scratch[..], @mutable prepared[..]));
+    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @output[0..1], @mutable scratch[..], @mutable prepared[..]));
+    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[0..1], @output[..], @mutable scratch[..], @mutable prepared[..]));
+    output[1] = output[0];
+    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @output[..], @mutable scratch[..], @mutable prepared[..]));
+    output[1] = original;
+    output[1].selected.commitment[31] = 1u8;
+    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @output[..], @mutable scratch[..], @mutable prepared[..]));
+    output[1] = original;
+    output[1].execution.contract = 0;
+    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @output[..], @mutable scratch[..], @mutable prepared[..]));
+    output[1] = original;
     match original.realization {
-        |seb|::Realization::Foreign { contribution } -> {
+        |source_evaluated_bindings|::Realization::Foreign { contribution } -> {
             require_true(contribution.candidate.bytes == 4096);
             mutable changed: |stack|::AdmittedSameStackContribution = contribution;
             changed.candidate.bytes = 1;
-            out[1].realization = |seb|::Realization::Foreign { contribution: changed };
+            output[1].realization = |source_evaluated_bindings|::Realization::Foreign { contribution: changed };
         },
         _ -> require_true(false)
     };
-    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @out[..], @mutable scratch[..], @mutable prepared[..]));
+    require_true(!|verify|::verify("io::logos::run", @names[..], @rows[..], @demand[..], @output[..], @mutable scratch[..], @mutable prepared[..]));
 }
 
 public machine test_duplicate_missing_and_ambiguous_demands()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
 {
-    let names: [|seb|::Name; 2] = [
-        |seb|::Name { start: 0, end: 0 },
-        |seb|::Name { start: 0, end: 7 }
+    let names: [|source_evaluated_bindings|::Name; 2] = [
+        |source_evaluated_bindings|::Name { start: 0, end: 0 },
+        |source_evaluated_bindings|::Name { start: 0, end: 7 }
     ];
     let demand: [u32; 1] = [1u32];
-    mutable scratch: [|seb|::Demand; 2];
-    mutable out: [|seb|::Settlement; 3];
-    let other: |seb|::PlanRow = |seb|::PlanRow {
+    mutable scratch: [|source_evaluated_bindings|::Demand; 2];
+    mutable output: [|source_evaluated_bindings|::Settlement; 3];
+    let other: |source_evaluated_bindings|::PlanRow = |source_evaluated_bindings|::PlanRow {
         requirement: 1u32,
         commitment: filled(9u8),
-        binding: |seb|::Binding::Other
+        binding: |source_evaluated_bindings|::Binding::Other
     };
-    mutable rows: [|seb|::PlanRow; 3] = [imported(1u32, 16), other, imported(1u32, 32)];
-    match |seb|::prepare_source_evaluated_bindings("io::log", @names[..], @rows[..], @demand[..], @mutable scratch[..], @mutable out[..]) {
-        |seb|::Result::DuplicateImport -> {},
+    mutable rows: [|source_evaluated_bindings|::PlanRow; 3] = [imported(1u32, 16), other, imported(1u32, 32)];
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            "io::log",
+            @names[..],
+            @rows[..],
+            @demand[..],
+            @mutable scratch[..],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::DuplicateImport -> {},
         _ -> require_true(false)
     };
     rows[0] = syscall(1u32);
-    match |seb|::prepare_source_evaluated_bindings("io::log", @names[..], @rows[0..2], @demand[..], @mutable scratch[..], @mutable out[..]) {
-        |seb|::Result::AmbiguousSystemCall -> {},
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            "io::log",
+            @names[..],
+            @rows[0..2],
+            @demand[..],
+            @mutable scratch[..],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::AmbiguousSystemCall -> {},
         _ -> require_true(false)
     };
     rows[2] = syscall(1u32);
-    match |seb|::prepare_source_evaluated_bindings("io::log", @names[..], @rows[1..3], @demand[..], @mutable scratch[..], @mutable out[..]) {
-        |seb|::Result::AmbiguousSystemCall -> {},
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            "io::log",
+            @names[..],
+            @rows[1..3],
+            @demand[..],
+            @mutable scratch[..],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::AmbiguousSystemCall -> {},
         _ -> require_true(false)
     };
     rows[0] = imported(2u32, 16);
-    match |seb|::prepare_source_evaluated_bindings("io::log", @names[..], @rows[0..1], @demand[..], @mutable scratch[..], @mutable out[..]) {
-        |seb|::Result::InvalidIdentity -> {},
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            "io::log",
+            @names[..],
+            @rows[0..1],
+            @demand[..],
+            @mutable scratch[..],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::InvalidIdentity -> {},
         _ -> require_true(false)
     };
     rows[0] = imported(1u32, 16);
     rows[0].commitment = filled(0u8);
-    match |seb|::prepare_source_evaluated_bindings("io::log", @names[..], @rows[0..1], @demand[..], @mutable scratch[..], @mutable out[..]) {
-        |seb|::Result::InvalidPlan -> {},
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            "io::log",
+            @names[..],
+            @rows[0..1],
+            @demand[..],
+            @mutable scratch[..],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::InvalidPlan -> {},
         _ -> require_true(false)
     };
-    match |seb|::prepare_source_evaluated_bindings("io::log", @names[..], @rows[..], @demand[0..0], @mutable scratch[0..0], @mutable out[0..0]) {
-        |seb|::Result::Prepared { count } -> require_true(count == 0),
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            "io::log",
+            @names[..],
+            @rows[..],
+            @demand[0..0],
+            @mutable scratch[0..0],
+            @mutable output[0..0]
+        ) {
+        |source_evaluated_bindings|::Result::Prepared { count } -> require_true(count == 0),
         _ -> require_true(false)
     };
 }
@@ -242,34 +284,62 @@ public machine test_eighty_imports_reuse_selection_storage()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
 {
-    mutable names: [|seb|::Name; 81];
-    mutable rows: [|seb|::PlanRow; 80];
+    mutable names: [|source_evaluated_bindings|::Name; 81];
+    mutable rows: [|source_evaluated_bindings|::PlanRow; 80];
     mutable demand: [u32; 80];
     mutable text: [u8; 80];
-    mutable scratch: [|seb|::Demand; 81];
-    mutable out: [|seb|::Settlement; 80];
+    mutable scratch: [|source_evaluated_bindings|::Demand; 81];
+    mutable output: [|source_evaluated_bindings|::Settlement; 80];
     fill(@mutable names, @mutable rows, @mutable demand, @mutable text, 0);
-    match |seb|::prepare_source_evaluated_bindings(@text[..], @names[..], @rows[..], @demand[..], @mutable scratch[..], @mutable out[0..79]) {
-        |seb|::Result::InsufficientStorage -> {},
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            @text[..],
+            @names[..],
+            @rows[..],
+            @demand[..],
+            @mutable scratch[..],
+            @mutable output[0..79]
+        ) {
+        |source_evaluated_bindings|::Result::InsufficientStorage -> {},
         _ -> require_true(false)
     };
-    match |seb|::prepare_source_evaluated_bindings(@text[..], @names[..], @rows[..], @demand[..], @mutable scratch[0..80], @mutable out[..]) {
-        |seb|::Result::InsufficientStorage -> {},
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            @text[..],
+            @names[..],
+            @rows[..],
+            @demand[..],
+            @mutable scratch[0..80],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::InsufficientStorage -> {},
         _ -> require_true(false)
     };
-    match |seb|::prepare_source_evaluated_bindings(@text[..], @names[..], @rows[..], @demand[..], @mutable scratch[..], @mutable out[..]) {
-        |seb|::Result::Prepared { count } -> require_true(count == 80),
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            @text[..],
+            @names[..],
+            @rows[..],
+            @demand[..],
+            @mutable scratch[..],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::Prepared { count } -> require_true(count == 80),
         _ -> require_true(false)
     };
-    require_true(out[0].selected.requirement == 80u32 && out[79].selected.requirement == 1u32);
-    match |seb|::prepare_source_evaluated_bindings(@text[..], @names[..], @rows[..], @demand[0..1], @mutable scratch[..], @mutable out[..]) {
-        |seb|::Result::Prepared { count } -> require_true(count == 1 && out[0].selected.requirement == 1u32),
+    require_true(output[0].selected.requirement == 80u32 && output[79].selected.requirement == 1u32);
+    match |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+            @text[..],
+            @names[..],
+            @rows[..],
+            @demand[0..1],
+            @mutable scratch[..],
+            @mutable output[..]
+        ) {
+        |source_evaluated_bindings|::Result::Prepared { count } -> require_true(count == 1 && output[0].selected.requirement == 1u32),
         _ -> require_true(false)
     };
 
     machine fill(
-        names: @mutable [|seb|::Name; 81],
-        rows: @mutable [|seb|::PlanRow; 80],
+        names: @mutable [|source_evaluated_bindings|::Name; 81],
+        rows: @mutable [|source_evaluated_bindings|::PlanRow; 80],
         demand: @mutable [u32; 80],
         text: @mutable [u8; 80],
         index: u64
@@ -279,7 +349,7 @@ public machine test_eighty_imports_reuse_selection_storage()
     {
         match index < 80 {
             true -> {
-                names[index + 1] = |seb|::Name { start: index, end: index + 1 };
+                names[index + 1] = |source_evaluated_bindings|::Name { start: index, end: index + 1 };
                 text[index] = (index + 33) as u8;
                 rows[79 - index] = imported((index + 1) as u32, 64);
                 demand[index] = (index + 1) as u32;

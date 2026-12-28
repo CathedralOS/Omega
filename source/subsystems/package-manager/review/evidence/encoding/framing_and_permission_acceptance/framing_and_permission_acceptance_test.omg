@@ -1,6 +1,6 @@
-use bounded_reader_and_escaped_atoms.omg as bre;
-use permission_acceptance_and_locators.omg as pal;
-use framing_and_permission_acceptance.omg as ep;
+use bounded_reader_and_escaped_atoms.omg;
+use permission_acceptance_and_locators.omg;
+use framing_and_permission_acceptance.omg;
 
 public trait FramingAndPermissionAcceptanceTests {
     machine run()
@@ -30,84 +30,135 @@ public machine test_bounded_reader_accounting_and_escaped_atoms()
     let stream: [u8; 28] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 97u8, 98u8, 99u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    let st0: |bre|::BoundedReaderState = |bre|::reader_new(28u64, 64u64, 16u64, 10u64, 32u64, 2u64);
-    require_true(st0.status == 0u8);
+    let bounded_reader_state: |bounded_reader_and_escaped_atoms|::BoundedReaderState = |bounded_reader_and_escaped_atoms|::reader_new(
+        28u64,
+        64u64,
+        16u64,
+        10u64,
+        32u64,
+        2u64
+    );
+    require_true(bounded_reader_state.status == 0u8);
 
     // Empty field fast path consumes 0 owned bytes
-    let f0: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], st0);
-    require_true(f0.state.status == 0u8);
-    require_true(f0.len == 0u64);
-    require_true(f0.state.remaining_owned_bytes == 32u64);
+    let field_slice_result: |bounded_reader_and_escaped_atoms|::FieldSliceResult = |bounded_reader_and_escaped_atoms|::reader_take_field(
+        @stream[..],
+        bounded_reader_state
+    );
+    require_true(field_slice_result.state.status == 0u8);
+    require_true(field_slice_result.len == 0u64);
+    require_true(field_slice_result.state.remaining_owned_bytes == 32u64);
 
     // 3-byte field consumes 3 owned bytes
-    let f1: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], f0.state);
-    require_true(f1.state.status == 0u8);
-    require_true(f1.start == 16u64);
-    require_true(f1.len == 3u64);
-    require_true(f1.state.remaining_owned_bytes == 29u64);
+    let field_slice_result_2: |bounded_reader_and_escaped_atoms|::FieldSliceResult = |bounded_reader_and_escaped_atoms|::reader_take_field(
+        @stream[..],
+        field_slice_result.state
+    );
+    require_true(field_slice_result_2.state.status == 0u8);
+    require_true(field_slice_result_2.start == 16u64);
+    require_true(field_slice_result_2.len == 3u64);
+    require_true(field_slice_result_2.state.remaining_owned_bytes == 29u64);
 
     // Bool = true
-    let b1: |bre|::ReadBoolResult = |bre|::reader_read_bool(@stream[..], f1.state);
-    require_true(b1.state.status == 0u8);
-    require_true(b1.value);
+    let bool_read: |bounded_reader_and_escaped_atoms|::ReadBoolResult = |bounded_reader_and_escaped_atoms|::reader_read_bool(
+        @stream[..],
+        field_slice_result_2.state
+    );
+    require_true(bool_read.state.status == 0u8);
+    require_true(bool_read.value);
 
     // Zero-element sequence fast path leaves element and owned budgets intact
-    let seq0: |bre|::ReadU64Result = |bre|::reader_charge_sequence(@stream[..], b1.state, 4u64, 16u64);
-    require_true(seq0.state.status == 0u8);
-    require_true(seq0.value == 0u64);
-    require_true(seq0.state.remaining_elements == 10u64);
-    require_true(|bre|::reader_finish(seq0.state, 28u64) == 0u8);
+    let read_u64_result: |bounded_reader_and_escaped_atoms|::ReadU64Result = |bounded_reader_and_escaped_atoms|::reader_charge_sequence(
+        @stream[..],
+        bool_read.state,
+        4u64,
+        16u64
+    );
+    require_true(read_u64_result.state.status == 0u8);
+    require_true(read_u64_result.value == 0u64);
+    require_true(read_u64_result.state.remaining_elements == 10u64);
+    require_true(|bounded_reader_and_escaped_atoms|::reader_finish(read_u64_result.state, 28u64) == 0u8);
 
     // Nesting limit enforcement (max_depth = 2)
-    let n1: |bre|::BoundedReaderState = |bre|::reader_enter_nested(seq0.state);
-    let n2: |bre|::BoundedReaderState = |bre|::reader_enter_nested(n1);
-    let n3: |bre|::BoundedReaderState = |bre|::reader_enter_nested(n2);
-    require_true(n2.status == 0u8);
-    require_true(n3.status == 5u8);
+    let bounded_reader_state_2: |bounded_reader_and_escaped_atoms|::BoundedReaderState = |bounded_reader_and_escaped_atoms|::reader_enter_nested(read_u64_result.state);
+    let bounded_reader_state_3: |bounded_reader_and_escaped_atoms|::BoundedReaderState = |bounded_reader_and_escaped_atoms|::reader_enter_nested(bounded_reader_state_2);
+    let bounded_reader_state_4: |bounded_reader_and_escaped_atoms|::BoundedReaderState = |bounded_reader_and_escaped_atoms|::reader_enter_nested(bounded_reader_state_3);
+    require_true(bounded_reader_state_3.status == 0u8);
+    require_true(bounded_reader_state_4.status == 5u8);
 
     // 2. Escaped atom body decoding: `a\,b\(1\))` -> `a,b(1)` with rest_offset == 10
     let escaped_in: [u8; 10] = [97u8, 92u8, 44u8, 98u8, 92u8, 40u8, 49u8, 92u8, 41u8, 41u8];
-    mutable decoded_buf: [u8; 16] = [
+    mutable decoded_buffer: [u8; 16] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    let dec: |bre|::DecodedAtomResult = |bre|::decode_escaped_atom_body(@escaped_in[..], @mutable decoded_buf[..]);
-    require_true(dec.ok);
-    require_true(dec.decoded_len == 6u64);
-    require_true(dec.rest_offset == 10u64);
-    require_true(decoded_buf[0u64] == 97u8);
-    require_true(decoded_buf[1u64] == 44u8);
-    require_true(decoded_buf[2u64] == 98u8);
-    require_true(decoded_buf[3u64] == 40u8);
-    require_true(decoded_buf[4u64] == 49u8);
-    require_true(decoded_buf[5u64] == 41u8);
+    let escaped_atom_body_decoding: |bounded_reader_and_escaped_atoms|::DecodedAtomResult = |bounded_reader_and_escaped_atoms|::decode_escaped_atom_body(
+        @escaped_in[..],
+        @mutable decoded_buffer[..]
+    );
+    require_true(escaped_atom_body_decoding.ok);
+    require_true(escaped_atom_body_decoding.decoded_len == 6u64);
+    require_true(escaped_atom_body_decoding.rest_offset == 10u64);
+    require_true(decoded_buffer[0u64] == 97u8);
+    require_true(decoded_buffer[1u64] == 44u8);
+    require_true(decoded_buffer[2u64] == 98u8);
+    require_true(decoded_buffer[3u64] == 40u8);
+    require_true(decoded_buffer[4u64] == 49u8);
+    require_true(decoded_buffer[5u64] == 41u8);
 
     // Unescaped comma must be rejected without mutating out: `a,b)`
-    decoded_buf[0u64] = 88u8;
+    decoded_buffer[0u64] = 88u8;
     let bad_in: [u8; 4] = [97u8, 44u8, 98u8, 41u8];
-    let dec_bad: |bre|::DecodedAtomResult = |bre|::decode_escaped_atom_body(@bad_in[..], @mutable decoded_buf[..]);
-    require_true(!dec_bad.ok && decoded_buf[0u64] == 88u8);
+    let dec_bad: |bounded_reader_and_escaped_atoms|::DecodedAtomResult = |bounded_reader_and_escaped_atoms|::decode_escaped_atom_body(
+        @bad_in[..],
+        @mutable decoded_buffer[..]
+    );
+    require_true(!dec_bad.ok && decoded_buffer[0u64] == 88u8);
 
     // Large (> u32::MAX) element owned-byte charge must deduct exact bytes, not zero.
-    let seq_two_buf: [u8; 16] = [
+    let seq_two_buffer: [u8; 16] = [
         2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    let st_big: |bre|::BoundedReaderState = |bre|::reader_new(16u64, 64u64, 16u64, 10u64, 10000000000u64, 2u64);
-    let seq_big_ok: |bre|::ReadU64Result = |bre|::reader_charge_sequence(@seq_two_buf[..], st_big, 4u64, 5000000000u64);
+    let st_big: |bounded_reader_and_escaped_atoms|::BoundedReaderState = |bounded_reader_and_escaped_atoms|::reader_new(
+        16u64,
+        64u64,
+        16u64,
+        10u64,
+        10000000000u64,
+        2u64
+    );
+    let seq_big_ok: |bounded_reader_and_escaped_atoms|::ReadU64Result = |bounded_reader_and_escaped_atoms|::reader_charge_sequence(
+        @seq_two_buffer[..],
+        st_big,
+        4u64,
+        5000000000u64
+    );
     require_true(seq_big_ok.state.status == 0u8 && seq_big_ok.value == 2u64 && seq_big_ok.state.remaining_owned_bytes == 0u64);
-    let seq_big_over: |bre|::ReadU64Result = |bre|::reader_charge_sequence(@seq_two_buf[..], st_big, 4u64, 5000000001u64);
+    let seq_big_over: |bounded_reader_and_escaped_atoms|::ReadU64Result = |bounded_reader_and_escaped_atoms|::reader_charge_sequence(
+        @seq_two_buffer[..],
+        st_big,
+        4u64,
+        5000000001u64
+    );
     require_true(seq_big_over.state.status == 4u8 && seq_big_over.state.offset == 0u64);
 
     // Failed reader_take_field restores original offset instead of advancing by 8 bytes.
-    let st_tiny_field: |bre|::BoundedReaderState = |bre|::reader_new(28u64, 64u64, 2u64, 10u64, 32u64, 2u64);
-    let f_ok_zero: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], st_tiny_field);
-    let f_too_large: |bre|::FieldSliceResult = |bre|::reader_take_field(@stream[..], f_ok_zero.state);
+    let st_tiny_field: |bounded_reader_and_escaped_atoms|::BoundedReaderState = |bounded_reader_and_escaped_atoms|::reader_new(
+        28u64,
+        64u64,
+        2u64,
+        10u64,
+        32u64,
+        2u64
+    );
+    let f_ok_zero: |bounded_reader_and_escaped_atoms|::FieldSliceResult = |bounded_reader_and_escaped_atoms|::reader_take_field(@stream[..], st_tiny_field);
+    let f_too_large: |bounded_reader_and_escaped_atoms|::FieldSliceResult = |bounded_reader_and_escaped_atoms|::reader_take_field(@stream[..], f_ok_zero.state);
     require_true(f_too_large.state.status == 2u8 && f_too_large.state.offset == f_ok_zero.state.offset);
 
     // Streaming zero-allocation escaped matcher: raw `a,b(1)` matches `a\,b\(1\)`
     let raw_bytes: [u8; 6] = [97u8, 44u8, 98u8, 40u8, 49u8, 41u8];
     let esc_bytes: [u8; 9] = [97u8, 92u8, 44u8, 98u8, 92u8, 40u8, 49u8, 92u8, 41u8];
-    require_true(|bre|::matches_escaped_bytes(@raw_bytes[..], @esc_bytes[..]));
-    require_true(!|bre|::matches_escaped_bytes(@raw_bytes[..], @bad_in[..]));
+    require_true(|bounded_reader_and_escaped_atoms|::matches_escaped_bytes(@raw_bytes[..], @esc_bytes[..]));
+    require_true(!|bounded_reader_and_escaped_atoms|::matches_escaped_bytes(@raw_bytes[..], @bad_in[..]));
 }
 
 public machine test_foreign_locators_and_permission_acceptance()
@@ -116,58 +167,89 @@ public machine test_foreign_locators_and_permission_acceptance()
 {
     // 1. Foreign locator target/NUL validation
     let lib: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
-    let sym: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
+    let symbol: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
     let ver: [u8; 4] = [71u8, 76u8, 73u8, 66u8];
     let has_nul: [u8; 3] = [97u8, 0u8, 98u8];
     let empty_b: [u8; 0] = [];
 
     // ELF versioned on LinuxX64 (0) ok; on WindowsX64 (4) rejected; with NUL rejected
-    require_true(|pal|::validate_foreign_locator(0u8, 2u8, @lib[..], @sym[..], @ver[..], 0u16));
-    require_true(!|pal|::validate_foreign_locator(4u8, 2u8, @lib[..], @sym[..], @ver[..], 0u16));
-    require_true(!|pal|::validate_foreign_locator(0u8, 2u8, @has_nul[..], @sym[..], @ver[..], 0u16));
+    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(0u8, 2u8, @lib[..], @symbol[..], @ver[..], 0u16));
+    require_true(!|permission_acceptance_and_locators|::validate_foreign_locator(4u8, 2u8, @lib[..], @symbol[..], @ver[..], 0u16));
+    require_true(!|permission_acceptance_and_locators|::validate_foreign_locator(0u8, 2u8, @has_nul[..], @symbol[..], @ver[..], 0u16));
 
     // PE by ordinal on WindowsX64 (4) requires nonzero ordinal
-    require_true(|pal|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 7u16));
-    require_true(!|pal|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 0u16));
+    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 7u16));
+    require_true(!|permission_acceptance_and_locators|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 0u16));
 
     // Mach-O dylib on MacosArm64 (3) ok; Wasm import on Wasm32 (6) ok
-    require_true(|pal|::validate_foreign_locator(3u8, 3u8, @lib[..], @sym[..], @empty_b[..], 0u16));
-    require_true(|pal|::validate_foreign_locator(6u8, 4u8, @lib[..], @sym[..], @empty_b[..], 0u16));
+    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(3u8, 3u8, @lib[..], @symbol[..], @empty_b[..], 0u16));
+    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(6u8, 4u8, @lib[..], @symbol[..], @empty_b[..], 0u16));
 
     // 2. Permission acceptance comparison: ordered fast-path, sorted-accepted fast-path, unsorted fallback, missing component
-    let third_value: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 0u64, meaning_id: 0u64, is_component: false };
-    mutable s1: [|pal|::PermissionRowKey; 4] = [third_value, third_value, third_value, third_value];
-    mutable s2: [|pal|::PermissionRowKey; 4] = [third_value, third_value, third_value, third_value];
+    let permission_row_key: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
+        key_digest_lo: 0u64,
+        meaning_id: 0u64,
+        is_component: false
+    };
+    mutable s1: [|permission_acceptance_and_locators|::PermissionRowKey; 4] = [
+        permission_row_key,
+        permission_row_key,
+        permission_row_key,
+        permission_row_key
+    ];
+    mutable s2: [|permission_acceptance_and_locators|::PermissionRowKey; 4] = [
+        permission_row_key,
+        permission_row_key,
+        permission_row_key,
+        permission_row_key
+    ];
 
-    let r_a: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 10u64, meaning_id: 1u64, is_component: false };
-    let r_b: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 20u64, meaning_id: 2u64, is_component: true };
-    let r_c: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 30u64, meaning_id: 3u64, is_component: false };
+    let r_a: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
+        key_digest_lo: 10u64,
+        meaning_id: 1u64,
+        is_component: false
+    };
+    let r_b: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
+        key_digest_lo: 20u64,
+        meaning_id: 2u64,
+        is_component: true
+    };
+    let r_c: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
+        key_digest_lo: 30u64,
+        meaning_id: 3u64,
+        is_component: false
+    };
 
-    let sorted_ab: [|pal|::PermissionRowKey; 2] = [r_a, r_b];
-    let reversed_ba: [|pal|::PermissionRowKey; 2] = [r_b, r_a];
-    let unsorted_cab: [|pal|::PermissionRowKey; 3] = [r_c, r_a, r_b];
-    let unsorted_bca: [|pal|::PermissionRowKey; 3] = [r_b, r_c, r_a];
-    let missing_comp: [|pal|::PermissionRowKey; 1] = [r_a];
+    let sorted_ab: [|permission_acceptance_and_locators|::PermissionRowKey; 2] = [r_a, r_b];
+    let reversed_ba: [|permission_acceptance_and_locators|::PermissionRowKey; 2] = [r_b, r_a];
+    let unsorted_cab: [|permission_acceptance_and_locators|::PermissionRowKey; 3] = [r_c, r_a, r_b];
+    let unsorted_bca: [|permission_acceptance_and_locators|::PermissionRowKey; 3] = [r_b, r_c, r_a];
+    let missing_comp: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [r_a];
 
     // Exact-order fast path
-    require_true(|pal|::compare_permission_rows(@sorted_ab[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
+    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@sorted_ab[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
     // Sorted-accepted fast path (checked reversed, accepted sorted)
-    require_true(|pal|::compare_permission_rows(@reversed_ba[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
+    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@reversed_ba[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
     // Both unsorted fallback
-    require_true(|pal|::compare_permission_rows(@unsorted_cab[..], @unsorted_bca[..], @mutable s1[..], @mutable s2[..]) == 0u8);
+    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@unsorted_cab[..], @unsorted_bca[..], @mutable s1[..], @mutable s2[..]) == 0u8);
     // Missing component assumption reported as status 1
-    require_true(|pal|::compare_permission_rows(@sorted_ab[..], @missing_comp[..], @mutable s1[..], @mutable s2[..]) == 1u8);
+    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@sorted_ab[..], @missing_comp[..], @mutable s1[..], @mutable s2[..]) == 1u8);
     // Non-component length mismatch reported as status 2
-    require_true(|pal|::compare_permission_rows(@missing_comp[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 2u8);
+    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@missing_comp[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 2u8);
     // Undersized accepted_scratch fails with status 3 without mutating checked_scratch
-    let sentinel: |pal|::PermissionRowKey = |pal|::PermissionRowKey {
+    let sentinel: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
         key_digest_lo: 999u64,
         meaning_id: 99u64,
         is_component: false
     };
-    mutable s1_check: [|pal|::PermissionRowKey; 4] = [sentinel, sentinel, sentinel, sentinel];
-    mutable s2_tiny: [|pal|::PermissionRowKey; 1] = [sentinel];
-    require_true(|pal|::compare_permission_rows(@unsorted_cab[..], @unsorted_bca[..], @mutable s1_check[..], @mutable s2_tiny[..]) == 3u8);
+    mutable s1_check: [|permission_acceptance_and_locators|::PermissionRowKey; 4] = [sentinel, sentinel, sentinel, sentinel];
+    mutable s2_tiny: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [sentinel];
+    require_true(|permission_acceptance_and_locators|::compare_permission_rows(
+        @unsorted_cab[..],
+        @unsorted_bca[..],
+        @mutable s1_check[..],
+        @mutable s2_tiny[..]
+    ) == 3u8);
     require_true(s1_check[0u64].key_digest_lo == 999u64);
 }
 
@@ -175,16 +257,24 @@ public machine test_wired_framing_and_permission_acceptance_entrypoints()
     satisfies FramingAndPermissionAcceptanceTests::run
     crashes? Trap
 {
-    require_true(|ep|::framing_matches_escaped_bytes("abc", "abc"));
-    require_true(!|ep|::framing_matches_escaped_bytes("abc", "xyz"));
+    require_true(|framing_and_permission_acceptance|::framing_matches_escaped_bytes("abc", "abc"));
+    require_true(!|framing_and_permission_acceptance|::framing_matches_escaped_bytes("abc", "xyz"));
 
-    let row_a: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 1u64, meaning_id: 2u64, is_component: false };
-    let row_b: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 3u64, meaning_id: 4u64, is_component: false };
-    let checked_ok: [|pal|::PermissionRowKey; 1] = [row_a];
-    let accepted_ok: [|pal|::PermissionRowKey; 1] = [row_a];
-    let accepted_bad: [|pal|::PermissionRowKey; 1] = [row_b];
-    mutable sc1: [|pal|::PermissionRowKey; 2];
-    mutable sc2: [|pal|::PermissionRowKey; 2];
-    require_true(|ep|::framing_compare_permission_rows(@checked_ok[..], @accepted_ok[..], @mutable sc1[..], @mutable sc2[..]) == 0u8);
-    require_true(|ep|::framing_compare_permission_rows(@checked_ok[..], @accepted_bad[..], @mutable sc1[..], @mutable sc2[..]) == 2u8);
+    let row_a: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
+        key_digest_lo: 1u64,
+        meaning_id: 2u64,
+        is_component: false
+    };
+    let row_b: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
+        key_digest_lo: 3u64,
+        meaning_id: 4u64,
+        is_component: false
+    };
+    let checked_ok: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [row_a];
+    let accepted_ok: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [row_a];
+    let accepted_bad: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [row_b];
+    mutable sc1: [|permission_acceptance_and_locators|::PermissionRowKey; 2];
+    mutable sc2: [|permission_acceptance_and_locators|::PermissionRowKey; 2];
+    require_true(|framing_and_permission_acceptance|::framing_compare_permission_rows(@checked_ok[..], @accepted_ok[..], @mutable sc1[..], @mutable sc2[..]) == 0u8);
+    require_true(|framing_and_permission_acceptance|::framing_compare_permission_rows(@checked_ok[..], @accepted_bad[..], @mutable sc1[..], @mutable sc2[..]) == 2u8);
 }

@@ -4,41 +4,52 @@
 // - `copy_removal.omg`: redundant copy removal
 // - `redundant_extension.omg`: redundant integer extension cleanup
 
-use copied_call_operand.omg as cco;
-use copy_removal.omg as cr;
-use redundant_extension.omg as re;
+use copied_call_operand.omg;
+use copy_removal.omg;
+use redundant_extension.omg;
 
 public machine copy_and_extension_copied_call_result_roster(
     producer_semantic: u8,
     consumer_semantic: u8
 ) -> u8 {
-    |cco|::copied_call_result_roster(producer_semantic, consumer_semantic)
+    |copied_call_operand|::copied_call_result_roster(producer_semantic, consumer_semantic)
 }
 
 public machine copy_and_extension_lower_register(
     id: u32,
     removed: u32
-) -> |cr|::LowerRegResult {
-    |cr|::lower_register(id, removed)
+) -> |copy_removal|::LowerRegResult {
+    |copy_removal|::lower_register(id, removed)
 }
 
 public machine copy_and_extension_of_kind(
     kind: u8
-) -> |re|::ExtensionForm {
-    |re|::extension_of_kind(kind)
+) -> |redundant_extension|::ExtensionForm {
+    |redundant_extension|::extension_of_kind(kind)
 }
 
 public machine copy_and_extension_admit_copy_removal_into(
-    insts: @[|cr|::SelectedInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vregs: @[|cr|::VirtualRegister],
+    insts: @[|copy_removal|::SelectedInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
+    vregs: @[|copy_removal|::VirtualRegister],
     spill_slots: @[u32],
-    successor_bindings: @[|cr|::SuccessorBinding],
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
     copy_id: u32,
     base_scan_steps: u64,
     budget_limit: u64,
-    out_uses: @mutable [|cr|::CopyUse],
+    out_uses: @mutable [|copy_removal|::CopyUse],
     in_home_scratch: @mutable [bool8]
-) -> |cr|::CopyRemovalAdmission {
-    |cr|::admit_copy_removal_into(insts, operands, vregs, spill_slots, successor_bindings, copy_id, base_scan_steps, budget_limit, out_uses, in_home_scratch)
+) -> |copy_removal|::CopyRemovalAdmission {
+    |copy_removal|::admit_copy_removal_into(
+        insts,
+        operands,
+        vregs,
+        spill_slots,
+        successor_bindings,
+        copy_id,
+        base_scan_steps,
+        budget_limit,
+        out_uses,
+        in_home_scratch
+    )
 }

@@ -160,61 +160,61 @@ public machine compact_body(
 // `out.result_bound.exit_conditions` directly in place.
 public machine expand_body_meta_into(
     body: @Body,
-    out: @mutable |scalar|::ScalarBodyResult
+    output: @mutable |scalar|::ScalarBodyResult
 ) {
-    out.semantic_declaration = body.semantic_declaration;
-    out.direct_callable = body.direct_callable;
-    out.contract = body.contract;
-    out.has_services = body.has_services;
-    out.origins = body.origins;
-    out.record_result = body.record_result;
-    out.ok = body.ok;
-    out.tail_count = body.tail_count;
-    out.crash_exit_count = body.crash_exit_count;
-    out.call_obligation_count = body.call_obligation_count;
-    out.reference_obligation_count = body.reference_obligation_count;
-    out.has_direct_call = body.has_direct_call;
-    out.has_indirect_call = body.has_indirect_call;
-    out.has_opaque_local_write = body.has_opaque_local_write;
-    out.has_guarded_call = body.has_guarded_call;
-    out.has_trapping_integer = body.has_trapping_integer;
-    out.has_safety_obligations = body.has_safety_obligations;
-    out.has_data_obligations = body.has_data_obligations;
-    out.has_indexed_transfer = body.has_indexed_transfer;
-    out.has_runtime_arrival = body.has_runtime_arrival;
-    out.has_empty_write_frame = body.has_empty_write_frame;
-    out.frame = body.frame;
-    out.cyclic = body.cyclic;
-    out.has_ranked_scc = body.has_ranked_scc;
-    out.has_blocking_tail = body.has_blocking_tail;
-    out.termination_guaranteed = body.termination_guaranteed;
-    out.declared_must_crash = body.declared_must_crash;
-    out.crash_mask = body.crash_mask;
-    out.routes = body.routes;
-    out.next_offset = body.next_offset;
-    out.parameter_count = body.parameter_count;
-    out.operation_count = body.operation_count;
-    out.argument_end = body.argument_end;
-    out.entry_block = body.entry_block;
-    out.first_block = body.first_block;
-    out.block_count = body.block_count;
-    out.site_count = body.site_count;
-    out.result = body.result;
-    out.first_call_obligation = body.first_call_obligation;
-    out.last_call_obligation = body.last_call_obligation;
-    out.result_bound.fields = body.result_bound.fields;
-    out.result_bound.choices = body.result_bound.choices;
-    out.result_bound.bit_return = body.result_bound.bit_return;
-    out.result_bound.expression = body.result_bound.expression;
-    out.result_bound.present = body.result_bound.present;
-    out.result_bound.count = body.result_bound.count;
-    out.result_bound.range = body.result_bound.range;
-    out.result_bound.clause_start = body.result_bound.clause_start;
-    out.result_bound.clause_end = body.result_bound.clause_end;
-    out.result_bound.clause_result_wire_id = body.result_bound.clause_result_wire_id;
-    out.result_bound.clause_param_wire_id = body.result_bound.clause_param_wire_id;
-    out.result_bound.forwarded_callee = body.result_bound.forwarded_callee;
-    out.result_bound.direct_proved = body.result_bound.direct_proved;
+    output.semantic_declaration = body.semantic_declaration;
+    output.direct_callable = body.direct_callable;
+    output.contract = body.contract;
+    output.has_services = body.has_services;
+    output.origins = body.origins;
+    output.record_result = body.record_result;
+    output.ok = body.ok;
+    output.tail_count = body.tail_count;
+    output.crash_exit_count = body.crash_exit_count;
+    output.call_obligation_count = body.call_obligation_count;
+    output.reference_obligation_count = body.reference_obligation_count;
+    output.has_direct_call = body.has_direct_call;
+    output.has_indirect_call = body.has_indirect_call;
+    output.has_opaque_local_write = body.has_opaque_local_write;
+    output.has_guarded_call = body.has_guarded_call;
+    output.has_trapping_integer = body.has_trapping_integer;
+    output.has_safety_obligations = body.has_safety_obligations;
+    output.has_data_obligations = body.has_data_obligations;
+    output.has_indexed_transfer = body.has_indexed_transfer;
+    output.has_runtime_arrival = body.has_runtime_arrival;
+    output.has_empty_write_frame = body.has_empty_write_frame;
+    output.frame = body.frame;
+    output.cyclic = body.cyclic;
+    output.has_ranked_scc = body.has_ranked_scc;
+    output.has_blocking_tail = body.has_blocking_tail;
+    output.termination_guaranteed = body.termination_guaranteed;
+    output.declared_must_crash = body.declared_must_crash;
+    output.crash_mask = body.crash_mask;
+    output.routes = body.routes;
+    output.next_offset = body.next_offset;
+    output.parameter_count = body.parameter_count;
+    output.operation_count = body.operation_count;
+    output.argument_end = body.argument_end;
+    output.entry_block = body.entry_block;
+    output.first_block = body.first_block;
+    output.block_count = body.block_count;
+    output.site_count = body.site_count;
+    output.result = body.result;
+    output.first_call_obligation = body.first_call_obligation;
+    output.last_call_obligation = body.last_call_obligation;
+    output.result_bound.fields = body.result_bound.fields;
+    output.result_bound.choices = body.result_bound.choices;
+    output.result_bound.bit_return = body.result_bound.bit_return;
+    output.result_bound.expression = body.result_bound.expression;
+    output.result_bound.present = body.result_bound.present;
+    output.result_bound.count = body.result_bound.count;
+    output.result_bound.range = body.result_bound.range;
+    output.result_bound.clause_start = body.result_bound.clause_start;
+    output.result_bound.clause_end = body.result_bound.clause_end;
+    output.result_bound.clause_result_wire_id = body.result_bound.clause_result_wire_id;
+    output.result_bound.clause_param_wire_id = body.result_bound.clause_param_wire_id;
+    output.result_bound.forwarded_callee = body.result_bound.forwarded_callee;
+    output.result_bound.direct_proved = body.result_bound.direct_proved;
 }
 
 // Write retained scalar metadata into a caller-owned `ScalarBodyResult`
@@ -224,11 +224,11 @@ public machine expand_body_into(
     body: @Body,
     requirements: |conditions|::Conditions,
     exits: |conditions|::Conditions,
-    out: @mutable |scalar|::ScalarBodyResult
+    output: @mutable |scalar|::ScalarBodyResult
 ) {
-    expand_body_meta_into(body, out);
-    out.requirements = requirements;
-    out.result_bound.exit_conditions = exits;
+    expand_body_meta_into(body, output);
+    output.requirements = requirements;
+    output.result_bound.exit_conditions = exits;
 }
 
 public machine expand_body(
@@ -391,8 +391,8 @@ machine places_fit_compact(
         true -> true,
         false -> {
             let index: u64 = left - 1u64;
-            let req: |inputs|::RequirementSpan = layout.place_requirements[index];
-            match req.start <= 4294967295u64 && req.end <= 4294967295u64 {
+            let requirement_span: |inputs|::RequirementSpan = layout.place_requirements[index];
+            match requirement_span.start <= 4294967295u64 && requirement_span.end <= 4294967295u64 {
                 false -> false,
                 true -> places_fit_compact(layout, index)
             }
@@ -552,16 +552,16 @@ machine store_places(
         true -> {},
         false -> {
             let index: u64 = left - 1u64;
-            let req: |inputs|::RequirementSpan = layout.place_requirements[index];
+            let requirement_span: |inputs|::RequirementSpan = layout.place_requirements[index];
             rows[index].first = layout.first[index];
             rows[index].element = layout.array_elements[index];
             rows[index].frame = layout.frame_required[index];
-            rows[index].req_start = match req.start <= 4294967295u64 {
-                true -> req.start as u32,
+            rows[index].req_start = match requirement_span.start <= 4294967295u64 {
+                true -> requirement_span.start as u32,
                 false -> 0u32
             };
-            rows[index].req_end = match req.end <= 4294967295u64 {
-                true -> req.end as u32,
+            rows[index].req_end = match requirement_span.end <= 4294967295u64 {
+                true -> requirement_span.end as u32,
                 false -> 0u32
             };
             store_places(rows, layout, index)
@@ -595,19 +595,19 @@ machine load_places(
 
 machine copy_segments_in(
     destination: @mutable [u64],
-    dest_start: u64,
+    destination_start: u64,
     source: @[u64],
     seg_index: u64,
     depth: u64
 )
-    requires seg_index <= depth && depth <= source.length && dest_start <= destination.length && depth <= destination.length - dest_start
+    requires seg_index <= depth && depth <= source.length && destination_start <= destination.length && depth <= destination.length - destination_start
     terminates by depth - seg_index
 {
     match seg_index == depth {
         true -> {},
         false -> {
-            destination[dest_start + seg_index] = source[seg_index];
-            copy_segments_in(destination, dest_start, source, seg_index + 1u64, depth)
+            destination[destination_start + seg_index] = source[seg_index];
+            copy_segments_in(destination, destination_start, source, seg_index + 1u64, depth)
         }
     };
 }
@@ -677,21 +677,21 @@ machine fields_keys_valid(
 machine copy_segments_out(
     destination: @mutable [u64],
     source: @[u64],
-    src_start: u64,
+    source_start: u64,
     depth: u64,
     seg_index: u64
 )
-    requires seg_index <= destination.length && depth <= destination.length && src_start <= source.length && depth <= source.length - src_start
+    requires seg_index <= destination.length && depth <= destination.length && source_start <= source.length && depth <= source.length - source_start
     terminates by destination.length - seg_index
 {
     match seg_index == destination.length {
         true -> {},
         false -> {
             destination[seg_index] = match seg_index < depth {
-                true -> source[src_start + seg_index],
+                true -> source[source_start + seg_index],
                 false -> 0u64
             };
-            copy_segments_out(destination, source, src_start, depth, seg_index + 1u64)
+            copy_segments_out(destination, source, source_start, depth, seg_index + 1u64)
         }
     };
 }

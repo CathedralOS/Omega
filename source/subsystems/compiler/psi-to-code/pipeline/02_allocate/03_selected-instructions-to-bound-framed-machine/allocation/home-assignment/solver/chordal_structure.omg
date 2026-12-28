@@ -51,8 +51,8 @@ machine bitset_is_linked_checked(
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires left < vertex_count && right < vertex_count
 {
-    let word_off: u64 = right >> 6u64;
-    let index: u64 = left * row_words + word_off;
+    let word_offset: u64 = right >> 6u64;
+    let index: u64 = left * row_words + word_offset;
     transition index < link_words.length {
         false -> false,
         true -> (link_words[index] & (1u64 <<% (right & 63u64))) != 0u64
@@ -132,12 +132,12 @@ machine copy_u32_prefix_loop(
 
 machine bitset_cell_index(
     row: u64,
-    word_off: u64,
+    word_offset: u64,
     row_words: u64
 ) -> u64
-    requires row <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS && word_off < MAX_BITSET_ROW_WORDS
+    requires row <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS && word_offset < MAX_BITSET_ROW_WORDS
 {
-    row * row_words + word_off
+    row * row_words + word_offset
 }
 
 machine build_bitset_edges_loop(
@@ -167,18 +167,18 @@ machine build_bitset_edges_loop(
                     match right_w < row_words && left_w < row_words && right_w < MAX_BITSET_ROW_WORDS && left_w < MAX_BITSET_ROW_WORDS {
                         false -> BitsetGraphBuildResult { valid: false, edge_count: 0u64 },
                         true -> {
-                            let left_idx: u64 = bitset_cell_index(left, right_w, row_words);
-                            let right_idx: u64 = bitset_cell_index(right, left_w, row_words);
-                            match left_idx < link_words.length && right_idx < link_words.length {
+                            let left_index: u64 = bitset_cell_index(left, right_w, row_words);
+                            let right_index: u64 = bitset_cell_index(right, left_w, row_words);
+                            match left_index < link_words.length && right_index < link_words.length {
                                 false -> BitsetGraphBuildResult { valid: false, edge_count: 0u64 },
                                 true -> {
                                     let right_bit: u64 = 1u64 <<% (right & 63u64);
-                                    let already: bool8 = (link_words[left_idx] & right_bit) != 0u64;
+                                    let already: bool8 = (link_words[left_index] & right_bit) != 0u64;
                                     match already {
                                         true -> build_bitset_edges_loop(vertex_count, row_words, edges, edge_index + 1u64, edge_count, link_words),
                                         false -> {
-                                            link_words[left_idx] = link_words[left_idx] | right_bit;
-                                            link_words[right_idx] = link_words[right_idx] | (1u64 <<% (left & 63u64));
+                                            link_words[left_index] = link_words[left_index] | right_bit;
+                                            link_words[right_index] = link_words[right_index] | (1u64 <<% (left & 63u64));
                                             build_bitset_edges_loop(vertex_count, row_words, edges, edge_index + 1u64, edge_count + 1u64, link_words)
                                         }
                                     }
@@ -231,17 +231,17 @@ machine init_live_words_loop(
     vertex_count: u64,
     row_words: u64,
     live_words: @mutable [u64],
-    word_idx: u64
+    word_index: u64
 )
     requires row_words <= MAX_BITSET_ROW_WORDS && row_words <= live_words.length
-    requires word_idx <= row_words
-    terminates by row_words - word_idx
+    requires word_index <= row_words
+    terminates by row_words - word_index
 {
-    match word_idx < row_words {
+    match word_index < row_words {
         false -> {},
         true -> {
-            let base: u64 = word_idx * 64u64;
-            let word_val: u64 = match base >= vertex_count {
+            let base: u64 = word_index * 64u64;
+            let word_value: u64 = match base >= vertex_count {
                 true -> 0u64,
                 false -> {
                     let remaining: u64 = vertex_count - base;
@@ -251,8 +251,8 @@ machine init_live_words_loop(
                     }
                 }
             };
-            live_words[word_idx] = word_val;
-            init_live_words_loop(vertex_count, row_words, live_words, word_idx + 1u64)
+            live_words[word_index] = word_value;
+            init_live_words_loop(vertex_count, row_words, live_words, word_index + 1u64)
         }
     };
 }
@@ -298,7 +298,7 @@ machine fill_live_neighbors_loop(
 machine neighbor_covers_clique_words_loop(
     row_words: u64,
     nbr_row_base: u64,
-    nbr_word_idx: u64,
+    nbr_word_index: u64,
     nbr_bit_mask: u64,
     link_words: @[u64],
     live_neighbors: @[u64],
@@ -312,7 +312,7 @@ machine neighbor_covers_clique_words_loop(
         false -> true,
         true -> {
             let req: u64 = live_neighbors[width];
-            let self_bit: u64 = match width == nbr_word_idx {
+            let self_bit: u64 = match width == nbr_word_index {
                 true -> nbr_bit_mask,
                 false -> 0u64
             };
@@ -323,7 +323,7 @@ machine neighbor_covers_clique_words_loop(
             };
             match ((adj_w | self_bit) & req) == req {
                 false -> false,
-                true -> neighbor_covers_clique_words_loop(row_words, nbr_row_base, nbr_word_idx, nbr_bit_mask, link_words, live_neighbors, width + 1u64)
+                true -> neighbor_covers_clique_words_loop(row_words, nbr_row_base, nbr_word_index, nbr_bit_mask, link_words, live_neighbors, width + 1u64)
             }
         }
     };
@@ -404,12 +404,12 @@ machine collect_live_neighbors_bitset_loop(
     pivot: u64,
     scan: u64,
     count: u64,
-    neighbors_buf: @mutable [u32]
+    neighbors_buffer: @mutable [u32]
 ) -> u64
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && scan <= vertex_count && count <= scan
-    requires vertex_count <= neighbors_buf.length
+    requires vertex_count <= neighbors_buffer.length
     ensures result <= vertex_count
     terminates by vertex_count - scan
 {
@@ -418,10 +418,10 @@ machine collect_live_neighbors_bitset_loop(
         true ->
             match bitset_word_is_set(live_words, scan) && bitset_is_linked_checked(vertex_count, row_words, link_words, pivot, scan) {
                 true -> {
-                    neighbors_buf[count] = scan as u32;
-                    collect_live_neighbors_bitset_loop(vertex_count, row_words, link_words, live_words, pivot, scan + 1u64, count + 1u64, neighbors_buf)
+                    neighbors_buffer[count] = scan as u32;
+                    collect_live_neighbors_bitset_loop(vertex_count, row_words, link_words, live_words, pivot, scan + 1u64, count + 1u64, neighbors_buffer)
                 },
-                false -> collect_live_neighbors_bitset_loop(vertex_count, row_words, link_words, live_words, pivot, scan + 1u64, count, neighbors_buf)
+                false -> collect_live_neighbors_bitset_loop(vertex_count, row_words, link_words, live_words, pivot, scan + 1u64, count, neighbors_buffer)
             }
     };
     outcome
@@ -535,12 +535,12 @@ machine reconstruct_cycle_bitset_loop(
             match current < vertex_count {
                 false -> 0u64,
                 true -> {
-                    let prev_u32: u32 = previous[current];
-                    let prev: u64 = prev_u32 as u64;
+                    let previous_u32: u32 = previous[current];
+                    let prev: u64 = previous_u32 as u64;
                     match prev < vertex_count {
                         false -> 0u64,
                         true -> {
-                            candidate_cycle[byte_length] = prev_u32;
+                            candidate_cycle[byte_length] = previous_u32;
                             reconstruct_cycle_bitset_loop(vertex_count, previous, start, prev, byte_length + 1u64, candidate_cycle)
                         }
                     }
@@ -556,42 +556,42 @@ machine hole_check_ends_bitset_loop(
     link_words: @[u64],
     pivot: u64,
     start: u64,
-    neighbors_buf: @[u32],
+    neighbors_buffer: @[u32],
     offset: u64,
-    end_idx: u64,
-    best_len: u64,
+    end_index: u64,
+    best_length: u64,
     previous: @[u32],
     candidate_cycle: @mutable [u32],
-    out_witness: @mutable [u32]
+    output_witness: @mutable [u32]
 ) -> u64
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && start < vertex_count
-    requires offset <= vertex_count && end_idx <= offset
-    requires vertex_count <= neighbors_buf.length && vertex_count <= previous.length
-    requires vertex_count <= candidate_cycle.length && vertex_count <= out_witness.length
-    requires best_len <= vertex_count
+    requires offset <= vertex_count && end_index <= offset
+    requires vertex_count <= neighbors_buffer.length && vertex_count <= previous.length
+    requires vertex_count <= candidate_cycle.length && vertex_count <= output_witness.length
+    requires best_length <= vertex_count
     ensures result <= vertex_count
-    terminates by offset - end_idx
+    terminates by offset - end_index
 {
-    let outcome: u64 = match end_idx < offset {
-        false -> best_len,
+    let outcome: u64 = match end_index < offset {
+        false -> best_length,
         true -> {
-            let end_u32: u32 = neighbors_buf[end_idx];
+            let end_u32: u32 = neighbors_buffer[end_index];
             let end: u64 = end_u32 as u64;
             let usable: bool8 = end < vertex_count && !bitset_is_linked_checked(vertex_count, row_words, link_words, start, end) && previous[end] != UNVISITED_U32;
             let next_best: u64 = match usable && 2u64 <= vertex_count {
-                false -> best_len,
+                false -> best_length,
                 true -> {
                     candidate_cycle[0u64] = pivot as u32;
                     candidate_cycle[1u64] = end_u32;
-                    let cyc_len: u64 = reconstruct_cycle_bitset_loop(vertex_count, previous, start, end, 2u64, candidate_cycle);
-                    match cyc_len >= 4u64 && (best_len == 0u64 || cyc_len < best_len) {
+                    let cyc_length: u64 = reconstruct_cycle_bitset_loop(vertex_count, previous, start, end, 2u64, candidate_cycle);
+                    match cyc_length >= 4u64 && (best_length == 0u64 || cyc_length < best_length) {
                         true -> {
-                            copy_u32_prefix_loop(candidate_cycle, out_witness, cyc_len, 0u64);
-                            cyc_len
+                            copy_u32_prefix_loop(candidate_cycle, output_witness, cyc_length, 0u64);
+                            cyc_length
                         },
-                        false -> best_len
+                        false -> best_length
                     }
                 }
             };
@@ -604,13 +604,13 @@ machine hole_check_ends_bitset_loop(
                         link_words,
                         pivot,
                         start,
-                        neighbors_buf,
+                        neighbors_buffer,
                         offset,
-                        end_idx + 1u64,
+                        end_index + 1u64,
                         next_best,
                         previous,
                         candidate_cycle,
-                        out_witness
+                        output_witness
                     )
             }
         }
@@ -626,29 +626,29 @@ machine hole_starts_bitset_loop(
     pivot: u64,
     deg: u64,
     offset: u64,
-    best_len: u64,
+    best_length: u64,
     previous: @mutable [u32],
     bfs_queue: @mutable [u32],
-    neighbors_buf: @[u32],
+    neighbors_buffer: @[u32],
     candidate_cycle: @mutable [u32],
-    out_witness: @mutable [u32]
+    output_witness: @mutable [u32]
 ) -> u64
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && deg <= vertex_count && offset <= deg
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
-    requires vertex_count <= neighbors_buf.length && vertex_count <= candidate_cycle.length
-    requires vertex_count <= out_witness.length && best_len <= vertex_count
+    requires vertex_count <= neighbors_buffer.length && vertex_count <= candidate_cycle.length
+    requires vertex_count <= output_witness.length && best_length <= vertex_count
     ensures result <= vertex_count
     terminates by deg - offset
 {
     let outcome: u64 = match offset < deg {
-        false -> best_len,
+        false -> best_length,
         true -> {
-            let start_u32: u32 = neighbors_buf[offset];
+            let start_u32: u32 = neighbors_buffer[offset];
             let start: u64 = start_u32 as u64;
             let next_best: u64 = match start < vertex_count {
-                false -> best_len,
+                false -> best_length,
                 true -> {
                     fill_u32_prefix_loop(previous, vertex_count, UNVISITED_U32, 0u64);
                     previous[start] = start_u32;
@@ -660,13 +660,13 @@ machine hole_starts_bitset_loop(
                         link_words,
                         pivot,
                         start,
-                        neighbors_buf,
+                        neighbors_buffer,
                         offset,
                         0u64,
-                        best_len,
+                        best_length,
                         previous,
                         candidate_cycle,
-                        out_witness
+                        output_witness
                     )
                 }
             };
@@ -684,9 +684,9 @@ machine hole_starts_bitset_loop(
                         next_best,
                         previous,
                         bfs_queue,
-                        neighbors_buf,
+                        neighbors_buffer,
                         candidate_cycle,
-                        out_witness
+                        output_witness
                     )
             }
         }
@@ -700,24 +700,24 @@ machine shortest_hole_pivots_bitset_loop(
     link_words: @[u64],
     live_words: @[u64],
     pivot: u64,
-    best_len: u64,
+    best_length: u64,
     previous: @mutable [u32],
     bfs_queue: @mutable [u32],
-    neighbors_buf: @mutable [u32],
+    neighbors_buffer: @mutable [u32],
     candidate_cycle: @mutable [u32],
-    out_witness: @mutable [u32]
+    output_witness: @mutable [u32]
 ) -> u64
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
-    requires pivot <= vertex_count && best_len <= vertex_count
+    requires pivot <= vertex_count && best_length <= vertex_count
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
-    requires vertex_count <= neighbors_buf.length && vertex_count <= candidate_cycle.length
-    requires vertex_count <= out_witness.length
+    requires vertex_count <= neighbors_buffer.length && vertex_count <= candidate_cycle.length
+    requires vertex_count <= output_witness.length
     ensures result <= vertex_count
     terminates by vertex_count - pivot
 {
     let outcome: u64 = match pivot < vertex_count {
-        false -> best_len,
+        false -> best_length,
         true ->
             match bitset_word_is_set(live_words, pivot) {
                 false ->
@@ -727,15 +727,15 @@ machine shortest_hole_pivots_bitset_loop(
                         link_words,
                         live_words,
                         pivot + 1u64,
-                        best_len,
+                        best_length,
                         previous,
                         bfs_queue,
-                        neighbors_buf,
+                        neighbors_buffer,
                         candidate_cycle,
-                        out_witness
+                        output_witness
                     ),
                 true -> {
-                    let deg: u64 = collect_live_neighbors_bitset_loop(vertex_count, row_words, link_words, live_words, pivot, 0u64, 0u64, neighbors_buf);
+                    let deg: u64 = collect_live_neighbors_bitset_loop(vertex_count, row_words, link_words, live_words, pivot, 0u64, 0u64, neighbors_buffer);
                     let next_best: u64 = hole_starts_bitset_loop(
                         vertex_count,
                         row_words,
@@ -744,12 +744,12 @@ machine shortest_hole_pivots_bitset_loop(
                         pivot,
                         deg,
                         0u64,
-                        best_len,
+                        best_length,
                         previous,
                         bfs_queue,
-                        neighbors_buf,
+                        neighbors_buffer,
                         candidate_cycle,
-                        out_witness
+                        output_witness
                     );
                     match next_best == 4u64 {
                         true -> 4u64,
@@ -763,9 +763,9 @@ machine shortest_hole_pivots_bitset_loop(
                                 next_best,
                                 previous,
                                 bfs_queue,
-                                neighbors_buf,
+                                neighbors_buffer,
                                 candidate_cycle,
-                                out_witness
+                                output_witness
                             )
                     }
                 }
@@ -778,30 +778,30 @@ machine classify_bitset_elim_loop(
     vertex_count: u64,
     row_words: u64,
     link_words: @[u64],
-    order_len: u64,
+    order_length: u64,
     live_words: @mutable [u64],
     live_neighbors: @mutable [u64],
     previous: @mutable [u32],
     bfs_queue: @mutable [u32],
-    neighbors_buf: @mutable [u32],
+    neighbors_buffer: @mutable [u32],
     candidate_cycle: @mutable [u32],
-    out_witness: @mutable [u32]
+    output_witness: @mutable [u32]
 ) -> BitsetClassifyResult
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires row_words <= live_words.length && row_words <= live_neighbors.length
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
-    requires vertex_count <= neighbors_buf.length && vertex_count <= candidate_cycle.length
-    requires vertex_count <= out_witness.length && order_len <= vertex_count
-    terminates by vertex_count - order_len
+    requires vertex_count <= neighbors_buffer.length && vertex_count <= candidate_cycle.length
+    requires vertex_count <= output_witness.length && order_length <= vertex_count
+    terminates by vertex_count - order_length
 {
-    let outcome: BitsetClassifyResult = match order_len < vertex_count {
+    let outcome: BitsetClassifyResult = match order_length < vertex_count {
         false -> BitsetClassifyResult { kind: CERT_ORDER, witness_len: vertex_count },
         true -> {
             let simp: u64 = find_simplicial_bitset_loop(vertex_count, row_words, link_words, live_words, live_neighbors, 0u64);
             match simp < vertex_count {
                 false -> {
-                    let hole_len: u64 = shortest_hole_pivots_bitset_loop(
+                    let hole_length: u64 = shortest_hole_pivots_bitset_loop(
                         vertex_count,
                         row_words,
                         link_words,
@@ -810,17 +810,17 @@ machine classify_bitset_elim_loop(
                         0u64,
                         previous,
                         bfs_queue,
-                        neighbors_buf,
+                        neighbors_buffer,
                         candidate_cycle,
-                        out_witness
+                        output_witness
                     );
-                    match hole_len >= 4u64 {
-                        true -> BitsetClassifyResult { kind: CERT_HOLE, witness_len: hole_len },
+                    match hole_length >= 4u64 {
+                        true -> BitsetClassifyResult { kind: CERT_HOLE, witness_len: hole_length },
                         false -> BitsetClassifyResult { kind: CERT_NONE, witness_len: 0u64 }
                     }
                 },
                 true -> {
-                    out_witness[order_len] = simp as u32;
+                    output_witness[order_length] = simp as u32;
                     let width: u64 = simp >> 6u64;
                     match width < live_words.length {
                         true -> {
@@ -832,14 +832,14 @@ machine classify_bitset_elim_loop(
                         vertex_count,
                         row_words,
                         link_words,
-                        order_len + 1u64,
+                        order_length + 1u64,
                         live_words,
                         live_neighbors,
                         previous,
                         bfs_queue,
-                        neighbors_buf,
+                        neighbors_buffer,
                         candidate_cycle,
-                        out_witness
+                        output_witness
                     )
                 }
             }
@@ -897,15 +897,15 @@ public machine classify_chordal_bitset_graph(
 machine verify_bitset_unique_ranks_loop(
     vertex_count: u64,
     witness: @[u32],
-    witness_len: u64,
+    witness_length: u64,
     index: u64,
     rank_table: @mutable [u32]
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && witness_len <= vertex_count && witness_len <= witness.length
-    requires vertex_count <= rank_table.length && index <= witness_len
-    terminates by witness_len - index
+    requires vertex_count <= MAX_BITSET_VERTICES && witness_length <= vertex_count && witness_length <= witness.length
+    requires vertex_count <= rank_table.length && index <= witness_length
+    terminates by witness_length - index
 {
-    let outcome: bool8 = match index < witness_len {
+    let outcome: bool8 = match index < witness_length {
         false -> true,
         true -> {
             let value: u64 = witness[index] as u64;
@@ -916,7 +916,7 @@ machine verify_bitset_unique_ranks_loop(
                         true -> false,
                         false -> {
                             rank_table[value] = index as u32;
-                            verify_bitset_unique_ranks_loop(vertex_count, witness, witness_len, index + 1u64, rank_table)
+                            verify_bitset_unique_ranks_loop(vertex_count, witness, witness_length, index + 1u64, rank_table)
                         }
                     }
             }
@@ -930,13 +930,13 @@ machine verify_bitset_hole_inner_loop(
     row_words: u64,
     link_words: @[u64],
     witness: @[u32],
-    witness_len: u64,
+    witness_length: u64,
     offset: u64,
     other: u64
 ) -> bool8
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
-    requires witness_len <= witness.length && other <= offset && offset < witness_len
+    requires witness_length <= witness.length && other <= offset && offset < witness_length
     terminates by offset - other
 {
     let outcome: bool8 = match other < offset {
@@ -945,10 +945,10 @@ machine verify_bitset_hole_inner_loop(
             let left: u64 = witness[offset] as u64;
             let right: u64 = witness[other] as u64;
             let dist: u64 = offset - other;
-            let expected: bool8 = dist == 1u64 || dist + 1u64 == witness_len;
+            let expected: bool8 = dist == 1u64 || dist + 1u64 == witness_length;
             match left < vertex_count && right < vertex_count && bitset_is_linked_checked(vertex_count, row_words, link_words, left, right) == expected {
                 false -> false,
-                true -> verify_bitset_hole_inner_loop(vertex_count, row_words, link_words, witness, witness_len, offset, other + 1u64)
+                true -> verify_bitset_hole_inner_loop(vertex_count, row_words, link_words, witness, witness_length, offset, other + 1u64)
             }
         }
     };
@@ -960,20 +960,20 @@ machine verify_bitset_hole_outer_loop(
     row_words: u64,
     link_words: @[u64],
     witness: @[u32],
-    witness_len: u64,
+    witness_length: u64,
     offset: u64
 ) -> bool8
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
-    requires witness_len <= witness.length && offset <= witness_len
-    terminates by witness_len - offset
+    requires witness_length <= witness.length && offset <= witness_length
+    terminates by witness_length - offset
 {
-    let outcome: bool8 = match offset < witness_len {
+    let outcome: bool8 = match offset < witness_length {
         false -> true,
         true ->
-            match verify_bitset_hole_inner_loop(vertex_count, row_words, link_words, witness, witness_len, offset, 0u64) {
+            match verify_bitset_hole_inner_loop(vertex_count, row_words, link_words, witness, witness_length, offset, 0u64) {
                 false -> false,
-                true -> verify_bitset_hole_outer_loop(vertex_count, row_words, link_words, witness, witness_len, offset + 1u64)
+                true -> verify_bitset_hole_outer_loop(vertex_count, row_words, link_words, witness, witness_length, offset + 1u64)
             }
     };
     outcome
@@ -984,7 +984,7 @@ machine verify_bitset_order_later_loop(
     row_words: u64,
     link_words: @[u64],
     witness: @[u32],
-    witness_len: u64,
+    witness_length: u64,
     vertex: u64,
     has_parent: bool8,
     parent: u64,
@@ -992,10 +992,10 @@ machine verify_bitset_order_later_loop(
 ) -> bool8
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
-    requires vertex < vertex_count && witness_len <= witness.length && position <= witness_len
-    terminates by witness_len - position
+    requires vertex < vertex_count && witness_length <= witness.length && position <= witness_length
+    terminates by witness_length - position
 {
-    let outcome: bool8 = match position < witness_len {
+    let outcome: bool8 = match position < witness_length {
         false -> true,
         true -> {
             let other: u64 = witness[position] as u64;
@@ -1009,7 +1009,7 @@ machine verify_bitset_order_later_loop(
                                 row_words,
                                 link_words,
                                 witness,
-                                witness_len,
+                                witness_length,
                                 vertex,
                                 has_parent,
                                 parent,
@@ -1023,7 +1023,7 @@ machine verify_bitset_order_later_loop(
                                         row_words,
                                         link_words,
                                         witness,
-                                        witness_len,
+                                        witness_length,
                                         vertex,
                                         true,
                                         other,
@@ -1038,7 +1038,7 @@ machine verify_bitset_order_later_loop(
                                                 row_words,
                                                 link_words,
                                                 witness,
-                                                witness_len,
+                                                witness_length,
                                                 vertex,
                                                 true,
                                                 parent,
@@ -1058,15 +1058,15 @@ machine verify_bitset_order_outer_loop(
     row_words: u64,
     link_words: @[u64],
     witness: @[u32],
-    witness_len: u64,
+    witness_length: u64,
     position: u64
 ) -> bool8
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
-    requires witness_len <= witness.length && position <= witness_len
-    terminates by witness_len - position
+    requires witness_length <= witness.length && position <= witness_length
+    terminates by witness_length - position
 {
-    let outcome: bool8 = match position < witness_len {
+    let outcome: bool8 = match position < witness_length {
         false -> true,
         true -> {
             let value: u64 = witness[position] as u64;
@@ -1075,14 +1075,14 @@ machine verify_bitset_order_outer_loop(
                     row_words,
                     link_words,
                     witness,
-                    witness_len,
+                    witness_length,
                     value,
                     false,
                     0u64,
                     position + 1u64
                 ) {
                 false -> false,
-                true -> verify_bitset_order_outer_loop(vertex_count, row_words, link_words, witness, witness_len, position + 1u64)
+                true -> verify_bitset_order_outer_loop(vertex_count, row_words, link_words, witness, witness_length, position + 1u64)
             }
         }
     };
@@ -1374,20 +1374,20 @@ public data BitsetLiftResult [copy] {
 
 machine find_pivot_u32_loop(
     cycle_vertices: @[u32],
-    cycle_len: u64,
+    cycle_length: u64,
     target: u32,
     scan: u64
 ) -> u64
-    requires cycle_len <= cycle_vertices.length && scan <= cycle_len
-    ensures result <= cycle_len
-    terminates by cycle_len - scan
+    requires cycle_length <= cycle_vertices.length && scan <= cycle_length
+    ensures result <= cycle_length
+    terminates by cycle_length - scan
 {
-    let outcome: u64 = match scan < cycle_len {
-        false -> cycle_len,
+    let outcome: u64 = match scan < cycle_length {
+        false -> cycle_length,
         true ->
             match cycle_vertices[scan] == target {
                 true -> scan,
-                false -> find_pivot_u32_loop(cycle_vertices, cycle_len, target, scan + 1u64)
+                false -> find_pivot_u32_loop(cycle_vertices, cycle_length, target, scan + 1u64)
             }
     };
     outcome
@@ -1395,30 +1395,30 @@ machine find_pivot_u32_loop(
 
 machine write_rotated_cycle_u32_loop(
     cycle_vertices: @[u32],
-    cycle_len: u64,
+    cycle_length: u64,
     pivot_index: u64,
     reverse_tail: bool8,
-    out_index: u64,
-    out_path: @mutable [u32]
+    output_index: u64,
+    output_path: @mutable [u32]
 )
-    requires cycle_len >= 2u64 && cycle_len <= cycle_vertices.length && cycle_len <= out_path.length
-    requires pivot_index < cycle_len && out_index <= cycle_len
-    terminates by cycle_len - out_index
+    requires cycle_length >= 2u64 && cycle_length <= cycle_vertices.length && cycle_length <= output_path.length
+    requires pivot_index < cycle_length && output_index <= cycle_length
+    terminates by cycle_length - output_index
 {
-    match out_index < cycle_len {
+    match output_index < cycle_length {
         false -> {},
         true -> {
-            let logical_offset: u64 = match out_index == 0u64 || !reverse_tail {
-                true -> out_index,
-                false -> cycle_len - out_index
+            let logical_offset: u64 = match output_index == 0u64 || !reverse_tail {
+                true -> output_index,
+                false -> cycle_length - output_index
             };
-            let dist_to_end: u64 = cycle_len - pivot_index;
-            let src_index: u64 = match logical_offset < dist_to_end {
+            let dist_to_end: u64 = cycle_length - pivot_index;
+            let source_index: u64 = match logical_offset < dist_to_end {
                 true -> pivot_index + logical_offset,
                 false -> logical_offset - dist_to_end
             };
-            out_path[out_index] = cycle_vertices[src_index];
-            write_rotated_cycle_u32_loop(cycle_vertices, cycle_len, pivot_index, reverse_tail, out_index + 1u64, out_path)
+            output_path[output_index] = cycle_vertices[source_index];
+            write_rotated_cycle_u32_loop(cycle_vertices, cycle_length, pivot_index, reverse_tail, output_index + 1u64, output_path)
         }
     };
 }
@@ -1462,20 +1462,20 @@ machine verify_lifted_path_bitset_outer_loop(
     row_words: u64,
     link_words: @[u64],
     path: @[u32],
-    path_len: u64,
+    path_length: u64,
     offset: u64
 ) -> bool8
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
-    requires path_len <= path.length && offset <= path_len
-    terminates by path_len - offset
+    requires path_length <= path.length && offset <= path_length
+    terminates by path_length - offset
 {
-    let outcome: bool8 = match offset < path_len {
+    let outcome: bool8 = match offset < path_length {
         false -> true,
         true ->
             match verify_lifted_path_bitset_inner_loop(vertex_count, row_words, link_words, path, offset, 0u64) {
                 false -> false,
-                true -> verify_lifted_path_bitset_outer_loop(vertex_count, row_words, link_words, path, path_len, offset + 1u64)
+                true -> verify_lifted_path_bitset_outer_loop(vertex_count, row_words, link_words, path, path_length, offset + 1u64)
             }
     };
     outcome
@@ -1509,8 +1509,8 @@ public machine lift_quotient_hole_bitset(
                     match pivot_index < cycle_len {
                         false -> invalid,
                         true -> {
-                            let next_pos: u64 = (pivot_index + 1u64) % cycle_len;
-                            let next_v: u64 = cycle_vertices[next_pos] as u64;
+                            let next_position: u64 = (pivot_index + 1u64) % cycle_len;
+                            let next_v: u64 = cycle_vertices[next_position] as u64;
                             let reverse_tail: bool8 = next_v >= vertex_count || !bitset_is_linked_checked(
                                 vertex_count,
                                 row_words,
@@ -1520,9 +1520,9 @@ public machine lift_quotient_hole_bitset(
                             );
                             write_rotated_cycle_u32_loop(cycle_vertices, cycle_len, pivot_index, reverse_tail, 0u64, out_path);
                             out_path[cycle_len] = second_vertex as u32;
-                            let total_len: u64 = cycle_len + 1u64;
-                            let ok: bool8 = verify_lifted_path_bitset_outer_loop(vertex_count, row_words, link_words, @out_path[..], total_len, 0u64);
-                            BitsetLiftResult { valid: ok, path_len: total_len }
+                            let total_length: u64 = cycle_len + 1u64;
+                            let ok: bool8 = verify_lifted_path_bitset_outer_loop(vertex_count, row_words, link_words, @out_path[..], total_length, 0u64);
+                            BitsetLiftResult { valid: ok, path_len: total_length }
                         }
                     }
                 }

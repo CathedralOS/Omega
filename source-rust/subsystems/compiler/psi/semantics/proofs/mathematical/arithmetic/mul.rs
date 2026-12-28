@@ -348,7 +348,7 @@ pub(super) fn emit_mul_laws(
                                         (call core.int_add, (call core.int_mul, (var a), (var x)), (var _w))),
                                     x_na, na_x, (call order_laws.int_add_comm, (var x), na))],
                             [axna_x, (sym int_type, axna_x, ax_nax, (call order_laws.int_add_assoc, ax, na, (var x)))]));
-                    let e7 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (call core.int_pred, (var x)))),
+                    let congruence_proof_7 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (call core.int_pred, (var x)))),
                         ax_na, apx, (sym int_type, apx, ax_na, (call int_mul_pred_right, (var a), (var x))));
                     (trans_chain int_type, (call core.int_mul, sa, px),
                         [(call core.int_add, sax, nsa), (call int_mul_pred_right, sa, (var x))],
@@ -356,7 +356,7 @@ pub(super) fn emit_mul_laws(
                         [(call core.int_pred, ax_x_na), (call order_laws.int_add_pred_right, ax_x, na)],
                         [m5, e5],
                         [m6, (sym int_type, m6, m5, (call order_laws.int_add_pred_right, ax_na, (var x)))],
-                        [(call core.int_add, apx, px), e7])
+                        [(call core.int_add, apx, px), congruence_proof_7])
                 })
             });
             (apply ind, motive, (refl int_type, (decl core.int_zero)), hs, hp)
@@ -463,13 +463,13 @@ pub(super) fn emit_mul_laws(
             let da = (call core.int_double, (var a));
             let aa = (call core.int_add, (var a), (var a));
             let ay = (call core.int_mul, (var a), (var y));
-            let m2 = (call core.int_add, ay, ay);
+            let integer_sum_2 = (call core.int_add, ay, ay);
             let rhs = (call core.int_double, ay);
             let e1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_mul, (var _w), (var y))), da, aa,
                 (call order_laws.int_double_eq_add, (var a)));
             (trans_chain int_type, (call core.int_mul, da, (var y)), [(call core.int_mul, aa, (var y)), e1],
-                [m2, (call int_mul_distrib_add_right, (var a), (var a), (var y))],
-                [rhs, (sym int_type, rhs, m2, (call order_laws.int_double_eq_add, ay))])
+                [integer_sum_2, (call int_mul_distrib_add_right, (var a), (var a), (var y))],
+                [rhs, (sym int_type, rhs, integer_sum_2, (call order_laws.int_double_eq_add, ay))])
         }
     }?;
 
@@ -531,7 +531,7 @@ pub(super) fn emit_mul_laws(
             let az = (call core.int_mul, (var a), (var z));
             let nk_nm = (call core.int_mul, nk, nm);
             let nk_z = (call core.int_mul, nk, (var z));
-            let m2 = (call core.int_add, az, nk_z);
+            let integer_sum_2 = (call core.int_add, az, nk_z);
             let a_nk = (call core.int_add, (var a), nk);
             let m3 = (call core.int_mul, a_nk, (var z));
             let add_az = (lam [_w: int_type] (call core.int_add, (call core.int_mul, (var a), (var z)), (var _w)));
@@ -544,8 +544,8 @@ pub(super) fn emit_mul_laws(
                     (trans int_type, nm, z_nm, (var z), (sym int_type, z_nm, nm, (call order_laws.int_add_zero_left, nm)),
                         (snd (var hz)))));
             (pair km,
-                (trans_chain int_type, (call core.int_add, az, nkm), [(call core.int_add, az, nk_nm), e1], [m2, e2],
-                    [m3, (sym int_type, m3, m2, (call int_mul_distrib_add_right, (var a), nk, (var z)))],
+                (trans_chain int_type, (call core.int_add, az, nkm), [(call core.int_add, az, nk_nm), e1], [integer_sum_2, e2],
+                    [m3, (sym int_type, m3, integer_sum_2, (call int_mul_distrib_add_right, (var a), nk, (var z)))],
                     [(call core.int_mul, (var y), (var z)), (cong int_type, int_type, (lam [_w: int_type] (call core.int_mul, (var _w), (var z))), a_nk, (var y),
                             (snd (var hay)))]))
         })
@@ -666,9 +666,9 @@ pub(super) fn emit_mul_laws(
             let right_term = (var y);
             let motive = (lam [w: int_type] {
                 let a1 = (shift left_term, 0, 1);
-                let y1 = (shift right_term, 0, 1);
-                (id int_type, (call core.int_mul, (call core.int_mul, a1, y1), (var w)),
-                    (call core.int_mul, a1, (call core.int_mul, y1, (var w))))
+                let shifted_term_1 = (shift right_term, 0, 1);
+                (id int_type, (call core.int_mul, (call core.int_mul, a1, shifted_term_1), (var w)),
+                    (call core.int_mul, a1, (call core.int_mul, shifted_term_1, (var w))))
             });
             let zero = (decl core.int_zero);
             let ay = (call core.int_mul, left_term, right_term);
@@ -684,58 +684,58 @@ pub(super) fn emit_mul_laws(
             };
             let hs = (lam [w: int_type] {
                 let a1 = (shift left_term, 0, 1);
-                let y1 = (shift right_term, 0, 1);
-                let ih_ty = (id int_type, (call core.int_mul, (call core.int_mul, a1, y1), (var w)),
-                    (call core.int_mul, a1, (call core.int_mul, y1, (var w))));
+                let shifted_term_1 = (shift right_term, 0, 1);
+                let ih_ty = (id int_type, (call core.int_mul, (call core.int_mul, a1, shifted_term_1), (var w)),
+                    (call core.int_mul, a1, (call core.int_mul, shifted_term_1, (var w))));
                 (lam [ih: ih_ty] {
                     let a2 = (shift left_term, 0, 2);
                     let y2 = (shift right_term, 0, 2);
-                    let ay2 = (call core.int_mul, a2, y2);
+                    let integer_product_2 = (call core.int_mul, a2, y2);
                     let yw = (call core.int_mul, y2, (var w));
                     let sw = (call core.int_succ, (var w));
-                    let s2 = (call core.int_add, (call core.int_mul, a2, yw), ay2);
+                    let s2 = (call core.int_add, (call core.int_mul, a2, yw), integer_product_2);
                     let s3 = (call core.int_mul, a2, (call core.int_add, yw, y2));
-                    let e2 = (cong int_type, int_type, (lam [_v: int_type] (call core.int_add, (var _v), (shift ay2, 0, 1))),
-                        (call core.int_mul, ay2, (var w)), (call core.int_mul, a2, yw), (var ih));
+                    let e2 = (cong int_type, int_type, (lam [_v: int_type] (call core.int_add, (var _v), (shift integer_product_2, 0, 1))),
+                        (call core.int_mul, integer_product_2, (var w)), (call core.int_mul, a2, yw), (var ih));
                     let e4 = (cong int_type, int_type, (lam [_v: int_type] (call core.int_mul, (shift a2, 0, 1), (var _v))),
                         (call core.int_add, yw, y2), (call core.int_mul, y2, sw),
                         (sym int_type, (call core.int_mul, y2, sw), (call core.int_add, yw, y2), (call int_mul_succ_right, y2, (var w))));
-                    (trans_chain int_type, (call core.int_mul, ay2, sw),
-                        [(call core.int_add, (call core.int_mul, ay2, (var w)), ay2), (call int_mul_succ_right, ay2, (var w))],
+                    (trans_chain int_type, (call core.int_mul, integer_product_2, sw),
+                        [(call core.int_add, (call core.int_mul, integer_product_2, (var w)), integer_product_2), (call int_mul_succ_right, integer_product_2, (var w))],
                         [s2, e2], [s3, (sym int_type, s3, s2, (call int_mul_distrib_add, a2, yw, y2))],
                         [(call core.int_mul, a2, (call core.int_mul, y2, sw)), e4])
                 })
             });
             let hp = (lam [w: int_type] {
                 let a1 = (shift left_term, 0, 1);
-                let y1 = (shift right_term, 0, 1);
-                let ih_ty = (id int_type, (call core.int_mul, (call core.int_mul, a1, y1), (var w)),
-                    (call core.int_mul, a1, (call core.int_mul, y1, (var w))));
+                let shifted_term_1 = (shift right_term, 0, 1);
+                let ih_ty = (id int_type, (call core.int_mul, (call core.int_mul, a1, shifted_term_1), (var w)),
+                    (call core.int_mul, a1, (call core.int_mul, shifted_term_1, (var w))));
                 (lam [ih: ih_ty] {
                     let a2 = (shift left_term, 0, 2);
                     let y2 = (shift right_term, 0, 2);
-                    let ay2 = (call core.int_mul, a2, y2);
+                    let integer_product_2 = (call core.int_mul, a2, y2);
                     let yw = (call core.int_mul, y2, (var w));
                     let pw = (call core.int_pred, (var w));
-                    let ny2 = (call core.int_neg, y2);
-                    let neg_ay2 = (call core.int_neg, ay2);
-                    let a_ny2 = (call core.int_mul, a2, ny2);
+                    let integer_negation_2 = (call core.int_neg, y2);
+                    let neg_ay2 = (call core.int_neg, integer_product_2);
+                    let a_ny2 = (call core.int_mul, a2, integer_negation_2);
                     let s3 = (call core.int_add, (call core.int_mul, a2, yw), a_ny2);
-                    let s4 = (call core.int_mul, a2, (call core.int_add, yw, ny2));
+                    let s4 = (call core.int_mul, a2, (call core.int_add, yw, integer_negation_2));
                     let e2 = (cong int_type, int_type, (lam [_v: int_type] (call core.int_add, (var _v), (shift neg_ay2, 0, 1))),
-                        (call core.int_mul, ay2, (var w)), (call core.int_mul, a2, yw), (var ih));
+                        (call core.int_mul, integer_product_2, (var w)), (call core.int_mul, a2, yw), (var ih));
                     let e3 = (cong int_type, int_type,
                         (lam [_v: int_type]
                             (call core.int_add, (shift (call core.int_mul, a2, yw), 0, 1), (var _v))),
                         neg_ay2, a_ny2, (sym int_type, a_ny2, neg_ay2, (call int_mul_neg_right, a2, y2)));
                     let e5 = (cong int_type, int_type, (lam [_v: int_type] (call core.int_mul, (shift a2, 0, 1), (var _v))),
-                        (call core.int_add, yw, ny2), (call core.int_mul, y2, pw),
-                        (sym int_type, (call core.int_mul, y2, pw), (call core.int_add, yw, ny2),
+                        (call core.int_add, yw, integer_negation_2), (call core.int_mul, y2, pw),
+                        (sym int_type, (call core.int_mul, y2, pw), (call core.int_add, yw, integer_negation_2),
                             (call int_mul_pred_right, y2, (var w))));
-                    (trans_chain int_type, (call core.int_mul, ay2, pw),
-                        [(call core.int_add, (call core.int_mul, ay2, (var w)), neg_ay2), (call int_mul_pred_right, ay2, (var w))],
+                    (trans_chain int_type, (call core.int_mul, integer_product_2, pw),
+                        [(call core.int_add, (call core.int_mul, integer_product_2, (var w)), neg_ay2), (call int_mul_pred_right, integer_product_2, (var w))],
                         [(call core.int_add, (call core.int_mul, a2, yw), neg_ay2), e2], [s3, e3],
-                        [s4, (sym int_type, s4, s3, (call int_mul_distrib_add, a2, yw, ny2))],
+                        [s4, (sym int_type, s4, s3, (call int_mul_distrib_add, a2, yw, integer_negation_2))],
                         [(call core.int_mul, a2, (call core.int_mul, y2, pw)), e5])
                 })
             });
@@ -758,7 +758,7 @@ pub(super) fn emit_mul_laws(
                 builder.c0(order_laws.int_add_monotone),
                 &[x1, right_term, neg_one, x1_le_y],
             );
-            let lhs0 = builder.app2(core.int_add, x1, neg_one);
+            let integer_sum_0 = builder.app2(core.int_add, x1, neg_one);
             let s1 = builder.app2(
                 core.int_add,
                 left_term,
@@ -784,12 +784,15 @@ pub(super) fn emit_mul_laws(
                 builder.app1(order_laws.int_add_neg_right, one),
             );
             let e3 = builder.app1(order_laws.int_add_zero_right, left_term);
-            let lhs_eq =
-                builder.trans_chain(int_type, lhs0, &[(s1, e1), (s2, e2), (left_term, e3)]);
+            let lhs_eq = builder.trans_chain(
+                int_type,
+                integer_sum_0,
+                &[(s1, e1), (s2, e2), (left_term, e3)],
+            );
             builder.apps(
                 builder.c0(order_laws.int_le_subst_left),
                 &[
-                    lhs0,
+                    integer_sum_0,
                     left_term,
                     builder.app2(core.int_sub, right_term, one),
                     lhs_eq,
@@ -1107,9 +1110,9 @@ pub(super) fn emit_mul_laws(
             let bb = (var b);
             let dah = (call core.int_double, (var ah));
             let ahb = (call core.int_mul, (var ah), bb);
-            let e01 = (cong int_type, int_type, (lam [t: int_type] (call core.int_mul, (var t), (shift bb, 0, 1))), (var a), dah,
+            let congruence_proof_01 = (cong int_type, int_type, (lam [t: int_type] (call core.int_mul, (var t), (shift bb, 0, 1))), (var a), dah,
                 (sym int_type, dah, (var a), (var ea)));
-            (trans_chain int_type, (call core.int_mul, (var a), bb), [(call core.int_mul, dah, bb), e01],
+            (trans_chain int_type, (call core.int_mul, (var a), bb), [(call core.int_mul, dah, bb), congruence_proof_01],
                 [(call core.int_double, ahb), (call int_double_mul, (var ah), bb)],
                 [(call core.int_double, (var rh)), (cong int_type, int_type, (decl core.int_double), ahb, (var rh), (var eh))],
                 [(var r), (var er)])
@@ -1145,21 +1148,21 @@ pub(super) fn emit_mul_laws(
             let one_b = (call core.int_mul, one, bb);
             let d_ahb = (call core.int_double, ahb);
             let d_rh = (call core.int_double, (var rh));
-            let e01 = (cong int_type, int_type, (lam [t: int_type] (call core.int_mul, (var t), (shift bb, 0, 1))), (var a), oah,
+            let congruence_proof_01 = (cong int_type, int_type, (lam [t: int_type] (call core.int_mul, (var t), (shift bb, 0, 1))), (var a), oah,
                 (sym int_type, oah, (var a), (var ea)));
             let e12 = (cong int_type, int_type, (lam [t: int_type] (call core.int_mul, (var t), (shift bb, 0, 1))), oah, dah1,
                 (call order_laws.int_odd_eq_add, (var ah)));
-            let e34 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), (shift one_b, 0, 1))), dah_b, d_ahb,
+            let congruence_proof_34 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), (shift one_b, 0, 1))), dah_b, d_ahb,
                 (call int_double_mul, (var ah), bb));
-            let e45 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (shift d_ahb, 0, 1), (var t))), one_b, bb,
+            let congruence_proof_45 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (shift d_ahb, 0, 1), (var t))), one_b, bb,
                 (call int_mul_one_left, bb));
-            let e56 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), (shift bb, 0, 1))), d_ahb, d_rh,
+            let congruence_proof_56 = (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), (shift bb, 0, 1))), d_ahb, d_rh,
                 (cong int_type, int_type, (decl core.int_double), ahb, (var rh), (var eh)));
-            (trans_chain int_type, (call core.int_mul, (var a), bb), [(call core.int_mul, oah, bb), e01],
+            (trans_chain int_type, (call core.int_mul, (var a), bb), [(call core.int_mul, oah, bb), congruence_proof_01],
                 [(call core.int_mul, dah1, bb), e12],
                 [(call core.int_add, dah_b, one_b), (call int_mul_distrib_add_right, dah, one, bb)],
-                [(call core.int_add, d_ahb, one_b), e34], [(call core.int_add, d_ahb, bb), e45],
-                [(call core.int_add, d_rh, bb), e56],
+                [(call core.int_add, d_ahb, one_b), congruence_proof_34], [(call core.int_add, d_ahb, bb), congruence_proof_45],
+                [(call core.int_add, d_rh, bb), congruence_proof_56],
                 [(call core.int_add, (var drh), bb), (cong int_type, int_type, (lam [t: int_type] (call core.int_add, (var t), (shift bb, 0, 1))), d_rh, (var drh),
                         (var ed))],
                 [(var r), (var er)])

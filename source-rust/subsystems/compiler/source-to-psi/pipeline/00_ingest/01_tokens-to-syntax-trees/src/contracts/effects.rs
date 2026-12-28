@@ -275,23 +275,26 @@ pub(crate) fn try_parse_crash_callback_delegation<'tokens, 'source>(
     }
     let (binder, mut rest) = after_from.take_identifier()?;
     let (mapped, facts) = if rest.at_punctuation(PunctuationKind::LeftParen) {
-        let arg_start = rest;
-        let (args, after_args) = crate::expressions::parse::parse_expression_list(
+        let argument_start = rest;
+        let (arguments, after_arguments) = crate::expressions::parse::parse_expression_list(
             syntax_trees,
             rest,
             crate::expressions::parse::ListKind::TypeApplication,
         )?;
-        let span = arg_start.source_span_until(after_args);
-        let handles: Vec<_> = syntax_trees.expressions.expression_handles(args).to_vec();
+        let span = argument_start.source_span_until(after_arguments);
+        let handles: Vec<_> = syntax_trees
+            .expressions
+            .expression_handles(arguments)
+            .to_vec();
         let mut fact_span = arena::HandleSpan::empty();
-        for expr in handles {
+        for expression in handles {
             let handle = syntax_trees
                 .items
-                .append_proof_fact(ProofFact::Expression(expr));
+                .append_proof_fact(ProofFact::Expression(expression));
             syntax_trees.items.set_proof_fact_source_span(handle, span);
             fact_span.push_contiguous(handle);
         }
-        rest = after_args;
+        rest = after_arguments;
         (true, fact_span)
     } else {
         (false, arena::HandleSpan::empty())
@@ -375,16 +378,16 @@ mod tests {
                             contract.kind
                         {
                             let binder = contract.binding.as_ref().unwrap().as_str(&parsed);
-                            let arg_count = parsed.items.proof_facts(contract.facts).len();
-                            delegations.push((axis, mapped, binder.to_owned(), arg_count));
+                            let proof_fact_count = parsed.items.proof_facts(contract.facts).len();
+                            delegations.push((axis, mapped, binder.to_owned(), proof_fact_count));
                         }
                     }
                 }
                 Item::Trait(trait_def) if trait_def.name.as_str(&parsed) == "Runner" => {
-                    let sig = parsed
+                    let signature = parsed
                         .items
                         .state_signature(parsed.items.state_signatures(trait_def.machines)[0]);
-                    for contract in parsed.items.capability_contracts(sig.contracts) {
+                    for contract in parsed.items.capability_contracts(signature.contracts) {
                         match contract.kind {
                             CapabilityContractKind::Crashes {
                                 cause: CrashCause::Trap,
@@ -397,8 +400,14 @@ mod tests {
                             }
                             CapabilityContractKind::CallbackDelegation { axis, mapped } => {
                                 let binder = contract.binding.as_ref().unwrap().as_str(&parsed);
-                                let arg_count = parsed.items.proof_facts(contract.facts).len();
-                                delegations.push((axis, mapped, binder.to_owned(), arg_count));
+                                let proof_fact_count =
+                                    parsed.items.proof_facts(contract.facts).len();
+                                delegations.push((
+                                    axis,
+                                    mapped,
+                                    binder.to_owned(),
+                                    proof_fact_count,
+                                ));
                             }
                             CapabilityContractKind::Ensures
                             | CapabilityContractKind::EnsuresForResultCase { .. }

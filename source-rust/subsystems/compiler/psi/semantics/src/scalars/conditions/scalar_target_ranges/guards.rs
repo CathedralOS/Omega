@@ -221,9 +221,9 @@ impl GroundRange<'_, '_, '_> {
                     BigInt::from_u64(1),
                 )));
         }
-        let ty = self.index.value_type(left)?;
-        self.value(left, ty, cut, depth + 1)?;
-        self.value(right, ty, cut, depth + 1)?;
+        let value_type = self.index.value_type(left)?;
+        self.value(left, value_type, cut, depth + 1)?;
+        self.value(right, value_type, cut, depth + 1)?;
         self.steps.push(match comparison {
             Comparison::Equal => Step::Equal,
             Comparison::Less => Step::LessThan,
@@ -497,19 +497,19 @@ impl GroundRange<'_, '_, '_> {
     }
 
     pub(super) fn exact_operand(&mut self, id: ValueId, cut: Point) -> Option<ScalarTerm> {
-        let ty = self.index.value_type(id)?;
-        let ScalarType::Integer(integer) = ty else {
+        let value_type = self.index.value_type(id)?;
+        let ScalarType::Integer(integer) = value_type else {
             return None;
         };
         self.steps.clear();
-        self.value(id, ty, cut, 0)?;
+        self.value(id, value_type, cut, 0)?;
         let [Step::Observation(observation)] = self.steps.as_slice() else {
             return None;
         };
         match observation {
             ScalarRangeObservation::Application(application) => Some(ScalarTerm::Application {
                 application: *application,
-                scalar_type: ty,
+                scalar_type: value_type,
             }),
             ScalarRangeObservation::Literal(literal) => {
                 let value = match integer.sign() {

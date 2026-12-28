@@ -3,9 +3,9 @@
 //   2 = NE/NONZERO, 3 = EQ/ZERO, 4 = U64_LT, 5 = I64_LT,
 //   6 = U64_GE, 7 = I64_GE, 8 = U64_LE, 9 = U64_GT.
 machine invert_branch_cond_kind(
-    branch_cond_kind: u64
+    branch_condition_kind: u64
 ) -> u64 {
-    transition branch_cond_kind {
+    transition branch_condition_kind {
         2u64 -> 3u64, // NE <-> EQ
         3u64 -> 2u64, // EQ <-> NE
         4u64 -> 6u64, // U64_LT <-> U64_GE
@@ -21,9 +21,9 @@ machine invert_branch_cond_kind(
 }
 
 machine x86_jcc_opcode(
-    branch_cond_kind: u64
+    branch_condition_kind: u64
 ) -> u8 {
-    transition branch_cond_kind {
+    transition branch_condition_kind {
         2u64 -> 133u8, // 0x85 JNE
         3u64 -> 132u8, // 0x84 JE
         4u64 -> 130u8, // 0x82 JB (unsigned <)
@@ -39,9 +39,9 @@ machine x86_jcc_opcode(
 }
 
 machine arm64_bcond_code(
-    branch_cond_kind: u64
+    branch_condition_kind: u64
 ) -> u8 {
-    transition branch_cond_kind {
+    transition branch_condition_kind {
         2u64 -> 1u8, // NE
         3u64 -> 0u8, // EQ
         4u64 -> 3u8, // LO/CC (unsigned <)

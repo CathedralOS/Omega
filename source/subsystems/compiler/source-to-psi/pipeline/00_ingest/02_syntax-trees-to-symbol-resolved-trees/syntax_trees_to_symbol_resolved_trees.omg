@@ -122,13 +122,14 @@ machine check_static_arg_scan(
 machine check_phase1_blocks_and_calls(
     spec: Stage02ResolveSpec
 ) -> bool8 {
-    let ok_00: bool8 = |s2_00|::validate_asm_block_adjacent_and_exit(0u32, 0u32, spec.asm_block_exit, true, 1u32, true, true, 1u32, 0u32) == |s2_00|::ASM_CFG_OK;
-    let ok_01: bool8 = check_static_arg_scan(spec.machine_arg_count);
-    let ok_02: bool8 = |s2_02|::visible_prefix_count_in_block(spec.enclosing_stmt_ordinal, 2u32) == 5u32;
-    let ok_04: bool8 = |s2_04|::validate_match_arm_pattern_arity(spec.pattern_component_count, 2u32);
-    let ok_05: bool8 = |s2_05|::classify_static_selection_operand(spec.selection_symbol_valid, false, false, false) == |s2_05|::SEL_OPERAND_SIMPLE_SYMBOL;
-    let ok_06: bool8 = |s2_06|::callable_needs_value_symbol_pass(spec.evidence_bound_count, 0u64, 0u64, false, 0u64);
-    ok_00 && ok_01 && ok_02 && ok_04 && ok_05 && ok_06
+    let first_check_passed: bool8 = |s2_00|::validate_asm_block_adjacent_and_exit(0u32, 0u32, spec.asm_block_exit, true, 1u32, true, true, 1u32, 0u32) == |s2_00|::ASM_CFG_OK;
+    let check_static_argument_scan_result: bool8 = check_static_arg_scan(spec.machine_arg_count);
+    let visible_prefix_count_in_block_result: bool8 = |s2_02|::visible_prefix_count_in_block(spec.enclosing_stmt_ordinal, 2u32) == 5u32;
+    let second_check_passed: bool8 = |s2_04|::validate_match_arm_pattern_arity(spec.pattern_component_count, 2u32);
+    let third_check_passed: bool8 = |s2_05|::classify_static_selection_operand(spec.selection_symbol_valid, false, false, false) == |s2_05|::SEL_OPERAND_SIMPLE_SYMBOL;
+    let fourth_check_passed: bool8 = |s2_06|::callable_needs_value_symbol_pass(spec.evidence_bound_count, 0u64, 0u64, false, 0u64);
+    first_check_passed && check_static_argument_scan_result && visible_prefix_count_in_block_result && second_check_passed && third_check_passed
+        && fourth_check_passed
 }
 
 machine check_invalid_symbol_handle(
@@ -147,13 +148,14 @@ machine check_scalar_numeric_landing(
 machine check_phase2_constants_and_targets(
     spec: Stage02ResolveSpec
 ) -> bool8 {
-    let ok_07: bool8 = check_invalid_symbol_handle();
-    let ok_08: bool8 = |s2_08|::is_structural_scalar_carrier(spec.scalar_builtin_atom);
-    let ok_09: bool8 = |s2_09|::classify_closed_application_precheck(true, true, spec.closed_app_arg_count, 2u64, false, false) == |s2_09|::APP_PREP_PROCEED;
-    let ok_10: bool8 = check_scalar_numeric_landing(spec.declared_landing);
-    let ok_11: bool8 = |s2_11|::validate_proposition_binder_kind(spec.proposition_binder_kind) == |s2_11|::PROP_OUTCOME_TYPE;
-    let ok_12: bool8 = |s2_12|::route_receiver_call_dispatch(spec.receiver_kind, false, false, false) == |s2_12|::DISPATCH_ROUTE_LOCAL_TYPE;
-    ok_07 && ok_08 && ok_09 && ok_10 && ok_11 && ok_12
+    let check_invalid_symbol_handle_result: bool8 = check_invalid_symbol_handle();
+    let is_structural_scalar_carrier_result: bool8 = |s2_08|::is_structural_scalar_carrier(spec.scalar_builtin_atom);
+    let first_check_passed: bool8 = |s2_09|::classify_closed_application_precheck(true, true, spec.closed_app_arg_count, 2u64, false, false) == |s2_09|::APP_PREP_PROCEED;
+    let check_scalar_numeric_landing_result: bool8 = check_scalar_numeric_landing(spec.declared_landing);
+    let second_check_passed: bool8 = |s2_11|::validate_proposition_binder_kind(spec.proposition_binder_kind) == |s2_11|::PROP_OUTCOME_TYPE;
+    let route_receiver_call_dispatch_result: bool8 = |s2_12|::route_receiver_call_dispatch(spec.receiver_kind, false, false, false) == |s2_12|::DISPATCH_ROUTE_LOCAL_TYPE;
+    check_invalid_symbol_handle_result && is_structural_scalar_carrier_result && first_check_passed && check_scalar_numeric_landing_result && second_check_passed
+        && route_receiver_call_dispatch_result
 }
 
 machine check_declared_alias_use(
@@ -192,13 +194,14 @@ machine check_carrier_binder_scan(
 machine check_phase3_types_and_closures(
     spec: Stage02ResolveSpec
 ) -> bool8 {
-    let ok_13: bool8 = check_declared_alias_use(spec.matches_alias_param);
-    let ok_14: bool8 = check_closure_cursor_state();
-    let ok_15: bool8 = check_carrier_binder_scan(spec.has_type_param_binder);
-    let ok_16: bool8 = |s2_16|::classify_constructor_relabel_action(spec.relabel_expr_kind, false, false, false, false, false, false, 0u32) == |s2_16|::RELABEL_DESCEND_BLOCK_TAIL;
-    let ok_17: bool8 = |s2_17|::join_closure(spec.left_closure, 0u32) == |s2_17|::CLOSURE_CONST_BINDER;
-    let ok_18: bool8 = |s2_18|::classify_termination_interface(spec.terminates_guarantee, false, false) == |s2_18|::TERM_PUBLISHED_TERMINATES;
-    ok_13 && ok_14 && ok_15 && ok_16 && ok_17 && ok_18
+    let check_declared_alias_use_result: bool8 = check_declared_alias_use(spec.matches_alias_param);
+    let check_closure_cursor_state_result: bool8 = check_closure_cursor_state();
+    let check_carrier_binder_scan_result: bool8 = check_carrier_binder_scan(spec.has_type_param_binder);
+    let check_passed: bool8 = |s2_16|::classify_constructor_relabel_action(spec.relabel_expr_kind, false, false, false, false, false, false, 0u32) == |s2_16|::RELABEL_DESCEND_BLOCK_TAIL;
+    let join_closure_result: bool8 = |s2_17|::join_closure(spec.left_closure, 0u32) == |s2_17|::CLOSURE_CONST_BINDER;
+    let classify_termination_interface_result: bool8 = |s2_18|::classify_termination_interface(spec.terminates_guarantee, false, false) == |s2_18|::TERM_PUBLISHED_TERMINATES;
+    check_declared_alias_use_result && check_closure_cursor_state_result && check_carrier_binder_scan_result && check_passed && join_closure_result
+        && classify_termination_interface_result
 }
 
 machine check_sym_key_invalid(
@@ -219,13 +222,14 @@ machine check_runtime_callable_scopes(
 machine check_phase4_names_and_scopes(
     spec: Stage02ResolveSpec
 ) -> bool8 {
-    let ok_19: bool8 = check_sym_key_invalid();
-    let ok_20: bool8 = |s2_20|::classify_binder_role(spec.binder_param_kind, false) == |s2_20|::BINDER_ROLE_TYPE;
-    let ok_21: bool8 = |s2_21|::should_register_file_import(spec.has_non_product_qualifier, true, false);
-    let ok_22: bool8 = check_runtime_callable_scopes();
-    let ok_23: bool8 = |s2_23|::ehk_is_valid(|s2_23|::ExprHandleKey { arena_index: 1u32, generation: spec.expr_handle_generation });
-    let ok_24: bool8 = |s2_24|::validate_service_application(spec.service_is_generic, true, false) == |s2_24|::REACH_OK;
-    ok_19 && ok_20 && ok_21 && ok_22 && ok_23 && ok_24
+    let check_symbol_key_invalid_result: bool8 = check_sym_key_invalid();
+    let classify_binder_role_result: bool8 = |s2_20|::classify_binder_role(spec.binder_param_kind, false) == |s2_20|::BINDER_ROLE_TYPE;
+    let should_register_file_import_result: bool8 = |s2_21|::should_register_file_import(spec.has_non_product_qualifier, true, false);
+    let check_runtime_callable_scopes_result: bool8 = check_runtime_callable_scopes();
+    let ehk_is_valid_result: bool8 = |s2_23|::ehk_is_valid(|s2_23|::ExprHandleKey { arena_index: 1u32, generation: spec.expr_handle_generation });
+    let validate_service_application_result: bool8 = |s2_24|::validate_service_application(spec.service_is_generic, true, false) == |s2_24|::REACH_OK;
+    check_symbol_key_invalid_result && classify_binder_role_result && should_register_file_import_result && check_runtime_callable_scopes_result
+        && ehk_is_valid_result && validate_service_application_result
 }
 
 machine check_alias_owner_updates(
@@ -248,19 +252,19 @@ machine check_application_name_need(
 machine check_phase5_tables_and_slots(
     spec: Stage02ResolveSpec
 ) -> bool8 {
-    let ok_25: bool8 = |s2_25|::carrier_has_fixed_roster_slot(spec.fixed_roster_bits);
-    let ok_26: bool8 = |s2_26|::expected_trait_or_callable_binder_kind(spec.trait_binder_kind) == |s2_26|::SYMBOL_KIND_CONFORMANCE_PARAMETER;
-    let ok_27: bool8 = check_alias_owner_updates(spec.alias_application_count);
-    let ok_28: bool8 = check_application_name_need(spec.app_kind);
-    let ok_29: bool8 = |s2_29|::classify_trait_parameter_slot_flags(spec.slot_parameter_kind, false) == |s2_29|::SLOT_FLAG_PROPOSITION;
-    ok_25 && ok_26 && ok_27 && ok_28 && ok_29
+    let carrier_has_fixed_roster_slot_result: bool8 = |s2_25|::carrier_has_fixed_roster_slot(spec.fixed_roster_bits);
+    let first_check_passed: bool8 = |s2_26|::expected_trait_or_callable_binder_kind(spec.trait_binder_kind) == |s2_26|::SYMBOL_KIND_CONFORMANCE_PARAMETER;
+    let check_alias_owner_updates_result: bool8 = check_alias_owner_updates(spec.alias_application_count);
+    let check_application_name_need_result: bool8 = check_application_name_need(spec.app_kind);
+    let second_check_passed: bool8 = |s2_29|::classify_trait_parameter_slot_flags(spec.slot_parameter_kind, false) == |s2_29|::SLOT_FLAG_PROPOSITION;
+    carrier_has_fixed_roster_slot_result && first_check_passed && check_alias_owner_updates_result && check_application_name_need_result && second_check_passed
 }
 
 public machine admit_stage02_resolve_closure(
     spec: Stage02ResolveSpec
 ) -> Stage02ResolveEnvelopeResult {
-    let arg_ok: bool8 = |s2_03|::should_run_call_machine_argument_resolution(spec.machine_arg_count);
-    let outcome: Stage02ResolveEnvelopeResult = match !arg_ok {
+    let argument_valid: bool8 = |s2_03|::should_run_call_machine_argument_resolution(spec.machine_arg_count);
+    let outcome: Stage02ResolveEnvelopeResult = match !argument_valid {
         true -> Stage02ResolveEnvelopeResult {
                 status: STAGE02_ERR_ARG_GATE,
                 arg_resolution_active: false,

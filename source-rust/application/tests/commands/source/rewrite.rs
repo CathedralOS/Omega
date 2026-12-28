@@ -7,10 +7,10 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn run_omega(cwd: &Path, args: &[&str]) -> Output {
+fn run_omega(working_directory: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(args)
-        .current_dir(cwd)
+        .args(arguments)
+        .current_dir(working_directory)
         .output()
         .expect("spawn omega")
 }
@@ -68,8 +68,8 @@ fn rewrite_help_and_errors_list_every_registered_rule_in_order() {
 
 #[test]
 fn redundant_terminates_strips_private_terminating_and_preserves_cyclic_callees_and_public() {
-    let dir = TemporaryDirectory::create("source-rewrite-terminates", false).unwrap();
-    let main_path = dir.path().join("main.omg");
+    let directory = TemporaryDirectory::create("source-rewrite-terminates", false).unwrap();
+    let main_path = directory.path().join("main.omg");
     let original = "\
 // Keep leading comment
 machine leaf(
@@ -126,7 +126,7 @@ machine main()
     fs::write(&main_path, original).unwrap();
 
     // Baseline program checks cleanly.
-    let baseline = run_omega(dir.path(), &["--check", "main.omg"]);
+    let baseline = run_omega(directory.path(), &["--check", "main.omg"]);
     assert!(
         baseline.status.success(),
         "baseline failed: {}",
@@ -135,7 +135,7 @@ machine main()
 
     // `--check` reports proposed edits, exits 1, and leaves file untouched.
     let check_before = run_omega(
-        dir.path(),
+        directory.path(),
         &[
             "source",
             "rewrite",
@@ -163,7 +163,7 @@ machine main()
     // Applying the rewrite strips `terminates?` from `leaf` and `wrapper`,
     // while preserving `spin`, `calls_spin`, `exported`, and `main`.
     let applied = run_omega(
-        dir.path(),
+        directory.path(),
         &["source", "rewrite", "redundant-terminates", "main.omg"],
     );
     assert!(
@@ -190,7 +190,7 @@ machine main()
 
     // Subsequent `--check` is clean (exit 0) and `omega --check` passes.
     let check_after = run_omega(
-        dir.path(),
+        directory.path(),
         &[
             "source",
             "rewrite",
@@ -205,7 +205,7 @@ machine main()
         String::from_utf8_lossy(&check_after.stdout),
         String::from_utf8_lossy(&check_after.stderr)
     );
-    let recheck = run_omega(dir.path(), &["--check", "main.omg"]);
+    let recheck = run_omega(directory.path(), &["--check", "main.omg"]);
     assert!(
         recheck.status.success(),
         "recheck failed:\n{}",
@@ -216,7 +216,7 @@ machine main()
 #[test]
 fn call_markers_follow_the_checked_call_when_two_files_use_the_same_name() {
     let directory = TemporaryDirectory::create("source-rewrite-same-name", false).unwrap();
-    let main = directory.path().join("main.omg");
+    let main_path = directory.path().join("main.omg");
     let other = directory.path().join("other.omg");
     let root = "\
 use other.omg as other;
@@ -233,7 +233,7 @@ public machine read() -> u64 suspends? {
 }
 machine read_count() -> u64 suspends? { 20u64 }
 ";
-    fs::write(&main, root).unwrap();
+    fs::write(&main_path, root).unwrap();
     fs::write(&other, imported).unwrap();
     let applied = run_omega(
         directory.path(),
@@ -241,7 +241,7 @@ machine read_count() -> u64 suspends? { 20u64 }
     );
     assert!(applied.status.success(), "{applied:?}");
     assert_eq!(
-        fs::read_to_string(main).unwrap(),
+        fs::read_to_string(main_path).unwrap(),
         root.replace("suspends? blocks? read_count", "blocks? read_count"),
     );
     assert_eq!(
@@ -324,8 +324,8 @@ machine main() blocks? {
 
 #[test]
 fn redundant_effect_clauses_and_call_markers_strip_unused_opt_outs_and_keep_reaches() {
-    let dir = TemporaryDirectory::create("source-rewrite-effects", false).unwrap();
-    let main_path = dir.path().join("main.omg");
+    let directory = TemporaryDirectory::create("source-rewrite-effects", false).unwrap();
+    let main_path = directory.path().join("main.omg");
     let original = "\
 // Helper comment
 machine clean_helper(
@@ -372,7 +372,7 @@ machine main()
 ";
     fs::write(&main_path, original).unwrap();
 
-    let baseline = run_omega(dir.path(), &["--check", "main.omg"]);
+    let baseline = run_omega(directory.path(), &["--check", "main.omg"]);
     assert!(
         baseline.status.success(),
         "baseline failed:\n{}",
@@ -380,7 +380,7 @@ machine main()
     );
 
     let applied = run_omega(
-        dir.path(),
+        directory.path(),
         &[
             "source",
             "rewrite",
@@ -432,7 +432,7 @@ machine main()
 
     // Re-running `--check` is clean and `omega --check` passes.
     let check_after = run_omega(
-        dir.path(),
+        directory.path(),
         &[
             "source",
             "rewrite",
@@ -448,7 +448,7 @@ machine main()
         String::from_utf8_lossy(&check_after.stdout),
         String::from_utf8_lossy(&check_after.stderr)
     );
-    let recheck = run_omega(dir.path(), &["--check", "main.omg"]);
+    let recheck = run_omega(directory.path(), &["--check", "main.omg"]);
     assert!(
         recheck.status.success(),
         "recheck failed:\n{}",
@@ -458,18 +458,21 @@ machine main()
 
 #[test]
 fn invalid_usage_analysis_failure_and_pending_journal_report_distinct_exit_statuses() {
-    let dir = TemporaryDirectory::create("source-rewrite-errors", false).unwrap();
-    let main_path = dir.path().join("main.omg");
+    let directory = TemporaryDirectory::create("source-rewrite-errors", false).unwrap();
+    let main_path = directory.path().join("main.omg");
     let invalid = "machine main() -> u64 { true }\n";
     fs::write(&main_path, invalid).unwrap();
 
     // Unknown rule -> usage error exit 2.
-    let unknown = run_omega(dir.path(), &["source", "rewrite", "not-a-rule", "main.omg"]);
+    let unknown = run_omega(
+        directory.path(),
+        &["source", "rewrite", "not-a-rule", "main.omg"],
+    );
     assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
 
     // Baseline check failure -> distinct nonzero exit (NOT 0, 1, or 2), writes nothing.
     let bad_check = run_omega(
-        dir.path(),
+        directory.path(),
         &[
             "source",
             "rewrite",
@@ -492,9 +495,9 @@ fn invalid_usage_analysis_failure_and_pending_journal_report_distinct_exit_statu
         "machine f() -> u64 terminates? { 1u64 }\nmachine main() { let _x: u64 = f(); }\n",
     )
     .unwrap();
-    fs::create_dir_all(dir.path().join(".omega-rewrite-recovery")).unwrap();
+    fs::create_dir_all(directory.path().join(".omega-rewrite-recovery")).unwrap();
     let blocked = run_omega(
-        dir.path(),
+        directory.path(),
         &["source", "rewrite", "redundant-terminates", "main.omg"],
     );
     let blocked_code = blocked.status.code().unwrap_or(0);
@@ -508,8 +511,8 @@ fn invalid_usage_analysis_failure_and_pending_journal_report_distinct_exit_statu
 
 #[test]
 fn redundant_invokes_strips_unused_handler_clause_and_keeps_live_handler() {
-    let dir = TemporaryDirectory::create("source-rewrite-invokes", false).unwrap();
-    let main_path = dir.path().join("main.omg");
+    let directory = TemporaryDirectory::create("source-rewrite-invokes", false).unwrap();
+    let main_path = directory.path().join("main.omg");
     let original = "\
 data Callback = machine(v: u64) -> u64 reaches none;
 
@@ -550,7 +553,7 @@ machine main()
 ";
     fs::write(&main_path, original).unwrap();
 
-    let baseline = run_omega(dir.path(), &["--check", "main.omg"]);
+    let baseline = run_omega(directory.path(), &["--check", "main.omg"]);
     assert!(
         baseline.status.success(),
         "baseline failed:\n{}",
@@ -558,7 +561,7 @@ machine main()
     );
 
     let applied = run_omega(
-        dir.path(),
+        directory.path(),
         &["source", "rewrite", "redundant-invokes", "main.omg"],
     );
     assert!(
@@ -582,7 +585,7 @@ machine main()
         &updated[used_start..]
     );
 
-    let recheck = run_omega(dir.path(), &["--check", "main.omg"]);
+    let recheck = run_omega(directory.path(), &["--check", "main.omg"]);
     assert!(
         recheck.status.success(),
         "recheck failed:\n{}",

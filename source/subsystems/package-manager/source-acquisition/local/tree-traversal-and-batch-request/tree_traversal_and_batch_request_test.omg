@@ -47,15 +47,15 @@ public machine test_worker_sizing_and_work_queue_lifecycle()
     assert_eq_u64(|ttbr|::capture_worker_count(1u64, 10u64, false), 1u64);
 
     // Normal drain closes queue when active and pending both reach 0
-    let s1: |ttbr|::WorkQueueState = |ttbr|::work_queue_finish_one(|ttbr|::WorkQueueState { pending: 0u64, active: 1u64, closed: false }, false);
-    assert_eq_u64(s1.active, 0u64);
-    assert_eq_bool(s1.closed, true);
+    let work_queue_state: |ttbr|::WorkQueueState = |ttbr|::work_queue_finish_one(|ttbr|::WorkQueueState { pending: 0u64, active: 1u64, closed: false }, false);
+    assert_eq_u64(work_queue_state.active, 0u64);
+    assert_eq_bool(work_queue_state.closed, true);
 
     // Panic clears pending items and closes queue so waiting siblings unblock
-    let s2: |ttbr|::WorkQueueState = |ttbr|::work_queue_finish_one(|ttbr|::WorkQueueState { pending: 5u64, active: 2u64, closed: false }, true);
-    assert_eq_u64(s2.pending, 0u64);
-    assert_eq_u64(s2.active, 1u64);
-    assert_eq_bool(s2.closed, true);
+    let work_queue_state_2: |ttbr|::WorkQueueState = |ttbr|::work_queue_finish_one(|ttbr|::WorkQueueState { pending: 5u64, active: 2u64, closed: false }, true);
+    assert_eq_u64(work_queue_state_2.pending, 0u64);
+    assert_eq_u64(work_queue_state_2.active, 1u64);
+    assert_eq_bool(work_queue_state_2.closed, true);
 }
 
 public machine test_directory_handle_eviction_and_closing_sweep_names()

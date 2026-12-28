@@ -135,7 +135,7 @@ fn streaming_content_fingerprints_match_materialized_wire_bytes() {
         kind: ContentAlgebraKind::IntervalSet,
         parameter: "Address".into(),
     };
-    let expr = ContentProjectionExpression::IntervalSet(vec![(
+    let expression = ContentProjectionExpression::IntervalSet(vec![(
         ContentProjectionScalar::SubjectField(vec!["base".into()]),
         ContentProjectionScalar::Add(
             Box::new(ContentProjectionScalar::SubjectField(vec!["base".into()])),
@@ -158,17 +158,17 @@ fn streaming_content_fingerprints_match_materialized_wire_bytes() {
     encode_fingerprint_string("8", &mut expected);
     let mut ref_hash = wire::fnv1a::Fnv1a::new();
     ref_hash.bytes(&expected);
-    assert_eq!(expr.report_fingerprint(&algebra), ref_hash.finish());
+    assert_eq!(expression.report_fingerprint(&algebra), ref_hash.finish());
 
-    let param = PlaceId::new(1).expect("param");
+    let parameter = PlaceId::new(1).expect("param");
     let result = PlaceId::new(2).expect("result");
     let cons = ContentConservation::new(
         algebra,
-        projection(param, ContentPlaceVersion::Entry, "bytes"),
+        projection(parameter, ContentPlaceVersion::Entry, "bytes"),
         projection(result, ContentPlaceVersion::Current, "bytes"),
     );
     let places = BTreeMap::from([
-        (param, StructuralPlaceKind::Parameter { position: 0 }),
+        (parameter, StructuralPlaceKind::Parameter { position: 0 }),
         (result, StructuralPlaceKind::Result),
     ]);
     assert!(

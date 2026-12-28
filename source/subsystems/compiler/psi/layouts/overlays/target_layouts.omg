@@ -59,18 +59,18 @@ machine find_insert_pos_step(
 
 machine shift_right_step(
     pairs: @mutable [OverlapPair],
-    insert_pos: u64,
+    insert_position: u64,
     cursor: u64
 )
-    requires insert_pos <= cursor
+    requires insert_position <= cursor
     requires cursor < pairs.length
-    terminates by cursor - insert_pos
+    terminates by cursor - insert_position
 {
-    match cursor == insert_pos {
+    match cursor == insert_position {
         true -> {},
         false -> {
             pairs[cursor] = pairs[cursor - 1u64];
-            shift_right_step(pairs, insert_pos, cursor - 1u64)
+            shift_right_step(pairs, insert_position, cursor - 1u64)
         }
     };
 }
@@ -112,30 +112,30 @@ machine sweep_inner_step(
     a_end: u64,
     a_field: u32,
     right_index: u64,
-    out: @mutable [OverlapPair],
-    out_len: u64
+    output: @mutable [OverlapPair],
+    output_length: u64
 ) -> OverlapSweepResult
     requires byte_length <= intervals.length
     requires right_index <= byte_length
-    requires out_len <= out.length
-    ensures result.count <= out.length
+    requires output_length <= output.length
+    ensures result.count <= output.length
     terminates by byte_length - right_index
 {
     let outcome: OverlapSweepResult = match right_index == byte_length {
-        true -> OverlapSweepResult { ok: true, count: out_len },
+        true -> OverlapSweepResult { ok: true, count: output_length },
         false -> {
             let right: BitInterval = intervals[right_index];
             match right.start >= a_end {
-                true -> OverlapSweepResult { ok: true, count: out_len },
+                true -> OverlapSweepResult { ok: true, count: output_length },
                 false -> {
                     match right.field_id != a_field {
                         true -> {
                             let ab: OverlapPair = OverlapPair { a: a_field, b: right.field_id };
                             let ba: OverlapPair = OverlapPair { a: right.field_id, b: a_field };
-                            let ab_pos: u64 = find_insert_pos_step(out, 0u64, out_len, ab);
-                            let ab_exists: bool8 = ab_pos < out_len && pair_eq(out[ab_pos], ab);
-                            let ba_pos: u64 = find_insert_pos_step(out, 0u64, out_len, ba);
-                            let ba_exists: bool8 = ba_pos < out_len && pair_eq(out[ba_pos], ba);
+                            let ab_pos: u64 = find_insert_pos_step(output, 0u64, output_length, ab);
+                            let ab_exists: bool8 = ab_pos < output_length && pair_eq(output[ab_pos], ab);
+                            let ba_pos: u64 = find_insert_pos_step(output, 0u64, output_length, ba);
+                            let ba_exists: bool8 = ba_pos < output_length && pair_eq(output[ba_pos], ba);
                             let needed: u64 = (
                                 match ab_exists {
                                     true -> 0u64,
@@ -147,24 +147,33 @@ machine sweep_inner_step(
                                     false -> 1u64
                                 }
                             );
-                            match needed > out.length - out_len {
+                            match needed > output.length - output_length {
                                 true -> OverlapSweepResult { ok: false, count: 0u64 },
                                 false -> {
-                                    let second_value: OverlapSweepResult = insert_pair_sorted(out, out_len, ab);
-                                    match second_value.ok {
+                                    let insert_pair_sorted_result: OverlapSweepResult = insert_pair_sorted(output, output_length, ab);
+                                    match insert_pair_sorted_result.ok {
                                         false -> OverlapSweepResult { ok: false, count: 0u64 },
                                         true -> {
-                                            let r2: OverlapSweepResult = insert_pair_sorted(out, second_value.count, ba);
-                                            match r2.ok {
+                                            let overlap_sweep_result: OverlapSweepResult = insert_pair_sorted(output, insert_pair_sorted_result.count, ba);
+                                            match overlap_sweep_result.ok {
                                                 false -> OverlapSweepResult { ok: false, count: 0u64 },
-                                                true -> sweep_inner_step(intervals, byte_length, a_end, a_field, right_index + 1u64, out, r2.count)
+                                                true ->
+                                                    sweep_inner_step(
+                                                        intervals,
+                                                        byte_length,
+                                                        a_end,
+                                                        a_field,
+                                                        right_index + 1u64,
+                                                        output,
+                                                        overlap_sweep_result.count
+                                                    )
                                             }
                                         }
                                     }
                                 }
                             }
                         },
-                        false -> sweep_inner_step(intervals, byte_length, a_end, a_field, right_index + 1u64, out, out_len)
+                        false -> sweep_inner_step(intervals, byte_length, a_end, a_field, right_index + 1u64, output, output_length)
                     }
                 }
             }
@@ -177,23 +186,23 @@ machine sweep_outer_step(
     intervals: @[BitInterval],
     left_index: u64,
     byte_length: u64,
-    out: @mutable [OverlapPair],
-    out_len: u64
+    output: @mutable [OverlapPair],
+    output_length: u64
 ) -> OverlapSweepResult
     requires left_index <= byte_length
     requires byte_length <= intervals.length
-    requires out_len <= out.length
-    ensures result.count <= out.length
+    requires output_length <= output.length
+    ensures result.count <= output.length
     terminates by byte_length - left_index
 {
     let outcome: OverlapSweepResult = match left_index == byte_length {
-        true -> OverlapSweepResult { ok: true, count: out_len },
+        true -> OverlapSweepResult { ok: true, count: output_length },
         false -> {
             let left: BitInterval = intervals[left_index];
-            let next_res: OverlapSweepResult = sweep_inner_step(intervals, byte_length, left.end, left.field_id, left_index + 1u64, out, out_len);
-            match next_res.ok {
+            let next_result: OverlapSweepResult = sweep_inner_step(intervals, byte_length, left.end, left.field_id, left_index + 1u64, output, output_length);
+            match next_result.ok {
                 false -> OverlapSweepResult { ok: false, count: 0u64 },
-                true -> sweep_outer_step(intervals, left_index + 1u64, byte_length, out, next_res.count)
+                true -> sweep_outer_step(intervals, left_index + 1u64, byte_length, output, next_result.count)
             }
         }
     };
@@ -203,12 +212,12 @@ machine sweep_outer_step(
 public machine overlapping_fields_from_sorted_intervals(
     intervals: @[BitInterval],
     byte_length: u64,
-    out: @mutable [OverlapPair]
+    output: @mutable [OverlapPair]
 ) -> OverlapSweepResult
     requires byte_length <= intervals.length
-    ensures result.count <= out.length
+    ensures result.count <= output.length
 {
-    sweep_outer_step(intervals, 0u64, byte_length, out, 0u64)
+    sweep_outer_step(intervals, 0u64, byte_length, output, 0u64)
 }
 
 machine pair_bsearch_step(
@@ -271,17 +280,17 @@ public machine overlapping_fields_intersects(
                     match pair_eq(target, first) {
                         true -> true,
                         false -> {
-                            let last_idx: u64 = byte_length - 1u64;
-                            let last: OverlapPair = pairs[last_idx];
+                            let last_index: u64 = byte_length - 1u64;
+                            let last: OverlapPair = pairs[last_index];
                             match pair_lt(last, target) {
                                 true -> false,
                                 false ->
                                     match pair_eq(target, last) {
                                         true -> true,
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> false,
-                                                false -> pair_bsearch_step(pairs, 1u64, last_idx - 1u64, target)
+                                                false -> pair_bsearch_step(pairs, 1u64, last_index - 1u64, target)
                                             }
                                     }
                             }
@@ -444,17 +453,17 @@ public machine realization_overlay_group(
                     match field == first.field {
                         true -> first.group,
                         false -> {
-                            let last_idx: u64 = byte_length - 1u64;
-                            let last: TargetOverlayMember = members[last_idx];
+                            let last_index: u64 = byte_length - 1u64;
+                            let last: TargetOverlayMember = members[last_index];
                             match field > last.field {
                                 true -> TARGET_GROUP_NOT_FOUND,
                                 false ->
                                     match field == last.field {
                                         true -> last.group,
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> TARGET_GROUP_NOT_FOUND,
-                                                false -> overlay_group_bsearch_step(members, 1u64, last_idx - 1u64, field)
+                                                false -> overlay_group_bsearch_step(members, 1u64, last_index - 1u64, field)
                                             }
                                     }
                             }

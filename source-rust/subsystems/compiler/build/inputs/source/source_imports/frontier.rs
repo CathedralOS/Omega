@@ -57,11 +57,11 @@ fn hash_root_bytes(bytes: &[u8]) -> u32 {
 
 #[inline]
 fn last_separator(bytes: &[u8]) -> Option<usize> {
-    let sep = std::path::MAIN_SEPARATOR as u8;
+    let separator = std::path::MAIN_SEPARATOR as u8;
     let mut index = bytes.len();
     while index > 0 {
         index -= 1;
-        if bytes[index] == sep {
+        if bytes[index] == separator {
             return Some(index);
         }
     }

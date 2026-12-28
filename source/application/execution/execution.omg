@@ -12,9 +12,9 @@
 // - `alpha_entry/` — standalone Alpha execution entry glue
 // - `policy_test.omg`, `run_test.omg` — package tests
 
-use host_cpu_features.omg as hcpu;
-use observation_and_cases.omg as obs;
-use policy.omg as pol;
+use host_cpu_features.omg;
+use observation_and_cases.omg;
+use policy.omg;
 use run.omg as run_mod;
 
 public machine admits_host_observations(
@@ -22,35 +22,38 @@ public machine admits_host_observations(
     target: u8,
     contained: bool8
 ) -> bool8
-    reaches none {
-    |hcpu|::admits_host_observations(host, target, contained)
+    reaches none
+{
+    |host_cpu_features|::admits_host_observations(host, target, contained)
 }
 
 public machine write_u64_decimal(
     out: @mutable [u8],
     position: u64,
     value: u64
-) -> |obs|::FormatResult
-    requires position <= out.length {
-    |obs|::write_u64_decimal(out, position, value)
+) -> |observation_and_cases|::FormatResult
+    requires position <= out.length
+{
+    |observation_and_cases|::write_u64_decimal(out, position, value)
 }
 
 public machine write_i32_decimal(
     out: @mutable [u8],
     position: u64,
     value: i32
-) -> |obs|::FormatResult
-    requires position <= out.length {
-    |obs|::write_i32_decimal(out, position, value)
+) -> |observation_and_cases|::FormatResult
+    requires position <= out.length
+{
+    |observation_and_cases|::write_i32_decimal(out, position, value)
 }
 
 public machine format_termination_tsv(
     out: @mutable [u8],
-    kind: |pol|::PsiTerminationKind,
+    kind: |policy|::PsiTerminationKind,
     exit_code: i32,
     detail: @[u8]
-) -> |obs|::FormatResult {
-    |obs|::format_termination_tsv(out, kind, exit_code, detail)
+) -> |observation_and_cases|::FormatResult {
+    |observation_and_cases|::format_termination_tsv(out, kind, exit_code, detail)
 }
 
 public machine format_work_tsv(
@@ -58,8 +61,8 @@ public machine format_work_tsv(
     psi_work_budget: u64,
     work_used: u64,
     work_schedule_label: @[u8]
-) -> |obs|::FormatResult {
-    |obs|::format_work_tsv(out, psi_work_budget, work_used, work_schedule_label)
+) -> |observation_and_cases|::FormatResult {
+    |observation_and_cases|::format_work_tsv(out, psi_work_budget, work_used, work_schedule_label)
 }
 
 public machine format_case_work_tsv(
@@ -69,88 +72,90 @@ public machine format_case_work_tsv(
     work_schedule_label: @[u8],
     has_fingerprint: bool8,
     program_fingerprint: @[u8; 32],
-    branches: @[|obs|::BranchExecutionRow]
-) -> |obs|::FormatResult {
-    |obs|::format_case_work_tsv(out, psi_work_budget, work_used, work_schedule_label, has_fingerprint, program_fingerprint, branches)
+    branches: @[|observation_and_cases|::BranchExecutionRow]
+) -> |observation_and_cases|::FormatResult {
+    |observation_and_cases|::format_case_work_tsv(out, psi_work_budget, work_used, work_schedule_label, has_fingerprint, program_fingerprint, branches)
 }
 
 public machine format_results_tsv_header(
     out: @mutable [u8]
-) -> |obs|::FormatResult {
-    |obs|::format_results_tsv_header(out)
+) -> |observation_and_cases|::FormatResult {
+    |observation_and_cases|::format_results_tsv_header(out)
 }
 
 public machine append_results_tsv_row(
     out: @mutable [u8],
     position: u64,
     case_name: @[u8],
-    kind: |pol|::PsiTerminationKind,
+    kind: |policy|::PsiTerminationKind,
     exit_code: i32,
     detail: @[u8]
-) -> |obs|::FormatResult
-    requires position <= out.length {
-    |obs|::append_results_tsv_row(out, position, case_name, kind, exit_code, detail)
+) -> |observation_and_cases|::FormatResult
+    requires position <= out.length
+{
+    |observation_and_cases|::append_results_tsv_row(out, position, case_name, kind, exit_code, detail)
 }
 
 public machine extract_file_stem(
     path: @[u8]
-) -> |obs|::TextSpan {
-    |obs|::extract_file_stem(path)
+) -> |observation_and_cases|::TextSpan {
+    |observation_and_cases|::extract_file_stem(path)
 }
 
 public machine search_seen_case_name(
     seen_indices: @[u64],
     seen_count: u64,
-    spans: @[|obs|::TextSpan],
+    spans: @[|observation_and_cases|::TextSpan],
     pool: @[u8],
-    needle: |obs|::TextSpan
-) -> |obs|::CaseSearchResult
-    requires seen_count <= seen_indices.length {
-    |obs|::search_seen_case_name(seen_indices, seen_count, spans, pool, needle)
+    needle: |observation_and_cases|::TextSpan
+) -> |observation_and_cases|::CaseSearchResult
+    requires seen_count <= seen_indices.length
+{
+    |observation_and_cases|::search_seen_case_name(seen_indices, seen_count, spans, pool, needle)
 }
 
 public machine validate_distinct_case_names(
-    spans: @[|obs|::TextSpan],
+    spans: @[|observation_and_cases|::TextSpan],
     pool: @[u8],
     seen_indices: @mutable [u64]
 ) -> u8 {
-    |obs|::validate_distinct_case_names(spans, pool, seen_indices)
+    |observation_and_cases|::validate_distinct_case_names(spans, pool, seen_indices)
 }
 
 public machine should_retain_case_artifacts(
     keep_artifacts: bool8,
-    terminations: @[|pol|::PsiTerminationKind]
+    terminations: @[|policy|::PsiTerminationKind]
 ) -> bool8 {
-    |obs|::should_retain_case_artifacts(keep_artifacts, terminations)
+    |observation_and_cases|::should_retain_case_artifacts(keep_artifacts, terminations)
 }
 
 public machine format_entry_ram_filename(
     out: @mutable [u8],
     prefix: @[u8],
     position: u32
-) -> |obs|::FormatResult {
-    |obs|::format_entry_ram_filename(out, prefix, position)
+) -> |observation_and_cases|::FormatResult {
+    |observation_and_cases|::format_entry_ram_filename(out, prefix, position)
 }
 
 public machine format_case_output_filename(
     out: @mutable [u8],
     case_name: @[u8],
     suffix: @[u8]
-) -> |obs|::FormatResult {
-    |obs|::format_case_output_filename(out, case_name, suffix)
+) -> |observation_and_cases|::FormatResult {
+    |observation_and_cases|::format_case_output_filename(out, case_name, suffix)
 }
 
 public machine format_private_entry_ram_row(
     out: @mutable [u8],
     position: u32,
     contents: @[u8]
-) -> |obs|::FormatResult {
-    |obs|::format_private_entry_ram_row(out, position, contents)
+) -> |observation_and_cases|::FormatResult {
+    |observation_and_cases|::format_private_entry_ram_row(out, position, contents)
 }
 
 public machine contained_default_limits(
-) -> |pol|::ContainedPolicyLimits {
-    |pol|::contained_default_limits()
+) -> |policy|::ContainedPolicyLimits {
+    |policy|::contained_default_limits()
 }
 
 public machine resolve_run_work_budget(
@@ -158,67 +163,67 @@ public machine resolve_run_work_budget(
     explicit_budget: u64,
     is_contained: bool8
 ) -> u64 {
-    |pol|::resolve_run_work_budget(has_explicit_budget, explicit_budget, is_contained)
+    |policy|::resolve_run_work_budget(has_explicit_budget, explicit_budget, is_contained)
 }
 
 public machine resolve_cases_work_budget(
     has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> u64 {
-    |pol|::resolve_cases_work_budget(has_explicit_budget, explicit_budget)
+    |policy|::resolve_cases_work_budget(has_explicit_budget, explicit_budget)
 }
 
 public machine should_stream_live_output(
     stream_output: bool8,
     keep_artifacts: bool8
 ) -> bool8 {
-    |pol|::should_stream_live_output(stream_output, keep_artifacts)
+    |policy|::should_stream_live_output(stream_output, keep_artifacts)
 }
 
 public machine classify_terminal_outcome(
     succeeded: bool8,
     unavailable_before_guest_effects: bool8
-) -> |pol|::TerminalOutcomeKind {
-    |pol|::classify_terminal_outcome(succeeded, unavailable_before_guest_effects)
+) -> |policy|::TerminalOutcomeKind {
+    |policy|::classify_terminal_outcome(succeeded, unavailable_before_guest_effects)
 }
 
 public machine classify_psi_termination(
-    outcome: |pol|::TerminalOutcomeKind,
-    status: |pol|::ExecutionStatusKind
-) -> |pol|::PsiTerminationKind {
-    |pol|::classify_psi_termination(outcome, status)
+    outcome: |policy|::TerminalOutcomeKind,
+    status: |policy|::ExecutionStatusKind
+) -> |policy|::PsiTerminationKind {
+    |policy|::classify_psi_termination(outcome, status)
 }
 
 public machine is_termination_complete(
-    kind: |pol|::PsiTerminationKind
+    kind: |policy|::PsiTerminationKind
 ) -> bool8 {
-    |pol|::is_termination_complete(kind)
+    |policy|::is_termination_complete(kind)
 }
 
 public machine observation_record_has_detail_column(
-    kind: |pol|::PsiTerminationKind
+    kind: |policy|::PsiTerminationKind
 ) -> bool8 {
-    |pol|::observation_record_has_detail_column(kind)
+    |policy|::observation_record_has_detail_column(kind)
 }
 
 public machine is_valid_case_name(
     bytes: @[u8]
 ) -> bool8 {
-    |pol|::is_valid_case_name(bytes)
+    |policy|::is_valid_case_name(bytes)
 }
 
 public machine validate_work_budget(
     has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> bool8 {
-    |pol|::validate_work_budget(has_explicit_budget, explicit_budget)
+    |policy|::validate_work_budget(has_explicit_budget, explicit_budget)
 }
 
 public machine admit_contained_execution(
     has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> bool8 {
-    |pol|::admit_contained_execution(has_explicit_budget, explicit_budget)
+    |policy|::admit_contained_execution(has_explicit_budget, explicit_budget)
 }
 
 public machine present_terminal_exit_status(
@@ -321,6 +326,7 @@ public machine artifact_read_window(
     limit_bytes: u64,
     capacity: u64
 ) -> |run_mod|::ArtifactReadWindow
-    ensures result.length <= capacity {
+    ensures result.length <= capacity
+{
     |run_mod|::artifact_read_window(has_limit, limit_bytes, capacity)
 }

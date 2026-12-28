@@ -379,8 +379,8 @@ machine maybe_collapse_u8_to_word(
         true ->
             match dag[in0].node_kind == NODE_WIDENING && dag[in0].widen_op == WIDEN_OP_EXTEND && dag[in0].extension == EXT_UNSIGNED_BYTE {
                 true -> {
-                    let bytes_idx: u64 = dag[in0].in0;
-                    dag[index] = make_extend_node(EXT_UNSIGNED_BYTE_TO_WORD, bytes_idx);
+                    let bytes_index: u64 = dag[in0].in0;
+                    dag[index] = make_extend_node(EXT_UNSIGNED_BYTE_TO_WORD, bytes_index);
                 },
                 false -> {}
             },
@@ -390,16 +390,16 @@ machine maybe_collapse_u8_to_word(
 
 machine select_forward_pass(
     dag: @mutable [WideningDagNode],
-    dag_len: u64,
+    dag_length: u64,
     index: u64,
     width: u8,
     caps: u32,
     allow_fused: bool8
 ) -> bool8
-    requires dag_len <= dag.length && index <= dag_len
-    terminates by dag_len - index
+    requires dag_length <= dag.length && index <= dag_length
+    terminates by dag_length - index
 {
-    let outcome: bool8 = match index < dag_len {
+    let outcome: bool8 = match index < dag_length {
         false -> true,
         true -> {
             let nk: u8 = dag[index].node_kind;
@@ -411,17 +411,17 @@ machine select_forward_pass(
             match {
                 !allow_fused && nk == NODE_WIDENING && wop == WIDEN_OP_EXTEND && ext == EXT_SIGNED_HALFWORD -> {
                     maybe_collapse_u8_to_word(dag, index, in0);
-                    select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
+                    select_forward_pass(dag, dag_length, index + 1u64, width, caps, allow_fused)
                 },
-                nk != NODE_BINARY -> select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused),
-                !(in0 < dag_len && in1 < dag_len) -> false,
+                nk != NODE_BINARY -> select_forward_pass(dag, dag_length, index + 1u64, width, caps, allow_fused),
+                !(in0 < dag_length && in1 < dag_length) -> false,
                 _ ->
                     match is_raw_narrow_load(@dag[in0], width) || is_raw_narrow_load(@dag[in1], width) {
                         true -> false,
                         false -> {
                             match allow_fused {
                                 true -> {
-                                    let fused: WideningFuseResult = widening_try_fuse(@dag[..], dag_len, bop, in0, in1);
+                                    let fused: WideningFuseResult = widening_try_fuse(@dag[..], dag_length, bop, in0, in1);
                                     match fused.matched && widening_instruction_supported(fused.widen_op, fused.extension, caps) {
                                         true -> {
                                             dag[index] = WideningDagNode {
@@ -440,7 +440,7 @@ machine select_forward_pass(
                                 },
                                 false -> {}
                             };
-                            select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
+                            select_forward_pass(dag, dag_length, index + 1u64, width, caps, allow_fused)
                         }
                     }
             }
@@ -451,29 +451,29 @@ machine select_forward_pass(
 
 machine clear_live_loop(
     live: @mutable [bool8],
-    dag_len: u64,
+    dag_length: u64,
     index: u64
 )
-    requires dag_len <= live.length && index <= dag_len
-    terminates by dag_len - index
+    requires dag_length <= live.length && index <= dag_length
+    terminates by dag_length - index
 {
-    match index < dag_len {
+    match index < dag_length {
         false -> {},
         true -> {
             live[index] = false;
-            clear_live_loop(live, dag_len, index + 1u64)
+            clear_live_loop(live, dag_length, index + 1u64)
         }
     };
 }
 
 machine mark_live_if_in_bounds(
     target: u64,
-    dag_len: u64,
+    dag_length: u64,
     live: @mutable [bool8]
 )
-    requires dag_len <= live.length
+    requires dag_length <= live.length
 {
-    match target < dag_len {
+    match target < dag_length {
         true -> {
             live[target] = true;
         },
@@ -483,29 +483,29 @@ machine mark_live_if_in_bounds(
 
 machine mark_node_inputs_live(
     node: @WideningDagNode,
-    dag_len: u64,
+    dag_length: u64,
     live: @mutable [bool8]
 )
-    requires dag_len <= live.length
+    requires dag_length <= live.length
 {
     match node.node_kind == NODE_BINARY {
         true -> {
-            mark_live_if_in_bounds(node.in0, dag_len, live);
-            mark_live_if_in_bounds(node.in1, dag_len, live);
+            mark_live_if_in_bounds(node.in0, dag_length, live);
+            mark_live_if_in_bounds(node.in1, dag_length, live);
         },
         false ->
             match node.node_kind == NODE_SIGN_EXTEND {
-                true -> mark_live_if_in_bounds(node.in0, dag_len, live),
+                true -> mark_live_if_in_bounds(node.in0, dag_length, live),
                 false ->
                     match node.node_kind == NODE_WIDENING {
                         true -> {
-                            mark_live_if_in_bounds(node.in0, dag_len, live);
+                            mark_live_if_in_bounds(node.in0, dag_length, live);
                             match node.widen_op == WIDEN_OP_PRODUCT || node.widen_op == WIDEN_OP_ACCUMULATE {
-                                true -> mark_live_if_in_bounds(node.in1, dag_len, live),
+                                true -> mark_live_if_in_bounds(node.in1, dag_length, live),
                                 false -> {}
                             };
                             match node.widen_op == WIDEN_OP_ACCUMULATE {
-                                true -> mark_live_if_in_bounds(node.in2, dag_len, live),
+                                true -> mark_live_if_in_bounds(node.in2, dag_length, live),
                                 false -> {}
                             };
                         },
@@ -522,12 +522,12 @@ data BackwardLivenessResult {
 
 machine backward_liveness_loop(
     dag: @[WideningDagNode],
-    dag_len: u64,
+    dag_length: u64,
     remaining: u64,
     live: @mutable [bool8],
     live_count: u64
 ) -> BackwardLivenessResult
-    requires dag_len <= dag.length && dag_len <= live.length && remaining <= dag_len && live_count <= dag_len - remaining
+    requires dag_length <= dag.length && dag_length <= live.length && remaining <= dag_length && live_count <= dag_length - remaining
     terminates by remaining
 {
     let outcome: BackwardLivenessResult = match remaining == 0u64 {
@@ -536,13 +536,13 @@ machine backward_liveness_loop(
             let index: u64 = remaining - 1u64;
             match live[index] {
                 true -> {
-                    mark_node_inputs_live(@dag[index], dag_len, live);
-                    backward_liveness_loop(dag, dag_len, index, live, live_count + 1u64)
+                    mark_node_inputs_live(@dag[index], dag_length, live);
+                    backward_liveness_loop(dag, dag_length, index, live, live_count + 1u64)
                 },
                 false ->
                     match dag[index].node_kind == NODE_LOAD {
                         true -> BackwardLivenessResult { ok: false, live_count: 0u64 },
-                        false -> backward_liveness_loop(dag, dag_len, index, live, live_count)
+                        false -> backward_liveness_loop(dag, dag_length, index, live, live_count)
                     }
             }
         }
@@ -552,12 +552,12 @@ machine backward_liveness_loop(
 
 machine lookup_pos_if_in_bounds(
     target: u64,
-    dag_len: u64,
+    dag_length: u64,
     positions: @[u64]
 ) -> u64
-    requires dag_len <= positions.length
+    requires dag_length <= positions.length
 {
-    transition target < dag_len {
+    transition target < dag_length {
         true -> positions[target],
         false -> target
     }
@@ -565,17 +565,17 @@ machine lookup_pos_if_in_bounds(
 
 machine compact_live_dag_loop(
     dag: @mutable [WideningDagNode],
-    dag_len: u64,
+    dag_length: u64,
     live: @[bool8],
     positions: @mutable [u64],
     index: u64,
     retained: u64
 ) -> u64
-    requires dag_len <= dag.length && dag_len <= live.length && dag_len <= positions.length
-    requires index <= dag_len && retained <= index
-    terminates by dag_len - index
+    requires dag_length <= dag.length && dag_length <= live.length && dag_length <= positions.length
+    requires index <= dag_length && retained <= index
+    terminates by dag_length - index
 {
-    let outcome: u64 = match index < dag_len {
+    let outcome: u64 = match index < dag_length {
         false -> retained,
         true ->
             match live[index] {
@@ -589,15 +589,15 @@ machine compact_live_dag_loop(
                     let raw1: u64 = dag[index].in1;
                     let raw2: u64 = dag[index].in2;
                     let new_in0: u64 = match nk == NODE_BINARY || nk == NODE_SIGN_EXTEND || nk == NODE_WIDENING {
-                        true -> lookup_pos_if_in_bounds(raw0, dag_len, @positions[..]),
+                        true -> lookup_pos_if_in_bounds(raw0, dag_length, @positions[..]),
                         false -> raw0
                     };
                     let new_in1: u64 = match nk == NODE_BINARY || (nk == NODE_WIDENING && (wo == WIDEN_OP_PRODUCT || wo == WIDEN_OP_ACCUMULATE)) {
-                        true -> lookup_pos_if_in_bounds(raw1, dag_len, @positions[..]),
+                        true -> lookup_pos_if_in_bounds(raw1, dag_length, @positions[..]),
                         false -> raw1
                     };
                     let new_in2: u64 = match nk == NODE_WIDENING && wo == WIDEN_OP_ACCUMULATE {
-                        true -> lookup_pos_if_in_bounds(raw2, dag_len, @positions[..]),
+                        true -> lookup_pos_if_in_bounds(raw2, dag_length, @positions[..]),
                         false -> raw2
                     };
                     positions[index] = retained;
@@ -611,11 +611,11 @@ machine compact_live_dag_loop(
                         in1: new_in1,
                         in2: new_in2
                     };
-                    compact_live_dag_loop(dag, dag_len, live, positions, index + 1u64, retained + 1u64)
+                    compact_live_dag_loop(dag, dag_length, live, positions, index + 1u64, retained + 1u64)
                 },
                 false -> {
                     positions[index] = 0u64;
-                    compact_live_dag_loop(dag, dag_len, live, positions, index + 1u64, retained)
+                    compact_live_dag_loop(dag, dag_length, live, positions, index + 1u64, retained)
                 }
             }
     };
@@ -650,8 +650,8 @@ public machine widening_select_into(
                             match back.live_count == dag_len {
                                 true -> WideningSelectResult { ok: true, new_len: dag_len, new_root: root },
                                 false -> {
-                                    let new_len: u64 = compact_live_dag_loop(dag, dag_len, @live_scratch[..], pos_scratch, 0u64, 0u64);
-                                    WideningSelectResult { ok: true, new_len: new_len, new_root: pos_scratch[root] }
+                                    let new_length: u64 = compact_live_dag_loop(dag, dag_len, @live_scratch[..], pos_scratch, 0u64, 0u64);
+                                    WideningSelectResult { ok: true, new_len: new_length, new_root: pos_scratch[root] }
                                 }
                             }
                     }

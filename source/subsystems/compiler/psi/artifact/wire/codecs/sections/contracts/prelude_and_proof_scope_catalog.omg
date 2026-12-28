@@ -21,7 +21,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/contracts/prelude_catalog/wire_primitives.omg as pre_wire;
-use codecs/sections/contracts/prelude_catalog/theorem_and_carrier_sections.omg as pre_thm;
+use codecs/sections/contracts/prelude_catalog/theorem_and_carrier_sections.omg;
 use codecs/sections/contracts/prelude_catalog/scalar_qualifications_and_quotients.omg as pre_qual;
 use codecs/sections/contracts/prelude_catalog/proof_scope_and_applications.omg as pre_scope;
 
@@ -216,19 +216,19 @@ public machine decode_prelude_and_proof_scope(
     offset: u64,
     proof: @mutable u64,
     identity_count: u64,
-    param_types_scratch: @mutable [u32]
+    parameter_types_scratch: @mutable [u32]
 ) -> PreludeAndProofScopeResult {
-    let theorem_params: SectionCountResult = decode_theorem_parameters(bytes, $proof);
-    let theorem_apps: SectionCountResult = match theorem_params.status == |codec|::CODEC_OK {
-        true -> decode_theorem_applications(bytes, theorem_params.next),
-        false -> |pre_wire|::failed_section_count(theorem_params.status, offset)
+    let theorem_parameters: SectionCountResult = decode_theorem_parameters(bytes, $proof);
+    let theorem_apps: SectionCountResult = match theorem_parameters.status == |codec|::CODEC_OK {
+        true -> decode_theorem_applications(bytes, theorem_parameters.next),
+        false -> |pre_wire|::failed_section_count(theorem_parameters.status, offset)
     };
     let theorem_cites: SectionCountResult = match theorem_apps.status == |codec|::CODEC_OK {
         true -> decode_theorem_citations(bytes, theorem_apps.next),
         false -> |pre_wire|::failed_section_count(theorem_apps.status, offset)
     };
     let indexed_thms: SectionCountResult = match theorem_cites.status == |codec|::CODEC_OK {
-        true -> decode_indexed_theorems(bytes, theorem_cites.next, identity_count, param_types_scratch),
+        true -> decode_indexed_theorems(bytes, theorem_cites.next, identity_count, parameter_types_scratch),
         false -> |pre_wire|::failed_section_count(theorem_cites.status, offset)
     };
     let carriers: SectionCountResult = match indexed_thms.status == |codec|::CODEC_OK {
@@ -253,7 +253,7 @@ public machine decode_prelude_and_proof_scope(
         false -> |pre_wire|::failed_folded_constants(quotients.status, offset)
     };
     let applications: ScalarApplicationsResult = match folded.status == |codec|::CODEC_OK {
-        true -> decode_scalar_applications(bytes, folded.next, identity_count, param_types_scratch),
+        true -> decode_scalar_applications(bytes, folded.next, identity_count, parameter_types_scratch),
         false -> |pre_wire|::failed_scalar_applications(folded.status, offset)
     };
     transition applications.status != |codec|::CODEC_OK {
@@ -264,7 +264,7 @@ public machine decode_prelude_and_proof_scope(
                 rows: qualifications.rows,
                 proof_scope_start: applications.proof_scope.start,
                 next: applications.next,
-                theorem_parameter_count: theorem_params.count,
+                theorem_parameter_count: theorem_parameters.count,
                 theorem_application_count: theorem_apps.count,
                 theorem_citation_count: theorem_cites.count,
                 indexed_theorem_count: indexed_thms.count,
@@ -314,30 +314,30 @@ public machine decode_theorem_parameters(
     bytes: @[u8],
     offset: u64
 ) -> SectionCountResult {
-    |pre_thm|::decode_theorem_parameters(bytes, offset)
+    |theorem_and_carrier_sections|::decode_theorem_parameters(bytes, offset)
 }
 
 public machine decode_theorem_applications(
     bytes: @[u8],
     offset: u64
 ) -> SectionCountResult {
-    |pre_thm|::decode_theorem_applications(bytes, offset)
+    |theorem_and_carrier_sections|::decode_theorem_applications(bytes, offset)
 }
 
 public machine decode_theorem_citations(
     bytes: @[u8],
     offset: u64
 ) -> SectionCountResult {
-    |pre_thm|::decode_theorem_citations(bytes, offset)
+    |theorem_and_carrier_sections|::decode_theorem_citations(bytes, offset)
 }
 
 public machine decode_indexed_theorems(
     bytes: @[u8],
     offset: u64,
     identity_count: u64,
-    param_types_scratch: @mutable [u32]
+    parameter_types_scratch: @mutable [u32]
 ) -> SectionCountResult {
-    |pre_thm|::decode_indexed_theorems(bytes, offset, identity_count, param_types_scratch)
+    |theorem_and_carrier_sections|::decode_indexed_theorems(bytes, offset, identity_count, parameter_types_scratch)
 }
 
 public machine decode_mathematical_carriers(
@@ -345,7 +345,7 @@ public machine decode_mathematical_carriers(
     offset: u64,
     identity_count: u64
 ) -> SectionCountResult {
-    |pre_thm|::decode_mathematical_carriers(bytes, offset, identity_count)
+    |theorem_and_carrier_sections|::decode_mathematical_carriers(bytes, offset, identity_count)
 }
 
 public machine decode_identity_formations(
@@ -353,7 +353,7 @@ public machine decode_identity_formations(
     offset: u64,
     identity_count: u64
 ) -> SectionCountResult {
-    |pre_thm|::decode_identity_formations(bytes, offset, identity_count)
+    |theorem_and_carrier_sections|::decode_identity_formations(bytes, offset, identity_count)
 }
 
 public machine read_membership_return(
@@ -398,16 +398,16 @@ public machine decode_proof_scope(
     bytes: @[u8],
     offset: u64,
     identity_count: u64,
-    param_types_scratch: @mutable [u32]
+    parameter_types_scratch: @mutable [u32]
 ) -> ProofScopeResult {
-    |pre_scope|::decode_proof_scope(bytes, offset, identity_count, param_types_scratch)
+    |pre_scope|::decode_proof_scope(bytes, offset, identity_count, parameter_types_scratch)
 }
 
 public machine decode_scalar_applications(
     bytes: @[u8],
     offset: u64,
     identity_count: u64,
-    param_types_scratch: @mutable [u32]
+    parameter_types_scratch: @mutable [u32]
 ) -> ScalarApplicationsResult {
-    |pre_scope|::decode_scalar_applications(bytes, offset, identity_count, param_types_scratch)
+    |pre_scope|::decode_scalar_applications(bytes, offset, identity_count, parameter_types_scratch)
 }

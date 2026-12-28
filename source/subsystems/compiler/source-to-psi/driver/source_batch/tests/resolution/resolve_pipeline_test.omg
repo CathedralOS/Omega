@@ -1,19 +1,19 @@
 // Source text through resolution, checking and canonical publication.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program_to_psi}/retained_program_test.omg as verify;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {omega_source_text}/source_text.omg as text;
-use {omega_source_text}/source_text.omg as src;
+use {omega_source_text}/source_text.omg;
 use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as envelope;
 use driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use driver/source_batch/stages/prepare_source_batch.omg as preparation;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {prepared_source}/prepared_syntax_side_table.omg;
 use {syntax_trees_text}/types/types.omg as tref_mod;
 
 public trait ResolvePipelineTests {
@@ -48,17 +48,17 @@ public machine test_parse_and_resolve_full_program()
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
             require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
 
-            let point_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Point", |envelope|::STAGE02_NS_TYPE);
-            let coord_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Coord", |envelope|::STAGE02_NS_TYPE);
-            let origin_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "ORIGIN", |envelope|::STAGE02_NS_VALUE);
-            let sum_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "sum_point", |envelope|::STAGE02_NS_VALUE);
-            let finish_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, sum_sym, "finish", |envelope|::STAGE02_NS_VALUE);
+            let point_symbol: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Point", |envelope|::STAGE02_NS_TYPE);
+            let coord_symbol: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Coord", |envelope|::STAGE02_NS_TYPE);
+            let origin_symbol: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "ORIGIN", |envelope|::STAGE02_NS_VALUE);
+            let sum_symbol: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "sum_point", |envelope|::STAGE02_NS_VALUE);
+            let finish_symbol: u32 = |envelope|::resolved_lookup_symbol(@workspace, sum_symbol, "finish", |envelope|::STAGE02_NS_VALUE);
 
-            require_ok(point_sym != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(coord_sym != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(origin_sym != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(sum_sym != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(finish_sym != |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(point_symbol != |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(coord_symbol != |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(origin_symbol != |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(sum_symbol != |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(finish_symbol != |envelope|::STAGE02_SYMBOL_NONE);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -77,10 +77,10 @@ public machine test_parse_and_resolve_generics_and_match_bindings()
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
             require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
 
-            let option_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Option", |envelope|::STAGE02_NS_TYPE);
-            let some_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, option_sym, "Some", |envelope|::STAGE02_NS_VALUE);
-            require_ok(option_sym != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(some_sym != |envelope|::STAGE02_SYMBOL_NONE);
+            let option_symbol: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Option", |envelope|::STAGE02_NS_TYPE);
+            let some_symbol: u32 = |envelope|::resolved_lookup_symbol(@workspace, option_symbol, "Some", |envelope|::STAGE02_NS_VALUE);
+            require_ok(option_symbol != |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(some_symbol != |envelope|::STAGE02_SYMBOL_NONE);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -291,13 +291,13 @@ public machine test_domain_carriers_and_indices_resolve_in_their_own_scope()
             require_ok(live_t != selected_t);
             require_ok(|envelope|::resolved_lookup_symbol(@workspace, root, "T", |envelope|::STAGE02_NS_TYPE) == |envelope|::STAGE02_SYMBOL_NONE);
             require_ok(carrier != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(selects(|rside|::type_syms_slice(@workspace.resolved), carrier, 0u64));
+            require_ok(selects(|resolved_syntax_side_table|::type_syms_slice(@workspace.resolved), carrier, 0u64));
             require_ok(live_t != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(selects(|rside|::type_syms_slice(@workspace.resolved), live_t, 0u64));
+            require_ok(selects(|resolved_syntax_side_table|::type_syms_slice(@workspace.resolved), live_t, 0u64));
             require_ok(selected_t != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(selects(|rside|::type_syms_slice(@workspace.resolved), selected_t, 0u64));
+            require_ok(selects(|resolved_syntax_side_table|::type_syms_slice(@workspace.resolved), selected_t, 0u64));
             require_ok(selected_p != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(selects(|rside|::type_syms_slice(@workspace.resolved), selected_p, 0u64));
+            require_ok(selects(|resolved_syntax_side_table|::type_syms_slice(@workspace.resolved), selected_p, 0u64));
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -320,16 +320,16 @@ public machine test_membership_selects_the_variant_through_forward_aliases()
             let carrier: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
             let one: u32 = |envelope|::resolved_lookup_symbol(@workspace, carrier, "One", |envelope|::STAGE02_NS_VALUE);
             require_ok(one != 0);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == one);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == one);
             let forward: @[u8] = "machine f(x: Alias) -> bool8 { x in Alias::One } data Alias = Next; data Next = A<u8>; data A<T> { case One(value: T); }";
             require_ok(|envelope|::parse_and_resolve_text(forward, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
             let target: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
             let selected: u32 = |envelope|::resolved_lookup_symbol(@workspace, target, "One", |envelope|::STAGE02_NS_VALUE);
             require_ok(selected != 0);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == selected);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == selected);
             let external: @[u8] = "data A { case One; } machine f(x: A) -> bool8 { x in |m|::A::One }";
             require_ok(|envelope|::parse_and_resolve_text(external, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == |envelope|::STAGE02_SYMBOL_NONE);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -350,23 +350,23 @@ public machine test_membership_selects_only_a_unique_visible_domain()
             require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
             let point: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A::Point", |envelope|::STAGE02_NS_DOMAIN);
             require_ok(point != 0);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == point);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == point);
             let overloaded: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool8 { x in Point }";
             require_ok(|envelope|::parse_and_resolve_text(overloaded, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == |envelope|::STAGE02_SYMBOL_NONE);
             let bare: @[u8] = "data A {} domain A::Point; machine f(x: A) -> bool8 { x in Point }";
             require_ok(|envelope|::parse_and_resolve_text(bare, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
             let unique: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A::Point", |envelope|::STAGE02_NS_DOMAIN);
             require_ok(unique != 0);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == unique);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == unique);
             let generic: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool8 { x in u32::Selected::<u8> }";
             require_ok(|envelope|::parse_and_resolve_text(generic, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
             let selected: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "Selected", |envelope|::STAGE02_NS_DOMAIN);
             require_ok(selected != 0);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == selected);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == selected);
             let field: @[u8] = "data A { value: u8; } machine f(x: A) -> bool8 { x in A::value }";
             require_ok(|envelope|::parse_and_resolve_text(field, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == |envelope|::STAGE02_SYMBOL_NONE);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == |envelope|::STAGE02_SYMBOL_NONE);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -493,27 +493,27 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_PARAM);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_LOAD_LOCAL);
-            let test: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            require_ok(test.op == |lpir|::OP_CASE_TEST);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_PARAM);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_LOAD_LOCAL);
+            let test: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            require_ok(test.op == |lowered_program|::OP_CASE_TEST);
             require_ok(test.type_id == |types|::find_boolean(@workspace.typed.pool, 8));
             require_ok(test.arg_a == 2);
             require_ok(test.arg_b == 0);
-            require_ok(test.imm_u64 == (|rside|::expr_syms_get(@workspace.resolved, 1) as u64));
+            require_ok(test.imm_u64 == (|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) as u64));
             require_ok(workspace.lowered.arg_count == 0);
 
             let plain: @[u8] = "data A { case One; } data B { case One; } machine f(x: A) -> bool8 { x in A::One } machine g(y: B) -> bool8 { y in B::One }";
             require_ok(|envelope|::parse_through_check_text(plain, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let first: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            let second: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 5);
-            require_ok(first.op == |lpir|::OP_CASE_TEST);
-            require_ok(second.op == |lpir|::OP_CASE_TEST);
+            let first: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            let second: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 5);
+            require_ok(first.op == |lowered_program|::OP_CASE_TEST);
+            require_ok(second.op == |lowered_program|::OP_CASE_TEST);
             require_ok(first.imm_u64 != second.imm_u64);
-            let insts_mut_461: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_461.length {
+            let instructions_mutable_461: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_461.length {
                 true -> {
-                    insts_mut_461[2].imm_u64 = second.imm_u64;
+                    instructions_mutable_461[2].imm_u64 = second.imm_u64;
                 },
                 false -> {
                     crash Trap;
@@ -521,19 +521,19 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
             };
             |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
             require_ok(!workspace.verdict.admitted);
-            let insts_mut_464: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_464.length {
+            let instructions_mutable_464: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_464.length {
                 true -> {
-                    insts_mut_464[2] = first;
+                    instructions_mutable_464[2] = first;
                 },
                 false -> {
                     crash Trap;
                 }
             };
-            let insts_mut_465: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_465.length {
+            let instructions_mutable_465: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_465.length {
                 true -> {
-                    insts_mut_465[2].arg_a = 0;
+                    instructions_mutable_465[2].arg_a = 0;
                 },
                 false -> {
                     crash Trap;
@@ -541,19 +541,19 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
             };
             |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
             require_ok(!workspace.verdict.admitted);
-            let insts_mut_468: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_468.length {
+            let instructions_mutable_468: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_468.length {
                 true -> {
-                    insts_mut_468[2] = first;
+                    instructions_mutable_468[2] = first;
                 },
                 false -> {
                     crash Trap;
                 }
             };
-            let insts_mut_469: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_469.length {
+            let instructions_mutable_469: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_469.length {
                 true -> {
-                    insts_mut_469[2].type_id = |envelope|::STAGE03_TYPE_U64;
+                    instructions_mutable_469[2].type_id = |envelope|::STAGE03_TYPE_U64;
                 },
                 false -> {
                     crash Trap;
@@ -606,7 +606,7 @@ public machine test_membership_uses_the_operand_to_choose_a_domain()
             mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
             let forward: @[u8] = "machine f(x: u16) -> bool8 { x in Small } domain u16::Small; domain u8::Small;";
             require_ok(|envelope|::parse_through_prepare_text(forward, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 1) == 0);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1) == 0);
             require_ok(workspace.prepared.metrics.domain_checks_count == 1);
             let selected: u32 = |types|::membership_domains_get(@workspace.typed, 1);
             require_ok(selected > 0);
@@ -620,7 +620,7 @@ public machine test_membership_uses_the_operand_to_choose_a_domain()
             let explicit: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool8 { x in A::Point }";
             require_ok(|envelope|::parse_through_prepare_text(explicit, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
             require_ok(|types|::membership_domains_get(@workspace.typed, 1) != 0);
-            require_ok(|types|::membership_domains_get(@workspace.typed, 1) == |rside|::expr_syms_get(@workspace.resolved, 1));
+            require_ok(|types|::membership_domains_get(@workspace.typed, 1) == |resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1));
             let ambiguous: @[u8] = "data A {} data Alias = A; domain A::Point; domain Alias::Point; machine f(x: A) -> bool8 { x in Point }";
             match |envelope|::parse_through_prepare_text(ambiguous, @mutable workspace) {
                 |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_AMBIGUOUS),
@@ -653,7 +653,7 @@ public machine test_membership_respects_fixed_carriers_and_written_indices()
             require_ok(|envelope|::parse_through_prepare_text(literal, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
             let applied: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool8 { x in Selected::<u8> }";
             require_ok(|envelope|::parse_through_prepare_text(applied, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
-            require_ok(|types|::membership_domains_get(@workspace.typed, 1) == |rside|::expr_syms_get(@workspace.resolved, 1));
+            require_ok(|types|::membership_domains_get(@workspace.typed, 1) == |resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 1));
             require_ok(workspace.prepared.metrics.domain_checks_count == 1);
             let missing: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool8 { x in Selected }";
             match |envelope|::parse_through_prepare_text(missing, @mutable workspace) {
@@ -780,9 +780,9 @@ public machine test_domain_predicates_bind_the_subject_and_forward_names()
             mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
             let bounds: @[u8] = "domain u8::Small requires self > zero, self < 9; const zero: u8 = 0;";
             require_ok(|envelope|::parse_resolve_and_type_text(bounds, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-            let subject: u32 = |rside|::expr_syms_get(@workspace.resolved, 0);
+            let subject: u32 = |resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 0);
             require_ok(subject > 0);
-            require_ok(subject == |rside|::expr_syms_get(@workspace.resolved, 3));
+            require_ok(subject == |resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 3));
             require_ok((subject as u64) <= workspace.typed.sym_types.length);
             require_ok(|types|::sym_types_get(@workspace.typed, (subject - 1) as u64) == |types|::expr_types_get(@workspace.typed, 0));
             require_ok(|types|::expr_types_get(@workspace.typed, 2) == |envelope|::STAGE03_TYPE_BOOL);
@@ -811,29 +811,29 @@ public machine test_domain_membership_evaluates_the_subject_once_even_without_cl
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 7);
             // tick returns value 1. Both comparisons in f consume the same call result, value 2.
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 0);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).op == |lpir|::OP_GT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).arg_a == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).imm_u64 == 9);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).op == |lpir|::OP_LT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).arg_a == 2);
-            let both: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 6);
-            require_ok(both.op == |lpir|::OP_LOG_AND);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 0);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).op == |lowered_program|::OP_GT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).arg_a == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).imm_u64 == 9);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).op == |lowered_program|::OP_LT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).arg_a == 2);
+            let both: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 6);
+            require_ok(both.op == |lowered_program|::OP_LOG_AND);
             require_ok(both.arg_a == 4);
             require_ok(both.arg_b == 6);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_val_a == 7);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_val_a == 7);
 
             let empty: @[u8] = "domain u64::Any; machine tick() -> u64 { 4u64 } machine f() -> bool8 { tick() in Any }";
             require_ok(|envelope|::parse_through_check_text(empty, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_CONST_BOOL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 1);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_val_a == 3);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_CONST_BOOL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 1);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_val_a == 3);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -853,24 +853,24 @@ public machine test_indexed_domain_rebinds_each_closed_argument()
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 9);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).imm_u64 == 7);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).imm_u64 == 8);
-            let first: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            let second: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 5);
-            require_ok(first.op == |lpir|::OP_LE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).imm_u64 == 7);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).imm_u64 == 8);
+            let first: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            let second: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 5);
+            require_ok(first.op == |lowered_program|::OP_LE);
             require_ok(first.arg_a == 1);
             require_ok(first.arg_b == 2);
-            require_ok(second.op == |lpir|::OP_LE);
+            require_ok(second.op == |lowered_program|::OP_LE);
             require_ok(second.arg_a == 4);
             require_ok(second.arg_b == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_true == 2);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_val_a == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 8).op == |lpir|::OP_BLOCK_PARAM);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 3).term_val_a == 9);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_true == 2);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 5);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_val_a == 6);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 8).op == |lowered_program|::OP_BLOCK_PARAM);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 3).term_val_a == 9);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -890,17 +890,17 @@ public machine test_indexed_domain_facts_keep_the_outer_parameter()
             require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).imm_u64 == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 9);
-            let inner: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 3);
-            let outer: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 4);
-            require_ok(inner.op == |lpir|::OP_LE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).imm_u64 == 6);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 9);
+            let inner: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 3);
+            let outer: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 4);
+            require_ok(inner.op == |lowered_program|::OP_LE);
             require_ok(inner.arg_a == 1);
             require_ok(inner.arg_b == 3);
-            require_ok(outer.op == |lpir|::OP_NE);
+            require_ok(outer.op == |lowered_program|::OP_NE);
             require_ok(outer.arg_a == 1);
             require_ok(outer.arg_b == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).op == |lpir|::OP_LOG_AND);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).op == |lowered_program|::OP_LOG_AND);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -920,12 +920,12 @@ public machine test_indexed_domain_prepares_each_fact_over_one_subject()
             require_ok(|envelope|::parse_through_check_text(shared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).imm_u64 == 9);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).imm_u64 == 7);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).arg_a == 1);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).arg_b == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).arg_a == 1);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).arg_b == 4);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).imm_u64 == 9);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).imm_u64 == 7);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).arg_a == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).arg_b == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).arg_a == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).arg_b == 4);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -945,13 +945,13 @@ public machine test_indexed_domain_folds_and_binds_multiple_constants()
             require_ok(|envelope|::parse_through_check_text(bounds, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).imm_u64 == 1);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 7);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).type_id == |envelope|::STAGE03_TYPE_U64);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).op == |lpir|::OP_GE);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).arg_b == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_LE);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).arg_b == 3);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).imm_u64 == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 7);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).type_id == |envelope|::STAGE03_TYPE_U64);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).op == |lowered_program|::OP_GE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).arg_b == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_LE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).arg_b == 3);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1063,8 +1063,8 @@ public machine test_indexed_domain_keeps_an_uninstantiated_parameter_symbolic()
             require_ok(workspace.prepared.metrics.domain_checks_count == 1);
             require_ok(workspace.lowered.machine_count == 1);
             require_ok(workspace.lowered.inst_count == 1);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).imm_u64 == 42);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).imm_u64 == 42);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1122,17 +1122,17 @@ public machine test_domain_predicate_rebinds_self_for_each_membership()
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 7);
-            let left: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            let right: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 3);
-            require_ok(left.op == |lpir|::OP_LOAD_LOCAL);
-            require_ok(right.op == |lpir|::OP_LOAD_LOCAL);
+            let left: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            let right: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 3);
+            require_ok(left.op == |lowered_program|::OP_LOAD_LOCAL);
+            require_ok(right.op == |lowered_program|::OP_LOAD_LOCAL);
             require_ok(left.arg_a != right.arg_a);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_val_a == 4);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_BLOCK_PARAM);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 3).term_val_a == 7);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_val_a == 4);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_BLOCK_PARAM);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 3).term_val_a == 7);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1152,9 +1152,9 @@ public machine test_domain_predicate_replays_the_selected_case_fact()
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_LOAD_LOCAL);
-            let test: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            require_ok(test.op == |lpir|::OP_CASE_TEST);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_LOAD_LOCAL);
+            let test: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            require_ok(test.op == |lowered_program|::OP_CASE_TEST);
             require_ok(test.arg_a == 2);
             require_ok(|types|::fact_targets_get(@workspace.typed, 0) > 0);
             require_ok(test.imm_u64 == (|types|::fact_targets_get(@workspace.typed, 0) as u64));
@@ -1177,18 +1177,18 @@ public machine test_domain_predicates_compose_and_restore_the_outer_subject()
             require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 10);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).op == |lpir|::OP_LT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).arg_a == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).op == |lpir|::OP_GT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).arg_a == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_LOG_AND);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).arg_a == 4);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).arg_b == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 8).op == |lpir|::OP_NE);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 8).arg_a == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 9).op == |lpir|::OP_LOG_AND);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 9).arg_a == 7);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 9).arg_b == 9);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).op == |lowered_program|::OP_LT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).arg_a == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).op == |lowered_program|::OP_GT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).arg_a == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_LOG_AND);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).arg_a == 4);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).arg_b == 6);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 8).op == |lowered_program|::OP_NE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 8).arg_a == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 9).op == |lowered_program|::OP_LOG_AND);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 9).arg_a == 7);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 9).arg_b == 9);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1208,8 +1208,8 @@ public machine test_domain_membership_reads_the_carrier_and_checks_literal_width
             require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_DEREF);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).arg_a == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_DEREF);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).arg_a == 2);
             let large: @[u8] = "domain u8::Small requires self < 9; machine f() -> bool8 { 256 in Small }";
             require_ok(|envelope|::parse_through_check_text(large, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
             |envelope|::stage06_workspace_release(move workspace);
@@ -1229,31 +1229,31 @@ public machine test_short_circuit_value_in_a_call_argument()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let source: @[u8] = "machine tick(x: bool8) -> bool8 { x } machine choose(a: bool8, b: bool8, c: bool8) -> bool8 { tick(a || b && tick(c)) }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+            let ir: @|lowered_program|::LoweredProgram = @workspace.lowered;
             require_ok(ir.block_count == 7);
             require_ok(ir.inst_count == 13);
             // a skips b and the inner call. A failed b skips only that call.
-            require_ok(|lpir|::blocks_at(ir, 1).term_target_true == 3);
-            require_ok(|lpir|::blocks_at(ir, 1).term_target_false == 6);
-            require_ok(|lpir|::blocks_at(ir, 5).term_target_true == 7);
-            require_ok(|lpir|::blocks_at(ir, 5).term_target_false == 4);
-            require_ok(|lpir|::insts_at(ir, 8).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::blocks_at(ir, 6).term_val_a == 9);
-            require_ok(|lpir|::blocks_at(ir, 6).term_target_true == 3);
-            require_ok(|lpir|::blocks_at(ir, 6).term_target_false == 4);
-            require_ok(|lpir|::insts_at(ir, 9).op == |lpir|::OP_CONST_BOOL);
-            require_ok(|lpir|::insts_at(ir, 9).imm_u64 == 1);
-            require_ok(|lpir|::insts_at(ir, 10).op == |lpir|::OP_CONST_BOOL);
-            require_ok(|lpir|::insts_at(ir, 10).imm_u64 == 0);
-            require_ok(|lpir|::blocks_at(ir, 2).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(ir, 3).term_target_true == 5);
-            require_ok(|lpir|::insts_at(ir, 11).op == |lpir|::OP_BLOCK_PARAM);
-            require_ok(|lpir|::insts_at(ir, 12).op == |lpir|::OP_CALL);
+            require_ok(|lowered_program|::blocks_at(ir, 1).term_target_true == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 1).term_target_false == 6);
+            require_ok(|lowered_program|::blocks_at(ir, 5).term_target_true == 7);
+            require_ok(|lowered_program|::blocks_at(ir, 5).term_target_false == 4);
+            require_ok(|lowered_program|::insts_at(ir, 8).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_val_a == 9);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_target_true == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_target_false == 4);
+            require_ok(|lowered_program|::insts_at(ir, 9).op == |lowered_program|::OP_CONST_BOOL);
+            require_ok(|lowered_program|::insts_at(ir, 9).imm_u64 == 1);
+            require_ok(|lowered_program|::insts_at(ir, 10).op == |lowered_program|::OP_CONST_BOOL);
+            require_ok(|lowered_program|::insts_at(ir, 10).imm_u64 == 0);
+            require_ok(|lowered_program|::blocks_at(ir, 2).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(ir, 3).term_target_true == 5);
+            require_ok(|lowered_program|::insts_at(ir, 11).op == |lowered_program|::OP_BLOCK_PARAM);
+            require_ok(|lowered_program|::insts_at(ir, 12).op == |lowered_program|::OP_CALL);
             require_ok(ir.arg_count == 2);
-            require_ok(|lpir|::args_at(ir, 0) == 8);
-            require_ok(|lpir|::args_at(ir, 1) == 12);
-            require_ok(|lpir|::blocks_at(ir, 4).terminator_kind == |lpir|::TERM_RETURN);
-            require_ok(|lpir|::blocks_at(ir, 4).term_val_a == 13);
+            require_ok(|lowered_program|::args_at(ir, 0) == 8);
+            require_ok(|lowered_program|::args_at(ir, 1) == 12);
+            require_ok(|lowered_program|::blocks_at(ir, 4).terminator_kind == |lowered_program|::TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_val_a == 13);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1333,23 +1333,23 @@ public machine test_domain_call_binds_once_and_runs_for_each_subject()
             require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 11);
-            let echo: u32 = |lpir|::machines_at(@workspace.lowered, 0).spec_id;
-            let left: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 5);
-            let right: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 7);
+            let echo: u32 = |lowered_program|::machines_at(@workspace.lowered, 0).spec_id;
+            let left: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 5);
+            let right: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 7);
             require_ok(echo != 0);
-            require_ok(left.op == |lpir|::OP_CALL);
+            require_ok(left.op == |lowered_program|::OP_CALL);
             require_ok(left.arg_a == echo);
-            require_ok(right.op == |lpir|::OP_CALL);
+            require_ok(right.op == |lowered_program|::OP_CALL);
             require_ok(right.arg_a == echo);
             require_ok(workspace.lowered.arg_count == 2);
-            require_ok(|lpir|::args_at(@workspace.lowered, 0) == 5);
-            require_ok(|lpir|::args_at(@workspace.lowered, 1) == 7);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_val_a == 6);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_target_true == 6);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_target_false == 4);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 5).term_val_a == 8);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 10).op == |lpir|::OP_BLOCK_PARAM);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_val_a == 11);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 0) == 5);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 1) == 7);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_val_a == 6);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_target_true == 6);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_target_false == 4);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 5).term_val_a == 8);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 10).op == |lowered_program|::OP_BLOCK_PARAM);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_val_a == 11);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1370,15 +1370,15 @@ public machine test_domain_facts_share_the_prepared_call_and_its_result()
             require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 13);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::args_at(@workspace.lowered, 0) == 4);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 0) == 4);
             // Both tests consume tick(self). The following comparison uses the original self.
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_LT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).arg_a == 5);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 8).op == |lpir|::OP_GT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 8).arg_a == 5);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 11).op == |lpir|::OP_NE);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 11).arg_a == 4);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_LT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).arg_a == 5);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 8).op == |lowered_program|::OP_GT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 8).arg_a == 5);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 11).op == |lowered_program|::OP_NE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 11).arg_a == 4);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1449,15 +1449,15 @@ public machine test_domain_membership_facts_keep_separate_targets_for_one_subjec
             require_ok(first > 0);
             require_ok(second > 0);
             require_ok(first != second);
-            require_ok(|rside|::fact_syms_get(@workspace.resolved, 0) == first);
-            require_ok(|rside|::fact_syms_get(@workspace.resolved, 1) == second);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 0) != first);
-            require_ok(|rside|::expr_syms_get(@workspace.resolved, 0) != second);
+            require_ok(|resolved_syntax_side_table|::fact_syms_get(@workspace.resolved, 0) == first);
+            require_ok(|resolved_syntax_side_table|::fact_syms_get(@workspace.resolved, 1) == second);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 0) != first);
+            require_ok(|resolved_syntax_side_table|::expr_syms_get(@workspace.resolved, 0) != second);
             let tag: @[u8] = "data Player { case Alive; case Dead; } domain Player::Ready requires self in Player::Alive;";
             require_ok(|envelope|::parse_resolve_and_type_text(tag, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
             require_ok(|types|::fact_targets_get(@workspace.typed, 0) > 0);
             require_ok(|types|::fact_targets_get(@workspace.typed, 1) == 0);
-            require_ok(|rside|::fact_syms_get(@workspace.resolved, 1) == 0);
+            require_ok(|resolved_syntax_side_table|::fact_syms_get(@workspace.resolved, 1) == 0);
             let wrong: @[u8] = "domain u8::Other requires self in Small; domain u16::Small;";
             match |envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) {
                 |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_CARRIER),
@@ -1547,8 +1547,8 @@ public machine test_type_scoped_constants_keep_the_whole_name()
             require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
             require_ok(workspace.lowered.machine_count == 1);
             require_ok(workspace.lowered.inst_count == 1);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).imm_u64 == 42);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).imm_u64 == 42);
             |envelope|::stage05_workspace_release(move workspace);
         }
     };
@@ -1600,7 +1600,7 @@ public machine test_nested_machine_reads_package_constant()
             require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
             let constant: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "port", |envelope|::STAGE02_NS_VALUE);
             require_ok(constant != |envelope|::STAGE02_SYMBOL_NONE);
-            require_ok(selects(|rside|::expr_syms_slice(@workspace.resolved), constant, 0u64));
+            require_ok(selects(|resolved_syntax_side_table|::expr_syms_slice(@workspace.resolved), constant, 0u64));
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -1671,29 +1671,29 @@ public machine test_parse_and_resolve_refuses_duplicate_undeclared_and_self_let(
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
 
             // Negative 1: duplicate top-level data declaration.
-            let dup_src: @[u8] = "data Dup { value: u64; } data Dup { other: u64; }";
-            match |envelope|::parse_and_resolve_text(dup_src, @mutable workspace) {
+            let duplicate_source: @[u8] = "data Dup { value: u64; } data Dup { other: u64; }";
+            match |envelope|::parse_and_resolve_text(duplicate_source, @mutable workspace) {
                 |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_DECLARATION),
                 _ -> require_ok(false)
             };
 
             // Negative 2: undeclared parameter type.
-            let bad_type_src: @[u8] = "machine bad(item: MissingType) -> u64 { 0u64 }";
-            match |envelope|::parse_and_resolve_text(bad_type_src, @mutable workspace) {
+            let invalid_type_source: @[u8] = "machine bad(item: MissingType) -> u64 { 0u64 }";
+            match |envelope|::parse_and_resolve_text(invalid_type_source, @mutable workspace) {
                 |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
                 _ -> require_ok(false)
             };
 
             // Negative 3: undeclared identifier in machine body.
-            let bad_ident_src: @[u8] = "machine bad(item: u64) -> u64 { unknown_name }";
-            match |envelope|::parse_and_resolve_text(bad_ident_src, @mutable workspace) {
+            let invalid_ident_source: @[u8] = "machine bad(item: u64) -> u64 { unknown_name }";
+            match |envelope|::parse_and_resolve_text(invalid_ident_source, @mutable workspace) {
                 |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
                 _ -> require_ok(false)
             };
 
             // Negative 4: non-recursive local binding (`let value = value`).
-            let self_let_src: @[u8] = "machine bad() -> u64 { let value: u64 = value; value }";
-            match |envelope|::parse_and_resolve_text(self_let_src, @mutable workspace) {
+            let self_let_source: @[u8] = "machine bad() -> u64 { let value: u64 = value; value }";
+            match |envelope|::parse_and_resolve_text(self_let_source, @mutable workspace) {
                 |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
                 _ -> require_ok(false)
             };
@@ -1746,9 +1746,9 @@ public machine test_callable_aliases_have_structural_machine_types()
             require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
             let alias: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Read", |envelope|::STAGE02_NS_TYPE);
             let other: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Other", |envelope|::STAGE02_NS_TYPE);
-            let machine_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "read", |envelope|::STAGE02_NS_VALUE);
+            let machine_type: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "read", |envelope|::STAGE02_NS_VALUE);
             require_ok(alias != 0u32);
-            require_ok(alias == machine_ty);
+            require_ok(alias == machine_type);
             require_ok(alias != other);
             |envelope|::stage03_workspace_release(move workspace);
         }
@@ -1768,15 +1768,15 @@ public machine test_parse_resolve_and_type_full_program()
             mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
             require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
 
-            let coord_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Coord", |envelope|::STAGE02_NS_TYPE);
-            let origin_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "ORIGIN", |envelope|::STAGE02_NS_VALUE);
-            let point_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Point", |envelope|::STAGE02_NS_TYPE);
-            let sum_ty: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "sum_point", |envelope|::STAGE02_NS_VALUE);
+            let coord_type: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Coord", |envelope|::STAGE02_NS_TYPE);
+            let origin_type: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "ORIGIN", |envelope|::STAGE02_NS_VALUE);
+            let point_type: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Point", |envelope|::STAGE02_NS_TYPE);
+            let sum_type: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "sum_point", |envelope|::STAGE02_NS_VALUE);
 
-            require_ok(coord_ty == |envelope|::STAGE03_TYPE_U64);
-            require_ok(origin_ty == |envelope|::STAGE03_TYPE_U64);
-            require_ok(point_ty != 0u32);
-            require_ok(sum_ty != 0u32);
+            require_ok(coord_type == |envelope|::STAGE03_TYPE_U64);
+            require_ok(origin_type == |envelope|::STAGE03_TYPE_U64);
+            require_ok(point_type != 0u32);
+            require_ok(sum_type != 0u32);
             |envelope|::stage03_workspace_release(move workspace);
         }
     };
@@ -1794,8 +1794,8 @@ public machine test_parse_resolve_and_type_refuses_mismatch_arity_and_unknown_fi
             mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
 
             // Negative 1: return type mismatch.
-            let bad_ret: @[u8] = "machine bad() -> u64 { true }";
-            match |envelope|::parse_resolve_and_type_text(bad_ret, @mutable workspace) {
+            let invalid_return: @[u8] = "machine bad() -> u64 { true }";
+            match |envelope|::parse_resolve_and_type_text(invalid_return, @mutable workspace) {
                 |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
                 _ -> require_ok(false)
             };
@@ -1808,8 +1808,8 @@ public machine test_parse_resolve_and_type_refuses_mismatch_arity_and_unknown_fi
             };
 
             // Negative 3: call argument type mismatch.
-            let bad_arg: @[u8] = "machine callee(a: u64) -> u64 { a } machine caller() -> u64 { callee(true) }";
-            match |envelope|::parse_resolve_and_type_text(bad_arg, @mutable workspace) {
+            let invalid_argument: @[u8] = "machine callee(a: u64) -> u64 { a } machine caller() -> u64 { callee(true) }";
+            match |envelope|::parse_resolve_and_type_text(invalid_argument, @mutable workspace) {
                 |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
                 _ -> require_ok(false)
             };
@@ -1993,10 +1993,10 @@ public machine test_growing_root_page_reaches_lowering()
             mutable source: [u8; 20000];
             // Resolve and lower both declarations beyond the old 768-root limit.
             let prefix: u64 = constants(@mutable source[..], 0, 805);
-            let full: u64 = |src|::append_bytes(@mutable source[..], prefix, "const LAST: u64 = C1 + 1u64; machine read_last() -> u64 { LAST }");
+            let full: u64 = |source_text|::append_bytes(@mutable source[..], prefix, "const LAST: u64 = C1 + 1u64; machine read_last() -> u64 { LAST }");
 
             // A refused final declaration must clear the grown page before reuse.
-            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "public public const EXTRA: u64 = 0u64;");
+            let extra: u64 = |source_text|::append_bytes(@mutable source[..], full, "public public const EXTRA: u64 = 0u64;");
             require_ok(extra > full);
             require_ok(extra < source.length);
             require_ok(|syntax|::parse_text(@source[..extra], @mutable workspace.parsed) in |syntax|::ParseResult::Parse);
@@ -2006,8 +2006,8 @@ public machine test_growing_root_page_reaches_lowering()
             require_ok(workspace.parsed.roots.count == 807);
             require_ok(workspace.lowered.machine_count == 1u32);
             require_ok(workspace.lowered.inst_count == 1u32);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |envelope|::STAGE05_OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).imm_u64 == 42u64);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |envelope|::STAGE05_OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).imm_u64 == 42u64);
 
             |envelope|::stage05_workspace_release(move workspace);
         }
@@ -2025,9 +2025,9 @@ public machine test_growing_root_page_reaches_lowering()
         let outcome: u64 = match remaining == 0 {
             true -> start,
             false -> {
-                let prefix: u64 = |src|::append_bytes(output, start, "const C");
-                let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
-                let next: u64 = |src|::append_bytes(output, name, ":u64=41u64; ");
+                let prefix: u64 = |source_text|::append_bytes(output, start, "const C");
+                let name: u64 = |source_text|::append_u64_decimal(output, prefix, remaining);
+                let next: u64 = |source_text|::append_bytes(output, name, ":u64=41u64; ");
                 constants(output, next, remaining - 1)
             }
         };
@@ -2218,9 +2218,9 @@ public machine test_parse_through_prepare_const_eval_and_specs()
             mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
             require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
 
-            let scale_val: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "SCALE");
-            require_ok(scale_val.kind == |envelope|::STAGE04_CONST_UINT);
-            require_ok(scale_val.u64_val == 42u64);
+            let scale_value: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "SCALE");
+            require_ok(scale_value.kind == |envelope|::STAGE04_CONST_UINT);
+            require_ok(scale_value.u64_val == 42u64);
 
             let add_spec: u32 = |envelope|::prepared_lookup_spec_id(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "add_u64");
             let compute_spec: u32 = |envelope|::prepared_lookup_spec_id(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "compute");
@@ -2253,14 +2253,14 @@ public machine test_generic_fields_keep_the_selected_declaration_through_lowerin
             require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
             require_ok(workspace.lowered.machine_count == 2);
             require_ok(workspace.lowered.inst_count == 7);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).arg_b == 1);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_FIELD_WRITE);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).imm_u64 == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).arg_b == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_FIELD_WRITE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).imm_u64 == 1);
             let reverse: @[u8] = "data Plan<T> { value: T; first: T; } machine read(p: Plan<u64>) -> u64 { p.value }";
             require_ok(|envelope|::parse_through_lower_text(reverse, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).arg_b == 0);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).arg_b == 0);
             |envelope|::stage05_workspace_release(move workspace);
         }
     };
@@ -2279,7 +2279,12 @@ public machine test_each_case_numbers_its_own_typed_fields()
             mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
             require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
             let count: u64 = workspace.parsed.roots.tables.expressions.count;
-            require_ok(positions(|types|::member_fields_slice(@workspace.typed), |pside|::sym_field_offset_slice(@workspace.prepared), count, 0) == 3);
+            require_ok(positions(
+                |types|::member_fields_slice(@workspace.typed),
+                |prepared_syntax_side_table|::sym_field_offset_slice(@workspace.prepared),
+                count,
+                0
+            ) == 3);
 
             |envelope|::stage04_workspace_release(move workspace);
         }
@@ -2296,9 +2301,9 @@ public machine test_each_case_numbers_its_own_typed_fields()
         let outcome: u32 = match remaining == 0 {
             true -> seen,
             false -> {
-                let at: u64 = remaining - 1;
-                let symbol: u32 = match at < fields.length {
-                    true -> fields[at],
+                let entry_position: u64 = remaining - 1;
+                let symbol: u32 = match entry_position < fields.length {
+                    true -> fields[entry_position],
                     false -> 0
                 };
                 let slot: u64 = match symbol > 0 {
@@ -2316,7 +2321,7 @@ public machine test_each_case_numbers_its_own_typed_fields()
                     },
                     false -> 0
                 };
-                positions(fields, offsets, at, seen | bit)
+                positions(fields, offsets, entry_position, seen | bit)
             }
         };
         outcome
@@ -2339,16 +2344,16 @@ public machine test_parse_through_lower_to_flat_ssa()
             // Two lowered machines (`add_u64` and `compute`), each with 1 entry block terminated by TERM_RETURN.
             require_ok(workspace.lowered.machine_count == 2u32);
             require_ok(workspace.lowered.block_count == 2u32);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).terminator_kind == |envelope|::STAGE05_TERM_RETURN);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).terminator_kind == |envelope|::STAGE05_TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).terminator_kind == |envelope|::STAGE05_TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).terminator_kind == |envelope|::STAGE05_TERM_RETURN);
             // `add_u64` emits OP_PARAM, OP_PARAM, OP_LOAD_LOCAL, OP_LOAD_LOCAL, OP_ADD (inst 4).
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |envelope|::STAGE05_OP_ADD);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |envelope|::STAGE05_OP_ADD);
             // `compute` emits OP_PARAM, OP_LOAD_LOCAL, OP_FIELD_READ, OP_CONST_UINT(42), OP_CALL.
             require_ok(workspace.lowered.inst_count == 10u32);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 7).op == |envelope|::STAGE05_OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 8).op == |envelope|::STAGE05_OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 8).imm_u64 == 42u64);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 9).op == |envelope|::STAGE05_OP_CALL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 7).op == |envelope|::STAGE05_OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 8).op == |envelope|::STAGE05_OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 8).imm_u64 == 42u64);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 9).op == |envelope|::STAGE05_OP_CALL);
             |envelope|::stage05_workspace_release(move workspace);
         }
     };
@@ -2397,23 +2402,23 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
 
             // Wrapping addition is defined for every pair of input words. The
             // exact version below must stop before publication.
-            let valid_src: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a +% b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
-            require_ok(|envelope|::parse_through_check_text(valid_src, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            let valid_source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a +% b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+            require_ok(|envelope|::parse_through_check_text(valid_source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.verdict.checked_machine_count == 2u32);
             require_ok(workspace.verdict.checked_block_count == 2);
             require_ok(workspace.verdict.checked_inst_count == 10u32);
 
             // Negative 1: mutating an immutable local binding fails closed in Stage 06.
-            let imm_src: @[u8] = "machine bad() -> u64 { let x: u64 = 1u64; x = 2u64; x }";
-            match |envelope|::parse_through_check_text(imm_src, @mutable workspace) {
+            let immutable_assignment_source: @[u8] = "machine bad() -> u64 { let x: u64 = 1u64; x = 2u64; x }";
+            match |envelope|::parse_through_check_text(immutable_assignment_source, @mutable workspace) {
                 |envelope|::ParseThroughCheckResult::CheckRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE06_REFUSAL_IMMUTABLE_STORE),
                 _ -> require_ok(false)
             };
 
             // Negative 2: unguarded division by runtime parameter fails closed in Stage 06.
-            let div_src: @[u8] = "machine bad_div(a: u64, b: u64) -> u64 { a / b }";
-            match |envelope|::parse_through_check_text(div_src, @mutable workspace) {
+            let division_source: @[u8] = "machine bad_div(a: u64, b: u64) -> u64 { a / b }";
+            match |envelope|::parse_through_check_text(division_source, @mutable workspace) {
                 |envelope|::ParseThroughCheckResult::CheckRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE06_REFUSAL_DIV_BY_ZERO),
                 _ -> require_ok(false)
             };
@@ -2671,10 +2676,10 @@ public machine test_defaulted_application_locals()
             require_ok(scalars.ok);
             require_ok(scalars.written > 0);
             require_ok(scalars.entry_machine_id == 1);
-            let locals_mut_2332: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable workspace.lowered);
-            match 1 < locals_mut_2332.length {
+            let locals_mutable_2332: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(@mutable workspace.lowered);
+            match 1 < locals_mutable_2332.length {
                 true -> {
-                    locals_mut_2332[1].defaulted = false;
+                    locals_mutable_2332[1].defaulted = false;
                 },
                 false -> {
                     crash Trap;
@@ -2690,7 +2695,7 @@ public machine test_defaulted_application_locals()
             require_ok(!missing.ok);
             require_ok(missing.written == 0);
             require_ok(|envelope|::parse_through_check_text("machine main() { let x: u64 = 1; }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(!|lpir|::locals_at(@workspace.lowered, 0).defaulted);
+            require_ok(!|lowered_program|::locals_at(@workspace.lowered, 0).defaulted);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -2710,8 +2715,8 @@ public machine test_defaulted_case_application()
             mutable bytes: [u8; 16384];
             let empty: @[u8] = "data Choice [copy] { case Empty; case Full(value: u64); } machine main() { let row: Choice; }";
             require_ok(|envelope|::parse_through_check_text(empty, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::locals_at(@workspace.lowered, 0).defaulted);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            require_ok(|lowered_program|::locals_at(@workspace.lowered, 0).defaulted);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
             let first: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
                 "main",
                 2,
@@ -2723,8 +2728,8 @@ public machine test_defaulted_case_application()
             require_ok(first.written > 0);
             let payload: @[u8] = "data Choice [copy] { case Full(value: u64, flag: bool8); case Empty; } machine main() { mutable row: Choice; }";
             require_ok(|envelope|::parse_through_check_text(payload, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::locals_at(@workspace.lowered, 0).defaulted);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            require_ok(|lowered_program|::locals_at(@workspace.lowered, 0).defaulted);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
             let second: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
                 "main",
                 2,
@@ -2766,7 +2771,7 @@ public machine test_defaulted_case_application()
             require_ok(publication.preflight in |envelope|::ApplicationPreflight::Ready);
             let constrained: @[u8] = "data Choice [copy] requires self in Choice::Full { case Empty; case Full(value: u64); } machine main() { let row: Choice; }";
             require_ok(|envelope|::parse_through_check_text(constrained, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(!|lpir|::locals_at(@workspace.lowered, 0).defaulted);
+            require_ok(!|lowered_program|::locals_at(@workspace.lowered, 0).defaulted);
             let refused: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
                 "main",
                 2,
@@ -2862,8 +2867,8 @@ public machine test_address_observes_the_borrowed_referent()
             mutable bytes: [u8; 16384];
             let source: @[u8] = "machine location(p: @u32) -> address { address_of(p) } machine main() crashes? Trap { let x: u32 = 7u32; let a: address = location(@x); let b: address = address_of(@x); transition a == b { true -> {}, false -> { crash Trap; } } }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let query: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            require_ok(query.op == |lpir|::OP_STORAGE_ADDRESS);
+            let query: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            require_ok(query.op == |lowered_program|::OP_STORAGE_ADDRESS);
             require_ok(query.type_id != |envelope|::STAGE03_TYPE_U64);
             require_ok(query.arg_a == 2);
             let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
@@ -2911,19 +2916,19 @@ public machine test_alignment_observes_the_selected_location()
             mutable bytes: [u8; 16384];
             let reference: @[u8] = "machine alignment(word: @u16) -> u64 { align_of(word) } machine main() crashes? Trap { let word: u16 = 17u16; let selected_subject: bool8 = alignment(@word) >= 2u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
             require_ok(|envelope|::parse_through_check_text(reference, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let query: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            require_ok(query.op == |lpir|::OP_STORAGE_ALIGNMENT);
+            let query: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            require_ok(query.op == |lowered_program|::OP_STORAGE_ALIGNMENT);
             require_ok(query.type_id == |envelope|::STAGE03_TYPE_U64);
             require_ok(query.arg_a == 2);
             require_ok(query.arg_b == 0);
             require_ok(query.imm_u64 == 0);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_LOAD_LOCAL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_LOAD_LOCAL);
             require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
             require_ok(publication.publication.input.structural_param_count == 1);
-            let insts_mut_2495: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_2495.length {
+            let instructions_mutable_2495: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_2495.length {
                 true -> {
-                    insts_mut_2495[2].arg_a = 0;
+                    instructions_mutable_2495[2].arg_a = 0;
                 },
                 false -> {
                     crash Trap;
@@ -3044,11 +3049,11 @@ public machine test_defaulted_array_application()
             require_ok(accepted.ok);
             require_ok(accepted.written > 0);
             require_ok(workspace.lowered.arg_count == 0);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
-            let insts_mut_2591: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 0 < insts_mut_2591.length {
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+            let instructions_mutable_2591: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 0 < instructions_mutable_2591.length {
                 true -> {
-                    insts_mut_2591[0].arg_b = 257;
+                    instructions_mutable_2591[0].arg_b = 257;
                 },
                 false -> {
                     crash Trap;
@@ -3125,12 +3130,12 @@ public machine test_direct_application_publishes_fixed_byte_literals()
             require_ok(accepted.ok);
             require_ok(accepted.written > 0);
             require_ok(publication.publication.byte_literal_count == 0);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_CONST_BYTES);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).arg_b == 3);
-            let insts_mut_2647: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 0 < insts_mut_2647.length {
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_CONST_BYTES);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).arg_b == 3);
+            let instructions_mutable_2647: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 0 < instructions_mutable_2647.length {
                 true -> {
-                    insts_mut_2647[0].arg_b = 2;
+                    instructions_mutable_2647[0].arg_b = 2;
                 },
                 false -> {
                     crash Trap;
@@ -3216,8 +3221,8 @@ public machine test_array_elements_consume_affine_values_once()
         let count: u64 = workspace.lowered.arg_count as u64;
         require_ok(count >= 2);
         require_ok(count <= workspace.lowered.args.length);
-        let left: u64 = position(@workspace.verdict, |lpir|::args_at(@workspace.lowered, count - 2));
-        let right: u64 = position(@workspace.verdict, |lpir|::args_at(@workspace.lowered, count - 1));
+        let left: u64 = position(@workspace.verdict, |lowered_program|::args_at(@workspace.lowered, count - 2));
+        let right: u64 = position(@workspace.verdict, |lowered_program|::args_at(@workspace.lowered, count - 1));
         require_ok(
             match moved {
                 true -> left == count - 1 && right == count,
@@ -3232,9 +3237,9 @@ public machine test_array_elements_consume_affine_values_once()
     ) -> u64
         crashes? Trap
     {
-        let id: u64 = value as u64;
-        let outcome: u64 = match id > 0 && id <= |checked|::MAX_CHECKED_VALUES {
-            true -> |checked|::moved_into_argument_at(verdict, id - 1u64) as u64,
+        let value_id: u64 = value as u64;
+        let outcome: u64 = match value_id > 0 && value_id <= |checked|::MAX_CHECKED_VALUES {
+            true -> |checked|::moved_into_argument_at(verdict, value_id - 1u64) as u64,
             false -> {
                 crash Trap;
             }
@@ -3470,10 +3475,10 @@ public machine test_record_bounds_at_construction_and_publication()
             workspace.lowered.field_bound_count = 1;
             require_ok(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
             workspace.lowered.field_bound_count = 2;
-            let field_bounds_mut_2921: @mutable [|lpir|::FieldBound] = |lpir|::field_bounds_mut_slice(@mutable workspace.lowered);
-            match 1 < field_bounds_mut_2921.length {
+            let field_bounds_mutable_2921: @mutable [|lowered_program|::FieldBound] = |lowered_program|::field_bounds_mut_slice(@mutable workspace.lowered);
+            match 1 < field_bounds_mutable_2921.length {
                 true -> {
-                    field_bounds_mut_2921[1].depth = 0;
+                    field_bounds_mutable_2921[1].depth = 0;
                 },
                 false -> {
                     crash Trap;
@@ -3486,7 +3491,7 @@ public machine test_record_bounds_at_construction_and_publication()
             require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DOMAIN_RESTORATION);
             // Declaring unavailable storage is valid. Its first read needs proof.
             require_ok(|envelope|::parse_through_check_text(zero, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(!|lpir|::locals_at(@workspace.lowered, 0).defaulted);
+            require_ok(!|lowered_program|::locals_at(@workspace.lowered, 0).defaulted);
             let unused: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
                 "main",
                 2,
@@ -3497,10 +3502,10 @@ public machine test_record_bounds_at_construction_and_publication()
             require_ok(unused.ok);
             require_ok(unused.written > 0);
             require_ok(publication.publication.input.struct_op_count == 0);
-            let locals_mut_2934: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable workspace.lowered);
-            match 0 < locals_mut_2934.length {
+            let locals_mutable_2934: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(@mutable workspace.lowered);
+            match 0 < locals_mutable_2934.length {
                 true -> {
-                    locals_mut_2934[0].defaulted = true;
+                    locals_mutable_2934[0].defaulted = true;
                 },
                 false -> {
                     crash Trap;
@@ -3548,11 +3553,11 @@ public machine test_direct_record_and_case_construction()
             );
             require_ok(written.ok);
             require_ok(written.written > 0);
-            require_ok(!|lpir|::locals_at(@workspace.lowered, 0).defaulted);
-            let locals_mut_2963: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable workspace.lowered);
-            match 0 < locals_mut_2963.length {
+            require_ok(!|lowered_program|::locals_at(@workspace.lowered, 0).defaulted);
+            let locals_mutable_2963: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(@mutable workspace.lowered);
+            match 0 < locals_mutable_2963.length {
                 true -> {
-                    locals_mut_2963[0].is_mutable = false;
+                    locals_mutable_2963[0].is_mutable = false;
                 },
                 false -> {
                     crash Trap;
@@ -3858,10 +3863,10 @@ public machine test_replace_whole_local_preserves_its_destination()
             require_ok(publication.publication.input.struct_args[argument].place_id != home);
             require_ok(publication.publication.input.struct_ops[3].op_tag == 66);
             require_ok(publication.publication.input.struct_ops[3].id_a == home);
-            let locals_mut_3199: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable work.lowered);
-            match 0 < locals_mut_3199.length {
+            let locals_mutable_3199: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(@mutable work.lowered);
+            match 0 < locals_mutable_3199.length {
                 true -> {
-                    locals_mut_3199[0].is_mutable = false;
+                    locals_mutable_3199[0].is_mutable = false;
                 },
                 false -> {
                     crash Trap;
@@ -4056,10 +4061,10 @@ public machine test_defaulted_record_field_access()
             );
             require_ok(valid.ok);
             require_ok(valid.written > 0);
-            let locals_mut_3353: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable workspace.lowered);
-            match 0 < locals_mut_3353.length {
+            let locals_mutable_3353: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(@mutable workspace.lowered);
+            match 0 < locals_mutable_3353.length {
                 true -> {
-                    locals_mut_3353[0].is_mutable = false;
+                    locals_mutable_3353[0].is_mutable = false;
                 },
                 false -> {
                     crash Trap;
@@ -4258,8 +4263,8 @@ public machine test_build_selected_application_entry()
                 |typing|::BatchAllocation::Ready { storage as created_types } -> move created_types
             };
             let types: |typing|::TypedPage = |typing|::page_at(@empty_types, 0);
-            let empty_constants: [|pside|::ConstValue; 0] = [];
-            let empty_calls: [|pside|::PreparedCall; 0] = [];
+            let empty_constants: [|prepared_syntax_side_table|::ConstValue; 0] = [];
+            let empty_calls: [|prepared_syntax_side_table|::PreparedCall; 0] = [];
             let facts: |preparation|::PreparedPage = |preparation|::PreparedPage { expr_const: @empty_constants[..], calls: @empty_calls[..], .. };
             require_ok(|envelope|::has_checked_application_entry(@workspace, "main"));
             require_ok(!|envelope|::load_application_entry(@binding, @types, @facts, @mutable workspace));
@@ -4377,8 +4382,8 @@ public machine test_applied_case_payload_uses_the_owner_arguments()
             mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
             let generic: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: 3u32 } }";
             require_ok(|envelope|::parse_resolve_and_type_text(generic, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-            let wrong_param: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: true } }";
-            match |envelope|::parse_resolve_and_type_text(wrong_param, @mutable workspace) {
+            let wrong_parameter: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: true } }";
+            match |envelope|::parse_resolve_and_type_text(wrong_parameter, @mutable workspace) {
                 |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
                 _ -> require_ok(false)
             };
@@ -4533,25 +4538,25 @@ public machine test_check_case_tag_and_payload_order()
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 4);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_CONST_BOOL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_CONST_UINT);
-            let pair: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            let empty: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 3);
-            require_ok(pair.op == |lpir|::OP_CASE_INIT);
-            require_ok(empty.op == |lpir|::OP_CASE_INIT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_CONST_BOOL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_CONST_UINT);
+            let pair: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            let empty: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 3);
+            require_ok(pair.op == |lowered_program|::OP_CASE_INIT);
+            require_ok(empty.op == |lowered_program|::OP_CASE_INIT);
             require_ok(pair.type_id == empty.type_id);
             require_ok(pair.imm_u64 != empty.imm_u64);
             require_ok(pair.arg_a == 0);
             require_ok(pair.arg_b == 2);
             require_ok(empty.arg_b == 0);
-            require_ok(|lpir|::args_at(@workspace.lowered, 0) == 2);
-            require_ok(|lpir|::args_at(@workspace.lowered, 1) == 1);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 0) == 2);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 1) == 1);
 
             // The same owner does not make another case's payload valid.
-            let insts_mut_3760: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_3760.length {
+            let instructions_mutable_3760: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_3760.length {
                 true -> {
-                    insts_mut_3760[2].imm_u64 = empty.imm_u64;
+                    instructions_mutable_3760[2].imm_u64 = empty.imm_u64;
                 },
                 false -> {
                     crash Trap;
@@ -4559,19 +4564,19 @@ public machine test_check_case_tag_and_payload_order()
             };
             |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
             require_ok(!workspace.verdict.admitted);
-            let insts_mut_3763: @mutable [|lpir|::LoweredInst] = |lpir|::insts_mut_slice(@mutable workspace.lowered);
-            match 2 < insts_mut_3763.length {
+            let instructions_mutable_3763: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable workspace.lowered);
+            match 2 < instructions_mutable_3763.length {
                 true -> {
-                    insts_mut_3763[2].imm_u64 = pair.imm_u64;
+                    instructions_mutable_3763[2].imm_u64 = pair.imm_u64;
                 },
                 false -> {
                     crash Trap;
                 }
             };
-            let args_mut_3764: @mutable [u32] = |lpir|::args_mut_slice(@mutable workspace.lowered);
-            match 0 < args_mut_3764.length {
+            let arguments_mutable_3764: @mutable [u32] = |lowered_program|::args_mut_slice(@mutable workspace.lowered);
+            match 0 < arguments_mutable_3764.length {
                 true -> {
-                    args_mut_3764[0] = 1;
+                    arguments_mutable_3764[0] = 1;
                 },
                 false -> {
                     crash Trap;
@@ -4768,7 +4773,7 @@ public machine test_reference_binding_and_referent_have_distinct_write_access()
         crashes? Trap
     {
         match |envelope|::parse_through_check_text(source, workspace) {
-            |envelope|::ParseThroughCheckResult::LowerRefused { refusal } -> require_ok(refusal.kind == |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE),
+            |envelope|::ParseThroughCheckResult::LowerRefused { refusal } -> require_ok(refusal.kind == |lowered_program|::LOWER_REFUSAL_IMMUTABLE_WRITE),
             _ -> require_ok(false)
         };
     }
@@ -4787,25 +4792,25 @@ public machine test_record_and_case_defaults_follow_the_declaration()
             let pair: @[u8] = "data Pair { first: u64; second: u64; } machine f() -> Pair { Pair { second: 7, .. } }";
             require_ok(|envelope|::parse_through_check_text(pair, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.inst_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_STRUCT_INIT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).imm_u64 == 7);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).imm_u64 == 0);
-            require_ok(|lpir|::args_at(@workspace.lowered, 0) == 2);
-            require_ok(|lpir|::args_at(@workspace.lowered, 1) == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_STRUCT_INIT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).imm_u64 == 7);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).imm_u64 == 0);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 0) == 2);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 1) == 1);
             let swapped: @[u8] = "data Pair { first: u64; second: u64; } machine f() -> Pair { Pair { second: 7, first: 3 } }";
             require_ok(|envelope|::parse_through_check_text(swapped, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).imm_u64 == 7);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).imm_u64 == 3);
-            require_ok(|lpir|::args_at(@workspace.lowered, 0) == 2);
-            require_ok(|lpir|::args_at(@workspace.lowered, 1) == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).imm_u64 == 7);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).imm_u64 == 3);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 0) == 2);
+            require_ok(|lowered_program|::args_at(@workspace.lowered, 1) == 1);
             let choice: @[u8] = "data Choice { case Empty; case Some(flag: bool8, count: i32); } machine f() -> Choice { Choice::Some { .. } }";
             require_ok(|envelope|::parse_through_check_text(choice, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_CONST_BOOL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).imm_u64 == 0);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_CONST_INT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).imm_u64 == 0);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_CASE_INIT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).arg_b == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_CONST_BOOL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).imm_u64 == 0);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_CONST_INT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).imm_u64 == 0);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_CASE_INIT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).arg_b == 2);
             let missing: @[u8] = "data Pair { first: u64; second: u64; } machine f() -> Pair { Pair { second: 7 } }";
             require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
             let no_case: @[u8] = "data Choice { case Empty; } machine f() -> Choice { Choice { .. } }";
@@ -5009,16 +5014,16 @@ public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
             require_ok(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
             let exact: @[u8] = "machine f() -> u8 { 253u8 + 2u8 }";
             require_ok(|envelope|::parse_through_check_text(exact, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).imm_u64 == 255);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).imm_u64 == 255);
             let wrap: @[u8] = "machine f() -> u64 { 0u64 -% 1u64 }";
             require_ok(|envelope|::parse_through_check_text(wrap, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_SUB);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_SUB);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 1);
             let sat: @[u8] = "machine f() -> u8 { 255u8 *| 2u8 }";
             require_ok(|envelope|::parse_through_check_text(sat, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_MUL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_MUL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 2);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -5635,11 +5640,11 @@ public machine test_application_publishes_a_folded_domain_index_over_a_call()
             mutable bytes: [u8; 16384];
             let source: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine tick() -> u64 { 4u64 } machine main() crashes? Trap { let selected_subject: bool8 = tick() in AtMost::<3u64 + 4u64>; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 7);
-            let guard: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 3);
-            require_ok(guard.op == |lpir|::OP_LE);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 7);
+            let guard: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 3);
+            require_ok(guard.op == |lowered_program|::OP_LE);
             require_ok(guard.arg_a == 2);
             require_ok(guard.arg_b == 3);
             let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
@@ -5691,9 +5696,9 @@ public machine test_application_passes_a_signed_domain_index_to_the_predicate_ca
     {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         require_ok(workspace.lowered.arg_count == 2);
-        require_ok(|lpir|::args_at(@workspace.lowered, 1) == 5);
-        let argument: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 4);
-        require_ok(argument.type_id == |lpir|::insts_at(@workspace.lowered, 1).type_id);
+        require_ok(|lowered_program|::args_at(@workspace.lowered, 1) == 5);
+        let argument: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 4);
+        require_ok(argument.type_id == |lowered_program|::insts_at(@workspace.lowered, 1).type_id);
         require_ok(argument.imm_u64 == expected);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(result.ok);
@@ -5786,25 +5791,25 @@ public machine test_check_only_rejects_unproved_exact_arithmetic()
             crash Trap;
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as ws_init } -> {
-            mutable ws: |envelope|::Stage06Workspace = move ws_init;
+            mutable stage06_workspace: |envelope|::Stage06Workspace = move ws_init;
             let source: @[u8] = "public machine calc(x: i64) -> i64 { let up: i64 = x + 1i64; let down: i64 = x - 1i64; x * 2i64 }";
-            require_ok(|envelope|::parse_through_check_text(source, @mutable ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
-            require_ok(!ws.verdict.admitted);
-            require_ok(ws.verdict.unproved_obligations == 3);
-            require_ok(ws.verdict.refusal.machine_index == 1);
-            let at: u64 = ws.verdict.refusal.inst_index as u64;
-            require_ok(at > 0);
-            require_ok(at <= ws.lowered.insts.length);
-            require_ok(|lpir|::insts_at(@ws.lowered, at - 1).op == |lpir|::OP_ADD);
+            require_ok(|envelope|::parse_through_check_text(source, @mutable stage06_workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            require_ok(!stage06_workspace.verdict.admitted);
+            require_ok(stage06_workspace.verdict.unproved_obligations == 3);
+            require_ok(stage06_workspace.verdict.refusal.machine_index == 1);
+            let entry_position: u64 = stage06_workspace.verdict.refusal.inst_index as u64;
+            require_ok(entry_position > 0);
+            require_ok(entry_position <= stage06_workspace.lowered.insts.length);
+            require_ok(|lowered_program|::insts_at(@stage06_workspace.lowered, entry_position - 1).op == |lowered_program|::OP_ADD);
             // A repeated check of the frozen input must see the same obligations.
-            require_ok(|envelope|::check_parsed_text(source, @mutable ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
-            require_ok(ws.verdict.unproved_obligations == 3);
-            require_ok(ws.verdict.refusal.inst_index as u64 == at);
+            require_ok(|envelope|::check_parsed_text(source, @mutable stage06_workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            require_ok(stage06_workspace.verdict.unproved_obligations == 3);
+            require_ok(stage06_workspace.verdict.refusal.inst_index as u64 == entry_position);
             let policies: @[u8] = "public machine calc(x: i64) -> i64 { let up: i64 = x +% 1i64; let down: i64 = x -| 1i64; x *% 2i64 }";
-            require_ok(|envelope|::parse_through_check_text(policies, @mutable ws) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(ws.verdict.admitted);
-            require_ok(ws.verdict.unproved_obligations == 0);
-            |envelope|::stage06_workspace_release(move ws);
+            require_ok(|envelope|::parse_through_check_text(policies, @mutable stage06_workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            require_ok(stage06_workspace.verdict.admitted);
+            require_ok(stage06_workspace.verdict.unproved_obligations == 0);
+            |envelope|::stage06_workspace_release(move stage06_workspace);
         }
     };
 }
@@ -5962,7 +5967,7 @@ public machine test_exact_cast_proof_belongs_to_the_conversion()
             require_ok(count <= workspace.lowered.insts.length);
             require_ok(count <= |checked|::exact_arithmetic_proved_len(@workspace.verdict));
             let slot: u64 = count - 1;
-            require_ok(|lpir|::insts_at(@workspace.lowered, slot).op == |lpir|::OP_CAST);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, slot).op == |lowered_program|::OP_CAST);
             require_ok(|checked|::exact_arithmetic_proved_at(@workspace.verdict, slot));
             require_ok(workspace.verdict.discharged_obligations == 1);
             let invalid: @[u8] = "machine cast() -> u8 { let n: u16 = 256u16; n as u8 }";
@@ -6381,7 +6386,7 @@ public machine test_match_argument_bounds_include_every_arrival()
         require_ok(count <= ws.lowered.insts.length);
         require_ok(count <= |checked|::MAX_CHECKED_VALUES);
         let slot: u64 = count - 1;
-        require_ok(|lpir|::insts_at(@ws.lowered, slot).op == |lpir|::OP_ADD);
+        require_ok(|lowered_program|::insts_at(@ws.lowered, slot).op == |lowered_program|::OP_ADD);
         require_ok(|checked|::exact_arithmetic_proved_at(@ws.verdict, slot) == proved);
         let result: |checked|::Interval = |checked|::value_range_at(@ws.verdict, slot);
         require_ok(result.known == proved);
@@ -6465,10 +6470,10 @@ public machine test_closed_division_is_decided_in_preparation()
             require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.discharged_obligations == 0);
             require_ok(workspace.lowered.inst_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |lpir|::OP_PARAM);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_PARAM);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 0).op == |lowered_program|::OP_PARAM);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_PARAM);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 == 1);
             let invalid: @[u8] = "machine compute(x: u64, y: u64) -> u64 { 1u64 / (12u64 % 3u64) }";
             match |envelope|::parse_through_check_text(invalid, @mutable workspace) {
                 |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO),
@@ -6595,19 +6600,19 @@ public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let down: @[u8] = "machine down(x: u64) -> u64 { transition x > 0u64 { true -> x - 1u64, false -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(down, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_SUB);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_SUB);
             require_ok(|checked|::exact_arithmetic_proved_at(@workspace.verdict, 6));
             require_ok(|checked|::value_range_at(@workspace.verdict, 4).minimum == 1);
             require_ok(|checked|::value_range_at(@workspace.verdict, 6).maximum == 18446744073709551614u64);
             let up: @[u8] = "machine step(x: u8) -> u8 { transition x < 255u8 { true -> x + 1u8, false -> x } }";
             require_ok(|envelope|::parse_through_check_text(up, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_ADD);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_ADD);
             require_ok(|checked|::exact_arithmetic_proved_at(@workspace.verdict, 6));
             require_ok(|checked|::value_range_at(@workspace.verdict, 4).maximum == 254);
             require_ok(|checked|::value_range_at(@workspace.verdict, 6).maximum == 255);
             let compared: @[u8] = "machine choose(x: u64, y: u64) -> u64 { transition x > y { true -> x - 1u64, false -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(compared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 7).op == |lpir|::OP_SUB);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 7).op == |lowered_program|::OP_SUB);
             require_ok(|checked|::exact_arithmetic_proved_at(@workspace.verdict, 7));
             |envelope|::stage06_workspace_release(move workspace);
         }
@@ -6775,11 +6780,11 @@ public machine test_unsigned_branch_bounds_follow_the_chosen_edge()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let reversed: @[u8] = "machine down(x: u64) -> u64 { transition 0u64 >= x { true -> 0u64, false -> x - 1u64 } }";
             require_ok(|envelope|::parse_through_check_text(reversed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 7).op == |lpir|::OP_SUB);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 7).op == |lowered_program|::OP_SUB);
             require_ok(|checked|::exact_arithmetic_proved_at(@workspace.verdict, 7));
             let nonzero: @[u8] = "machine down(x: u64) -> u64 { transition x != 0u64 { true -> x - 1u64, false -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(nonzero, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_SUB);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_SUB);
             require_ok(|checked|::exact_arithmetic_proved_at(@workspace.verdict, 6));
             let wrong: @[u8] = "machine down(x: u64) -> u64 { transition x > 0u64 { true -> 0u64, false -> x - 1u64 } }";
             require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -6838,7 +6843,7 @@ public machine test_application_publishes_checked_terminal_branches()
         crashes? Trap
     {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
-        require_ok(|lpir|::blocks_at(@workspace.lowered, 0).terminator_kind == |lpir|::TERM_BRANCH);
+        require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).terminator_kind == |lowered_program|::TERM_BRANCH);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(result.ok);
         require_ok(result.written > 0);
@@ -6859,20 +6864,20 @@ public machine test_transition_scalar_rows_share_the_call_result()
             let source: @[u8] = "machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { let selected_subject: u64 = sample(x); transition selected_subject { 42 -> 1u64, 7 -> 2u64, _ -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).arg_a == 5);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 9).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 9).arg_a == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).terminator_kind == |lpir|::TERM_RETURN);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 3).term_val_a == 10);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).arg_a == 5);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 9).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 9).arg_a == 5);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).terminator_kind == |lowered_program|::TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 3).term_val_a == 10);
             let mixed: @[u8] = "machine choose(x: bool8, y: u8) -> u64 { transition (x, y) { (true, 4u64) -> 1u64, _ -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).arg_a == 4);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).arg_a == 4);
             let partial: @[u8] = "machine choose(x: u64) -> u64 { transition x { 42 -> 1u64 } }";
             require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -6890,24 +6895,24 @@ public machine test_transition_projects_payload_after_the_tag_and_tests_before_t
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let source: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } if item > 0u64 -> item, _ -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+            let ir: @|lowered_program|::LoweredProgram = @workspace.lowered;
             require_ok(ir.block_count == 5);
-            require_ok(|lpir|::insts_at(ir, 2).op == |lpir|::OP_CASE_TEST);
-            require_ok(|lpir|::blocks_at(ir, 0).term_target_true == 4);
-            require_ok(|lpir|::blocks_at(ir, 0).term_target_false == 3);
-            require_ok(|lpir|::insts_at(ir, 3).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(ir, 3).arg_a == |lpir|::insts_at(ir, 2).arg_a);
-            require_ok(|lpir|::insts_at(ir, 3).arg_b == 0);
-            require_ok(|lpir|::insts_at(ir, 5).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::blocks_at(ir, 3).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(ir, 3).term_target_false == 3);
-            require_ok(|lpir|::insts_at(ir, 6).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(ir, 6).arg_a == |lpir|::insts_at(ir, 2).arg_a);
-            require_ok(|lpir|::insts_at(ir, 6).arg_b == 1);
-            require_ok(|lpir|::blocks_at(ir, 4).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(ir, 4).term_target_true == 2);
-            require_ok(|lpir|::insts_at(ir, 9).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::blocks_at(ir, 1).term_val_a == 10);
+            require_ok(|lowered_program|::insts_at(ir, 2).op == |lowered_program|::OP_CASE_TEST);
+            require_ok(|lowered_program|::blocks_at(ir, 0).term_target_true == 4);
+            require_ok(|lowered_program|::blocks_at(ir, 0).term_target_false == 3);
+            require_ok(|lowered_program|::insts_at(ir, 3).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(ir, 3).arg_a == |lowered_program|::insts_at(ir, 2).arg_a);
+            require_ok(|lowered_program|::insts_at(ir, 3).arg_b == 0);
+            require_ok(|lowered_program|::insts_at(ir, 5).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::blocks_at(ir, 3).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(ir, 3).term_target_false == 3);
+            require_ok(|lowered_program|::insts_at(ir, 6).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(ir, 6).arg_a == |lowered_program|::insts_at(ir, 2).arg_a);
+            require_ok(|lowered_program|::insts_at(ir, 6).arg_b == 1);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_target_true == 2);
+            require_ok(|lowered_program|::insts_at(ir, 9).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::blocks_at(ir, 1).term_val_a == 10);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -6925,20 +6930,20 @@ public machine test_transition_capture_binding_and_coverage()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let complete: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool8) -> u64 { transition (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
             require_ok(|envelope|::parse_through_check_text(complete, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_CASE_TEST);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).arg_a == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).arg_a == 3);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_CASE_TEST);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).arg_a == 3);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).arg_a == 3);
             let bound: @[u8] = "machine choose(x: u64, y: bool8) -> u64 { transition (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(bound, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_val_a == 3);
             let record: @[u8] = "data Pair { value: u64; } machine choose(x: Pair) -> u64 { transition x { Pair { value } if value == 1u64 -> value, _ -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_EQ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_EQ);
             let partial: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -6957,7 +6962,7 @@ public machine test_complementary_guards_keep_subject_identity()
             let flags: @[u8] = "machine choose(x: bool8) -> u64 { transition { x == true -> 1u64, false == x -> 2u64 } }";
             require_ok(|envelope|::parse_through_check_text(flags, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
             let pair: @[u8] = "machine choose(x: u64, y: u64) -> u64 { transition { x != y -> 1u64, x == y -> 2u64 } }";
             require_ok(|envelope|::parse_through_check_text(pair, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             let literal: @[u8] = "machine choose(x: u64) -> u64 { transition { x == 5u64 -> 1u64, x != 5u64 -> 2u64 } }";
@@ -7005,20 +7010,20 @@ public machine test_ordered_transition_guards_and_fallback()
             let guards: @[u8] = "machine choose(a: bool8, b: bool8, c: bool8) -> u64 { transition { a && b -> 1u64, c -> 2u64, _ -> 3u64 } }";
             require_ok(|envelope|::parse_through_check_text(guards, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 6);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_true == 4);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 3).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 3).term_target_true == 2);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).terminator_kind == |lpir|::TERM_RETURN);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_target_false == 6);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_true == 4);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 3).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 3).term_target_true == 2);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).terminator_kind == |lowered_program|::TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_target_false == 6);
             let fallback: @[u8] = "machine choose(x: bool8) -> u64 { transition x { false -> 1u64, _ -> 2u64 } }";
             require_ok(|envelope|::parse_through_check_text(fallback, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
             let partial: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { transition { x -> 1u64, y -> 2u64 } }";
             require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7064,18 +7069,18 @@ public machine test_terminal_call_results_leave_the_selected_arm()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let source: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool8, x: u64) -> u64 { transition ok { true -> step(x), false -> step(2u64) } }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+            let ir: @|lowered_program|::LoweredProgram = @workspace.lowered;
             require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
             require_ok(ir.block_count == 4);
-            require_ok(|lpir|::blocks_at(ir, 1).terminator_kind == |lpir|::TERM_BRANCH);
-            require_ok(|lpir|::blocks_at(ir, 1).term_target_true == 3);
-            require_ok(|lpir|::blocks_at(ir, 1).term_target_false == 4);
-            require_ok(|lpir|::blocks_at(ir, 2).terminator_kind == |lpir|::TERM_RETURN);
-            require_ok(|lpir|::blocks_at(ir, 2).term_val_a == 7);
-            require_ok(|lpir|::blocks_at(ir, 3).terminator_kind == |lpir|::TERM_RETURN);
-            require_ok(|lpir|::blocks_at(ir, 3).term_val_a == 9);
-            require_ok(|lpir|::insts_at(ir, 6).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(ir, 8).op == |lpir|::OP_CALL);
+            require_ok(|lowered_program|::blocks_at(ir, 1).terminator_kind == |lowered_program|::TERM_BRANCH);
+            require_ok(|lowered_program|::blocks_at(ir, 1).term_target_true == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 1).term_target_false == 4);
+            require_ok(|lowered_program|::blocks_at(ir, 2).terminator_kind == |lowered_program|::TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(ir, 2).term_val_a == 7);
+            require_ok(|lowered_program|::blocks_at(ir, 3).terminator_kind == |lowered_program|::TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(ir, 3).term_val_a == 9);
+            require_ok(|lowered_program|::insts_at(ir, 6).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(ir, 8).op == |lowered_program|::OP_CALL);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7101,9 +7106,9 @@ public machine test_terminal_calls_check_arguments_and_result_destinations()
             let nested: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool8, x: u64) -> u64 { let selected_output: u64 = match { ok -> step(step(x)), _ -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 7).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_val_a == 8);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 7).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_val_a == 8);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7251,7 +7256,7 @@ public machine test_terminal_call_completion()
             let direct: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { _ -> step(x) } }";
             require_ok(|envelope|::parse_through_check_text(direct, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 2);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).terminator_kind == |lpir|::TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).terminator_kind == |lowered_program|::TERM_RETURN);
             let recursive: @[u8] = "machine down(x: u64) -> u64 terminates by x { transition x > 0u64 { true -> down(x - 1u64), false -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(recursive, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
@@ -7281,7 +7286,7 @@ public machine test_transition_prepares_and_branches_on_calls()
             require_ok(workspace.prepared.metrics.call_sites_bound_count == 4);
             let missing: @[u8] = "machine choose(x: bool8, ready: bool8) -> u64 { transition x { true if ready -> 1u64, false -> 0u64 } }";
             require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7300,12 +7305,12 @@ public machine test_transition_checks_boolean_tuple_coverage()
             let complete: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { transition (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
             require_ok(|envelope|::parse_through_check_text(complete, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 6);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 3).term_val_a == 4);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 3).term_val_a == 4);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_val_a == 3);
             let diagonal: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { transition (x, y) { (true, true) -> 1u64, (false, false) -> 2u64 } }";
             require_ok(|envelope|::parse_through_check_text(diagonal, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7323,43 +7328,43 @@ public machine test_ordered_match_shares_one_subject_and_one_join()
             mutable workspace: |envelope|::Stage05Workspace = move workspace_init;
             let source: @[u8] = "machine sample(x: u16) -> u16 { x } machine choose(x: u16) -> u8 { 1u8 +% match sample(x) { 300u16 -> 4u8, 2u16 -> 5u8, _ -> 6u8, } }";
             require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
-            let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+            let ir: @|lowered_program|::LoweredProgram = @workspace.lowered;
             require_ok(ir.machine_count == 2);
             require_ok(ir.block_count == 7);
-            require_ok(|lpir|::blocks_at(ir, 1).terminator_kind == |lpir|::TERM_BRANCH);
-            require_ok(|lpir|::blocks_at(ir, 1).term_target_false == 4);
-            require_ok(|lpir|::blocks_at(ir, 3).terminator_kind == |lpir|::TERM_BRANCH);
-            let join: u32 = |lpir|::blocks_at(ir, 2).term_target_true;
-            require_ok(|lpir|::blocks_at(ir, 2).terminator_kind == |lpir|::TERM_JUMP);
+            require_ok(|lowered_program|::blocks_at(ir, 1).terminator_kind == |lowered_program|::TERM_BRANCH);
+            require_ok(|lowered_program|::blocks_at(ir, 1).term_target_false == 4);
+            require_ok(|lowered_program|::blocks_at(ir, 3).terminator_kind == |lowered_program|::TERM_BRANCH);
+            let join: u32 = |lowered_program|::blocks_at(ir, 2).term_target_true;
+            require_ok(|lowered_program|::blocks_at(ir, 2).terminator_kind == |lowered_program|::TERM_JUMP);
             require_ok(join == 5);
-            require_ok(|lpir|::blocks_at(ir, 5).terminator_kind == |lpir|::TERM_JUMP);
-            require_ok(|lpir|::blocks_at(ir, 5).term_target_true == join);
-            require_ok(|lpir|::blocks_at(ir, 6).terminator_kind == |lpir|::TERM_JUMP);
-            require_ok(|lpir|::blocks_at(ir, 6).term_target_true == join);
-            require_ok(|lpir|::blocks_at(ir, 4).terminator_kind == |lpir|::TERM_RETURN);
+            require_ok(|lowered_program|::blocks_at(ir, 5).terminator_kind == |lowered_program|::TERM_JUMP);
+            require_ok(|lowered_program|::blocks_at(ir, 5).term_target_true == join);
+            require_ok(|lowered_program|::blocks_at(ir, 6).terminator_kind == |lowered_program|::TERM_JUMP);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_target_true == join);
+            require_ok(|lowered_program|::blocks_at(ir, 4).terminator_kind == |lowered_program|::TERM_RETURN);
             // A comparison names the saved result of sample, even on the miss edge.
             require_ok(ir.inst_count == 15);
-            require_ok(|lpir|::insts_at(ir, 5).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(ir, 6).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(ir, 6).imm_u64 == 300);
-            require_ok(|lpir|::insts_at(ir, 7).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::insts_at(ir, 7).arg_a == 6);
-            require_ok(|lpir|::insts_at(ir, 7).arg_b == 7);
-            require_ok(|lpir|::insts_at(ir, 9).op == |lpir|::OP_CONST_UINT);
-            require_ok(|lpir|::insts_at(ir, 9).imm_u64 == 2);
-            require_ok(|lpir|::insts_at(ir, 10).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::insts_at(ir, 10).arg_a == 6);
-            require_ok(|lpir|::insts_at(ir, 10).arg_b == 10);
-            require_ok(|lpir|::insts_at(ir, 13).op == |lpir|::OP_BLOCK_PARAM);
-            require_ok(|lpir|::insts_at(ir, 14).op == |lpir|::OP_ADD);
-            require_ok(|lpir|::insts_at(ir, 14).arg_b == 14);
+            require_ok(|lowered_program|::insts_at(ir, 5).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(ir, 6).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(ir, 6).imm_u64 == 300);
+            require_ok(|lowered_program|::insts_at(ir, 7).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::insts_at(ir, 7).arg_a == 6);
+            require_ok(|lowered_program|::insts_at(ir, 7).arg_b == 7);
+            require_ok(|lowered_program|::insts_at(ir, 9).op == |lowered_program|::OP_CONST_UINT);
+            require_ok(|lowered_program|::insts_at(ir, 9).imm_u64 == 2);
+            require_ok(|lowered_program|::insts_at(ir, 10).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::insts_at(ir, 10).arg_a == 6);
+            require_ok(|lowered_program|::insts_at(ir, 10).arg_b == 10);
+            require_ok(|lowered_program|::insts_at(ir, 13).op == |lowered_program|::OP_BLOCK_PARAM);
+            require_ok(|lowered_program|::insts_at(ir, 14).op == |lowered_program|::OP_ADD);
+            require_ok(|lowered_program|::insts_at(ir, 14).arg_b == 14);
 
             let bound: @[u8] = "machine choose(a: u64) -> u64 { let selected_output: u64 = match a { v -> v }; selected_output }";
             require_ok(|envelope|::parse_through_lower_text(bound, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
             require_ok(workspace.lowered.inst_count == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 1).op == |lpir|::OP_LOAD_LOCAL);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 2);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_BLOCK_PARAM);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 1).op == |lowered_program|::OP_LOAD_LOCAL);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 2);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_BLOCK_PARAM);
             |envelope|::stage05_workspace_release(move workspace);
         }
     };
@@ -7379,25 +7384,25 @@ public machine test_ordered_match_enters_guards_only_on_a_hit()
             require_ok(|envelope|::parse_through_lower_text(guarded, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
             // A failed first pattern skips b. A failed guard reaches that same next row.
             require_ok(workspace.lowered.block_count == 7);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).terminator_kind == |lpir|::TERM_BRANCH);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_target_true == 2);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_target_true == 6);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_target_false == 7);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).terminator_kind == |lowered_program|::TERM_BRANCH);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_target_true == 2);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_target_true == 6);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_target_false == 7);
             let guards: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let selected_output: u64 = match { a -> 1u64, b -> 2u64, _ -> 3u64 }; selected_output }";
             require_ok(|envelope|::parse_through_lower_text(guards, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
             require_ok(workspace.lowered.block_count == 6);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).terminator_kind == |lpir|::TERM_BRANCH);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_target_false == 6);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).terminator_kind == |lowered_program|::TERM_BRANCH);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_target_false == 6);
             let incomplete: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let selected_output: u64 = match a { true if b -> 1u64, false -> 2u64 }; selected_output }";
             require_ok(|envelope|::parse_through_lower_text(incomplete, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             let scalar: @[u8] = "machine choose(a: u8) -> u64 { let selected_output: u64 = match a { 1u8 -> 1u64, 2u8 -> 2u64 }; selected_output }";
             require_ok(|envelope|::parse_through_lower_text(scalar, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage05_workspace_release(move workspace);
         }
     };
@@ -7417,28 +7422,28 @@ public machine test_case_projections_read_the_tested_subject()
             require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.verdict.admitted);
             require_ok(workspace.lowered.inst_count == 6);
-            let test: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 2);
-            let item: |lpir|::LoweredInst = |lpir|::insts_at(@workspace.lowered, 3);
-            require_ok(test.op == |lpir|::OP_CASE_TEST);
+            let test: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 2);
+            let item: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@workspace.lowered, 3);
+            require_ok(test.op == |lowered_program|::OP_CASE_TEST);
             require_ok(test.arg_a == 2);
             require_ok(test.imm_u64 != 0);
-            require_ok(item.op == |lpir|::OP_FIELD_READ);
+            require_ok(item.op == |lowered_program|::OP_FIELD_READ);
             require_ok(item.arg_a == test.arg_a);
             require_ok(item.arg_b == 1);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_val_a == 4);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_val_a == 4);
             let positional: @[u8] = "data Pair<T> { left: T; right: T; } machine take(x: Pair<u64>) -> u64 { let selected_output: u64 = match x { (_, item) -> item }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(positional, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).arg_b == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).arg_b == 1);
             let guarded: @[u8] = "data Packet { case Hit(flag: bool8, item: u64); case Empty; } machine take(x: Packet) -> u64 { let selected_output: u64 = match x { Packet::Hit { flag, item } if flag -> item, _ -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_target_false == 3);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 3).arg_b == 0);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).arg_b == 1);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_target_false == 3);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 3).arg_b == 0);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).arg_b == 1);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7456,15 +7461,15 @@ public machine test_case_fallback_requires_all_other_tags_to_be_excluded()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let covered: @[u8] = "data State { case One; case Two; case Three; } machine f(x: State) -> u8 { let selected_output: u8 = match x { State::Three -> 3u8, State::One -> 1u8, State::Two -> 2u8 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(covered, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).op == |lpir|::OP_CASE_TEST);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_CASE_TEST);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 2).imm_u64 != |lpir|::insts_at(@workspace.lowered, 4).imm_u64);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).op == |lowered_program|::OP_CASE_TEST);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_CASE_TEST);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 2).imm_u64 != |lowered_program|::insts_at(@workspace.lowered, 4).imm_u64);
             let incomplete: @[u8] = "data State { case One; case Two; case Three; } machine f(x: State) -> u8 { let selected_output: u8 = match x { State::One -> 1u8, State::Two -> 2u8 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(incomplete, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             let conditional: @[u8] = "data State { case One; case Two; } machine f(x: State, ready: bool8) -> u8 { let selected_output: u8 = match x { State::One if ready -> 1u8, State::Two -> 2u8 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(conditional, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7482,31 +7487,31 @@ public machine test_match_field_conditions_follow_the_case_test()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let source: @[u8] = "data Packet { case Hit(flag: bool8, ready: bool8, item: u64); case Empty; } machine take(x: Packet, ok: bool8) -> u64 { let selected_output: u64 = match x { Packet::Hit { flag: true, ready: false, item } if ok -> item, _ -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+            let ir: @|lowered_program|::LoweredProgram = @workspace.lowered;
             require_ok(workspace.verdict.admitted);
             require_ok(ir.block_count == 7);
             // Entry tests the tag. Either failed comparison skips the guard and the payload.
-            require_ok(|lpir|::insts_at(ir, 3).op == |lpir|::OP_CASE_TEST);
-            require_ok(|lpir|::blocks_at(ir, 0).term_target_true == 5);
-            require_ok(|lpir|::insts_at(ir, 4).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(ir, 4).arg_a == |lpir|::insts_at(ir, 3).arg_a);
-            require_ok(|lpir|::insts_at(ir, 4).arg_b == 0);
-            require_ok(|lpir|::insts_at(ir, 6).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::blocks_at(ir, 4).term_val_a == 7);
-            require_ok(|lpir|::blocks_at(ir, 4).term_target_true == 7);
-            require_ok(|lpir|::insts_at(ir, 7).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(ir, 7).arg_a == |lpir|::insts_at(ir, 3).arg_a);
-            require_ok(|lpir|::insts_at(ir, 7).arg_b == 1);
-            require_ok(|lpir|::insts_at(ir, 9).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::blocks_at(ir, 6).term_val_a == 10);
-            require_ok(|lpir|::blocks_at(ir, 6).term_target_true == 6);
-            require_ok(|lpir|::blocks_at(ir, 5).term_target_true == 2);
-            require_ok(|lpir|::insts_at(ir, 11).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(ir, 11).arg_b == 2);
-            require_ok(|lpir|::blocks_at(ir, 0).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(ir, 4).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(ir, 6).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(ir, 5).term_target_false == 3);
+            require_ok(|lowered_program|::insts_at(ir, 3).op == |lowered_program|::OP_CASE_TEST);
+            require_ok(|lowered_program|::blocks_at(ir, 0).term_target_true == 5);
+            require_ok(|lowered_program|::insts_at(ir, 4).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(ir, 4).arg_a == |lowered_program|::insts_at(ir, 3).arg_a);
+            require_ok(|lowered_program|::insts_at(ir, 4).arg_b == 0);
+            require_ok(|lowered_program|::insts_at(ir, 6).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_val_a == 7);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_target_true == 7);
+            require_ok(|lowered_program|::insts_at(ir, 7).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(ir, 7).arg_a == |lowered_program|::insts_at(ir, 3).arg_a);
+            require_ok(|lowered_program|::insts_at(ir, 7).arg_b == 1);
+            require_ok(|lowered_program|::insts_at(ir, 9).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_val_a == 10);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_target_true == 6);
+            require_ok(|lowered_program|::blocks_at(ir, 5).term_target_true == 2);
+            require_ok(|lowered_program|::insts_at(ir, 11).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(ir, 11).arg_b == 2);
+            require_ok(|lowered_program|::blocks_at(ir, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 5).term_target_false == 3);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7524,10 +7529,10 @@ public machine test_match_field_operands_use_the_enclosing_scope()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let record: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair, expected: u64) -> u64 { let selected_output: u64 = match x { Pair { a: expected, b } -> b, _ -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 6);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 6).arg_b == 1);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 6);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 6).arg_b == 1);
             let conflict: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair, b: u64) -> u64 { let selected_output: u64 = match x { Pair { a: b, b } -> b, _ -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(conflict, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
             let sibling: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair) -> u64 { let selected_output: u64 = match x { Pair { a: b, b } -> b, _ -> 0u64 }; selected_output }";
@@ -7536,7 +7541,7 @@ public machine test_match_field_operands_use_the_enclosing_scope()
             require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
             let incomplete: @[u8] = "data Packet { case Hit(flag: bool8, item: u64); case Empty; } machine take(x: Packet) -> u64 { let selected_output: u64 = match x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(incomplete, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7554,15 +7559,15 @@ public machine test_match_guard_short_circuits_nested_boolean_conditions()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let source: @[u8] = "machine choose(x: bool8, a: bool8, b: bool8, c: bool8) -> u64 { let selected_output: u64 = match x { true if a || b && c -> 1u64, _ -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+            let ir: @|lowered_program|::LoweredProgram = @workspace.lowered;
             require_ok(ir.block_count == 7);
-            require_ok(|lpir|::blocks_at(ir, 0).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(ir, 4).term_target_true == 2);
-            require_ok(|lpir|::blocks_at(ir, 4).term_target_false == 6);
-            require_ok(|lpir|::blocks_at(ir, 5).term_target_true == 7);
-            require_ok(|lpir|::blocks_at(ir, 5).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(ir, 6).term_target_true == 2);
-            require_ok(|lpir|::blocks_at(ir, 6).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 0).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_target_true == 2);
+            require_ok(|lowered_program|::blocks_at(ir, 4).term_target_false == 6);
+            require_ok(|lowered_program|::blocks_at(ir, 5).term_target_true == 7);
+            require_ok(|lowered_program|::blocks_at(ir, 5).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_target_true == 2);
+            require_ok(|lowered_program|::blocks_at(ir, 6).term_target_false == 3);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7580,17 +7585,17 @@ public machine test_tuple_captures_precede_every_component_test()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let source: @[u8] = "machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { let selected_output: u64 = match (sample(x), sample(2u64)) { (1u64, value) -> value, (value, _) -> value }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+            let ir: @|lowered_program|::LoweredProgram = @workspace.lowered;
             require_ok(ir.machine_count == 2);
             require_ok(ir.block_count == 5);
             require_ok(ir.inst_count == 10);
-            require_ok(|lpir|::insts_at(ir, 4).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(ir, 6).op == |lpir|::OP_CALL);
-            require_ok(|lpir|::insts_at(ir, 8).op == |lpir|::OP_EQ);
-            require_ok(|lpir|::insts_at(ir, 8).arg_a == 5);
-            require_ok(|lpir|::blocks_at(ir, 2).term_val_a == 7);
-            require_ok(|lpir|::blocks_at(ir, 3).term_val_a == 5);
-            require_ok(|lpir|::insts_at(ir, 9).op == |lpir|::OP_BLOCK_PARAM);
+            require_ok(|lowered_program|::insts_at(ir, 4).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(ir, 6).op == |lowered_program|::OP_CALL);
+            require_ok(|lowered_program|::insts_at(ir, 8).op == |lowered_program|::OP_EQ);
+            require_ok(|lowered_program|::insts_at(ir, 8).arg_a == 5);
+            require_ok(|lowered_program|::blocks_at(ir, 2).term_val_a == 7);
+            require_ok(|lowered_program|::blocks_at(ir, 3).term_val_a == 5);
+            require_ok(|lowered_program|::insts_at(ir, 9).op == |lowered_program|::OP_BLOCK_PARAM);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7609,22 +7614,22 @@ public machine test_tuple_coverage_uses_the_whole_row()
             let source: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { let selected_output: u64 = match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             require_ok(workspace.lowered.block_count == 7);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_val_a == 4);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_target_false == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_val_a == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 2).term_target_false == 6);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_true == 5);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_val_a == 4);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_target_false == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 2).term_target_false == 6);
             let known: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { let selected_output: u64 = match (x, y) { (true, true) if y -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(known, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             let missing: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { let selected_output: u64 = match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             // Both columns mention both values, but the off-diagonal cells have no arm.
             let diagonal: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { let selected_output: u64 = match (x, y) { (true, true) -> 1u64, (false, false) -> 2u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(diagonal, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7642,18 +7647,18 @@ public machine test_tuple_payloads_and_guards_use_their_own_capture()
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
             let mixed: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool8) -> u64 { let selected_output: u64 = match (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).op == |lpir|::OP_CASE_TEST);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 4).arg_a == 3);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 4).term_val_a == 4);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).op == |lpir|::OP_FIELD_READ);
-            require_ok(|lpir|::insts_at(@workspace.lowered, 5).arg_a == 3);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).op == |lowered_program|::OP_CASE_TEST);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 4).arg_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 4).term_val_a == 4);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).op == |lowered_program|::OP_FIELD_READ);
+            require_ok(|lowered_program|::insts_at(@workspace.lowered, 5).arg_a == 3);
             let guarded: @[u8] = "machine choose(x: u64, y: bool8) -> u64 { let selected_output: u64 = match (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 0).term_val_a == 4);
-            require_ok(|lpir|::blocks_at(@workspace.lowered, 1).term_val_a == 3);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 0).term_val_a == 4);
+            require_ok(|lowered_program|::blocks_at(@workspace.lowered, 1).term_val_a == 3);
             let partial: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool8) -> u64 { let selected_output: u64 = match (x, ok) { (State::Full { item: 2u64 }, true) -> 2u64, (_, false) -> 0u64, (State::Empty, true) -> 1u64 }; selected_output }";
             require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-            require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+            require_ok(workspace.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -7954,7 +7959,7 @@ public machine test_service_reach_resolves_only_declared_boundary_traits()
             let reference: u64 = |tref_mod|::tref_arguments_get(@workspace.parsed.roots.tables.type_references, 0).arena_index as u64;
             require_ok(reference > 0);
             require_ok(reference <= workspace.resolved.type_syms.length);
-            require_ok(|rside|::type_syms_get(@workspace.resolved, reference - 1) == service);
+            require_ok(|resolved_syntax_side_table|::type_syms_get(@workspace.resolved, reference - 1) == service);
 
             let plain: @[u8] = "trait Device {} machine read() reaches Device {}";
             require_ok(|envelope|::parse_and_resolve_text(plain, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
@@ -7997,13 +8002,13 @@ public machine test_invokes_resolves_the_formal_before_a_same_named_service()
             let service: u64 = |tref_mod|::tref_arguments_get(@workspace.parsed.roots.tables.type_references, 2).arena_index as u64;
             require_ok(reach > 0);
             require_ok(reach <= workspace.resolved.type_syms.length);
-            require_ok(|rside|::type_syms_get(@workspace.resolved, reach - 1) == handler);
+            require_ok(|resolved_syntax_side_table|::type_syms_get(@workspace.resolved, reach - 1) == handler);
             require_ok(callback > 0);
             require_ok(callback <= workspace.resolved.type_syms.length);
-            require_ok(|rside|::type_syms_get(@workspace.resolved, callback - 1) == formal);
+            require_ok(|resolved_syntax_side_table|::type_syms_get(@workspace.resolved, callback - 1) == formal);
             require_ok(service > 0);
             require_ok(service <= workspace.resolved.type_syms.length);
-            require_ok(|rside|::type_syms_get(@workspace.resolved, service - 1) == other);
+            require_ok(|resolved_syntax_side_table|::type_syms_get(@workspace.resolved, service - 1) == other);
 
             let applied: @[u8] = "boundary trait Sensor<T> {} machine read() invokes Sensor<u64> {}";
             require_ok(|envelope|::parse_and_resolve_text(applied, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -8034,7 +8039,7 @@ public machine test_boundary_parent_symbols_are_direct_and_distinct()
             require_ok(middle != 0);
             require_ok(base != 0);
             require_ok(workspace.resolved.boundary_parent_count == 2);
-            let bp_view: @[|rside|::BoundaryParent] = |dyn|::as_slice::<|rside|::BoundaryParent>(@workspace.resolved.boundary_parents);
+            let bp_view: @[|resolved_syntax_side_table|::BoundaryParent] = |dynamic_buffer|::as_slice::<|resolved_syntax_side_table|::BoundaryParent>(@workspace.resolved.boundary_parents);
             require_ok(bp_view.length >= 2u64);
             require_ok(bp_view[0].child == leaf);
             require_ok(bp_view[0].parent == middle);
@@ -8052,7 +8057,7 @@ public machine test_boundary_parent_symbols_are_direct_and_distinct()
             require_ok(workspace.resolved.boundary_parent_count == 0);
             require_ok(device > 0);
             require_ok(device <= workspace.resolved.has_applied_boundary_parent.length);
-            require_ok(|rside|::has_applied_boundary_parent_get(@workspace.resolved, device - 1));
+            require_ok(|resolved_syntax_side_table|::has_applied_boundary_parent_get(@workspace.resolved, device - 1));
             // Keep the same declaration layout so Device reuses its symbol slot.
             let plain: @[u8] = "boundary trait Generic<T> {} boundary trait Device {} boundary trait Child: Device {}";
             require_ok(|envelope|::parse_and_resolve_text(plain, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -8060,7 +8065,7 @@ public machine test_boundary_parent_symbols_are_direct_and_distinct()
             require_ok(workspace.resolved.boundary_parent_count == 1);
             require_ok(device > 0);
             require_ok(device <= workspace.resolved.has_applied_boundary_parent.length);
-            require_ok(!|rside|::has_applied_boundary_parent_get(@workspace.resolved, device - 1));
+            require_ok(!|resolved_syntax_side_table|::has_applied_boundary_parent_get(@workspace.resolved, device - 1));
             |envelope|::stage02_workspace_release(move workspace);
         }
     };

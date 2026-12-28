@@ -660,15 +660,15 @@ pub(super) fn element_view_qualification_domains(
     module: &TerminalModule,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
-    view_arg: &terminal_psi::StructuralArgument,
+    view_argument: &terminal_psi::StructuralArgument,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
-    let root = machine.structural_place_type(view_arg.place).ok_or(
+    let root = machine.structural_place_type(view_argument.place).ok_or(
         ScalarQualificationError::MalformedStructuralFoundation(
             "scalar element view lost its declared root",
         ),
     )?;
-    let view = crate::runtime_structural_path_tip(types, root, &view_arg.path).ok_or(
+    let view = crate::runtime_structural_path_tip(types, root, &view_argument.path).ok_or(
         ScalarQualificationError::MalformedStructuralFoundation(
             "scalar element view lost its declared carrier",
         ),
@@ -690,7 +690,7 @@ pub(super) fn element_view_qualification_domains(
             ))?
             .to_vec());
     }
-    let (_, whole, projected) = declared_place_memberships(machine, view_arg.place).ok_or(
+    let (_, whole, projected) = declared_place_memberships(machine, view_argument.place).ok_or(
         ScalarQualificationError::MalformedStructuralFoundation(
             "scalar element view has no declared root",
         ),
@@ -698,8 +698,8 @@ pub(super) fn element_view_qualification_domains(
     if projected.is_empty() {
         return Ok(Vec::new());
     }
-    let mut full_path = Vec::with_capacity(view_arg.path.len() + 1 + path.len());
-    full_path.extend_from_slice(&view_arg.path);
+    let mut full_path = Vec::with_capacity(view_argument.path.len() + 1 + path.len());
+    full_path.extend_from_slice(&view_argument.path);
     full_path.push(terminal_psi::StructuralPathSegment::AllElements);
     full_path.extend_from_slice(path);
     let (selected, _) =

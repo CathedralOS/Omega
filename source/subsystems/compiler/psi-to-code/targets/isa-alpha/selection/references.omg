@@ -1,6 +1,6 @@
 use selection/byte_sequences.omg as bytes;
 use selection/element_views.omg as views;
-use selection/memory.omg as mem;
+use selection/memory.omg;
 use selection/structural.omg;
 use tape.omg;
 
@@ -14,36 +14,36 @@ public const ALPHA_UPGRADE_SLICE_VIEW: u8 = 2u8;
 
 machine emit_load_u64_at(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    base_ptr_reg: u8,
+    output_bytes: @mutable [u8],
+    base_pointer_register: u8,
     byte_offset: u64,
-    dst_reg: u8
+    destination_register: u8
 ) {
     match byte_offset == 0u64 {
-        true -> |tape|::pair(table, out, |tape|::LOAD, dst_reg, base_ptr_reg),
+        true -> |tape|::pair(table, output_bytes, |tape|::LOAD, destination_register, base_pointer_register),
         false -> {
-            |tape|::pair(table, out, |tape|::MOV, 11u8, base_ptr_reg);
-            |tape|::immediate(table, out, 4u8, byte_offset);
-            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-            |tape|::pair(table, out, |tape|::LOAD, dst_reg, 11u8);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 11u8, base_pointer_register);
+            |tape|::immediate(table, output_bytes, 4u8, byte_offset);
+            |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(table, output_bytes, |tape|::LOAD, destination_register, 11u8);
         }
     };
 }
 
 machine emit_store_u64_at(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    base_ptr_reg: u8,
+    output_bytes: @mutable [u8],
+    base_pointer_register: u8,
     byte_offset: u64,
-    src_reg: u8
+    source_register: u8
 ) {
     match byte_offset == 0u64 {
-        true -> |tape|::pair(table, out, |tape|::STORE, base_ptr_reg, src_reg),
+        true -> |tape|::pair(table, output_bytes, |tape|::STORE, base_pointer_register, source_register),
         false -> {
-            |tape|::pair(table, out, |tape|::MOV, 11u8, base_ptr_reg);
-            |tape|::immediate(table, out, 4u8, byte_offset);
-            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-            |tape|::pair(table, out, |tape|::STORE, 11u8, src_reg);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 11u8, base_pointer_register);
+            |tape|::immediate(table, output_bytes, 4u8, byte_offset);
+            |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(table, output_bytes, |tape|::STORE, 11u8, source_register);
         }
     };
 }
@@ -77,7 +77,7 @@ public machine emit_borrow_at(
                             |tape|::pair(table, out, |tape|::MOV, 12u8, dst_slot_ptr_reg);
                             |tape|::pair(table, out, |tape|::MOV, 13u8, address_reg);
                             |tape|::pair(table, out, |tape|::STORE, 12u8, 13u8);
-                            |tape|::immediate(table, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                            |tape|::immediate(table, out, 5u8, |memory|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
                             emit_store_u64_at(table, out, 12u8, 8u64, 5u8);
                             true
                         }
@@ -122,7 +122,7 @@ public machine emit_upgrade_mutability(
                     true
                 },
                 kind == ALPHA_UPGRADE_SCALAR_REF || kind == ALPHA_UPGRADE_SLICE_VIEW ->
-                    |mem|::emit_copy_ptr_bytes(table, out, dst_slot_ptr_reg, src_ptr_reg, 16u64),
+                    |memory|::emit_copy_ptr_bytes(table, out, dst_slot_ptr_reg, src_ptr_reg, 16u64),
                 _ -> false
             }
         }
@@ -163,7 +163,7 @@ public machine emit_establish_activation_claim(
                     |tape|::pair(table, out, |tape|::MOV, 32u8, dst_ptr_reg);
                     |tape|::pair(table, out, |tape|::MOV, 33u8, committed_reg);
                     |tape|::pair(table, out, |tape|::MOV, 12u8, 32u8);
-                    match |mem|::emit_zero_words(table, out, 12u8, total) {
+                    match |memory|::emit_zero_words(table, out, 12u8, total) {
                         false -> false,
                         true -> {
                             // Unsigned `bound < committed` via sign-bit flip into R14 (`0` or `1`).
@@ -189,7 +189,7 @@ public machine emit_establish_activation_claim(
                                 },
                                 false -> {}
                             };
-                            match |mem|::store_le_from_reg(table, out, 12u8, 14u8, 4u8) {
+                            match |memory|::store_le_from_reg(table, out, 12u8, 14u8, 4u8) {
                                 false -> false,
                                 true -> {
                                     |tape|::pair(table, out, |tape|::MOV, 15u8, 32u8);
@@ -235,7 +235,7 @@ machine activation_claim_field_offsets_valid(
 
 machine emit_activation_claim_fields_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     field_offsets: @[u64],
     sum_byte_size: u64,
     count: u64,
@@ -252,9 +252,9 @@ machine emit_activation_claim_fields_loop(
             match offset > 18446744073709551599u64 || offset > sum_byte_size || sum_byte_size - offset < 16u64 {
                 true -> false,
                 false -> {
-                    emit_store_u64_at(table, out, 32u8, offset, 14u8);
-                    emit_store_u64_at(table, out, 32u8, offset + 8u64, 15u8);
-                    emit_activation_claim_fields_loop(table, out, field_offsets, sum_byte_size, count, index + 1u64)
+                    emit_store_u64_at(table, output_bytes, 32u8, offset, 14u8);
+                    emit_store_u64_at(table, output_bytes, 32u8, offset + 8u64, 15u8);
+                    emit_activation_claim_fields_loop(table, output_bytes, field_offsets, sum_byte_size, count, index + 1u64)
                 }
             }
         }
@@ -296,7 +296,7 @@ public machine emit_divide_activation_claim(
                     emit_load_u64_at(table, out, 33u8, 0u64, 14u8);
                     emit_load_u64_at(table, out, 33u8, 8u64, 15u8);
                     |tape|::pair(table, out, |tape|::MOV, 12u8, 32u8);
-                    match |mem|::emit_zero_words(table, out, 12u8, sum_byte_size) {
+                    match |memory|::emit_zero_words(table, out, 12u8, sum_byte_size) {
                         false -> false,
                         true -> {
                             |tape|::immediate(table, out, 13u8, 0u64);
@@ -308,7 +308,7 @@ public machine emit_divide_activation_claim(
                                 },
                                 false -> {}
                             };
-                            match |mem|::store_le_from_reg(table, out, 12u8, 13u8, 4u8) {
+                            match |memory|::store_le_from_reg(table, out, 12u8, 13u8, 4u8) {
                                 false -> false,
                                 true -> emit_activation_claim_fields_loop(table, out, field_offsets, sum_byte_size, count, 0u64)
                             }
@@ -359,9 +359,9 @@ public machine emit_establish_storage_reference(
     dst_writable: bool8,
     src_readonly: bool8
 ) -> bool8 {
-    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || byte_offset_reg >= 32u8 || (dst_writable && src_readonly) || (is_scalar_ref
-        && !|bytes|::byte_seq_width_valid(scalar_width_bytes));
-    let outcome: bool8 = match invalid_args {
+    let invalid_arguments: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || byte_offset_reg >= 32u8 || (dst_writable && src_readonly)
+        || (is_scalar_ref && !|bytes|::byte_seq_width_valid(scalar_width_bytes));
+    let outcome: bool8 = match invalid_arguments {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -375,7 +375,7 @@ public machine emit_establish_storage_reference(
             |tape|::pair(table, out, |tape|::STORE, 32u8, 14u8);
             match is_scalar_ref {
                 true -> {
-                    |tape|::immediate(table, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                    |tape|::immediate(table, out, 5u8, |memory|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
                     emit_store_u64_at(table, out, 32u8, 8u64, 5u8);
                 },
                 false -> {}
@@ -408,9 +408,9 @@ public machine emit_establish_access_reference(
     src_readonly: bool8
 ) -> bool8 {
     let valid_kind: bool8 = backing_kind == ALPHA_ACCESS_REF_ORDINARY_RAM || backing_kind == ALPHA_ACCESS_REF_RESIDENT;
-    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || !valid_kind || (dst_writable && src_readonly) || (is_scalar_ref
+    let invalid_arguments: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || !valid_kind || (dst_writable && src_readonly) || (is_scalar_ref
         && !|bytes|::byte_seq_width_valid(scalar_width_bytes));
-    let outcome: bool8 = match invalid_args {
+    let outcome: bool8 = match invalid_arguments {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -422,7 +422,7 @@ public machine emit_establish_access_reference(
             |tape|::pair(table, out, |tape|::STORE, 32u8, 14u8);
             match is_scalar_ref {
                 true -> {
-                    |tape|::immediate(table, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                    |tape|::immediate(table, out, 5u8, |memory|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
                     emit_store_u64_at(table, out, 32u8, 8u64, 5u8);
                 },
                 false -> {}
@@ -485,7 +485,7 @@ public machine emit_accessor_scalar_access(
     replacement_reg: u8,
     dst_reg: u8
 ) -> bool8 {
-    let outcome: bool8 = match base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || |mem|::atomic_width_bits(width_bytes) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || |memory|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
             let returns_old: bool8 = op_kind != ALPHA_ACCESSOR_WRITE;
@@ -553,7 +553,7 @@ public machine emit_accessor_structural_access(
                 false -> false,
                 true -> {
                     let read_ok: bool8 = match returns_old {
-                        true -> |mem|::emit_copy_ptr_bytes(table, out, displaced_ptr_reg, 15u8, byte_size),
+                        true -> |memory|::emit_copy_ptr_bytes(table, out, displaced_ptr_reg, 15u8, byte_size),
                         false -> true
                     };
                     match !read_ok {
@@ -571,7 +571,7 @@ public machine emit_accessor_structural_access(
                                             14u8
                                         ) {
                                         false -> false,
-                                        true -> |mem|::emit_copy_ptr_bytes(table, out, 15u8, 14u8, byte_size)
+                                        true -> |memory|::emit_copy_ptr_bytes(table, out, 15u8, 14u8, byte_size)
                                     },
                                 false -> true
                             }
@@ -600,10 +600,10 @@ public const ALPHA_CORE_RESIDENT_ADDR_PLACE: u8 = 3u8;
 
 machine emit_follow_resident_pointer_offsets_step(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pointer_offsets: @[u64],
     index: u64,
-    dst_ptr_reg: u8
+    destination_pointer_register: u8
 )
     requires index <= pointer_offsets.length
     terminates by pointer_offsets.length - index
@@ -614,26 +614,26 @@ machine emit_follow_resident_pointer_offsets_step(
             let offset: u64 = pointer_offsets[index];
             match offset != 0u64 {
                 true -> {
-                    |tape|::immediate(table, out, 4u8, offset);
-                    |tape|::pair(table, out, |tape|::ADD, dst_ptr_reg, 4u8);
+                    |tape|::immediate(table, output_bytes, 4u8, offset);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, destination_pointer_register, 4u8);
                 },
                 false -> {}
             };
-            |tape|::pair(table, out, |tape|::LOAD, dst_ptr_reg, dst_ptr_reg);
-            emit_follow_resident_pointer_offsets_step(table, out, pointer_offsets, index + 1u64, dst_ptr_reg)
+            |tape|::pair(table, output_bytes, |tape|::LOAD, destination_pointer_register, destination_pointer_register);
+            emit_follow_resident_pointer_offsets_step(table, output_bytes, pointer_offsets, index + 1u64, destination_pointer_register)
         }
     };
 }
 
 machine emit_follow_resident_pointer_offsets(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    base_ptr_reg: u8,
+    output_bytes: @mutable [u8],
+    base_pointer_register: u8,
     pointer_offsets: @[u64],
-    dst_ptr_reg: u8
+    destination_pointer_register: u8
 ) {
-    |tape|::pair(table, out, |tape|::MOV, dst_ptr_reg, base_ptr_reg);
-    emit_follow_resident_pointer_offsets_step(table, out, pointer_offsets, 0u64, dst_ptr_reg);
+    |tape|::pair(table, output_bytes, |tape|::MOV, destination_pointer_register, base_pointer_register);
+    emit_follow_resident_pointer_offsets_step(table, output_bytes, pointer_offsets, 0u64, destination_pointer_register);
 }
 
 // Mirrors Rust `isa-alpha/selection/dispatch/references.rs` `core_resident_store`:
@@ -666,7 +666,7 @@ public machine emit_core_resident_store(
                             |tape|::pair(table, out, |tape|::MOV, 33u8, value_or_src_reg);
                             |tape|::pair(table, out, |tape|::MOV, 12u8, 32u8);
                             |tape|::pair(table, out, |tape|::MOV, 13u8, 33u8);
-                            |mem|::store_le_from_reg(table, out, 12u8, 13u8, byte_size as u8)
+                            |memory|::store_le_from_reg(table, out, 12u8, 13u8, byte_size as u8)
                         }
                     }
                 },
@@ -688,7 +688,7 @@ public machine emit_core_resident_store(
                                         },
                                         false -> {}
                                     };
-                                    |mem|::emit_copy_ptr_bytes(table, out, 15u8, 14u8, byte_size)
+                                    |memory|::emit_copy_ptr_bytes(table, out, 15u8, 14u8, byte_size)
                                 }
                             }
                         }
@@ -803,7 +803,7 @@ public machine emit_core_resident_load(
                         },
                         false -> {}
                     };
-                    |mem|::emit_copy_ptr_bytes(table, out, 14u8, 15u8, value_byte_size)
+                    |memory|::emit_copy_ptr_bytes(table, out, 14u8, 15u8, value_byte_size)
                 }
             }
         }
@@ -833,9 +833,9 @@ public machine emit_core_resident_project(
     scalar_signed: bool8
 ) -> bool8 {
     let is_slice: bool8 = address_source_kind == ALPHA_CORE_RESIDENT_ADDR_SLICE;
-    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_reg >= 32u8 || address_source_kind > ALPHA_CORE_RESIDENT_ADDR_PLACE || (is_slice
-        && count_reg >= 32u8) || (is_slice && has_scalar_codec) || (has_scalar_codec && |mem|::atomic_width_bits(scalar_width_bytes) == 0u16);
-    let outcome: bool8 = match invalid_args {
+    let invalid_arguments: bool8 = dst_slot_ptr_reg >= 32u8 || src_reg >= 32u8 || address_source_kind > ALPHA_CORE_RESIDENT_ADDR_PLACE || (is_slice
+        && count_reg >= 32u8) || (is_slice && has_scalar_codec) || (has_scalar_codec && |memory|::atomic_width_bits(scalar_width_bytes) == 0u16);
+    let outcome: bool8 = match invalid_arguments {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -882,7 +882,7 @@ public machine emit_core_resident_project(
                 false ->
                     match has_scalar_codec {
                         true -> {
-                            |tape|::immediate(table, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                            |tape|::immediate(table, out, 5u8, |memory|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
                             emit_store_u64_at(table, out, 32u8, 8u64, 5u8);
                         },
                         false -> {}

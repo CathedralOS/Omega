@@ -6,10 +6,10 @@
 // - `source-rust/subsystems/compiler/build/planning/registered_tests/result/streams.rs`
 // - `source-rust/subsystems/compiler/build/planning/registered_tests/result.rs`
 
-use {build_planning}/observations.omg as obs;
-use {build_planning}/registered_tests.omg as rt;
-use file_observations.omg as fo;
-use plan_and_wasm.omg as pw;
+use {build_planning}/observations.omg;
+use {build_planning}/registered_tests.omg;
+use file_observations.omg;
+use plan_and_wasm.omg;
 
 // `ProcessExitObservation` kinds (`observations.rs`).
 public const EXIT_OBS_NONE: u8 = 0u8;
@@ -19,23 +19,23 @@ public const EXIT_OBS_TERMINATED: u8 = 3u8;
 public const EXIT_OBS_WASM_TRAP: u8 = 4u8;
 
 // `CrashCause` tags (`observations.rs`).
-public const CRASH_CAUSE_TRAP: u8 = |obs|::CRASH_TRAP;
-public const CRASH_CAUSE_ABORT: u8 = |obs|::CRASH_ABORT;
+public const CRASH_CAUSE_TRAP: u8 = |observations|::CRASH_TRAP;
+public const CRASH_CAUSE_ABORT: u8 = |observations|::CRASH_ABORT;
 
 // Tri-state comparison outcome (`Option<bool>` in Rust).
-public const MATCH_UNVERIFIED: u8 = |obs|::MATCH_UNVERIFIED;
-public const MATCH_AGREES: u8 = |obs|::MATCH_TRUE;
-public const MATCH_DIFFERS: u8 = |obs|::MATCH_FALSE;
+public const MATCH_UNVERIFIED: u8 = |observations|::MATCH_UNVERIFIED;
+public const MATCH_AGREES: u8 = |observations|::MATCH_TRUE;
+public const MATCH_DIFFERS: u8 = |observations|::MATCH_FALSE;
 
 // `PsiTermination` kinds (`observation.rs`).
-public const PSI_TERM_RETURNED: u8 = |rt|::PSI_TERM_RETURNED;
-public const PSI_TERM_CRASHED: u8 = |rt|::PSI_TERM_CRASHED;
-public const PSI_TERM_EXITED: u8 = |rt|::PSI_TERM_EXITED;
+public const PSI_TERM_RETURNED: u8 = |registered_tests|::PSI_TERM_RETURNED;
+public const PSI_TERM_CRASHED: u8 = |registered_tests|::PSI_TERM_CRASHED;
+public const PSI_TERM_EXITED: u8 = |registered_tests|::PSI_TERM_EXITED;
 
 // `EngineError` / `EngineRun` status (`observation.rs`, `result.rs`).
-public const ENGINE_OK: u8 = |rt|::EXPECT_OK;
-public const ENGINE_FAILED: u8 = |rt|::EXPECT_FAILED;
-public const ENGINE_INCOMPLETE: u8 = |rt|::EXPECT_INCOMPLETE;
+public const ENGINE_OK: u8 = |registered_tests|::EXPECT_OK;
+public const ENGINE_FAILED: u8 = |registered_tests|::EXPECT_FAILED;
+public const ENGINE_INCOMPLETE: u8 = |registered_tests|::EXPECT_INCOMPLETE;
 public const ENGINE_UNAVAILABLE: u8 = 3u8;
 
 // `ProgramStream` tags (`result/streams.rs`).
@@ -99,26 +99,26 @@ public data AssessmentOutcome [copy] {
 // those tags at the boundary and use the common wait-status rules.
 machine observed(
     status: ProcessExitObservation
-) -> |obs|::ProcessExitObservation {
+) -> |observations|::ProcessExitObservation {
     let kind: u8 = match {
-        status.kind == EXIT_OBS_EXITED -> |obs|::EXIT_OBS_EXITED,
-        status.kind == EXIT_OBS_SIGNALED -> |obs|::EXIT_OBS_SIGNALED,
-        status.kind == EXIT_OBS_TERMINATED -> |obs|::EXIT_OBS_TERMINATED,
-        status.kind == EXIT_OBS_WASM_TRAP -> |obs|::EXIT_OBS_WASM_TRAP,
+        status.kind == EXIT_OBS_EXITED -> |observations|::EXIT_OBS_EXITED,
+        status.kind == EXIT_OBS_SIGNALED -> |observations|::EXIT_OBS_SIGNALED,
+        status.kind == EXIT_OBS_TERMINATED -> |observations|::EXIT_OBS_TERMINATED,
+        status.kind == EXIT_OBS_WASM_TRAP -> |observations|::EXIT_OBS_WASM_TRAP,
         _ -> 255u8
     };
-    |obs|::ProcessExitObservation { kind: kind, value: status.code_or_signal }
+    |observations|::ProcessExitObservation { kind: kind, value: status.code_or_signal }
 }
 
 public machine trap_presentation(
     profile: u8
 ) -> ProcessExitObservation {
-    let trap: |obs|::OptExitObservation = |obs|::trap_presentation(profile);
+    let trap: |observations|::OptExitObservation = |observations|::trap_presentation(profile);
     let kind: u8 = match {
         !trap.some -> EXIT_OBS_NONE,
-        trap.obs.kind == |obs|::EXIT_OBS_SIGNALED -> EXIT_OBS_SIGNALED,
-        trap.obs.kind == |obs|::EXIT_OBS_EXITED -> EXIT_OBS_EXITED,
-        trap.obs.kind == |obs|::EXIT_OBS_WASM_TRAP -> EXIT_OBS_WASM_TRAP,
+        trap.obs.kind == |observations|::EXIT_OBS_SIGNALED -> EXIT_OBS_SIGNALED,
+        trap.obs.kind == |observations|::EXIT_OBS_EXITED -> EXIT_OBS_EXITED,
+        trap.obs.kind == |observations|::EXIT_OBS_WASM_TRAP -> EXIT_OBS_WASM_TRAP,
         _ -> EXIT_OBS_NONE
     };
     ProcessExitObservation { kind: kind, code_or_signal: trap.obs.value }
@@ -129,7 +129,7 @@ public machine matches_host_presentation(
     semantic_status: i32,
     host_is_unix: bool8
 ) -> u8 {
-    |obs|::matches_host_presentation(observed(status), semantic_status, host_is_unix)
+    |observations|::matches_host_presentation(observed(status), semantic_status, host_is_unix)
 }
 
 public machine matches_crash_presentation_for_target(
@@ -138,13 +138,13 @@ public machine matches_crash_presentation_for_target(
     host_profile: u8,
     crash_cause: u8
 ) -> u8 {
-    |obs|::matches_crash_presentation_for_target(observed(status), target_profile, host_profile, crash_cause)
+    |observations|::matches_crash_presentation_for_target(observed(status), target_profile, host_profile, crash_cause)
 }
 
 machine psi_termination(
     term: PsiTermination
-) -> |rt|::PsiTermination {
-    |rt|::PsiTermination {
+) -> |registered_tests|::PsiTermination {
+    |registered_tests|::PsiTermination {
         kind: term.kind,
         crash_cause: term.crash_cause,
         exit_code: term.exit_code
@@ -155,8 +155,8 @@ machine native_termination(
     term: NativeTermination,
     host_profile: u8,
     host_is_unix: bool8
-) -> |rt|::NativeTermination {
-    |rt|::NativeTermination {
+) -> |registered_tests|::NativeTermination {
+    |registered_tests|::NativeTermination {
         target_profile: term.target_profile,
         host_profile: host_profile,
         is_unix_host: host_is_unix,
@@ -168,13 +168,13 @@ machine native_termination(
 public machine psi_expect_return(
     term: PsiTermination
 ) -> u8 {
-    |rt|::psi_termination_expect_return(psi_termination(term))
+    |registered_tests|::psi_termination_expect_return(psi_termination(term))
 }
 
 public machine native_expect_return(
     term: NativeTermination
 ) -> u8 {
-    |rt|::native_termination_expect_return(native_termination(term, term.target_profile, false))
+    |registered_tests|::native_termination_expect_return(native_termination(term, term.target_profile, false))
 }
 
 public machine native_matches_psi_termination(
@@ -183,15 +183,15 @@ public machine native_matches_psi_termination(
     host_profile: u8,
     host_is_unix: bool8
 ) -> u8 {
-    |rt|::native_termination_matches(native_termination(native_term, host_profile, host_is_unix), psi_termination(psi_term))
+    |registered_tests|::native_termination_matches(native_termination(native_term, host_profile, host_is_unix), psi_termination(psi_term))
 }
 
 public machine first_byte_difference(
     left: @[u8],
     right: @[u8]
-) -> |fo|::ByteDiff {
-    let diff: |rt|::ByteDiff = |rt|::first_byte_difference(left, right);
-    |fo|::ByteDiff { differs: diff.differs, offset: diff.offset }
+) -> |file_observations|::ByteDiff {
+    let diff: |registered_tests|::ByteDiff = |registered_tests|::first_byte_difference(left, right);
+    |file_observations|::ByteDiff { differs: diff.differs, offset: diff.offset }
 }
 
 public machine first_stream_difference(
@@ -200,10 +200,10 @@ public machine first_stream_difference(
     right_stdout: @[u8],
     right_stderr: @[u8]
 ) -> StreamDiff {
-    let diff: |rt|::StreamDiff = |rt|::streams_first_difference(left_stdout, left_stderr, right_stdout, right_stderr);
+    let diff: |registered_tests|::StreamDiff = |registered_tests|::streams_first_difference(left_stdout, left_stderr, right_stdout, right_stderr);
     let stream: u8 = match {
         !diff.differs -> STREAM_NONE,
-        diff.stream == |rt|::STREAM_STDOUT -> STREAM_STDOUT,
+        diff.stream == |registered_tests|::STREAM_STDOUT -> STREAM_STDOUT,
         _ -> STREAM_STDERR
     };
     StreamDiff { differs: diff.differs, stream: stream, offset: diff.offset }
@@ -217,12 +217,12 @@ public machine compare_observations(
     psi_stdout: @[u8],
     psi_stderr: @[u8],
     psi_file_pool: @[u8],
-    psi_files: @[|fo|::ObservedFileEntry],
+    psi_files: @[|file_observations|::ObservedFileEntry],
     native_term: NativeTermination,
     native_stdout: @[u8],
     native_stderr: @[u8],
     native_file_pool: @[u8],
-    native_files: @[|fo|::ObservedFileEntry],
+    native_files: @[|file_observations|::ObservedFileEntry],
     host_profile: u8,
     host_is_unix: bool8
 ) -> CompareObservationsResult {
@@ -246,7 +246,12 @@ public machine compare_observations(
                         diff_offset: sdiff.offset
                     },
                 _ -> {
-                    let fcmp: |fo|::CompareFilesResult = |fo|::compare_observed_files(psi_file_pool, psi_files, native_file_pool, native_files);
+                    let fcmp: |file_observations|::CompareFilesResult = |file_observations|::compare_observed_files(
+                        psi_file_pool,
+                        psi_files,
+                        native_file_pool,
+                        native_files
+                    );
                     match fcmp.verdict {
                         0u8 ->
                             match term_match == MATCH_UNVERIFIED {
@@ -296,7 +301,8 @@ public machine assess_registered_test(
 ) -> AssessmentOutcome {
     let psi_status_valid: bool8 = psi_status <= ENGINE_UNAVAILABLE;
     let native_status_valid: bool8 = !has_native || native_status <= ENGINE_UNAVAILABLE;
-    let mode_valid: bool8 = execution_mode == |pw|::EXECUTION_MODE_INTERPRET || execution_mode == |pw|::EXECUTION_MODE_AVAILABLE || execution_mode == |pw|::EXECUTION_MODE_COMPARE;
+    let mode_valid: bool8 = execution_mode == |plan_and_wasm|::EXECUTION_MODE_INTERPRET || execution_mode == |plan_and_wasm|::EXECUTION_MODE_AVAILABLE
+        || execution_mode == |plan_and_wasm|::EXECUTION_MODE_COMPARE;
 
     let psi_passed: bool8 = psi_status == ENGINE_OK;
     let psi_failed: bool8 = !psi_status_valid || psi_status == ENGINE_FAILED || psi_status == ENGINE_INCOMPLETE;
@@ -310,7 +316,7 @@ public machine assess_registered_test(
     let base_failed: bool8 = !mode_valid || psi_failed || native_failed || !any_passed;
     let has_unavailable: bool8 = psi_unavail || native_unavail;
 
-    let outcome: AssessmentOutcome = match execution_mode == |pw|::EXECUTION_MODE_COMPARE {
+    let outcome: AssessmentOutcome = match execution_mode == |plan_and_wasm|::EXECUTION_MODE_COMPARE {
         true -> {
             let eff_cmp: u8 = match both_observed && has_native && !has_unavailable {
                 true -> comparison_verdict,
@@ -346,25 +352,34 @@ public machine format_compare_observations_message(
     psi_file_bytes: @[u8],
     native_file_kind: u8,
     native_file_bytes: @[u8]
-) -> |fo|::ObsFormatResult
+) -> |file_observations|::ObsFormatResult
     requires start <= output.length
     ensures result.len <= output.length
 {
-    let outcome: |fo|::ObsFormatResult = match {
-        comparison.verdict == OBS_CMP_AGREES -> |fo|::ObsFormatResult { status: |fo|::OBS_FMT_OK, len: start },
-        comparison.verdict == OBS_CMP_TERMINATION_DIFFERS -> |fo|::obs_append_slice(output, start, "native/Psi comparison differs in termination"),
+    let outcome: |file_observations|::ObsFormatResult = match {
+        comparison.verdict == OBS_CMP_AGREES -> |file_observations|::ObsFormatResult { status: |file_observations|::OBS_FMT_OK, len: start },
+        comparison.verdict == OBS_CMP_TERMINATION_DIFFERS ->
+            |file_observations|::obs_append_slice(output, start, "native/Psi comparison differs in termination"),
         comparison.verdict == OBS_CMP_STDOUT_DIFFERS -> {
-            let prefix: |fo|::ObsFormatResult = |fo|::obs_append_slice(output, start, "native/Psi comparison differs at stdout byte ");
-            |fo|::obs_append_u64_then(output, prefix, comparison.diff_offset)
+            let prefix: |file_observations|::ObsFormatResult = |file_observations|::obs_append_slice(
+                output,
+                start,
+                "native/Psi comparison differs at stdout byte "
+            );
+            |file_observations|::obs_append_u64_then(output, prefix, comparison.diff_offset)
         },
         comparison.verdict == OBS_CMP_STDERR_DIFFERS -> {
-            let prefix: |fo|::ObsFormatResult = |fo|::obs_append_slice(output, start, "native/Psi comparison differs at stderr byte ");
-            |fo|::obs_append_u64_then(output, prefix, comparison.diff_offset)
+            let prefix: |file_observations|::ObsFormatResult = |file_observations|::obs_append_slice(
+                output,
+                start,
+                "native/Psi comparison differs at stderr byte "
+            );
+            |file_observations|::obs_append_u64_then(output, prefix, comparison.diff_offset)
         },
         comparison.verdict == OBS_CMP_FILE_NAMES_DIFFER ->
-            |fo|::obs_append_slice(output, start, "native/Psi comparison unavailable because the observed file names differ"),
+            |file_observations|::obs_append_slice(output, start, "native/Psi comparison unavailable because the observed file names differ"),
         comparison.verdict == OBS_CMP_FILE_PRESENCE_DIFFERS ->
-            |fo|::format_file_comparison_message(
+            |file_observations|::format_file_comparison_message(
                 output,
                 start,
                 file_name,
@@ -372,14 +387,14 @@ public machine format_compare_observations_message(
                 psi_file_bytes,
                 native_file_kind,
                 native_file_bytes,
-                |fo|::CompareFilesResult {
-                    verdict: |fo|::CMP_PRESENCE_DIFF,
+                |file_observations|::CompareFilesResult {
+                    verdict: |file_observations|::CMP_PRESENCE_DIFF,
                     entry_index: comparison.entry_index,
                     diff_offset: comparison.diff_offset
                 }
             ),
         comparison.verdict == OBS_CMP_FILE_BYTES_DIFFER ->
-            |fo|::format_file_comparison_message(
+            |file_observations|::format_file_comparison_message(
                 output,
                 start,
                 file_name,
@@ -387,17 +402,20 @@ public machine format_compare_observations_message(
                 psi_file_bytes,
                 native_file_kind,
                 native_file_bytes,
-                |fo|::CompareFilesResult {
-                    verdict: |fo|::CMP_BYTE_DIFF,
+                |file_observations|::CompareFilesResult {
+                    verdict: |file_observations|::CMP_BYTE_DIFF,
                     entry_index: comparison.entry_index,
                     diff_offset: comparison.diff_offset
                 }
             ),
         comparison.verdict == OBS_CMP_TERMINATION_UNVERIFIED ->
-            |fo|::obs_append_slice(output, start, "native/Psi comparison unavailable because the host cannot distinguish the exact termination"),
+            |file_observations|::obs_append_slice(output, start, "native/Psi comparison unavailable because the host cannot distinguish the exact termination"),
         comparison.verdict == OBS_CMP_MISSING_OBSERVATION ->
-            |fo|::obs_append_slice(output, start, "native/Psi comparison unavailable because both observations are required"),
-        _ -> |fo|::ObsFormatResult { status: |fo|::OBS_FMT_ERR_INVALID_KIND, len: 0u64 }
+            |file_observations|::obs_append_slice(output, start, "native/Psi comparison unavailable because both observations are required"),
+        _ -> |file_observations|::ObsFormatResult {
+                status: |file_observations|::OBS_FMT_ERR_INVALID_KIND,
+                len: 0u64
+            }
     };
     outcome
 }

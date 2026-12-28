@@ -281,7 +281,7 @@ impl Reader<'_, '_, '_> {
                     });
                 if let Some(record_sym) = record_sym {
                     let field_names = record_field_names(context, record_sym)?;
-                    let field_idx = field_names
+                    let field_index = field_names
                         .iter()
                         .position(|&name| name == member.member.as_str(syntax))?;
                     let Value::Term(recv_op) =
@@ -291,7 +291,7 @@ impl Reader<'_, '_, '_> {
                     };
                     return Some(Value::Term(Operand::Field(
                         std::sync::Arc::new(recv_op),
-                        field_idx,
+                        field_index,
                         field_names.len(),
                     )));
                 }
@@ -327,7 +327,7 @@ impl Reader<'_, '_, '_> {
                     return Some(Value::Term(Operand::Constructor(case, terms)));
                 }
                 if record_carrier(context, symbol.raw()) == Some(self.carrier.symbol) {
-                    let record_decl =
+                    let record_declaration =
                         declare_record(context, self.carrier, self.signature, symbol.raw())?;
                     let field_names = record_field_names(context, symbol.raw())?;
                     let fields = syntax.expressions.struct_fields(literal.fields);
@@ -346,7 +346,7 @@ impl Reader<'_, '_, '_> {
                         };
                         terms.push(term);
                     }
-                    return Some(Value::Term(Operand::Record(record_decl, terms)));
+                    return Some(Value::Term(Operand::Record(record_declaration, terms)));
                 }
                 None
             }
@@ -476,7 +476,7 @@ impl Reader<'_, '_, '_> {
                     return None;
                 }
                 // Collect any static callable arguments (e.g. `twice::<Step>(a)`).
-                let static_call_args: Vec<Operand> = {
+                let static_call_arguments: Vec<Operand> = {
                     let static_args = if !call.machine_arguments.is_empty() {
                         &call.machine_arguments[..]
                     } else if call.callee.is_valid()
@@ -504,7 +504,7 @@ impl Reader<'_, '_, '_> {
                     }
                     resolved
                 };
-                if !static_call_args.is_empty()
+                if !static_call_arguments.is_empty()
                     && let Some(function_symbol) =
                         call_target_machine_symbol(context, expression, call)
                     && let Some(mut operand_args) = arguments
@@ -523,8 +523,8 @@ impl Reader<'_, '_, '_> {
                         &mut Vec::new(),
                     )
                 {
-                    let mut all_args = static_call_args;
-                    all_args.append(&mut operand_args);
+                    let mut all_arguments = static_call_arguments;
+                    all_arguments.append(&mut operand_args);
                     if !self
                         .declared_functions
                         .iter()
@@ -532,7 +532,7 @@ impl Reader<'_, '_, '_> {
                     {
                         self.declared_functions.push((function_symbol, declaration));
                     }
-                    return Some(Value::Term(Operand::Apply(declaration, all_args)));
+                    return Some(Value::Term(Operand::Apply(declaration, all_arguments)));
                 }
                 let mut locals: Vec<_> = parameters
                     .iter()

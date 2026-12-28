@@ -27,14 +27,14 @@ public data CapacityLookup [copy] {
 
 // 1:1 with `stored_view_field_presentation` in `call_composition.rs`.
 public machine allows_stored_view_field_presentation(
-    arg_access: u64,
+    argument_access: u64,
     expected_access: u64,
     expected_has_projected_quals: bool8,
     path_empty: bool8,
     expected_is_shared_byte_view: bool8,
     field_carrier: u64
 ) -> bool8 {
-    arg_access == ACCESS_SHARED && expected_access == ACCESS_SHARED && !expected_has_projected_quals && !path_empty && expected_is_shared_byte_view
+    argument_access == ACCESS_SHARED && expected_access == ACCESS_SHARED && !expected_has_projected_quals && !path_empty && expected_is_shared_byte_view
         && field_carrier == CARRIER_BORROWED_SHARED
 }
 
@@ -42,7 +42,7 @@ public machine allows_stored_view_field_presentation(
 // `shared_boundary_buffer_capacity`) in `call_composition.rs`.
 public machine resolve_inline_byte_field_capacity(
     requested_access: u64,
-    arg_access: u64,
+    argument_access: u64,
     expected_access: u64,
     expected_has_quals: bool8,
     expected_has_projected_quals: bool8,
@@ -54,7 +54,7 @@ public machine resolve_inline_byte_field_capacity(
     field_capacity: u64,
     field_has_predicates: bool8
 ) -> CapacityLookup {
-    let header_ok: bool8 = (requested_access == ACCESS_SHARED || requested_access == ACCESS_MUTABLE) && arg_access == requested_access && expected_access == requested_access
+    let header_ok: bool8 = (requested_access == ACCESS_SHARED || requested_access == ACCESS_MUTABLE) && argument_access == requested_access && expected_access == requested_access
         && !expected_has_quals && !expected_has_projected_quals && expected_is_borrowed_view;
     let outcome: CapacityLookup = match !header_ok {
         true -> CapacityLookup { found: false, capacity: 0u64 },
@@ -85,20 +85,20 @@ public machine resolve_inline_byte_field_capacity(
 
 // 1:1 with `snapshot_fields` contract & shape gates in `layout_target.rs`.
 public machine validate_layout_target_snapshot(
-    sealed_decl_matches: bool8,
+    sealed_declaration_matches: bool8,
     pure_contract_matches: bool8,
-    single_structural_param: bool8,
+    single_structural_parameter: bool8,
     input_is_shared_opaque_target: bool8,
     result_is_copyable_packed_4_fields: bool8,
     all_fields_relevant_and_typed: bool8
 ) -> u64 {
-    let outcome: u64 = match !sealed_decl_matches {
+    let outcome: u64 = match !sealed_declaration_matches {
         true -> SNAPSHOT_ERR_DECLARATION,
         false -> {
             match !pure_contract_matches {
                 true -> SNAPSHOT_ERR_CONTRACT,
                 false -> {
-                    match !single_structural_param {
+                    match !single_structural_parameter {
                         true -> SNAPSHOT_ERR_PARAMS,
                         false -> {
                             match !input_is_shared_opaque_target {

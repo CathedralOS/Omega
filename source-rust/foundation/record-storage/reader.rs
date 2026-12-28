@@ -126,14 +126,14 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             return Ok(u64::from(first_byte));
         }
         let second_byte = self.take_byte()?;
-        let low_14 = u64::from(first_byte & 0x7f) | (u64::from(second_byte & 0x7f) << 7);
+        let low_fourteen_bits = u64::from(first_byte & 0x7f) | (u64::from(second_byte & 0x7f) << 7);
         if second_byte < 0x80 {
             if second_byte == 0 {
                 return Err(self.error("non-canonical varint"));
             }
-            return Ok(low_14);
+            return Ok(low_fourteen_bits);
         }
-        self.read_var_u64_slow(low_14)
+        self.read_var_u64_slow(low_fourteen_bits)
     }
 
     #[cold]

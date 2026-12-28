@@ -1,12 +1,12 @@
 use alpha.omg as alpha_pub;
 use compile_report.omg;
-use components_wasm.omg as cw;
+use components_wasm.omg;
 use macos_bundle.omg as bundle;
 use output.omg as out_mod;
-use output_directory.omg as od;
+use output_directory.omg;
 use psi_section_stream.omg as psi_stream;
-use {wire}/hashes/digest_encoder.omg as de;
-use publication.omg as pub_mod;
+use {wire}/hashes/digest_encoder.omg;
+use publication.omg;
 use publication.omg as entrypoints;
 
 public trait PublicationTests {
@@ -43,127 +43,136 @@ public machine test_wit_naming_owner_records_and_companions()
     // 1. Companion `.wit` file naming (mirrors `companion_wit_name_replaces_wasm_suffix`).
     let w_in1: [u8; 9] = "math.wasm";
     let w_exp1: [u8; 8] = "math.wit";
-    let second_value: |cw|::WriteNameResult = |cw|::companion_wit_file_name(@w_in1[..], @mutable buffer[..]);
-    require_true(second_value.ok && second_value.len == 8u64 && |cw|::bytes_eq(@buffer[0u64..8u64], @w_exp1[..]));
+    let companion_wit_file_name_result: |components_wasm|::WriteNameResult = |components_wasm|::companion_wit_file_name(@w_in1[..], @mutable buffer[..]);
+    require_true(companion_wit_file_name_result.ok && companion_wit_file_name_result.len == 8u64 && |components_wasm|::bytes_eq(
+        @buffer[0u64..8u64],
+        @w_exp1[..]
+    ));
 
     let w_in2: [u8; 10] = "custom_out";
     let w_exp2: [u8; 14] = "custom_out.wit";
-    let r2: |cw|::WriteNameResult = |cw|::companion_wit_file_name(@w_in2[..], @mutable buffer[..]);
-    require_true(r2.ok && r2.len == 14u64 && |cw|::bytes_eq(@buffer[0u64..14u64], @w_exp2[..]));
+    let write_name_result: |components_wasm|::WriteNameResult = |components_wasm|::companion_wit_file_name(@w_in2[..], @mutable buffer[..]);
+    require_true(write_name_result.ok && write_name_result.len == 14u64 && |components_wasm|::bytes_eq(@buffer[0u64..14u64], @w_exp2[..]));
 
     // 2. `.omega-owner` record formatting and conflict classification.
     let root_a: [u8; 13] = "/proj/app.omg";
     let root_b: [u8; 15] = "/proj/other.omg";
-    let wr: |cw|::WriteNameResult = |od|::format_owner_record(@root_a[..], @mutable buffer[..]);
+    let wr: |components_wasm|::WriteNameResult = |output_directory|::format_owner_record(@root_a[..], @mutable buffer[..]);
     require_true(wr.ok && wr.len == 49u64);
-    let chk_ok: |od|::OwnerCheckResult = |od|::check_owner_record(@buffer[0u64..49u64], @root_a[..]);
-    require_true(chk_ok.status == |od|::OWNER_OK && chk_ok.recorded_len == 13u64);
-    let chk_alias: |od|::OwnerCheckResult = |od|::check_owner_record(@buffer[0u64..49u64], @root_b[..]);
-    require_true(chk_alias.status == |od|::OWNER_ALIASED_ROOT);
-    let chk_trunc: |od|::OwnerCheckResult = |od|::check_owner_record(@buffer[0u64..29u64], @root_a[..]);
-    require_true(chk_trunc.status == |od|::OWNER_INVALID);
+    let chk_ok: |output_directory|::OwnerCheckResult = |output_directory|::check_owner_record(@buffer[0u64..49u64], @root_a[..]);
+    require_true(chk_ok.status == |output_directory|::OWNER_OK && chk_ok.recorded_len == 13u64);
+    let chk_alias: |output_directory|::OwnerCheckResult = |output_directory|::check_owner_record(@buffer[0u64..49u64], @root_b[..]);
+    require_true(chk_alias.status == |output_directory|::OWNER_ALIASED_ROOT);
+    let chk_trunc: |output_directory|::OwnerCheckResult = |output_directory|::check_owner_record(@buffer[0u64..29u64], @root_a[..]);
+    require_true(chk_trunc.status == |output_directory|::OWNER_INVALID);
 
-    let original: |od|::ObjectIdentity = |od|::ObjectIdentity::Known { dev: 2u64, ino: 3u64 };
-    let replaced: |od|::ObjectIdentity = |od|::ObjectIdentity::Known { dev: 2u64, ino: 4u64 };
-    require_true(|od|::confirm_admitted("/out", original, "/out", original));
-    require_true(!|od|::confirm_admitted("/out", original, "/other", original));
-    require_true(!|od|::confirm_admitted("/out", original, "/out", replaced));
-    require_true(!|od|::same_object(|od|::ObjectIdentity::Unavailable, |od|::ObjectIdentity::Unavailable));
+    let original: |output_directory|::ObjectIdentity = |output_directory|::ObjectIdentity::Known { dev: 2u64, ino: 3u64 };
+    let replaced: |output_directory|::ObjectIdentity = |output_directory|::ObjectIdentity::Known { dev: 2u64, ino: 4u64 };
+    require_true(|output_directory|::confirm_admitted("/out", original, "/out", original));
+    require_true(!|output_directory|::confirm_admitted("/out", original, "/other", original));
+    require_true(!|output_directory|::confirm_admitted("/out", original, "/out", replaced));
+    require_true(!|output_directory|::same_object(|output_directory|::ObjectIdentity::Unavailable, |output_directory|::ObjectIdentity::Unavailable));
 
     // 2b. `.omega-occupant` record formatting, detail extraction, and default build dir path.
     let host_name: [u8; 6] = "devbox";
-    let occ: |cw|::WriteNameResult = |od|::format_occupant_record(@root_a[..], 4219u64, @host_name[..], 1700000000000u64, @mutable buffer[..]);
+    let occ: |components_wasm|::WriteNameResult = |output_directory|::format_occupant_record(
+        @root_a[..],
+        4219u64,
+        @host_name[..],
+        1700000000000u64,
+        @mutable buffer[..]
+    );
     require_true(occ.ok && occ.len > 60u64 && occ.len <= 256u64);
-    let occ_len: u64 = match occ.len <= 256u64 {
+    let occ_length: u64 = match occ.len <= 256u64 {
         true -> occ.len,
         _ -> 0u64
     };
     mutable detail_buf: [u8; 128];
-    let det: |cw|::WriteNameResult = |od|::format_occupant_detail(@buffer[0u64..occ_len], @mutable detail_buf[..]);
+    let det: |components_wasm|::WriteNameResult = |output_directory|::format_occupant_detail(@buffer[0u64..occ_length], @mutable detail_buf[..]);
     let exp_det: [u8; 64] = "root /proj/app.omg, pid 4219, host devbox, unix_ms 1700000000000";
-    require_true(det.ok && det.len == 64u64 && |cw|::bytes_eq(@detail_buf[0u64..64u64], @exp_det[..]));
+    require_true(det.ok && det.len == 64u64 && |components_wasm|::bytes_eq(@detail_buf[0u64..64u64], @exp_det[..]));
 
     // 3. Component export index TSV formatting + deduplication + disagreement + TSV injection.
     // "Foo::bar" (8) + "comp.so" (7) + "sym_1" (5) + "bad\treq" (7) = 27 bytes.
     let pool: [u8; 27] = "Foo::barcomp.sosym_1bad\treq";
-    let rows_ok: [|pub_mod|::ComponentExportRow; 2] = [
-        |pub_mod|::ComponentExportRow {
+    let rows_ok: [|publication|::ComponentExportRow; 2] = [
+        |publication|::ComponentExportRow {
             target_tag: 1u8,
             locator_hash: 100u64,
             description_hash: 200u64,
-            requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 },
-            image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 },
-            export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 }
+            requirement: |publication|::TextSpan { start: 0u64, len: 8u64 },
+            image_filename: |publication|::TextSpan { start: 8u64, len: 7u64 },
+            export_symbol: |publication|::TextSpan { start: 15u64, len: 5u64 }
         },
-        |pub_mod|::ComponentExportRow {
+        |publication|::ComponentExportRow {
             target_tag: 1u8,
             locator_hash: 100u64,
             description_hash: 200u64,
-            requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 },
-            image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 },
-            export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 }
+            requirement: |publication|::TextSpan { start: 0u64, len: 8u64 },
+            image_filename: |publication|::TextSpan { start: 8u64, len: 7u64 },
+            export_symbol: |publication|::TextSpan { start: 15u64, len: 5u64 }
         }
     ];
-    let idx_ok: |pub_mod|::FormatIndexResult = |pub_mod|::format_component_export_index(1u8, @rows_ok[..], @pool[..], @mutable buffer[..]);
+    let index_ok: |publication|::FormatIndexResult = |publication|::format_component_export_index(1u8, @rows_ok[..], @pool[..], @mutable buffer[..]);
     // Header (27) + "Foo::bar\tcomp.so\tsym_1\n" (23) = 50 bytes (duplicate locator deduplicated).
-    require_true(idx_ok.status == |pub_mod|::PUB_OK && idx_ok.len == 50u64);
+    require_true(index_ok.status == |publication|::PUB_OK && index_ok.len == 50u64);
 
-    let rows_bad_tsv: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 101u64, description_hash: 201u64, requirement: |pub_mod|::TextSpan { start: 20u64, len: 7u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 } }];
-    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_tsv[..], @pool[..], @mutable buffer[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+    let rows_bad_tsv: [|publication|::ComponentExportRow; 1] = [|publication|::ComponentExportRow { target_tag: 1u8, locator_hash: 101u64, description_hash: 201u64, requirement: |publication|::TextSpan { start: 20u64, len: 7u64 }, image_filename: |publication|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |publication|::TextSpan { start: 15u64, len: 5u64 } }];
+    require_true(|publication|::format_component_export_index(1u8, @rows_bad_tsv[..], @pool[..], @mutable buffer[..]).status == |publication|::PUB_ERR_INVALID_TSV_FIELD);
 
     // TSV injection (\t, \n, \r) and out-of-bounds spans in image_filename and export_symbol are rejected.
     let bad_pool: [u8; 36] = "Foo::barcomp.sosym_1bad\timgbad\nsym\rx";
-    let rows_bad_img_tab: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 102u64, description_hash: 202u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 20u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 } }];
-    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_img_tab[..], @bad_pool[..], @mutable buffer[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+    let rows_bad_img_tab: [|publication|::ComponentExportRow; 1] = [|publication|::ComponentExportRow { target_tag: 1u8, locator_hash: 102u64, description_hash: 202u64, requirement: |publication|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |publication|::TextSpan { start: 20u64, len: 7u64 }, export_symbol: |publication|::TextSpan { start: 15u64, len: 5u64 } }];
+    require_true(|publication|::format_component_export_index(1u8, @rows_bad_img_tab[..], @bad_pool[..], @mutable buffer[..]).status == |publication|::PUB_ERR_INVALID_TSV_FIELD);
 
-    let rows_bad_sym_nl: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 103u64, description_hash: 203u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 27u64, len: 7u64 } }];
-    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_sym_nl[..], @bad_pool[..], @mutable buffer[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+    let rows_bad_symbol_nl: [|publication|::ComponentExportRow; 1] = [|publication|::ComponentExportRow { target_tag: 1u8, locator_hash: 103u64, description_hash: 203u64, requirement: |publication|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |publication|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |publication|::TextSpan { start: 27u64, len: 7u64 } }];
+    require_true(|publication|::format_component_export_index(1u8, @rows_bad_symbol_nl[..], @bad_pool[..], @mutable buffer[..]).status == |publication|::PUB_ERR_INVALID_TSV_FIELD);
 
-    let rows_bad_sym_cr: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 104u64, description_hash: 204u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 34u64, len: 2u64 } }];
-    require_true(|pub_mod|::format_component_export_index(1u8, @rows_bad_sym_cr[..], @bad_pool[..], @mutable buffer[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+    let rows_bad_symbol_cr: [|publication|::ComponentExportRow; 1] = [|publication|::ComponentExportRow { target_tag: 1u8, locator_hash: 104u64, description_hash: 204u64, requirement: |publication|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |publication|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |publication|::TextSpan { start: 34u64, len: 2u64 } }];
+    require_true(|publication|::format_component_export_index(1u8, @rows_bad_symbol_cr[..], @bad_pool[..], @mutable buffer[..]).status == |publication|::PUB_ERR_INVALID_TSV_FIELD);
 
-    let rows_oob_img: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 105u64, description_hash: 205u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 30u64, len: 20u64 }, export_symbol: |pub_mod|::TextSpan { start: 15u64, len: 5u64 } }];
-    require_true(|pub_mod|::format_component_export_index(1u8, @rows_oob_img[..], @bad_pool[..], @mutable buffer[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+    let rows_oob_img: [|publication|::ComponentExportRow; 1] = [|publication|::ComponentExportRow { target_tag: 1u8, locator_hash: 105u64, description_hash: 205u64, requirement: |publication|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |publication|::TextSpan { start: 30u64, len: 20u64 }, export_symbol: |publication|::TextSpan { start: 15u64, len: 5u64 } }];
+    require_true(|publication|::format_component_export_index(1u8, @rows_oob_img[..], @bad_pool[..], @mutable buffer[..]).status == |publication|::PUB_ERR_INVALID_TSV_FIELD);
 
-    let rows_oob_sym: [|pub_mod|::ComponentExportRow; 1] = [|pub_mod|::ComponentExportRow { target_tag: 1u8, locator_hash: 106u64, description_hash: 206u64, requirement: |pub_mod|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |pub_mod|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |pub_mod|::TextSpan { start: 40u64, len: 4u64 } }];
-    require_true(|pub_mod|::format_component_export_index(1u8, @rows_oob_sym[..], @bad_pool[..], @mutable buffer[..]).status == |pub_mod|::PUB_ERR_INVALID_TSV_FIELD);
+    let rows_with_out_of_bounds_symbol: [|publication|::ComponentExportRow; 1] = [|publication|::ComponentExportRow { target_tag: 1u8, locator_hash: 106u64, description_hash: 206u64, requirement: |publication|::TextSpan { start: 0u64, len: 8u64 }, image_filename: |publication|::TextSpan { start: 8u64, len: 7u64 }, export_symbol: |publication|::TextSpan { start: 40u64, len: 4u64 } }];
+    require_true(|publication|::format_component_export_index(1u8, @rows_with_out_of_bounds_symbol[..], @bad_pool[..], @mutable buffer[..]).status == |publication|::PUB_ERR_INVALID_TSV_FIELD);
 
     // Undersized output buffer still fails with PUB_ERR_BUFFER_SMALL on valid rows.
     mutable tiny_buf: [u8; 32];
-    require_true(|pub_mod|::format_component_export_index(1u8, @rows_ok[..], @pool[..], @mutable tiny_buf[..]).status == |pub_mod|::PUB_ERR_BUFFER_SMALL);
+    require_true(|publication|::format_component_export_index(1u8, @rows_ok[..], @pool[..], @mutable tiny_buf[..]).status == |publication|::PUB_ERR_BUFFER_SMALL);
 
     // 4. Companion duplicate agreement vs disagreement vs output filename collision.
     let cpool: [u8; 25] = "omega_host.dllprogram.exe";
     let out_exe: [u8; 11] = "program.exe";
-    let no_comp_names: [|pub_mod|::TextSpan; 0] = [];
-    let comp_agree: [|pub_mod|::CompanionFileRow; 2] = [
-        |pub_mod|::CompanionFileRow {
-            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+    let no_comp_names: [|publication|::TextSpan; 0] = [];
+    let comp_agree: [|publication|::CompanionFileRow; 2] = [
+        |publication|::CompanionFileRow {
+            filename: |publication|::TextSpan { start: 0u64, len: 14u64 },
             contents_hash: 55u64
         },
-        |pub_mod|::CompanionFileRow {
-            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+        |publication|::CompanionFileRow {
+            filename: |publication|::TextSpan { start: 0u64, len: 14u64 },
             contents_hash: 55u64
         }
     ];
-    let comp_disagree: [|pub_mod|::CompanionFileRow; 2] = [
-        |pub_mod|::CompanionFileRow {
-            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+    let comp_disagree: [|publication|::CompanionFileRow; 2] = [
+        |publication|::CompanionFileRow {
+            filename: |publication|::TextSpan { start: 0u64, len: 14u64 },
             contents_hash: 55u64
         },
-        |pub_mod|::CompanionFileRow {
-            filename: |pub_mod|::TextSpan { start: 0u64, len: 14u64 },
+        |publication|::CompanionFileRow {
+            filename: |publication|::TextSpan { start: 0u64, len: 14u64 },
             contents_hash: 99u64
         }
     ];
-    let comp_collide: [|pub_mod|::CompanionFileRow; 1] = [|pub_mod|::CompanionFileRow { filename: |pub_mod|::TextSpan { start: 14u64, len: 11u64 }, contents_hash: 55u64 }];
-    require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_agree[..], @cpool[..]) == |pub_mod|::PUB_OK);
-    require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_disagree[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_DISAGREE);
-    require_true(|pub_mod|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_collide[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+    let comp_collide: [|publication|::CompanionFileRow; 1] = [|publication|::CompanionFileRow { filename: |publication|::TextSpan { start: 14u64, len: 11u64 }, contents_hash: 55u64 }];
+    require_true(|publication|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_agree[..], @cpool[..]) == |publication|::PUB_OK);
+    require_true(|publication|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_disagree[..], @cpool[..]) == |publication|::PUB_ERR_COMPANION_DISAGREE);
+    require_true(|publication|::check_companion_files(@out_exe[..], @no_comp_names[..], @comp_collide[..], @cpool[..]) == |publication|::PUB_ERR_COMPANION_COLLISION);
 
     // Out-of-bounds component filename spans fail closed instead of being skipped.
-    let oob_comp_names: [|pub_mod|::TextSpan; 1] = [|pub_mod|::TextSpan { start: 20u64, len: 20u64 }];
-    require_true(|pub_mod|::check_companion_files(@out_exe[..], @oob_comp_names[..], @comp_agree[..], @cpool[..]) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+    let oob_comp_names: [|publication|::TextSpan; 1] = [|publication|::TextSpan { start: 20u64, len: 20u64 }];
+    require_true(|publication|::check_companion_files(@out_exe[..], @oob_comp_names[..], @comp_agree[..], @cpool[..]) == |publication|::PUB_ERR_COMPANION_COLLISION);
 }
 
 public machine test_completed_product_lifecycle_and_package_consistency()
@@ -219,7 +228,7 @@ public machine test_completed_product_lifecycle_and_package_consistency()
         container_digest_hash: 8008u64,
         byte_count: 4096u64
     };
-    let pkg_ok: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
+    let package_ok: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
         package_root_hash: 9009u64,
         app_name_hash: 1001u64,
         app_identifier_hash: 2002u64,
@@ -228,19 +237,19 @@ public machine test_completed_product_lifecycle_and_package_consistency()
         byte_count: 4096u64,
         replay_valid: true
     };
-    let pub_ok: |out_mod|::ProductTransitionResult = |out_mod|::record_native_publication(retained, exec_r, true, pkg_ok);
+    let pub_ok: |out_mod|::ProductTransitionResult = |out_mod|::record_native_publication(retained, exec_r, true, package_ok);
     require_true(pub_ok.status == |out_mod|::OUT_OK && pub_ok.product.wrote_output);
     require_true(|out_mod|::product_output_kind(pub_ok.product.product_kind) == |out_mod|::OUTPUT_NATIVE_EXECUTABLE);
     require_true(!|out_mod|::can_retain_psi_program(pub_ok.product));
     let chk_exe: |out_mod|::CheckedPathResult = |out_mod|::checked_native_executable_path(pub_ok.product);
-    let chk_pkg: |out_mod|::CheckedPathResult = |out_mod|::checked_native_package_path(pub_ok.product);
-    require_true(chk_exe.ok && chk_exe.path_hash == 7007u64 && chk_pkg.ok && chk_pkg.path_hash == 9009u64);
+    let chk_package: |out_mod|::CheckedPathResult = |out_mod|::checked_native_package_path(pub_ok.product);
+    require_true(chk_exe.ok && chk_exe.path_hash == 7007u64 && chk_package.ok && chk_package.path_hash == 9009u64);
 
     // Double publication is refused.
-    require_true(|out_mod|::record_native_publication(pub_ok.product, exec_r, true, pkg_ok).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
+    require_true(|out_mod|::record_native_publication(pub_ok.product, exec_r, true, package_ok).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
 
     // Mutating identifier, container digest, byte count, or replay validity rejects package consistency.
-    let pkg_bad_id: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
+    let package_bad_id: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
         package_root_hash: 9009u64,
         app_name_hash: 1001u64,
         app_identifier_hash: 9999u64,
@@ -249,9 +258,9 @@ public machine test_completed_product_lifecycle_and_package_consistency()
         byte_count: 4096u64,
         replay_valid: true
     };
-    require_true(|out_mod|::record_native_publication(retained, exec_r, true, pkg_bad_id).status == |out_mod|::OUT_ERR_PACKAGE_DISAGREES);
+    require_true(|out_mod|::record_native_publication(retained, exec_r, true, package_bad_id).status == |out_mod|::OUT_ERR_PACKAGE_DISAGREES);
 
-    let pkg_bad_replay: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
+    let package_bad_replay: |out_mod|::PackageReceiptMeta = |out_mod|::PackageReceiptMeta {
         package_root_hash: 9009u64,
         app_name_hash: 1001u64,
         app_identifier_hash: 2002u64,
@@ -260,7 +269,7 @@ public machine test_completed_product_lifecycle_and_package_consistency()
         byte_count: 4096u64,
         replay_valid: false
     };
-    require_true(!|out_mod|::package_is_consistent(app, exec_r, pkg_bad_replay));
+    require_true(!|out_mod|::package_is_consistent(app, exec_r, package_bad_replay));
 
     // Component publication format gating: direct ELF refused, dynamic ELF & Mach-O/COFF/Wasm accepted.
     let direct_elf: |out_mod|::CompletedProductState = |out_mod|::completed_from_native(
@@ -301,10 +310,10 @@ public machine test_shared_psi_admission_and_spilled_reload_identity()
     let unchecked: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(false, 11u64, 22u64, 512u64);
     require_true(unchecked.status == |out_mod|::OUT_ERR_UNCHECKED_PSI);
 
-    let second_param: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 11u64, 22u64, 512u64);
-    let p2: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 11u64, 22u64, 512u64);
+    let completed_from_published_psi_result: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 11u64, 22u64, 512u64);
+    let product_transition_result: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 11u64, 22u64, 512u64);
     let p_diff: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(true, 99u64, 22u64, 512u64);
-    require_true(second_param.status == |out_mod|::OUT_OK && p2.status == |out_mod|::OUT_OK);
+    require_true(completed_from_published_psi_result.status == |out_mod|::OUT_OK && product_transition_result.status == |out_mod|::OUT_OK);
 
     // Extension check (case-insensitive `.psi`, rejects `.psi` with no stem or `.bin`).
     let path_ok: [u8; 12] = "/tmp/app.PSI";
@@ -315,12 +324,15 @@ public machine test_shared_psi_admission_and_spilled_reload_identity()
     require_true(!|out_mod|::path_has_psi_extension(@path_dot_psi[..]));
 
     // Quota rejection leaves products unwritten.
-    mutable pair: [|out_mod|::CompletedProductState; 2] = [second_param.product, p2.product];
+    mutable pair: [|out_mod|::CompletedProductState; 2] = [
+        completed_from_published_psi_result.product,
+        product_transition_result.product
+    ];
     require_true(|out_mod|::admit_save_shared_psi(@mutable pair[..], @path_ok[..], true, 256u64) == |out_mod|::OUT_ERR_QUOTA_EXCEEDED);
     require_true(!pair[0u64].wrote_output && !pair[1u64].wrote_output);
 
     // Disagreement across targets is refused without writing.
-    mutable disagree_pair: [|out_mod|::CompletedProductState; 2] = [second_param.product, p_diff.product];
+    mutable disagree_pair: [|out_mod|::CompletedProductState; 2] = [completed_from_published_psi_result.product, p_diff.product];
     require_true(|out_mod|::admit_save_shared_psi(@mutable disagree_pair[..], @path_ok[..], true, 1024u64) == |out_mod|::OUT_ERR_SHARED_PSI_DISAGREE);
     require_true(!disagree_pair[0u64].wrote_output);
 
@@ -357,7 +369,7 @@ public machine test_build_directory_uses_host_paths_and_batch_suffixes()
     check("C:\\work", "", "macos_arm64", true, "C:\\work\\build\\macos_arm64");
     check("a\\b", "", "", false, "a\\b/build");
     mutable tiny: [u8; 5];
-    let failed: |cw|::WriteNameResult = |od|::build_directory_path("", "", "linux_x86_64", false, @mutable tiny[..]);
+    let failed: |components_wasm|::WriteNameResult = |output_directory|::build_directory_path("", "", "linux_x86_64", false, @mutable tiny[..]);
     require_true(!failed.ok);
 
     machine check(
@@ -370,9 +382,9 @@ public machine test_build_directory_uses_host_paths_and_batch_suffixes()
         crashes? Trap
     {
         mutable buffer: [u8; 96];
-        let result: |cw|::WriteNameResult = |od|::build_directory_path(parent, requested, target, windows, @mutable buffer[..]);
+        let result: |components_wasm|::WriteNameResult = |output_directory|::build_directory_path(parent, requested, target, windows, @mutable buffer[..]);
         match result.ok && result.len <= buffer.length {
-            true -> require_true(|cw|::bytes_eq(@buffer[..result.len], expected)),
+            true -> require_true(|components_wasm|::bytes_eq(@buffer[..result.len], expected)),
             false -> require_true(false)
         };
     }
@@ -383,23 +395,23 @@ public machine test_lease_conflicts_and_record_boundaries()
     crashes? Trap
 {
     mutable message: [u8; 384];
-    let actual: u64 = |od|::format_conflict(|od|::Conflict::AliasedRoot, "/out", "one.omg", "two.omg", @mutable message[..]);
+    let actual: u64 = |output_directory|::format_conflict(|output_directory|::Conflict::AliasedRoot, "/out", "one.omg", "two.omg", @mutable message[..]);
     let expected: @[u8] = "build directory `/out` is already the output of a different source root `one.omg` (this invocation compiles `two.omg`); pass a separate --build-dir or remove the directory";
-    require_true(actual == expected.length && actual <= message.length && |cw|::bytes_eq(@message[..actual], expected));
-    require_true(|od|::format_conflict(|od|::Conflict::InvalidOwner, "/out", "", "", @mutable message[..8]) == 0);
-    let parsed: |cw|::WriteNameResult = |od|::format_occupant_detail("header\r\nroot one.omg\r\npid 42\r\n", @mutable message[..]);
-    require_true(parsed.ok && parsed.len <= message.length && |cw|::bytes_eq(@message[..parsed.len], "root one.omg, pid 42"));
-    let incomplete: |cw|::WriteNameResult = |od|::format_occupant_detail("header\nroot one.omg\r", @mutable message[..]);
-    require_true(incomplete.ok && incomplete.len <= message.length && |cw|::bytes_eq(@message[..incomplete.len], "root one.omg\r"));
-    let unnumbered: |cw|::WriteNameResult = |od|::format_occupant_record("one.omg", 0, "-", 1000, @mutable message[..]);
-    require_true(unnumbered.ok && unnumbered.len <= message.length && |cw|::bytes_eq(
+    require_true(actual == expected.length && actual <= message.length && |components_wasm|::bytes_eq(@message[..actual], expected));
+    require_true(|output_directory|::format_conflict(|output_directory|::Conflict::InvalidOwner, "/out", "", "", @mutable message[..8]) == 0);
+    let parsed: |components_wasm|::WriteNameResult = |output_directory|::format_occupant_detail("header\r\nroot one.omg\r\npid 42\r\n", @mutable message[..]);
+    require_true(parsed.ok && parsed.len <= message.length && |components_wasm|::bytes_eq(@message[..parsed.len], "root one.omg, pid 42"));
+    let incomplete: |components_wasm|::WriteNameResult = |output_directory|::format_occupant_detail("header\nroot one.omg\r", @mutable message[..]);
+    require_true(incomplete.ok && incomplete.len <= message.length && |components_wasm|::bytes_eq(@message[..incomplete.len], "root one.omg\r"));
+    let unnumbered: |components_wasm|::WriteNameResult = |output_directory|::format_occupant_record("one.omg", 0, "-", 1000, @mutable message[..]);
+    require_true(unnumbered.ok && unnumbered.len <= message.length && |components_wasm|::bytes_eq(
         @message[..unnumbered.len],
         "omega-build-directory-occupant 1\nroot one.omg\nhost -\nunix_ms 1000\n"
     ));
-    let short: |cw|::WriteNameResult = |od|::format_occupant_record("one.omg", 42, "-", 1000, @mutable message[..44]);
+    let short: |components_wasm|::WriteNameResult = |output_directory|::format_occupant_record("one.omg", 42, "-", 1000, @mutable message[..44]);
     require_true(!short.ok);
-    let empty: |od|::OwnerCheckResult = |od|::check_owner_record("omega-build-directory-owner 1\nroot \n", "one.omg");
-    require_true(empty.status == |od|::OWNER_INVALID);
+    let empty: |output_directory|::OwnerCheckResult = |output_directory|::check_owner_record("omega-build-directory-owner 1\nroot \n", "one.omg");
+    require_true(empty.status == |output_directory|::OWNER_INVALID);
 }
 
 public machine test_alpha_tape_publication_and_path_staging()
@@ -408,22 +420,31 @@ public machine test_alpha_tape_publication_and_path_staging()
 {
     // 1. Alpha tape file naming and output path joins (POSIX, Windows, trailing separator, empty dir, overflow).
     mutable path_buf: [u8; 64];
-    let r_posix: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out", false, @mutable path_buf[..]);
+    let r_posix: |components_wasm|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out", false, @mutable path_buf[..]);
     let exp_posix: @[u8] = "/tmp/out/omega-program.tape";
-    require_true(r_posix.ok && r_posix.len == exp_posix.length && r_posix.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_posix.len], exp_posix));
+    require_true(r_posix.ok && r_posix.len == exp_posix.length && r_posix.len <= path_buf.length && |components_wasm|::bytes_eq(
+        @path_buf[0u64..r_posix.len],
+        exp_posix
+    ));
 
-    let r_trail: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out/", false, @mutable path_buf[..]);
-    require_true(r_trail.ok && r_trail.len == exp_posix.length && r_trail.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_trail.len], exp_posix));
+    let r_trail: |components_wasm|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out/", false, @mutable path_buf[..]);
+    require_true(r_trail.ok && r_trail.len == exp_posix.length && r_trail.len <= path_buf.length && |components_wasm|::bytes_eq(
+        @path_buf[0u64..r_trail.len],
+        exp_posix
+    ));
 
-    let r_empty: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("", false, @mutable path_buf[..]);
+    let r_empty: |components_wasm|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("", false, @mutable path_buf[..]);
     let exp_empty: @[u8] = "omega-program.tape";
-    require_true(r_empty.ok && r_empty.len == exp_empty.length && r_empty.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_empty.len], exp_empty));
+    require_true(r_empty.ok && r_empty.len == exp_empty.length && r_empty.len <= path_buf.length && |components_wasm|::bytes_eq(
+        @path_buf[0u64..r_empty.len],
+        exp_empty
+    ));
 
-    let r_win: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("C:\\work", true, @mutable path_buf[..]);
+    let r_win: |components_wasm|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("C:\\work", true, @mutable path_buf[..]);
     let exp_win: @[u8] = "C:\\work\\omega-program.tape";
-    require_true(r_win.ok && r_win.len == exp_win.length && r_win.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_win.len], exp_win));
+    require_true(r_win.ok && r_win.len == exp_win.length && r_win.len <= path_buf.length && |components_wasm|::bytes_eq(@path_buf[0u64..r_win.len], exp_win));
 
-    let r_small: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out", false, @mutable path_buf[0u64..10u64]);
+    let r_small: |components_wasm|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out", false, @mutable path_buf[0u64..10u64]);
     require_true(!r_small.ok && r_small.len == 0u64);
 
     // 2. Staging mode validation: raw non-executable non-empty tape with zero components.
@@ -481,14 +502,14 @@ public machine test_alpha_tape_publication_and_path_staging()
     require_true(|out_mod|::record_alpha_tape_publication(alpha_with_comp, valid_exec).status == |out_mod|::OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED);
 
     // Successful publication transitions to PublishedAlphaTape, clears Psi retention, exposes path, rejects replay.
-    let alpha_pub_res: |out_mod|::ProductTransitionResult = |out_mod|::record_alpha_tape_publication(alpha_ret, valid_exec);
-    require_true(alpha_pub_res.status == |out_mod|::OUT_OK && alpha_pub_res.product.wrote_output);
-    require_true(alpha_pub_res.product.product_kind == |out_mod|::PRODUCT_PUBLISHED_ALPHA_TAPE);
-    require_true(|out_mod|::product_output_kind(alpha_pub_res.product.product_kind) == |out_mod|::OUTPUT_NATIVE_EXECUTABLE);
-    require_true(!|out_mod|::can_retain_psi_program(alpha_pub_res.product));
-    let alpha_path: |out_mod|::CheckedPathResult = |out_mod|::checked_native_executable_path(alpha_pub_res.product);
+    let alpha_pub_result: |out_mod|::ProductTransitionResult = |out_mod|::record_alpha_tape_publication(alpha_ret, valid_exec);
+    require_true(alpha_pub_result.status == |out_mod|::OUT_OK && alpha_pub_result.product.wrote_output);
+    require_true(alpha_pub_result.product.product_kind == |out_mod|::PRODUCT_PUBLISHED_ALPHA_TAPE);
+    require_true(|out_mod|::product_output_kind(alpha_pub_result.product.product_kind) == |out_mod|::OUTPUT_NATIVE_EXECUTABLE);
+    require_true(!|out_mod|::can_retain_psi_program(alpha_pub_result.product));
+    let alpha_path: |out_mod|::CheckedPathResult = |out_mod|::checked_native_executable_path(alpha_pub_result.product);
     require_true(alpha_path.ok && alpha_path.path_hash == 5050u64);
-    require_true(|out_mod|::record_alpha_tape_publication(alpha_pub_res.product, valid_exec).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
+    require_true(|out_mod|::record_alpha_tape_publication(alpha_pub_result.product, valid_exec).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
 }
 
 public machine test_wired_publication_entrypoints()
@@ -504,8 +525,8 @@ public machine test_wired_publication_entrypoints()
     require_true(|entrypoints|::product_output_kind(0u8) == |out_mod|::OUTPUT_TERMINAL_ARTIFACT);
     require_true(|entrypoints|::product_output_kind(3u8) == |out_mod|::OUTPUT_NATIVE_EXECUTABLE);
 
-    let owner_bad: |od|::OwnerCheckResult = |entrypoints|::check_owner_record("bad", "/root");
-    require_true(owner_bad.status == |od|::OWNER_INVALID);
+    let owner_bad: |output_directory|::OwnerCheckResult = |entrypoints|::check_owner_record("bad", "/root");
+    require_true(owner_bad.status == |output_directory|::OWNER_INVALID);
 
     require_true(|entrypoints|::requirement_is_tsv_safe("clean_name"));
     require_true(!|entrypoints|::requirement_is_tsv_safe("bad\tname"));
@@ -515,17 +536,24 @@ public machine test_psi_section_stream_roundtrip_and_refusals()
     satisfies PublicationTests::run
     crashes? Trap
 {
-    mutable enc: |de|::DomainDigestEncoder = zero_value::<|de|::DomainDigestEncoder>();
+    mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = zero_value::<|digest_encoder|::DomainDigestEncoder>();
     mutable frame_a: [u8; 128] = zero_value::<[u8; 128]>();
     mutable frame_b: [u8; 128] = zero_value::<[u8; 128]>();
     let payload_a: [u8; 5] = "alpha";
     let payload_b: [u8; 8] = "beta1234";
 
     // Stream two sections independently without concatenating them in memory.
-    let w_a: |psi_stream|::StreamWriteResult = |psi_stream|::stream_encode_section(@mutable enc, 1u32, 7u16, 0u64, @payload_a[..], @mutable frame_a[..]);
+    let w_a: |psi_stream|::StreamWriteResult = |psi_stream|::stream_encode_section(
+        @mutable domain_digest_encoder,
+        1u32,
+        7u16,
+        0u64,
+        @payload_a[..],
+        @mutable frame_a[..]
+    );
     require_true(w_a.status == |psi_stream|::STREAM_OK && w_a.frame_len == 72u64);
     let w_b: |psi_stream|::StreamWriteResult = |psi_stream|::stream_encode_section(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         6u32,
         7u16,
         w_a.frame_len,
@@ -535,10 +563,14 @@ public machine test_psi_section_stream_roundtrip_and_refusals()
     require_true(w_b.status == |psi_stream|::STREAM_OK && w_b.frame_len == 72u64);
 
     // Verify each streamed frame independently via AlignedSlabCursor + BLAKE3.
-    let r_a: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..72u64]);
+    let r_a: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable domain_digest_encoder, 0u64, @frame_a[0u64..72u64]);
     require_true(r_a.status == |psi_stream|::STREAM_OK && r_a.entry.section_id == 1u32);
-    require_true(r_a.payload_start == 64u64 && r_a.payload_end == 69u64 && |cw|::bytes_eq(@frame_a[64u64..69u64], @payload_a[..]));
-    let r_b: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, w_a.frame_len, @frame_b[0u64..72u64]);
+    require_true(r_a.payload_start == 64u64 && r_a.payload_end == 69u64 && |components_wasm|::bytes_eq(@frame_a[64u64..69u64], @payload_a[..]));
+    let r_b: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(
+        @mutable domain_digest_encoder,
+        w_a.frame_len,
+        @frame_b[0u64..72u64]
+    );
     require_true(r_b.status == |psi_stream|::STREAM_OK && r_b.entry.section_id == 6u32);
 
     // Verify directory order and offset continuity.
@@ -556,22 +588,22 @@ public machine test_psi_section_stream_roundtrip_and_refusals()
 
     // Corrupted payload refused by BLAKE3 digest check.
     frame_a[64u64] = frame_a[64u64] ^ 1u8;
-    let r_bad_dig: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..72u64]);
+    let r_bad_dig: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable domain_digest_encoder, 0u64, @frame_a[0u64..72u64]);
     require_true(r_bad_dig.status == |psi_stream|::STREAM_ERR_DIGEST_MISMATCH);
     frame_a[64u64] = frame_a[64u64] ^ 1u8;
 
     // Non-zero padding refused.
     frame_a[71u64] = 1u8;
-    let r_bad_pad: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..72u64]);
+    let r_bad_pad: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable domain_digest_encoder, 0u64, @frame_a[0u64..72u64]);
     require_true(r_bad_pad.status == |psi_stream|::STREAM_ERR_BAD_PADDING);
     frame_a[71u64] = 0u8;
 
     // Trailing bytes refused.
-    let r_trail: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..73u64]);
+    let r_trail: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable domain_digest_encoder, 0u64, @frame_a[0u64..73u64]);
     require_true(r_trail.status == |psi_stream|::STREAM_ERR_TRAILING_BYTES);
 
     // Wrong stream offset refused.
-    let r_off: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 8u64, @frame_a[0u64..72u64]);
+    let r_off: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable domain_digest_encoder, 8u64, @frame_a[0u64..72u64]);
     require_true(r_off.status == |psi_stream|::STREAM_ERR_OFFSET_MISMATCH);
 }
 
@@ -579,43 +611,43 @@ public machine test_symbols_sidecar_helpers_and_collision()
     satisfies PublicationTests::run
     crashes? Trap
 {
-    let sidecar_name: [u8; 17] = |pub_mod|::symbols_sidecar_filename();
-    require_true(|pub_mod|::is_symbols_sidecar_filename(@sidecar_name[..]));
-    require_true(!|pub_mod|::is_symbols_sidecar_filename("omega-components.tsv"));
+    let sidecar_name: [u8; 17] = |publication|::symbols_sidecar_filename();
+    require_true(|publication|::is_symbols_sidecar_filename(@sidecar_name[..]));
+    require_true(!|publication|::is_symbols_sidecar_filename("omega-components.tsv"));
 
     let valid_tsv: @[u8] = "omega-symbols-v1\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\nmain\t1\t0\t16\tmain\tapp.omg::main\n";
     let bad_tsv: @[u8] = "omega-symbols-v0\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\n";
-    require_true(|pub_mod|::has_valid_symbols_sidecar_header(valid_tsv));
-    require_true(!|pub_mod|::has_valid_symbols_sidecar_header(bad_tsv));
-    require_true(!|pub_mod|::has_valid_symbols_sidecar_header("short"));
+    require_true(|publication|::has_valid_symbols_sidecar_header(valid_tsv));
+    require_true(!|publication|::has_valid_symbols_sidecar_header(bad_tsv));
+    require_true(!|publication|::has_valid_symbols_sidecar_header("short"));
 
     let companion_pool: @[u8] = "omega-symbols.tsv";
-    let companion_rows: [|pub_mod|::CompanionFileRow; 1] = [|pub_mod|::CompanionFileRow { filename: |pub_mod|::TextSpan { start: 0u64, len: 17u64 }, contents_hash: 42u64 }];
-    let no_components: [|pub_mod|::TextSpan; 0] = [];
-    require_true(|pub_mod|::check_companion_files("omega-program", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_OK);
+    let companion_rows: [|publication|::CompanionFileRow; 1] = [|publication|::CompanionFileRow { filename: |publication|::TextSpan { start: 0u64, len: 17u64 }, contents_hash: 42u64 }];
+    let no_components: [|publication|::TextSpan; 0] = [];
+    require_true(|publication|::check_companion_files("omega-program", @no_components[..], @companion_rows[..], companion_pool) == |publication|::PUB_OK);
     // Negative twin: colliding executable or component filename fails closed.
-    require_true(|pub_mod|::check_companion_files("omega-symbols.tsv", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+    require_true(|publication|::check_companion_files("omega-symbols.tsv", @no_components[..], @companion_rows[..], companion_pool) == |publication|::PUB_ERR_COMPANION_COLLISION);
 }
 
 public machine test_components_sidecar_helpers_and_collision()
     satisfies PublicationTests::run
     crashes? Trap
 {
-    let sidecar_name: [u8; 20] = |pub_mod|::components_sidecar_filename();
-    require_true(|pub_mod|::is_components_sidecar_filename(@sidecar_name[..]));
-    require_true(!|pub_mod|::is_components_sidecar_filename("omega-symbols.tsv"));
+    let sidecar_name: [u8; 20] = |publication|::components_sidecar_filename();
+    require_true(|publication|::is_components_sidecar_filename(@sidecar_name[..]));
+    require_true(!|publication|::is_components_sidecar_filename("omega-symbols.tsv"));
 
     let valid_tsv: @[u8] = "omega-native-components-v1\nFoo::bar\tcomp.so\tsym_1\n";
     let bad_tsv: @[u8] = "omega-native-components-v2\nFoo::bar\tcomp.so\tsym_1\n";
-    require_true(|pub_mod|::has_valid_components_sidecar_header(valid_tsv));
-    require_true(!|pub_mod|::has_valid_components_sidecar_header(bad_tsv));
-    require_true(!|pub_mod|::has_valid_components_sidecar_header("short"));
+    require_true(|publication|::has_valid_components_sidecar_header(valid_tsv));
+    require_true(!|publication|::has_valid_components_sidecar_header(bad_tsv));
+    require_true(!|publication|::has_valid_components_sidecar_header("short"));
 
     let companion_pool: @[u8] = "omega-components.tsv";
-    let companion_rows: [|pub_mod|::CompanionFileRow; 1] = [|pub_mod|::CompanionFileRow { filename: |pub_mod|::TextSpan { start: 0u64, len: 20u64 }, contents_hash: 77u64 }];
-    let no_components: [|pub_mod|::TextSpan; 0] = [];
-    require_true(|pub_mod|::check_companion_files("omega-program", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_OK);
-    require_true(|pub_mod|::check_companion_files("omega-components.tsv", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+    let companion_rows: [|publication|::CompanionFileRow; 1] = [|publication|::CompanionFileRow { filename: |publication|::TextSpan { start: 0u64, len: 20u64 }, contents_hash: 77u64 }];
+    let no_components: [|publication|::TextSpan; 0] = [];
+    require_true(|publication|::check_companion_files("omega-program", @no_components[..], @companion_rows[..], companion_pool) == |publication|::PUB_OK);
+    require_true(|publication|::check_companion_files("omega-components.tsv", @no_components[..], @companion_rows[..], companion_pool) == |publication|::PUB_ERR_COMPANION_COLLISION);
 }
 
 public machine test_apple_app_bundle_layout_and_info_plist()
@@ -638,31 +670,31 @@ public machine test_apple_app_bundle_layout_and_info_plist()
     mutable path_buf: [u8; 128];
     let app_root: |bundle|::BundleWriteResult = |bundle|::format_app_root_path("/tmp/out", "DemoApp", @mutable path_buf[..]);
     let expected_root: @[u8] = "/tmp/out/DemoApp.app";
-    require_true(app_root.status == |bundle|::BUNDLE_OK && app_root.len == expected_root.length && app_root.len <= path_buf.length && |cw|::bytes_eq(
+    require_true(app_root.status == |bundle|::BUNDLE_OK && app_root.len == expected_root.length && app_root.len <= path_buf.length && |components_wasm|::bytes_eq(
         @path_buf[0u64..app_root.len],
         expected_root
     ));
 
     let app_root_trail: |bundle|::BundleWriteResult = |bundle|::format_app_root_path("/tmp/out/", "DemoApp", @mutable path_buf[..]);
     require_true(app_root_trail.status == |bundle|::BUNDLE_OK && app_root_trail.len == expected_root.length && app_root_trail.len <= path_buf.length
-        && |cw|::bytes_eq(@path_buf[0u64..app_root_trail.len], expected_root));
+        && |components_wasm|::bytes_eq(@path_buf[0u64..app_root_trail.len], expected_root));
 
     let app_root_empty_dir: |bundle|::BundleWriteResult = |bundle|::format_app_root_path("", "DemoApp", @mutable path_buf[..]);
     let expected_bare: @[u8] = "DemoApp.app";
     require_true(app_root_empty_dir.status == |bundle|::BUNDLE_OK && app_root_empty_dir.len == expected_bare.length && app_root_empty_dir.len <= path_buf.length
-        && |cw|::bytes_eq(@path_buf[0u64..app_root_empty_dir.len], expected_bare));
+        && |components_wasm|::bytes_eq(@path_buf[0u64..app_root_empty_dir.len], expected_bare));
 
     require_true(|bundle|::format_app_root_path("/tmp/out", "bad/name", @mutable path_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_APP_NAME);
     require_true(|bundle|::format_app_root_path("/tmp/out", "DemoApp", @mutable path_buf[0u64..6u64]).status == |bundle|::BUNDLE_ERR_BUFFER_SMALL);
 
     let mac_plist_rel: |bundle|::BundleWriteResult = |bundle|::format_bundle_plist_relpath(|bundle|::APPLE_PLATFORM_MACOS, @mutable path_buf[..]);
-    require_true(mac_plist_rel.status == |bundle|::BUNDLE_OK && mac_plist_rel.len <= path_buf.length && |cw|::bytes_eq(
+    require_true(mac_plist_rel.status == |bundle|::BUNDLE_OK && mac_plist_rel.len <= path_buf.length && |components_wasm|::bytes_eq(
         @path_buf[0u64..mac_plist_rel.len],
         "Contents/Info.plist"
     ));
 
     let ios_plist_rel: |bundle|::BundleWriteResult = |bundle|::format_bundle_plist_relpath(|bundle|::APPLE_PLATFORM_IOS, @mutable path_buf[..]);
-    require_true(ios_plist_rel.status == |bundle|::BUNDLE_OK && ios_plist_rel.len <= path_buf.length && |cw|::bytes_eq(
+    require_true(ios_plist_rel.status == |bundle|::BUNDLE_OK && ios_plist_rel.len <= path_buf.length && |components_wasm|::bytes_eq(
         @path_buf[0u64..ios_plist_rel.len],
         "Info.plist"
     ));
@@ -670,7 +702,7 @@ public machine test_apple_app_bundle_layout_and_info_plist()
     require_true(|bundle|::format_bundle_plist_relpath(99u8, @mutable path_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_PLATFORM);
 
     let mac_exec_rel: |bundle|::BundleWriteResult = |bundle|::format_bundle_executable_relpath(|bundle|::APPLE_PLATFORM_MACOS, "DemoApp", @mutable path_buf[..]);
-    require_true(mac_exec_rel.status == |bundle|::BUNDLE_OK && mac_exec_rel.len <= path_buf.length && |cw|::bytes_eq(
+    require_true(mac_exec_rel.status == |bundle|::BUNDLE_OK && mac_exec_rel.len <= path_buf.length && |components_wasm|::bytes_eq(
         @path_buf[0u64..mac_exec_rel.len],
         "Contents/MacOS/DemoApp"
     ));
@@ -680,7 +712,7 @@ public machine test_apple_app_bundle_layout_and_info_plist()
         "DemoApp",
         @mutable path_buf[..]
     );
-    require_true(ios_exec_rel.status == |bundle|::BUNDLE_OK && ios_exec_rel.len <= path_buf.length && |cw|::bytes_eq(
+    require_true(ios_exec_rel.status == |bundle|::BUNDLE_OK && ios_exec_rel.len <= path_buf.length && |components_wasm|::bytes_eq(
         @path_buf[0u64..ios_exec_rel.len],
         "DemoApp"
     ));
@@ -699,7 +731,7 @@ public machine test_apple_app_bundle_layout_and_info_plist()
     match mac_plist.status == |bundle|::BUNDLE_OK && mac_plist.len == expected_mac_plist.length && mac_plist.len <= plist_buf.length {
         false -> require_true(false),
         true -> {
-            require_true(|cw|::bytes_eq(@plist_buf[0u64..mac_plist.len], expected_mac_plist));
+            require_true(|components_wasm|::bytes_eq(@plist_buf[0u64..mac_plist.len], expected_mac_plist));
             require_true(|bundle|::verify_plist_identifier(@plist_buf[0u64..mac_plist.len], "com.example.demo") == |bundle|::BUNDLE_OK);
             require_true(|bundle|::verify_plist_identifier(@plist_buf[0u64..mac_plist.len], "com.example.other") == |bundle|::BUNDLE_ERR_IDENTIFIER_MISMATCH);
         }
@@ -716,7 +748,7 @@ public machine test_apple_app_bundle_layout_and_info_plist()
     match ios_plist.status == |bundle|::BUNDLE_OK && ios_plist.len == expected_ios_plist.length && ios_plist.len <= plist_buf.length {
         false -> require_true(false),
         true -> {
-            require_true(|cw|::bytes_eq(@plist_buf[0u64..ios_plist.len], expected_ios_plist));
+            require_true(|components_wasm|::bytes_eq(@plist_buf[0u64..ios_plist.len], expected_ios_plist));
             require_true(|bundle|::verify_plist_identifier(@plist_buf[0u64..ios_plist.len], "com.example.demo") == |bundle|::BUNDLE_OK);
         }
     };
@@ -730,7 +762,7 @@ public machine test_apple_app_bundle_layout_and_info_plist()
     let expected_sim_plist: @[u8] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>DemoApp</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>com.example.demo</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>DemoApp</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>iPhoneSimulator</string>\n\t</array>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n</dict>\n</plist>\n";
     match sim_plist.status == |bundle|::BUNDLE_OK && sim_plist.len == expected_sim_plist.length && sim_plist.len <= plist_buf.length {
         false -> require_true(false),
-        true -> require_true(|cw|::bytes_eq(@plist_buf[0u64..sim_plist.len], expected_sim_plist))
+        true -> require_true(|components_wasm|::bytes_eq(@plist_buf[0u64..sim_plist.len], expected_sim_plist))
     };
 
     require_true(|bundle|::format_info_plist(|bundle|::APPLE_PLATFORM_MACOS, "DemoApp", "bad..id", @mutable plist_buf[..]).status == |bundle|::BUNDLE_ERR_INVALID_IDENTIFIER);
@@ -766,163 +798,163 @@ public machine test_compile_report_line_formatting_and_refusals()
     satisfies PublicationTests::run
     crashes? Trap
 {
-    mutable buf: [u8; 256] = zero_value::<[u8; 256]>();
+    mutable buffer: [u8; 256] = zero_value::<[u8; 256]>();
 
     let r_unknown: |compile_report|::ReportWriteResult = |compile_report|::format_process_exit_admission_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         |compile_report|::EXIT_ADMISSION_UNKNOWN
     );
-    require_true(r_unknown.status == |compile_report|::REPORT_OK && r_unknown.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_unknown.len],
+    require_true(r_unknown.status == |compile_report|::REPORT_OK && r_unknown.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_unknown.len],
         "process-exit-unknown\n"
     ));
 
     let r_excluded: |compile_report|::ReportWriteResult = |compile_report|::format_process_exit_admission_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         |compile_report|::EXIT_ADMISSION_EXCLUDED
     );
-    require_true(r_excluded.status == |compile_report|::REPORT_OK && r_excluded.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_excluded.len],
+    require_true(r_excluded.status == |compile_report|::REPORT_OK && r_excluded.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_excluded.len],
         "process-exit-excluded\n"
     ));
 
     let r_possible: |compile_report|::ReportWriteResult = |compile_report|::format_process_exit_admission_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         |compile_report|::EXIT_ADMISSION_POSSIBLE
     );
-    require_true(r_possible.status == |compile_report|::REPORT_OK && r_possible.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_possible.len],
+    require_true(r_possible.status == |compile_report|::REPORT_OK && r_possible.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_possible.len],
         "process-exit-possible\n"
     ));
 
-    require_true(|compile_report|::format_process_exit_admission_line(@mutable buf[..], 0u64, 99u8).status == |compile_report|::REPORT_ERR_INVALID_KIND);
+    require_true(|compile_report|::format_process_exit_admission_line(@mutable buffer[..], 0u64, 99u8).status == |compile_report|::REPORT_ERR_INVALID_KIND);
 
-    let r_unit: |compile_report|::ReportWriteResult = |compile_report|::format_unit_return_excluded_line(@mutable buf[..], 0u64);
-    require_true(r_unit.status == |compile_report|::REPORT_OK && r_unit.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_unit.len],
+    let r_unit: |compile_report|::ReportWriteResult = |compile_report|::format_unit_return_excluded_line(@mutable buffer[..], 0u64);
+    require_true(r_unit.status == |compile_report|::REPORT_OK && r_unit.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_unit.len],
         "unit-return-excluded\n"
     ));
 
-    let r_zero: |compile_report|::ReportWriteResult = |compile_report|::format_zero_exit_status_excluded_line(@mutable buf[..], 0u64);
-    require_true(r_zero.status == |compile_report|::REPORT_OK && r_zero.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_zero.len],
+    let r_zero: |compile_report|::ReportWriteResult = |compile_report|::format_zero_exit_status_excluded_line(@mutable buffer[..], 0u64);
+    require_true(r_zero.status == |compile_report|::REPORT_OK && r_zero.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_zero.len],
         "zero-exit-status-excluded\n"
     ));
 
     let r_float: |compile_report|::ReportWriteResult = |compile_report|::format_float_realization_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         "Float::add(f64)",
         "catalog-intrinsic (isa: baseline, controls: canonical-controls)"
     );
     let exp_float: @[u8] = "float-realization Float::add(f64): catalog-intrinsic (isa: baseline, controls: canonical-controls)\n";
-    require_true(r_float.status == |compile_report|::REPORT_OK && r_float.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_float.len],
+    require_true(r_float.status == |compile_report|::REPORT_OK && r_float.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_float.len],
         exp_float
     ));
 
-    let r_exit_zero: |compile_report|::ReportWriteResult = |compile_report|::format_linux_exit_return_line(@mutable buf[..], 0u64, 0u64);
-    require_true(r_exit_zero.status == |compile_report|::REPORT_OK && r_exit_zero.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_exit_zero.len],
+    let r_exit_zero: |compile_report|::ReportWriteResult = |compile_report|::format_linux_exit_return_line(@mutable buffer[..], 0u64, 0u64);
+    require_true(r_exit_zero.status == |compile_report|::REPORT_OK && r_exit_zero.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_exit_zero.len],
         "linux-exit-return 0x0\n"
     ));
 
-    let r_exit_addr: |compile_report|::ReportWriteResult = |compile_report|::format_linux_exit_return_line(@mutable buf[..], 0u64, 0x4012afu64);
-    require_true(r_exit_addr.status == |compile_report|::REPORT_OK && r_exit_addr.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_exit_addr.len],
+    let r_exit_addr: |compile_report|::ReportWriteResult = |compile_report|::format_linux_exit_return_line(@mutable buffer[..], 0u64, 0x4012afu64);
+    require_true(r_exit_addr.status == |compile_report|::REPORT_OK && r_exit_addr.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_exit_addr.len],
         "linux-exit-return 0x4012af\n"
     ));
 
-    let r_sync: |compile_report|::ReportWriteResult = |compile_report|::format_synchronization_projection_line(@mutable buf[..], 0u64, "sync=ok", "product");
-    require_true(r_sync.status == |compile_report|::REPORT_OK && r_sync.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_sync.len],
+    let r_sync: |compile_report|::ReportWriteResult = |compile_report|::format_synchronization_projection_line(@mutable buffer[..], 0u64, "sync=ok", "product");
+    require_true(r_sync.status == |compile_report|::REPORT_OK && r_sync.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_sync.len],
         "sync=ok scope=product\n"
     ));
 
-    let r_pkg: |compile_report|::ReportWriteResult = |compile_report|::format_validated_package_line(
-        @mutable buf[..],
+    let package_line_result: |compile_report|::ReportWriteResult = |compile_report|::format_validated_package_line(
+        @mutable buffer[..],
         0u64,
         "system",
         "Product",
         "linux_x86_64"
     );
-    require_true(r_pkg.status == |compile_report|::REPORT_OK && r_pkg.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_pkg.len],
+    require_true(package_line_result.status == |compile_report|::REPORT_OK && package_line_result.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..package_line_result.len],
         "validated package system (Product, linux_x86_64)\n"
     ));
 
     let r_pub_mac: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         |compile_report|::PUBLISHED_ARTIFACT_MACOS_PACKAGE,
         "/out/Demo.app"
     );
-    require_true(r_pub_mac.status == |compile_report|::REPORT_OK && r_pub_mac.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_pub_mac.len],
+    require_true(r_pub_mac.status == |compile_report|::REPORT_OK && r_pub_mac.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_pub_mac.len],
         "published macOS package to /out/Demo.app\n"
     ));
 
     let r_pub_ios: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         |compile_report|::PUBLISHED_ARTIFACT_IOS_PACKAGE,
         "/out/Demo.app"
     );
-    require_true(r_pub_ios.status == |compile_report|::REPORT_OK && r_pub_ios.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_pub_ios.len],
+    require_true(r_pub_ios.status == |compile_report|::REPORT_OK && r_pub_ios.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_pub_ios.len],
         "published iOS package to /out/Demo.app\n"
     ));
 
     let r_pub_alpha: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         |compile_report|::PUBLISHED_ARTIFACT_ALPHA_TAPE,
         "/out/prog.alpha"
     );
-    require_true(r_pub_alpha.status == |compile_report|::REPORT_OK && r_pub_alpha.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_pub_alpha.len],
+    require_true(r_pub_alpha.status == |compile_report|::REPORT_OK && r_pub_alpha.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_pub_alpha.len],
         "published Alpha tape to /out/prog.alpha\n"
     ));
 
     let r_pub_out: |compile_report|::ReportWriteResult = |compile_report|::format_published_artifact_line(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         |compile_report|::PUBLISHED_ARTIFACT_COMPLETED_OUTPUTS,
         "/out/outputs"
     );
-    require_true(r_pub_out.status == |compile_report|::REPORT_OK && r_pub_out.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_pub_out.len],
+    require_true(r_pub_out.status == |compile_report|::REPORT_OK && r_pub_out.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_pub_out.len],
         "published completed build outputs to /out/outputs\n"
     ));
 
-    require_true(|compile_report|::format_published_artifact_line(@mutable buf[..], 0u64, 99u8, "/out/x").status == |compile_report|::REPORT_ERR_INVALID_KIND);
+    require_true(|compile_report|::format_published_artifact_line(@mutable buffer[..], 0u64, 99u8, "/out/x").status == |compile_report|::REPORT_ERR_INVALID_KIND);
 
-    let r_rollback: |compile_report|::ReportWriteResult = |compile_report|::format_optimizer_rollback_line(@mutable buf[..], 0u64, "pass=cse");
-    require_true(r_rollback.status == |compile_report|::REPORT_OK && r_rollback.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_rollback.len],
+    let r_rollback: |compile_report|::ReportWriteResult = |compile_report|::format_optimizer_rollback_line(@mutable buffer[..], 0u64, "pass=cse");
+    require_true(r_rollback.status == |compile_report|::REPORT_OK && r_rollback.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_rollback.len],
         "optimizer rollback: pass=cse\n"
     ));
 
     mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
     digest[0u64] = 0x0au8;
     digest[31u64] = 0xffu8;
-    let r_manifest: |compile_report|::ReportWriteResult = |compile_report|::format_psi_manifest_line(@mutable buf[..], 0u64, @digest[..]);
+    let r_manifest: |compile_report|::ReportWriteResult = |compile_report|::format_psi_manifest_line(@mutable buffer[..], 0u64, @digest[..]);
     let exp_manifest: @[u8] = "Psi manifest 0a000000000000000000000000000000000000000000000000000000000000ff\n";
-    require_true(r_manifest.status == |compile_report|::REPORT_OK && r_manifest.len <= buf.length && |compile_report|::line_matches(
-        @buf[0u64..r_manifest.len],
+    require_true(r_manifest.status == |compile_report|::REPORT_OK && r_manifest.len <= buffer.length && |compile_report|::line_matches(
+        @buffer[0u64..r_manifest.len],
         exp_manifest
     ));
-    require_true(|compile_report|::format_psi_manifest_line(@mutable buf[..], 0u64, @digest[0u64..31u64]).status == |compile_report|::REPORT_ERR_INVALID_KIND);
+    require_true(|compile_report|::format_psi_manifest_line(@mutable buffer[..], 0u64, @digest[0u64..31u64]).status == |compile_report|::REPORT_ERR_INVALID_KIND);
 
     // Negative twin: 1-byte-short buffers fail closed with REPORT_ERR_BUFFER_SMALL.
     require_true(|compile_report|::format_float_realization_line(
-        @mutable buf[0u64..exp_float.length - 1u64],
+        @mutable buffer[0u64..exp_float.length - 1u64],
         0u64,
         "Float::add(f64)",
         "catalog-intrinsic (isa: baseline, controls: canonical-controls)"
     ).status == |compile_report|::REPORT_ERR_BUFFER_SMALL);
-    require_true(|compile_report|::format_linux_exit_return_line(@mutable buf[0u64..21u64], 0u64, 0u64).status == |compile_report|::REPORT_ERR_BUFFER_SMALL);
+    require_true(|compile_report|::format_linux_exit_return_line(@mutable buffer[0u64..21u64], 0u64, 0u64).status == |compile_report|::REPORT_ERR_BUFFER_SMALL);
 }

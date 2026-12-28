@@ -80,8 +80,8 @@ impl KnowledgeIndex {
         }
         let has_symbolic_app = features.symbolic_application;
         let complete = raw_complete && !has_symbolic_app;
-        let row_idx = u32::try_from(shared.rows.len()).unwrap_or(u32::MAX);
-        if row_idx == u32::MAX {
+        let row_index = u32::try_from(shared.rows.len()).unwrap_or(u32::MAX);
+        if row_index == u32::MAX {
             return Ok(false);
         }
         let (_, position, _) = graph.locate_with_dominance_info(knowledge_row.available_from)?;
@@ -128,9 +128,9 @@ impl KnowledgeIndex {
             shared.has_incomplete_rows = true;
         }
         if !complete || values.is_empty() {
-            shared.always_kept.push(row_idx);
+            shared.always_kept.push(row_index);
         }
-        shared.extra_rows.push(row_idx);
+        shared.extra_rows.push(row_index);
         Ok(true)
     }
 

@@ -1,4 +1,4 @@
-use program_launch.omg as pl;
+use program_launch.omg;
 
 public trait BuildProgramLaunchTests {
     machine run()
@@ -8,7 +8,8 @@ public trait BuildProgramLaunchTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_logical_path_validation_and_remapping()
     satisfies BuildProgramLaunchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "/tools/packer" (13)
     let p_packer: [u8; 13] = [
         47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 112u8, 97u8, 99u8, 107u8, 101u8, 114u8
@@ -39,24 +41,24 @@ public machine test_logical_path_validation_and_remapping()
         47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 46u8, 46u8, 47u8, 97u8
     ];
 
-    assert_true(|pl|::validate_logical_program_path(@p_packer[..]));
-    assert_true(!|pl|::validate_logical_program_path(@root_only[..]));
-    assert_true(!|pl|::validate_logical_program_path(@bad_dotdot[..]));
-    assert_true(|pl|::validate_logical_directory_path(@root_only[..]));
+    assert_true(|program_launch|::validate_logical_program_path(@p_packer[..]));
+    assert_true(!|program_launch|::validate_logical_program_path(@root_only[..]));
+    assert_true(!|program_launch|::validate_logical_program_path(@bad_dotdot[..]));
+    assert_true(|program_launch|::validate_logical_directory_path(@root_only[..]));
 
     // Rule pool: "/tools" [0..6], "/sdk" [6..10], "/tools/special" [10..24], "/opt" [24..28]
     let rule_pool: [u8; 28] = [
         47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 115u8, 100u8, 107u8, 47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 115u8, 112u8, 101u8, 99u8, 105u8,
         97u8, 108u8, 47u8, 111u8, 112u8, 116u8
     ];
-    let rules: [|pl|::RemapRule; 2] = [
-        |pl|::RemapRule {
+    let rules: [|program_launch|::RemapRule; 2] = [
+        |program_launch|::RemapRule {
             from_start: 0u64,
             from_end: 6u64,
             to_start: 6u64,
             to_end: 10u64
         },
-        |pl|::RemapRule {
+        |program_launch|::RemapRule {
             from_start: 10u64,
             from_end: 24u64,
             to_start: 24u64,
@@ -66,27 +68,33 @@ public machine test_logical_path_validation_and_remapping()
 
     mutable out: [u8; 32];
     // "/tools/packer" -> "/sdk/packer" (11 bytes)
-    let second_value: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_packer[..], @rules[..], @rule_pool[..], @mutable out[..]);
-    assert_true(second_value.ok && second_value.out_len == 11u64 && out[1u64] == 115u8 && out[2u64] == 100u8);
+    let remap_logical_program_path_result: |program_launch|::RemapResult = |program_launch|::remap_logical_program_path(
+        @p_packer[..],
+        @rules[..],
+        @rule_pool[..],
+        @mutable out[..]
+    );
+    assert_true(remap_logical_program_path_result.ok && remap_logical_program_path_result.out_len == 11u64 && out[1u64] == 115u8 && out[2u64] == 100u8);
 
     // Longest prefix wins: "/tools/special/tool" -> "/opt/tool" (9 bytes)
-    let r2: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_special[..], @rules[..], @rule_pool[..], @mutable out[..]);
-    assert_true(r2.ok && r2.out_len == 9u64 && out[1u64] == 111u8 && out[2u64] == 112u8);
+    let remap_result: |program_launch|::RemapResult = |program_launch|::remap_logical_program_path(@p_special[..], @rules[..], @rule_pool[..], @mutable out[..]);
+    assert_true(remap_result.ok && remap_result.out_len == 9u64 && out[1u64] == 111u8 && out[2u64] == 112u8);
 
     // Sibling prefix does not match: "/tools-other/p" stays unchanged (14 bytes)
-    let r3: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_other[..], @rules[..], @rule_pool[..], @mutable out[..]);
-    assert_true(r3.ok && r3.out_len == 14u64 && out[6u64] == 45u8);
+    let remap_result_2: |program_launch|::RemapResult = |program_launch|::remap_logical_program_path(@p_other[..], @rules[..], @rule_pool[..], @mutable out[..]);
+    assert_true(remap_result_2.ok && remap_result_2.out_len == 14u64 && out[6u64] == 45u8);
 }
 
 public machine test_sorted_launch_grants_and_fixture_upsert()
     satisfies BuildProgramLaunchTests::run
-    crashes? Trap {
-    mutable left_rows: [|pl|::LaunchGrantRow; 8];
+    crashes? Trap
+{
+    mutable left_rows: [|program_launch|::LaunchGrantRow; 8];
     mutable left_pool: [u8; 64];
     mutable left_count: u64 = 0u64;
     mutable left_used: u64 = 0u64;
 
-    mutable right_rows: [|pl|::LaunchGrantRow; 8];
+    mutable right_rows: [|program_launch|::LaunchGrantRow; 8];
     mutable right_pool: [u8; 64];
     mutable right_count: u64 = 0u64;
     mutable right_used: u64 = 0u64;
@@ -97,25 +105,57 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
     let path_d: [u8; 4] = [47u8, 100u8, 47u8, 120u8]; // "/d/x"
 
     // Insert across front, tail, and interior positions; sorted tables agree under O(n) zip same_launch_grants.
-    let l1: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_c[..], 33u64, 3000u64);
-    assert_true(l1.status == |pl|::LAUNCH_OK);
-    left_count = l1.new_count;
-    left_used = l1.new_pool_used;
-    let l2: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_a[..], 11u64, 1000u64);
-    assert_true(l2.status == |pl|::LAUNCH_OK);
-    left_count = l2.new_count;
-    left_used = l2.new_pool_used;
-    let l3: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_d[..], 44u64, 4000u64);
-    assert_true(l3.status == |pl|::LAUNCH_OK);
-    left_count = l3.new_count;
-    left_used = l3.new_pool_used;
-    let l4: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable left_rows[..], left_count, @mutable left_pool[..], left_used, @path_b[..], 22u64, 5000u64);
-    assert_true(l4.status == |pl|::LAUNCH_OK);
-    left_count = l4.new_count;
-    left_used = l4.new_pool_used;
+    let table_mutation: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
+        @mutable left_rows[..],
+        left_count,
+        @mutable left_pool[..],
+        left_used,
+        @path_c[..],
+        33u64,
+        3000u64
+    );
+    assert_true(table_mutation.status == |program_launch|::LAUNCH_OK);
+    left_count = table_mutation.new_count;
+    left_used = table_mutation.new_pool_used;
+    let table_mutation_2: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
+        @mutable left_rows[..],
+        left_count,
+        @mutable left_pool[..],
+        left_used,
+        @path_a[..],
+        11u64,
+        1000u64
+    );
+    assert_true(table_mutation_2.status == |program_launch|::LAUNCH_OK);
+    left_count = table_mutation_2.new_count;
+    left_used = table_mutation_2.new_pool_used;
+    let table_mutation_3: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
+        @mutable left_rows[..],
+        left_count,
+        @mutable left_pool[..],
+        left_used,
+        @path_d[..],
+        44u64,
+        4000u64
+    );
+    assert_true(table_mutation_3.status == |program_launch|::LAUNCH_OK);
+    left_count = table_mutation_3.new_count;
+    left_used = table_mutation_3.new_pool_used;
+    let table_mutation_4: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
+        @mutable left_rows[..],
+        left_count,
+        @mutable left_pool[..],
+        left_used,
+        @path_b[..],
+        22u64,
+        5000u64
+    );
+    assert_true(table_mutation_4.status == |program_launch|::LAUNCH_OK);
+    left_count = table_mutation_4.new_count;
+    left_used = table_mutation_4.new_pool_used;
 
     // Duplicate logical paths (first, interior, tail) are rejected.
-    let ldup_first: |pl|::TableMutation = |pl|::insert_launch_grant(
+    let ldup_first: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
         @mutable left_rows[..],
         left_count,
         @mutable left_pool[..],
@@ -124,8 +164,8 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         99u64,
         1000u64
     );
-    assert_true(ldup_first.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup_first.new_count == 4u64);
-    let ldup_mid: |pl|::TableMutation = |pl|::insert_launch_grant(
+    assert_true(ldup_first.status == |program_launch|::LAUNCH_ERR_DUPLICATE && ldup_first.new_count == 4u64);
+    let ldup_mid: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
         @mutable left_rows[..],
         left_count,
         @mutable left_pool[..],
@@ -134,8 +174,8 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         99u64,
         1000u64
     );
-    assert_true(ldup_mid.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup_mid.new_count == 4u64);
-    let ldup_last: |pl|::TableMutation = |pl|::insert_launch_grant(
+    assert_true(ldup_mid.status == |program_launch|::LAUNCH_ERR_DUPLICATE && ldup_mid.new_count == 4u64);
+    let ldup_last: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
         @mutable left_rows[..],
         left_count,
         @mutable left_pool[..],
@@ -144,9 +184,9 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         99u64,
         1000u64
     );
-    assert_true(ldup_last.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup_last.new_count == 4u64);
+    assert_true(ldup_last.status == |program_launch|::LAUNCH_ERR_DUPLICATE && ldup_last.new_count == 4u64);
 
-    let second_value: |pl|::TableMutation = |pl|::insert_launch_grant(
+    let insert_launch_grant_result: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
         @mutable right_rows[..],
         right_count,
         @mutable right_pool[..],
@@ -155,9 +195,9 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         11u64,
         1000u64
     );
-    right_count = second_value.new_count;
-    right_used = second_value.new_pool_used;
-    let r2: |pl|::TableMutation = |pl|::insert_launch_grant(
+    right_count = insert_launch_grant_result.new_count;
+    right_used = insert_launch_grant_result.new_pool_used;
+    let table_mutation_5: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
         @mutable right_rows[..],
         right_count,
         @mutable right_pool[..],
@@ -166,9 +206,9 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         22u64,
         5000u64
     );
-    right_count = r2.new_count;
-    right_used = r2.new_pool_used;
-    let r3: |pl|::TableMutation = |pl|::insert_launch_grant(
+    right_count = table_mutation_5.new_count;
+    right_used = table_mutation_5.new_pool_used;
+    let table_mutation_6: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
         @mutable right_rows[..],
         right_count,
         @mutable right_pool[..],
@@ -177,9 +217,9 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         33u64,
         3000u64
     );
-    right_count = r3.new_count;
-    right_used = r3.new_pool_used;
-    let r4: |pl|::TableMutation = |pl|::insert_launch_grant(
+    right_count = table_mutation_6.new_count;
+    right_used = table_mutation_6.new_pool_used;
+    let table_mutation_7: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
         @mutable right_rows[..],
         right_count,
         @mutable right_pool[..],
@@ -188,31 +228,48 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         44u64,
         4000u64
     );
-    right_count = r4.new_count;
-    right_used = r4.new_pool_used;
+    right_count = table_mutation_7.new_count;
+    right_used = table_mutation_7.new_pool_used;
 
-    assert_true(|pl|::same_launch_grants(@left_rows[..], left_count, @left_pool[..], @right_rows[..], right_count, @right_pool[..]));
+    assert_true(|program_launch|::same_launch_grants(@left_rows[..], left_count, @left_pool[..], @right_rows[..], right_count, @right_pool[..]));
 
     // Fixture upsert updates existing entry in place without growing path pool.
     let f_path: [u8; 5] = [105u8, 110u8, 46u8, 116u8, 120u8]; // "in.tx"
-    mutable fix_rows: [|pl|::LaunchGrantRow; 4];
+    mutable fix_rows: [|program_launch|::LaunchGrantRow; 4];
     mutable fix_pool: [u8; 32];
     mutable fix_count: u64 = 0u64;
     mutable fix_used: u64 = 0u64;
 
-    let u1: |pl|::TableMutation = |pl|::upsert_fixture_file(@mutable fix_rows[..], fix_count, @mutable fix_pool[..], fix_used, @f_path[..], 1u64, 10u64);
-    assert_true(u1.status == |pl|::LAUNCH_OK && u1.new_count == 1u64 && u1.new_pool_used == 5u64);
-    fix_count = u1.new_count;
-    fix_used = u1.new_pool_used;
+    let table_mutation_8: |program_launch|::TableMutation = |program_launch|::upsert_fixture_file(
+        @mutable fix_rows[..],
+        fix_count,
+        @mutable fix_pool[..],
+        fix_used,
+        @f_path[..],
+        1u64,
+        10u64
+    );
+    assert_true(table_mutation_8.status == |program_launch|::LAUNCH_OK && table_mutation_8.new_count == 1u64 && table_mutation_8.new_pool_used == 5u64);
+    fix_count = table_mutation_8.new_count;
+    fix_used = table_mutation_8.new_pool_used;
 
-    let u2: |pl|::TableMutation = |pl|::upsert_fixture_file(@mutable fix_rows[..], fix_count, @mutable fix_pool[..], fix_used, @f_path[..], 2u64, 42u64);
-    assert_true(u2.status == |pl|::LAUNCH_OK && u2.new_count == 1u64 && u2.new_pool_used == 5u64);
+    let table_mutation_9: |program_launch|::TableMutation = |program_launch|::upsert_fixture_file(
+        @mutable fix_rows[..],
+        fix_count,
+        @mutable fix_pool[..],
+        fix_used,
+        @f_path[..],
+        2u64,
+        42u64
+    );
+    assert_true(table_mutation_9.status == |program_launch|::LAUNCH_OK && table_mutation_9.new_count == 1u64 && table_mutation_9.new_pool_used == 5u64);
     assert_true(fix_rows[0u64].digest_tag == 2u64 && fix_rows[0u64].timeout_ms == 42u64);
 }
 
 public machine test_program_launch_fail_closed_tables_and_atomic_remap()
     satisfies BuildProgramLaunchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unsorted grant table is rejected by insert_launch_grant, upsert_fixture_file, and same_launch_grants.
     mutable pool: [u8; 16] = [
         47u8,
@@ -232,42 +289,66 @@ public machine test_program_launch_fail_closed_tables_and_atomic_remap()
         0u8,
         0u8
     ];
-    mutable unsorted_rows: [|pl|::LaunchGrantRow; 4];
-    unsorted_rows[0u64] = |pl|::LaunchGrantRow {
+    mutable unsorted_rows: [|program_launch|::LaunchGrantRow; 4];
+    unsorted_rows[0u64] = |program_launch|::LaunchGrantRow {
         path_start: 0u64,
         path_end: 4u64,
         digest_tag: 1u64,
         timeout_ms: 10u64
     };
-    unsorted_rows[1u64] = |pl|::LaunchGrantRow {
+    unsorted_rows[1u64] = |program_launch|::LaunchGrantRow {
         path_start: 4u64,
         path_end: 8u64,
         digest_tag: 2u64,
         timeout_ms: 20u64
     };
     let path_c: [u8; 4] = [47u8, 99u8, 47u8, 120u8];
-    let bad_ins: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable unsorted_rows[..], 2u64, @mutable pool[..], 8u64, @path_c[..], 3u64, 30u64);
-    assert_true(bad_ins.status == |pl|::LAUNCH_ERR_INVALID_TABLE && bad_ins.new_count == 2u64 && bad_ins.new_pool_used == 8u64);
-    let bad_up: |pl|::TableMutation = |pl|::upsert_fixture_file(@mutable unsorted_rows[..], 2u64, @mutable pool[..], 8u64, @path_c[..], 3u64, 30u64);
-    assert_true(bad_up.status == |pl|::LAUNCH_ERR_INVALID_TABLE && bad_up.new_count == 2u64 && bad_up.new_pool_used == 8u64);
-    assert_true(!|pl|::same_launch_grants(@unsorted_rows[..], 2u64, @pool[..], @unsorted_rows[..], 2u64, @pool[..]));
+    let bad_ins: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
+        @mutable unsorted_rows[..],
+        2u64,
+        @mutable pool[..],
+        8u64,
+        @path_c[..],
+        3u64,
+        30u64
+    );
+    assert_true(bad_ins.status == |program_launch|::LAUNCH_ERR_INVALID_TABLE && bad_ins.new_count == 2u64 && bad_ins.new_pool_used == 8u64);
+    let bad_up: |program_launch|::TableMutation = |program_launch|::upsert_fixture_file(
+        @mutable unsorted_rows[..],
+        2u64,
+        @mutable pool[..],
+        8u64,
+        @path_c[..],
+        3u64,
+        30u64
+    );
+    assert_true(bad_up.status == |program_launch|::LAUNCH_ERR_INVALID_TABLE && bad_up.new_count == 2u64 && bad_up.new_pool_used == 8u64);
+    assert_true(!|program_launch|::same_launch_grants(@unsorted_rows[..], 2u64, @pool[..], @unsorted_rows[..], 2u64, @pool[..]));
 
     // 2. Grant row pointing past pool_used fails closed without mutating table.
-    mutable oob_rows: [|pl|::LaunchGrantRow; 2];
-    oob_rows[0u64] = |pl|::LaunchGrantRow {
+    mutable oob_rows: [|program_launch|::LaunchGrantRow; 2];
+    oob_rows[0u64] = |program_launch|::LaunchGrantRow {
         path_start: 0u64,
         path_end: 12u64,
         digest_tag: 1u64,
         timeout_ms: 10u64
     };
-    let oob_ins: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable oob_rows[..], 1u64, @mutable pool[..], 8u64, @path_c[..], 3u64, 30u64);
-    assert_true(oob_ins.status == |pl|::LAUNCH_ERR_INVALID_TABLE && oob_ins.new_count == 1u64 && oob_ins.new_pool_used == 8u64);
+    let oob_ins: |program_launch|::TableMutation = |program_launch|::insert_launch_grant(
+        @mutable oob_rows[..],
+        1u64,
+        @mutable pool[..],
+        8u64,
+        @path_c[..],
+        3u64,
+        30u64
+    );
+    assert_true(oob_ins.status == |program_launch|::LAUNCH_ERR_INVALID_TABLE && oob_ins.new_count == 1u64 && oob_ins.new_pool_used == 8u64);
 
     // 3. Failed remap with invalid rule leaves output untouched and returns out_len == 0.
     mutable out: [u8; 16];
     out[0u64] = 0x5au8;
     let bad_pool: [u8; 10] = [47u8, 116u8, 47u8, 46u8, 46u8, 47u8, 111u8, 112u8, 116u8, 0u8];
-    let bad_rules: [|pl|::RemapRule; 1] = [|pl|::RemapRule { from_start: 0u64, from_end: 5u64, to_start: 5u64, to_end: 9u64 }];
-    let rem_res: |pl|::RemapResult = |pl|::remap_logical_program_path(@path_c[..], @bad_rules[..], @bad_pool[..], @mutable out[..]);
-    assert_true(!rem_res.ok && rem_res.out_len == 0u64 && out[0u64] == 0x5au8);
+    let bad_rules: [|program_launch|::RemapRule; 1] = [|program_launch|::RemapRule { from_start: 0u64, from_end: 5u64, to_start: 5u64, to_end: 9u64 }];
+    let remap_result: |program_launch|::RemapResult = |program_launch|::remap_logical_program_path(@path_c[..], @bad_rules[..], @bad_pool[..], @mutable out[..]);
+    assert_true(!remap_result.ok && remap_result.out_len == 0u64 && out[0u64] == 0x5au8);
 }

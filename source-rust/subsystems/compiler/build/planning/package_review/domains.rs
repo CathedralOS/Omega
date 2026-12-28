@@ -66,9 +66,12 @@ pub(super) fn issuance_and_access(
                     .as_ref()
                     .and_then(|literal| literal.value_u64())
                     .ok_or_else(domain_err)?;
-                let list_expr = argument_value(declarations, list).ok_or_else(domain_err)?;
-                let ExpressionNode::ArrayLiteral(elements) =
-                    declarations.syntax.ast.expressions.expression(list_expr)
+                let list_expression = argument_value(declarations, list).ok_or_else(domain_err)?;
+                let ExpressionNode::ArrayLiteral(elements) = declarations
+                    .syntax
+                    .ast
+                    .expressions
+                    .expression(list_expression)
                 else {
                     return Err(domain_err());
                 };
@@ -155,9 +158,12 @@ pub(super) fn issuance_and_access(
                     .as_ref()
                     .and_then(|literal| literal.value_u64())
                     .ok_or_else(domain_err)?;
-                let list_expr = argument_value(declarations, list).ok_or_else(domain_err)?;
-                let ExpressionNode::ArrayLiteral(elements) =
-                    declarations.syntax.ast.expressions.expression(list_expr)
+                let list_expression = argument_value(declarations, list).ok_or_else(domain_err)?;
+                let ExpressionNode::ArrayLiteral(elements) = declarations
+                    .syntax
+                    .ast
+                    .expressions
+                    .expression(list_expression)
                 else {
                     return Err(domain_err());
                 };
@@ -717,7 +723,7 @@ fn review_named_access_policy(
     let [param_handle] = ast.items.state_parameters(state.parameters) else {
         return Err(domain_err());
     };
-    let schema_param = ast.items.state_parameter(*param_handle).name.as_str(ast);
+    let schema_parameter = ast.items.state_parameter(*param_handle).name.as_str(ast);
     let statements = ast.items.statements(state.statements);
 
     let mut readers: Vec<PackageReviewDomainAccessCallerRule> = Vec::new();
@@ -726,7 +732,7 @@ fn review_named_access_policy(
     let mut auto_cleanup: Option<PackageReviewDomainAccessCaller> = None;
     let mut observations: Vec<PackageReviewDomainFieldObservation> = Vec::new();
 
-    let init_expr = match statements {
+    let init_expression = match statements {
         [result] => result_expression(ast, *result).ok_or_else(domain_err)?,
         [binding, rules @ .., result] => {
             let StatementNode::LocalData(local_handle) = ast.statements.statement(*binding) else {
@@ -734,8 +740,8 @@ fn review_named_access_policy(
             };
             let local = ast.statements.local_data(*local_handle);
             let plan_name = local.name.as_str(ast);
-            let final_expr = result_expression(ast, *result).ok_or_else(domain_err)?;
-            if !is_local_name(ast, final_expr, plan_name) {
+            let final_expression = result_expression(ast, *result).ok_or_else(domain_err)?;
+            if !is_local_name(ast, final_expression, plan_name) {
                 return Err(domain_err());
             }
             if !rules.is_empty() && !local.is_mutable {
@@ -866,7 +872,7 @@ fn review_named_access_policy(
                     if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
                         return Err(domain_err());
                     }
-                    let region = parse_region(declarations, files, *region_expr, schema_param)
+                    let region = parse_region(declarations, files, *region_expr, schema_parameter)
                         .ok_or_else(domain_err)?;
                     let callers = parse_callers(declarations, files, *callers_expr)?;
                     readers.push(PackageReviewDomainAccessCallerRule { region, callers });
@@ -883,7 +889,7 @@ fn review_named_access_policy(
                     if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
                         return Err(domain_err());
                     }
-                    let region = parse_region(declarations, files, *region_expr, schema_param)
+                    let region = parse_region(declarations, files, *region_expr, schema_parameter)
                         .ok_or_else(domain_err)?;
                     let callers = parse_callers(declarations, files, *callers_expr)?;
                     writers.push(PackageReviewDomainAccessCallerRule { region, callers });
@@ -937,12 +943,16 @@ fn review_named_access_policy(
         _ => return Err(domain_err()),
     };
 
-    let Some([schema_arg, issuance_arg]) =
-        call_arguments(declarations, files, init_expr, ACCESS_MODULE, "new_plan")
-    else {
+    let Some([schema_arg, issuance_arg]) = call_arguments(
+        declarations,
+        files,
+        init_expression,
+        ACCESS_MODULE,
+        "new_plan",
+    ) else {
         return Err(domain_err());
     };
-    if !is_borrow_local(ast, *schema_arg, ReferenceAccess::Shared, schema_param) {
+    if !is_borrow_local(ast, *schema_arg, ReferenceAccess::Shared, schema_parameter) {
         return Err(domain_err());
     }
     let issuance = parse_issuance(declarations, files, *issuance_arg)?;
@@ -1198,10 +1208,10 @@ fn parse_region(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     handle: ExpressionHandle,
-    schema_param: &str,
+    schema_parameter: &str,
 ) -> Option<PackageReviewDomainAccessRegion> {
     let ast = &declarations.syntax.ast;
-    if is_local_name(ast, handle, schema_param) {
+    if is_local_name(ast, handle, schema_parameter) {
         return Some(PackageReviewDomainAccessRegion::Subject);
     }
     if let ExpressionNode::StructLiteral(ctor_handle) = ast.expressions.expression(handle) {
@@ -1216,7 +1226,7 @@ fn parse_region(
             )
             && let [field] = ast.expressions.struct_fields(ctor.fields)
             && field.name.as_str(ast) == "schema"
-            && is_local_name(ast, field.value, schema_param)
+            && is_local_name(ast, field.value, schema_parameter)
         {
             return Some(PackageReviewDomainAccessRegion::Subject);
         }
@@ -1547,8 +1557,8 @@ fn parse_access_field_entry(
     let [stmt] = ast.items.statements(state.statements) else {
         return None;
     };
-    let body_expr = result_expression(ast, *stmt)?;
-    parse_record(body_expr, Some((param_name, *arg)))
+    let body_expression = result_expression(ast, *stmt)?;
+    parse_record(body_expression, Some((param_name, *arg)))
 }
 
 pub(super) fn populate_domain_uses(
@@ -1750,11 +1760,11 @@ pub(super) fn populate_domain_uses(
                     stack.push(*element_type);
                 }
                 TypeReferenceNode::Callable { signature } => {
-                    let state_sig = ast.items.state_signature(*signature);
-                    for &param_handle in ast.items.state_parameters(state_sig.parameters) {
+                    let state_signature = ast.items.state_signature(*signature);
+                    for &param_handle in ast.items.state_parameters(state_signature.parameters) {
                         stack.push(ast.items.state_parameter(param_handle).type_reference);
                     }
-                    stack.push(state_sig.return_type);
+                    stack.push(state_signature.return_type);
                 }
                 TypeReferenceNode::Unit
                 | TypeReferenceNode::ConstExpression(_)
@@ -1930,9 +1940,9 @@ pub(super) fn populate_domain_uses(
                 if let Some(&state_handle) = ast.items.state_handles(machine.states).first() {
                     let state = ast.items.state(state_handle);
                     for &param_handle in ast.items.state_parameters(state.parameters) {
-                        let param = ast.items.state_parameter(param_handle);
+                        let parameter = ast.items.state_parameter(param_handle);
                         found.clear();
-                        collect_type_domains(param.type_reference, &mut found);
+                        collect_type_domains(parameter.type_reference, &mut found);
                         record(
                             &found,
                             &owner,
@@ -1988,9 +1998,9 @@ pub(super) fn populate_domain_uses(
                         || has_non_none_service_reach(signature.service_reaches)
                         || boundary_or_service_callables.binary_search(&&owner).is_ok();
                     for &param_handle in ast.items.state_parameters(signature.parameters) {
-                        let param = ast.items.state_parameter(param_handle);
+                        let parameter = ast.items.state_parameter(param_handle);
                         found.clear();
-                        collect_type_domains(param.type_reference, &mut found);
+                        collect_type_domains(parameter.type_reference, &mut found);
                         record(
                             &found,
                             &owner,

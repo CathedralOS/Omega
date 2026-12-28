@@ -71,20 +71,20 @@ machine copy_cohort_machine_ids_loop(
 
 machine sift_down_machine_ids(
     scratch: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= scratch.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match scratch[left_child] < scratch[right_child] {
                         true -> right_child,
                         false -> left_child
@@ -92,12 +92,12 @@ machine sift_down_machine_ids(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index] < scratch[largest_child] {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && scratch[root_index] < scratch[largest_child] {
                 true -> {
                     let temporary: u64 = scratch[root_index];
                     scratch[root_index] = scratch[largest_child];
                     scratch[largest_child] = temporary;
-                    sift_down_machine_ids(scratch, heap_len, largest_child)
+                    sift_down_machine_ids(scratch, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -126,14 +126,14 @@ machine build_machine_ids_heap(
 
 machine extract_machine_ids_heap(
     scratch: @mutable [u64],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= scratch.length
-    terminates by heap_len
+    requires heap_length <= scratch.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_id: u64 = scratch[0u64];
             scratch[0u64] = scratch[last_index];
             scratch[last_index] = top_id;
@@ -288,20 +288,20 @@ machine copy_place_declarations_loop(
 
 machine sift_down_place_declarations(
     scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= scratch.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match scratch[left_child].place_id < scratch[right_child].place_id {
                         true -> right_child,
                         false -> left_child
@@ -309,12 +309,12 @@ machine sift_down_place_declarations(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index].place_id < scratch[largest_child].place_id {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && scratch[root_index].place_id < scratch[largest_child].place_id {
                 true -> {
                     let temporary: |flow_ops|::StructuralPlaceDeclarationRow = scratch[root_index];
                     scratch[root_index] = scratch[largest_child];
                     scratch[largest_child] = temporary;
-                    sift_down_place_declarations(scratch, heap_len, largest_child)
+                    sift_down_place_declarations(scratch, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -343,14 +343,14 @@ machine build_place_declarations_heap(
 
 machine extract_place_declarations_heap(
     scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= scratch.length
-    terminates by heap_len
+    requires heap_length <= scratch.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: |flow_ops|::StructuralPlaceDeclarationRow = scratch[0u64];
             scratch[0u64] = scratch[last_index];
             scratch[last_index] = top_row;
@@ -1083,7 +1083,7 @@ machine register_blocks_places_loop(
             match block_row.structural_parameter_offset <= block_parameters.length && block_row.structural_parameter_count <= block_parameters.length - block_row.structural_parameter_offset
                     && block_row.node_offset <= nodes.length && block_row.node_count <= nodes.length - block_row.node_offset {
                 true -> {
-                    let param_status: u8 = register_single_block_parameters_loop(
+                    let parameter_status: u8 = register_single_block_parameters_loop(
                         output,
                         declarations,
                         declaration_offset,
@@ -1096,8 +1096,8 @@ machine register_blocks_places_loop(
                         block_row.structural_parameter_count,
                         0u64
                     );
-                    match param_status != |flow_ops|::ADAPT_STATUS_OK {
-                        true -> param_status,
+                    match parameter_status != |flow_ops|::ADAPT_STATUS_OK {
+                        true -> parameter_status,
                         false -> {
                             let node_status: u8 = register_single_block_node_places_loop(
                                 output,
@@ -1248,20 +1248,20 @@ machine are_registered_places_sorted_loop(
 
 machine sift_down_registered_places(
     rows: @mutable [|flow_ops|::DescriptorPlaceRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= rows.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match rows[left_child].place_id < rows[right_child].place_id {
                         true -> right_child,
                         false -> left_child
@@ -1269,12 +1269,12 @@ machine sift_down_registered_places(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].place_id < rows[largest_child].place_id {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && rows[root_index].place_id < rows[largest_child].place_id {
                 true -> {
                     let temporary: |flow_ops|::DescriptorPlaceRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
                     rows[largest_child] = temporary;
-                    sift_down_registered_places(rows, heap_len, largest_child)
+                    sift_down_registered_places(rows, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -1303,14 +1303,14 @@ machine build_registered_places_heap(
 
 machine extract_registered_places_heap(
     rows: @mutable [|flow_ops|::DescriptorPlaceRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= rows.length
-    terminates by heap_len
+    requires heap_length <= rows.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_place: |flow_ops|::DescriptorPlaceRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_place;
@@ -1471,20 +1471,20 @@ machine are_index_literals_sorted_loop(
 
 machine sift_down_index_literals(
     rows: @mutable [|flow_ops|::UnsignedIndexLiteralRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= rows.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match rows[left_child].value_id < rows[right_child].value_id {
                         true -> right_child,
                         false -> left_child
@@ -1492,12 +1492,12 @@ machine sift_down_index_literals(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].value_id < rows[largest_child].value_id {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && rows[root_index].value_id < rows[largest_child].value_id {
                 true -> {
                     let temporary: |flow_ops|::UnsignedIndexLiteralRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
                     rows[largest_child] = temporary;
-                    sift_down_index_literals(rows, heap_len, largest_child)
+                    sift_down_index_literals(rows, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -1526,14 +1526,14 @@ machine build_index_literals_heap(
 
 machine extract_index_literals_heap(
     rows: @mutable [|flow_ops|::UnsignedIndexLiteralRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= rows.length
-    terminates by heap_len
+    requires heap_length <= rows.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_literal: |flow_ops|::UnsignedIndexLiteralRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_literal;
@@ -1996,7 +1996,7 @@ machine adapt_cohort_units_loop(
                     && slice_row.block_offset <= all_blocks.length && slice_row.block_count <= all_blocks.length - slice_row.block_offset {
                 true -> {
                     let place_end: u64 = slice_row.structural_place_offset + slice_row.structural_place_count;
-                    let param_end: u64 = slice_row.structural_parameter_offset + slice_row.structural_parameter_count;
+                    let parameter_end: u64 = slice_row.structural_parameter_offset + slice_row.structural_parameter_count;
                     let block_end: u64 = slice_row.block_offset + slice_row.block_count;
                     let unit_status: u8 = adapt_function_unit(
                         @mutable outputs[scan_index],
@@ -2012,7 +2012,7 @@ machine adapt_cohort_units_loop(
                         slot_kind,
                         track_native_address_effects,
                         all_place_declarations[slice_row.structural_place_offset..place_end],
-                        all_function_parameters[slice_row.structural_parameter_offset..param_end],
+                        all_function_parameters[slice_row.structural_parameter_offset..parameter_end],
                         all_blocks[slice_row.block_offset..block_end],
                         block_structural_parameters,
                         all_nodes,

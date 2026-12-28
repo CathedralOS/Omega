@@ -5,7 +5,7 @@
 // Mirrors:
 //   - target-lowering/src/target_lowering/control_flow/calls/calls.rs
 
-use model/control_flow_model.omg as cfc;
+use model/control_flow_model.omg;
 
 public data PublishedScalarPlacementRequest [copy] {
     result_byte_size: u64;
@@ -43,7 +43,7 @@ public machine resolve_opened_call_argument(
     stored_structural_type: u64,
     path_ends_in_referent: bool8
 ) -> OpenedArgumentResolution {
-    let outcome: OpenedArgumentResolution = match formal_access <= |cfc|::ACCESS_WRITE_ONLY_BORROW {
+    let outcome: OpenedArgumentResolution = match formal_access <= |control_flow_model|::ACCESS_WRITE_ONLY_BORROW {
         false -> OpenedArgumentResolution {
                 admitted: false,
                 effective_structural_type: 0u64,
@@ -60,7 +60,7 @@ public machine resolve_opened_call_argument(
                         opened_referent: 0u64
                     },
                 true ->
-                    match formal_access == |cfc|::ACCESS_OWNED {
+                    match formal_access == |control_flow_model|::ACCESS_OWNED {
                         true ->
                             match formal_structural_type == stored_structural_type {
                                 true ->
@@ -156,7 +156,8 @@ public machine select_structural_argument_route(
                                                 false -> {
                                                     let invocation_projection: bool8 = !facts.path_empty && !facts.formal_is_byte_sequence && ((facts.has_source_parameter
                                                         && !facts.source_parameter_is_owned) || facts.is_block_view);
-                                                    let is_borrowed_access: bool8 = facts.argument_access >= |cfc|::ACCESS_SHARED_BORROW && facts.argument_access <= |cfc|::ACCESS_WRITE_ONLY_BORROW;
+                                                    let is_borrowed_access: bool8 = facts.argument_access >= |control_flow_model|::ACCESS_SHARED_BORROW
+                                                        && facts.argument_access <= |control_flow_model|::ACCESS_WRITE_ONLY_BORROW;
                                                     let route_storage: bool8 = (invocation_projection || (!facts.is_byte_or_element_view_formal
                                                         && facts.is_address_join)) && is_borrowed_access;
                                                     match route_storage {

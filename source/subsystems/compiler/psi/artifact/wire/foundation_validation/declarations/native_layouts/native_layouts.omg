@@ -179,7 +179,7 @@ public machine validate_native_layout_record(
     nominal_identities_valid: bool8,
     nominal_field_ids: @[u64],
     record_field_ids: @[u64],
-    all_field_decl_ids_valid: bool8,
+    all_field_declaration_ids_valid: bool8,
     policy_absent: bool8,
     storage_kind: u32,
     semantic_policy_matches: bool8,
@@ -191,7 +191,11 @@ public machine validate_native_layout_record(
     let outcome: u32 = match !nominal_identities_valid {
         true -> ERR_NOMINAL_IDENTITY_RANGE,
         false ->
-            match !all_field_decl_ids_valid || nominal_field_ids.length != record_field_ids.length || !fields_eq(nominal_field_ids, record_field_ids, 0u64) {
+            match !all_field_declaration_ids_valid || nominal_field_ids.length != record_field_ids.length || !fields_eq(
+                    nominal_field_ids,
+                    record_field_ids,
+                    0u64
+                ) {
                 true -> ERR_FIELD_INVENTORY,
                 false ->
                     match policy_absent {

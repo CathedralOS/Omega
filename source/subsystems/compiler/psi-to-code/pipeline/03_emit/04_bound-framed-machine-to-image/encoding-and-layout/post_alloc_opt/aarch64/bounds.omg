@@ -4,7 +4,7 @@
 // (`CMP Xinput, Xbound` + `B.HS`/`B.HI`), and single-use physical register tracking
 // with immediate early exit on barrier or input overwrite.
 
-use ldpstp.omg as ldp;
+use ldpstp.omg;
 
 public const A64_PRED_OTHER: u8 = 0u8;
 public const A64_PRED_U64_LT: u8 = 1u8;
@@ -134,27 +134,27 @@ public machine collect_single_use_registers(
     }
 
     machine scan(
-        ws: @[u32],
+        workspace_words: @[u32],
         index: u64,
         input_bit: u32,
         reads: u32,
         writes: u32,
         repeated: u32
     ) -> A64SingleUseResult
-        requires index <= ws.length
-        terminates by ws.length - index
+        requires index <= workspace_words.length
+        terminates by workspace_words.length - index
     {
-        let outcome: A64SingleUseResult = match index < ws.length {
+        let outcome: A64SingleUseResult = match index < workspace_words.length {
             false -> A64SingleUseResult {
                     valid: true,
                     single_use_mask: reads & writes & (repeated ^ 0xffff_ffffu32)
                 },
             true -> {
-                let width: u32 = ws[index];
-                match width == |ldp|::WORD_ELIDED {
-                    true -> scan(ws, index + 1u64, input_bit, reads, writes, repeated),
+                let width: u32 = workspace_words[index];
+                match width == |ldpstp|::WORD_ELIDED {
+                    true -> scan(workspace_words, index + 1u64, input_bit, reads, writes, repeated),
                     false -> {
-                        let depth: |ldp|::A64Decoded = |ldp|::decode_aarch64(width);
+                        let depth: |ldpstp|::A64Decoded = |ldpstp|::decode_aarch64(width);
                         match depth.is_barrier {
                             true -> A64SingleUseResult { valid: false, single_use_mask: 0u32 },
                             false -> {
@@ -164,7 +164,7 @@ public machine collect_single_use_registers(
                                     true -> A64SingleUseResult { valid: false, single_use_mask: 0u32 },
                                     false -> {
                                         let next_rep: u32 = repeated | (reads & srcs) | (writes & dsts);
-                                        scan(ws, index + 1u64, input_bit, reads | srcs, writes | dsts, next_rep)
+                                        scan(workspace_words, index + 1u64, input_bit, reads | srcs, writes | dsts, next_rep)
                                     }
                                 }
                             }
@@ -201,10 +201,10 @@ public machine jumps_to_next_block(
     blocks: @[BoundsBlockRow],
     index: u64
 ) -> bool8 {
-    let next_idx: u64 = index +% 1u64;
-    transition next_idx < index || index >= blocks.length || next_idx >= blocks.length {
+    let next_index: u64 = index +% 1u64;
+    transition next_index < index || index >= blocks.length || next_index >= blocks.length {
         true -> false,
-        false -> blocks[index].has_jump && blocks[index].jump_target_block == blocks[next_idx].block_id
+        false -> blocks[index].has_jump && blocks[index].jump_target_block == blocks[next_index].block_id
     }
 }
 
@@ -212,16 +212,16 @@ public machine jumps_to_next_block(
 public machine find_entry_bound(
     blocks: @[BoundsBlockRow]
 ) -> FoundEntryBound {
-    let none_res: FoundEntryBound = FoundEntryBound {
+    let absent_result: FoundEntryBound = FoundEntryBound {
         matched: false,
         input_register: 0u32,
         maximum: 0u64,
         accepted_block_index: 0u64
     };
-    let first_idx: u64 = find_non_fallthrough(blocks, 0u64);
-    transition first_idx >= blocks.length {
-        true -> none_res,
-        false -> check_guard(blocks, first_idx, none_res)
+    let first_index: u64 = find_non_fallthrough(blocks, 0u64);
+    transition first_index >= blocks.length {
+        true -> absent_result,
+        false -> check_guard(blocks, first_index, absent_result)
     }
 
     machine find_non_fallthrough(
@@ -266,17 +266,17 @@ public machine find_entry_bound(
     machine check_guard(
         bs: @[BoundsBlockRow],
         index: u64,
-        fail_out: FoundEntryBound
+        fail_output: FoundEntryBound
     ) -> FoundEntryBound
         requires index < bs.length
     {
         let row: BoundsBlockRow = bs[index];
         let outcome: FoundEntryBound = match !row.has_guard {
-            true -> fail_out,
+            true -> fail_output,
             false -> {
                 let bound: A64EntryBound = decode_entry_cmp_bound(row.guard_word, row.predicate_tag);
                 match !bound.matched {
-                    true -> fail_out,
+                    true -> fail_output,
                     false -> {
                         let accepted_id: u64 = match bound.accepted_on_taken {
                             true -> row.when_taken_block,
@@ -287,18 +287,18 @@ public machine find_entry_bound(
                             false -> row.when_taken_block
                         };
                         match accepted_id == rejected_id {
-                            true -> fail_out,
+                            true -> fail_output,
                             false -> {
-                                let rej_pos: u64 = find_block_pos(bs, rejected_id, 0u64);
-                                let acc_pos: u64 = find_block_pos(bs, accepted_id, 0u64);
-                                match rej_pos >= bs.length || !bs[rej_pos].ends_with_return || acc_pos >= bs.length || acc_pos <= index {
-                                    true -> fail_out,
+                                let rej_position: u64 = find_block_pos(bs, rejected_id, 0u64);
+                                let acc_position: u64 = find_block_pos(bs, accepted_id, 0u64);
+                                match rej_position >= bs.length || !bs[rej_position].ends_with_return || acc_position >= bs.length || acc_position <= index {
+                                    true -> fail_output,
                                     false ->
                                         FoundEntryBound {
                                             matched: true,
                                             input_register: bound.input_register,
                                             maximum: bound.maximum,
-                                            accepted_block_index: acc_pos
+                                            accepted_block_index: acc_position
                                         }
                                 }
                             }

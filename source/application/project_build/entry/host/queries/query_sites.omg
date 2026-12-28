@@ -6,8 +6,8 @@ use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {omega_interpreter}/record_requests.omg as requests;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // One-based ordinary call index. Zero also covers a pause on a pair.
 public machine ordinary(
@@ -15,7 +15,7 @@ public machine ordinary(
     sites: @[|requests|::Site],
     requested: |requests|::Site
 ) -> u64
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = publication.count;
     let bindings: u64 = publication.roots.count;
@@ -85,15 +85,15 @@ machine ordinary_with_pairs_large(
     pair_count: u64
 ) -> u64
     requires count <= publication.calls.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match |db|::allocate_zeroed::<bool8>(sites.length) {
-        |db|::CreateOutcome::<bool8>::Failed -> 0,
-        |db|::CreateOutcome::<bool8>::Ok { buffer as owned_paired } -> {
-            mutable paired: |db|::DynamicBuffer<bool8> = move owned_paired;
-            let paired_slice: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable paired);
+    let outcome: u64 = match |dynamic_buffer|::allocate_zeroed::<bool8>(sites.length) {
+        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> 0,
+        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_paired } -> {
+            mutable paired: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_paired;
+            let paired_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable paired);
             let found: u64 = ordinary_with_pairs_in(publication, sites, requested, count, pair_count, paired_slice);
-            |db|::release::<bool8>(move paired);
+            |dynamic_buffer|::release::<bool8>(move paired);
             found
         }
     };
@@ -108,7 +108,7 @@ machine ordinary_with_pairs(
     pair_count: u64
 ) -> u64
     requires count <= publication.calls.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition {
         sites.length <= PAIRED_SMALL -> ordinary_with_pairs_small(publication, sites, requested, count, pair_count),

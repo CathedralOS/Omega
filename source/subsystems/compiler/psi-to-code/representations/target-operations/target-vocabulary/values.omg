@@ -194,14 +194,14 @@ public machine origin_storage_envelope(
                                         true -> invalid_env,
                                         false -> {
                                             let leading: u64 = count_leading_exact(path, 0u64);
-                                            let has_ref: bool8 = contains_referent(path, 0u64);
+                                            let has_reference: bool8 = contains_referent(path, 0u64);
                                             StorageEnvelopeResult {
                                                 some: true,
                                                 root: rp.place,
                                                 prefix_start: p_start,
                                                 prefix_len: leading,
                                                 exact: origin.extent == EXTENT_PROJECTED && leading == p_len,
-                                                indirect: has_ref
+                                                indirect: has_reference
                                             }
                                         }
                                     }

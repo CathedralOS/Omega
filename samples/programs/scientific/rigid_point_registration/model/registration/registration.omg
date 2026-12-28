@@ -1,6 +1,7 @@
 use {omega}/language/core/float/float_operations.omg;
 public data Matrix<const Rows: u64, const Columns: u64> [copy]
-    requires Rows >= 1 && Rows <= 4 && Columns >= 1 && Columns <= 4 {
+    requires Rows >= 1 && Rows <= 4 && Columns >= 1 && Columns <= 4
+{
     values: [f64; Rows * Columns];
 }
 public data Problem {
@@ -26,7 +27,8 @@ machine diagonal<const Extent: u64>(
     matrix: @Matrix<Extent, Extent>,
     index: u64
 ) -> f64
-    requires Extent >= 1 && Extent <= 4, index < Extent {
+    requires Extent >= 1 && Extent <= 4, index < Extent
+{
     let position: u64 = index;
     matrix.values[position * Extent + position]
 }
@@ -39,7 +41,8 @@ machine diagonal<const Extent: u64>(
 public machine solve(
     problem: @mutable Problem
 ) -> bool8
-    terminates? {
+    terminates?
+{
     centers(problem, 0);
     normalize_centers(problem);
     covariance(problem, 0);
@@ -53,7 +56,8 @@ public machine solve(
     machine diagonalize(
         problem: @mutable Problem
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         initialize(problem);
         sweeps(problem, 0);
         transition {
@@ -67,7 +71,8 @@ public machine solve(
         index: u64
     ) -> bool8
         requires best < 4
-        terminates? {
+        terminates?
+    {
         transition index < 4 {
             true -> compare(problem, best, index),
             false -> gap(problem, best, 0)
@@ -80,7 +85,8 @@ public machine solve(
         index: u64
     ) -> bool8
         requires best < 4, index < 4
-        terminates? {
+        terminates?
+    {
         transition problem.matrix.values[index * 4 + index] > problem.matrix.values[best * 4 + best] {
             true -> select(problem, index, index + 1),
             false -> select(problem, best, index + 1)
@@ -93,7 +99,8 @@ public machine solve(
         index: u64
     ) -> bool8
         requires best < 4
-        terminates? {
+        terminates?
+    {
         transition index < 4 {
             true -> test_gap(problem, best, index),
             false -> result(problem, best)
@@ -106,7 +113,8 @@ public machine solve(
         index: u64
     ) -> bool8
         requires best < 4, index < 4
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = index == best || problem.matrix.values[best * 4 + best] - problem.matrix.values[index * 4 + index] > 0.000000000001 * magnitude(problem.matrix.values[best * 4 + best]);
         transition selected_branch {
             true -> gap(problem, best, index + 1),
@@ -118,7 +126,8 @@ public machine solve(
         problem: @mutable Problem,
         best: u64
     ) -> bool8
-        requires best < 4 {
+        requires best < 4
+    {
         problem.quaternion[0] = problem.vectors.values[0 + best];
         problem.quaternion[1] = problem.vectors.values[4 + best];
         problem.quaternion[2] = problem.vectors.values[8 + best];
@@ -158,7 +167,8 @@ machine centers(
     problem: @mutable Problem,
     index: u64
 )
-    terminates? {
+    terminates?
+{
     transition index < problem.count && index < 16 {
         true -> add(problem, index),
         false -> done()
@@ -169,7 +179,8 @@ machine centers(
         index: u64
     )
         requires index < 16
-        terminates? {
+        terminates?
+    {
         let weight: f64 = problem.weights[index];
         problem.total_weight = problem.total_weight + weight;
         problem.source_center[0] = problem.source_center[0] + weight * problem.source[index * 3 + 0];
@@ -202,7 +213,8 @@ machine covariance(
     problem: @mutable Problem,
     index: u64
 )
-    terminates? {
+    terminates?
+{
     transition index < problem.count && index < 16 {
         true -> add(problem, index),
         false -> done()
@@ -213,7 +225,8 @@ machine covariance(
         index: u64
     )
         requires index < 16
-        terminates? {
+        terminates?
+    {
         let weight: f64 = problem.weights[index] / problem.total_weight;
         let source0: f64 = problem.source[index * 3 + 0] - problem.source_center[0];
         let target0: f64 = problem.target [index * 3 + 0] - problem.target_center[0];
@@ -251,31 +264,31 @@ machine covariance(
 machine initialize(
     problem: @mutable Problem
 ) {
-    let c0: f64 = problem.covariance.values[0];
-    let c1: f64 = problem.covariance.values[1];
-    let c2: f64 = problem.covariance.values[2];
-    let c3: f64 = problem.covariance.values[3];
-    let c4: f64 = problem.covariance.values[4];
-    let c5: f64 = problem.covariance.values[5];
-    let c6: f64 = problem.covariance.values[6];
-    let c7: f64 = problem.covariance.values[7];
-    let c8: f64 = problem.covariance.values[8];
-    problem.matrix.values[0] = c0 + c4 + c8;
-    problem.matrix.values[1] = c5 - c7;
-    problem.matrix.values[4] = c5 - c7;
-    problem.matrix.values[2] = c6 - c2;
-    problem.matrix.values[8] = c6 - c2;
-    problem.matrix.values[3] = c1 - c3;
-    problem.matrix.values[12] = c1 - c3;
-    problem.matrix.values[5] = c0 - c4 - c8;
-    problem.matrix.values[6] = c1 + c3;
-    problem.matrix.values[9] = c1 + c3;
-    problem.matrix.values[7] = c2 + c6;
-    problem.matrix.values[13] = c2 + c6;
-    problem.matrix.values[10] = 0.0 - c0 + c4 - c8;
-    problem.matrix.values[11] = c5 + c7;
-    problem.matrix.values[14] = c5 + c7;
-    problem.matrix.values[15] = 0.0 - c0 - c4 + c8;
+    let covariance_xx: f64 = problem.covariance.values[0];
+    let covariance_xy: f64 = problem.covariance.values[1];
+    let covariance_xz: f64 = problem.covariance.values[2];
+    let covariance_yx: f64 = problem.covariance.values[3];
+    let covariance_yy: f64 = problem.covariance.values[4];
+    let covariance_yz: f64 = problem.covariance.values[5];
+    let covariance_zx: f64 = problem.covariance.values[6];
+    let covariance_zy: f64 = problem.covariance.values[7];
+    let covariance_zz: f64 = problem.covariance.values[8];
+    problem.matrix.values[0] = covariance_xx + covariance_yy + covariance_zz;
+    problem.matrix.values[1] = covariance_yz - covariance_zy;
+    problem.matrix.values[4] = covariance_yz - covariance_zy;
+    problem.matrix.values[2] = covariance_zx - covariance_xz;
+    problem.matrix.values[8] = covariance_zx - covariance_xz;
+    problem.matrix.values[3] = covariance_xy - covariance_yx;
+    problem.matrix.values[12] = covariance_xy - covariance_yx;
+    problem.matrix.values[5] = covariance_xx - covariance_yy - covariance_zz;
+    problem.matrix.values[6] = covariance_xy + covariance_yx;
+    problem.matrix.values[9] = covariance_xy + covariance_yx;
+    problem.matrix.values[7] = covariance_xz + covariance_zx;
+    problem.matrix.values[13] = covariance_xz + covariance_zx;
+    problem.matrix.values[10] = 0.0 - covariance_xx + covariance_yy - covariance_zz;
+    problem.matrix.values[11] = covariance_yz + covariance_zy;
+    problem.matrix.values[14] = covariance_yz + covariance_zy;
+    problem.matrix.values[15] = 0.0 - covariance_xx - covariance_yy + covariance_zz;
     problem.vectors.values[0] = 1.0;
     problem.vectors.values[5] = 1.0;
     problem.vectors.values[10] = 1.0;
@@ -286,7 +299,8 @@ machine sweeps(
     problem: @mutable Problem,
     iteration: u64
 )
-    terminates? {
+    terminates?
+{
     transition iteration < 24 {
         true -> sweep(problem, iteration),
         false -> done()
@@ -297,7 +311,8 @@ machine sweeps(
         iteration: u64
     )
         requires iteration < 24
-        terminates? {
+        terminates?
+    {
         pair01(problem);
         pair02(problem);
         pair03(problem);
@@ -676,18 +691,18 @@ public machine rotation(
 ) {
     let norm: f64 = |float_operations|::F64::square_root(problem.quaternion[0] * problem.quaternion[0] + problem.quaternion[1] * problem.quaternion[1] + problem.quaternion[2] * problem.quaternion[2] + problem.quaternion[3] * problem.quaternion[3]);
     let width: f64 = problem.quaternion[0] / norm;
-    let first_value: f64 = problem.quaternion[1] / norm;
-    let second_value: f64 = problem.quaternion[2] / norm;
-    let third_value: f64 = problem.quaternion[3] / norm;
-    problem.rotation.values[0] = 1.0 - 2.0 * (second_value * second_value + third_value * third_value);
-    problem.rotation.values[1] = 2.0 * (first_value * second_value - third_value * width);
-    problem.rotation.values[2] = 2.0 * (first_value * third_value + second_value * width);
-    problem.rotation.values[3] = 2.0 * (first_value * second_value + third_value * width);
-    problem.rotation.values[4] = 1.0 - 2.0 * (first_value * first_value + third_value * third_value);
-    problem.rotation.values[5] = 2.0 * (second_value * third_value - first_value * width);
-    problem.rotation.values[6] = 2.0 * (first_value * third_value - second_value * width);
-    problem.rotation.values[7] = 2.0 * (second_value * third_value + first_value * width);
-    problem.rotation.values[8] = 1.0 - 2.0 * (first_value * first_value + second_value * second_value);
+    let quaternion_x: f64 = problem.quaternion[1] / norm;
+    let quaternion_y: f64 = problem.quaternion[2] / norm;
+    let quaternion_z: f64 = problem.quaternion[3] / norm;
+    problem.rotation.values[0] = 1.0 - 2.0 * (quaternion_y * quaternion_y + quaternion_z * quaternion_z);
+    problem.rotation.values[1] = 2.0 * (quaternion_x * quaternion_y - quaternion_z * width);
+    problem.rotation.values[2] = 2.0 * (quaternion_x * quaternion_z + quaternion_y * width);
+    problem.rotation.values[3] = 2.0 * (quaternion_x * quaternion_y + quaternion_z * width);
+    problem.rotation.values[4] = 1.0 - 2.0 * (quaternion_x * quaternion_x + quaternion_z * quaternion_z);
+    problem.rotation.values[5] = 2.0 * (quaternion_y * quaternion_z - quaternion_x * width);
+    problem.rotation.values[6] = 2.0 * (quaternion_x * quaternion_z - quaternion_y * width);
+    problem.rotation.values[7] = 2.0 * (quaternion_y * quaternion_z + quaternion_x * width);
+    problem.rotation.values[8] = 1.0 - 2.0 * (quaternion_x * quaternion_x + quaternion_y * quaternion_y);
     problem.translation[0] = problem.target_center[0] - problem.rotation.values[0] * problem.source_center[0] - problem.rotation.values[1] * problem.source_center[1] - problem.rotation.values[2] * problem.source_center[2];
     problem.translation[1] = problem.target_center[1] - problem.rotation.values[3] * problem.source_center[0] - problem.rotation.values[4] * problem.source_center[1] - problem.rotation.values[5] * problem.source_center[2];
     problem.translation[2] = problem.target_center[2] - problem.rotation.values[6] * problem.source_center[0] - problem.rotation.values[7] * problem.source_center[1] - problem.rotation.values[8] * problem.source_center[2];

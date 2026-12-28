@@ -39,16 +39,16 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers(
         roots,
         sources,
     } = inputs;
-    let mut flat_params: Vec<&str> = Vec::new();
+    let mut flat_parameters: Vec<&str> = Vec::new();
     let mut method_param_ranges: Vec<(usize, usize)> = Vec::new();
     let mut selection_method_param_offsets: Vec<usize> =
         Vec::with_capacity(prepared_provider_selections.len() + 1);
     selection_method_param_offsets.push(0);
     for sel in prepared_provider_selections {
         for method in &sel.methods {
-            let start = flat_params.len();
-            flat_params.extend(method.parameter_types.iter().map(std::sync::Arc::as_ref));
-            method_param_ranges.push((start, flat_params.len()));
+            let start = flat_parameters.len();
+            flat_parameters.extend(method.parameter_types.iter().map(std::sync::Arc::as_ref));
+            method_param_ranges.push((start, flat_parameters.len()));
         }
         selection_method_param_offsets.push(method_param_ranges.len());
     }
@@ -73,12 +73,13 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers(
     {
         let mut cursor = 0usize;
         while cursor < sorted_members.len() {
-            let sym = sorted_members[cursor].conformance_symbol_id;
+            let symbol = sorted_members[cursor].conformance_symbol_id;
             let mut end = cursor + 1;
-            while end < sorted_members.len() && sorted_members[end].conformance_symbol_id == sym {
+            while end < sorted_members.len() && sorted_members[end].conformance_symbol_id == symbol
+            {
                 end += 1;
             }
-            member_spans.insert(sym, (cursor, end));
+            member_spans.insert(symbol, (cursor, end));
             cursor = end;
         }
     }
@@ -114,12 +115,13 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers(
     let mut flat_method_inputs: Vec<SideTableProviderMethodInput<'_>> = Vec::new();
     let mut selection_method_input_ranges: Vec<(usize, usize)> =
         Vec::with_capacity(prepared_provider_selections.len());
-    for (sel_idx, sel) in prepared_provider_selections.iter().enumerate() {
-        let sel_param_start = selection_method_param_offsets[sel_idx];
+    for (sel_index, sel) in prepared_provider_selections.iter().enumerate() {
+        let sel_param_start = selection_method_param_offsets[sel_index];
         let input_start = flat_method_inputs.len();
-        for (method_idx, method) in sel.methods.iter().enumerate() {
-            let (param_start, param_end) = method_param_ranges[sel_param_start + method_idx];
-            let params = &flat_params[param_start..param_end];
+        for (method_index, method) in sel.methods.iter().enumerate() {
+            let (parameter_start, parameter_end) =
+                method_param_ranges[sel_param_start + method_index];
+            let parameters = &flat_parameters[parameter_start..parameter_end];
             let applied_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = if !sel
                 .subject_type_args
                 .is_empty()
@@ -202,7 +204,7 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers(
                     requirement_name,
                     candidate_machine: member.machine_id,
                     boundary_id: resolved_boundary,
-                    parameter_types: params,
+                    parameter_types: parameters,
                     result_type: method.result_type.as_deref(),
                 });
             }

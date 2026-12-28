@@ -127,9 +127,9 @@ public machine lookup_service(
     requires applied_count <= applied.length
     requires binding_count <= bindings.length
 {
-    let hit: ServiceLookupOut = find_applied_binding_loop(applied, applied_count, context, source_reach, 0u64);
-    transition hit.found {
-        true -> hit,
+    let service_lookup_output: ServiceLookupOut = find_applied_binding_loop(applied, applied_count, context, source_reach, 0u64);
+    transition service_lookup_output.found {
+        true -> service_lookup_output,
         false -> find_general_binding_loop(bindings, binding_count, source_reach, 0u64)
     }
 }
@@ -147,13 +147,13 @@ machine lower_bound_u64_loop(
     let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match sorted[mid] < target {
-                        true -> lower_bound_u64_loop(sorted, mid + 1u64, hi, target),
-                        false -> lower_bound_u64_loop(sorted, lo, mid, target)
+                    match sorted[midpoint] < target {
+                        true -> lower_bound_u64_loop(sorted, midpoint + 1u64, hi, target),
+                        false -> lower_bound_u64_loop(sorted, lo, midpoint, target)
                     }
             }
         }
@@ -304,8 +304,8 @@ machine shift_right_u64_loop(
     match position > insert_at {
         false -> {},
         true -> {
-            let prev: u64 = buffer[position - 1u64];
-            buffer[position] = prev;
+            let previous: u64 = buffer[position - 1u64];
+            buffer[position] = previous;
             shift_right_u64_loop(buffer, insert_at, position - 1u64)
         }
     };
@@ -345,9 +345,9 @@ public machine sorted_insert_one_u64(
                     match last == value {
                         true -> to_count,
                         false -> {
-                            let raw_pos: u64 = lower_bound_u64_loop(to, 0u64, to_count, value);
-                            let position: u64 = match raw_pos <= to_count {
-                                true -> raw_pos,
+                            let raw_position: u64 = lower_bound_u64_loop(to, 0u64, to_count, value);
+                            let position: u64 = match raw_position <= to_count {
+                                true -> raw_position,
                                 false -> to_count
                             };
                             let exists: bool8 = match position < to_count {
@@ -515,16 +515,16 @@ machine next_service(
         false -> ClosureStep { status: CLOSURE_OK, handle: 0u64, remaining: 0u64 },
         true -> {
             let cursor: u64 = remaining - 1u64;
-            let id: u64 = ids[cursor];
-            let dense: u64 = match id > 0u64 {
-                true -> id - 1u64,
+            let entry_id: u64 = ids[cursor];
+            let dense: u64 = match entry_id > 0u64 {
+                true -> entry_id - 1u64,
                 false -> defs.length
             };
-            let index: u64 = match dense < defs.length && defs[dense].id == id {
+            let index: u64 = match dense < defs.length && defs[dense].id == entry_id {
                 true -> dense,
-                false -> find_service_def_loop(defs, defs.length, id, 0u64)
+                false -> find_service_def_loop(defs, defs.length, entry_id, 0u64)
             };
-            match id > 0u64 && index < defs.length {
+            match entry_id > 0u64 && index < defs.length {
                 false -> ClosureStep { status: CLOSURE_ERR_UNKNOWN, handle: 0u64, remaining: cursor },
                 true -> {
                     match slots[index].visit == COMPLETE {
@@ -714,16 +714,16 @@ public machine compute_source_closure(
     let outcome: ClosureOut = match root_count == 0u64 {
         true -> ClosureOut { status: CLOSURE_OK, count: 0u64 },
         false -> {
-            let active_defs: @[ServiceNodeDef] = @defs[0u64..def_count];
+            let active_definitions: @[ServiceNodeDef] = @defs[0u64..def_count];
             clear_closure_slots(slots, def_count);
-            let closure: ClosureOut = walk_closure(active_defs, parent_pool, roots, root_count, slots, 0u64, 0u64, def_count + def_count);
+            let closure: ClosureOut = walk_closure(active_definitions, parent_pool, roots, root_count, slots, 0u64, 0u64, def_count + def_count);
             match closure.status == CLOSURE_OK {
                 false -> ClosureOut { status: closure.status, count: 0u64 },
                 true -> {
                     match closure.count <= out_completed.length {
                         false -> ClosureOut { status: CLOSURE_ERR_CAPACITY, count: 0u64 },
                         true -> {
-                            let written: u64 = publish_closure(active_defs, @slots[..], 0u64, out_completed, 0u64);
+                            let written: u64 = publish_closure(active_definitions, @slots[..], 0u64, out_completed, 0u64);
                             ClosureOut { status: CLOSURE_OK, count: written }
                         }
                     }

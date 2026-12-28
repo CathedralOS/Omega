@@ -1,4 +1,4 @@
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 
 public boundary trait DarwinVirtualMemoryIo {
     machine mprotect(
@@ -6,14 +6,14 @@ public boundary trait DarwinVirtualMemoryIo {
         length: u64,
         protection: i32
     ) -> i32
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine madvise(
         base: u64,
         length: u64,
         advice: i32
     ) -> i32
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine mmap(
         addr: u64,
@@ -23,17 +23,17 @@ public boundary trait DarwinVirtualMemoryIo {
         fd: i32,
         offset: i64
     ) -> u64
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine munmap(
         addr: u64,
         len: u64
     ) -> i32
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 }
 
 public boundary trait PageGeometry {
     machine query(
     ) -> i32
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 }

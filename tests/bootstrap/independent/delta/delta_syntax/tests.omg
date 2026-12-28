@@ -1,6 +1,6 @@
 // Pure unit tests for `delta_syntax` (`omega run --tests`).
 
-use frames.omg as frames_mod;
+use frames.omg;
 
 public trait DeltaSyntaxUnitTests {
     machine run()
@@ -12,7 +12,8 @@ public trait DeltaSyntaxUnitTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -25,8 +26,9 @@ public machine test_dcout_syntax_limit_frame()
     satisfies DeltaSyntaxUnitTests::run
     terminates?
     reaches none
-    crashes? Trap {
-    let frame: [u8; 40] = |frames_mod|::encode_dcout_frame(2u8, 4u32, 16u64, 4194304u64, 4194305u64);
+    crashes? Trap
+{
+    let frame: [u8; 40] = |frames|::encode_dcout_frame(2u8, 4u32, 16u64, 4194304u64, 4194305u64);
     require_true(frame[0] == 255u8 && frame[1] == 68u8 && frame[5] == 84u8);
     require_true(frame[8] == 2u8 && frame[9] == 1u8 && frame[12] == 4u8 && frame[16] == 16u8);
 }

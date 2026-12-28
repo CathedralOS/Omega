@@ -210,20 +210,22 @@ public machine unwind_table_reset_dirty(
     state: @mutable UnwindTableState,
     entries: @mutable [UnwindEntry]
 ) -> u64 {
-    let outcome: u64 = match state.dirty == 0u8 {
-        true -> 0u64,
-        false -> {
-            let clear_end: u64 = match state.count <= entries.length {
-                true -> state.count,
-                false -> entries.length
-            };
+    let outcome: u64 = match
+    state.dirty == 0u8 {
+        true -> 0u64, false -> {
+            let clear_end: u64 = match
+            state.count <= entries.length {
+                true -> state.count, false -> entries.length
+            }
+            ;
             clear_loop(entries, 0u64, clear_end);
             state.count = 0u64;
             state.dirty = 0u8;
             state.sorted = true;
             clear_end
         }
-    };
+    }
+    ;
     outcome
 
     machine clear_loop(
@@ -275,10 +277,11 @@ public machine unwind_table_ensure_sorted_by_code_start(
     entries: @mutable [UnwindEntry],
     sort_order: @mutable [u64]
 ) -> u8 {
-    let active: u64 = match state.count <= entries.length {
-        true -> state.count,
-        false -> entries.length
-    };
+    let active: u64 = match
+    state.count <= entries.length {
+        true -> state.count, false -> entries.length
+    }
+    ;
     let outcome: u8 = match {
         state.sorted || active <= 1u64 -> {
             state.sorted = true;
@@ -325,21 +328,21 @@ public machine unwind_table_ensure_sorted_by_code_start(
     machine sift_down_order(
         entries: @[UnwindEntry],
         order: @mutable [u64],
-        heap_len: u64,
+        heap_length: u64,
         root_index: u64
     )
-        requires heap_len <= order.length && root_index < heap_len
-        terminates by heap_len - root_index
+        requires heap_length <= order.length && root_index < heap_length
+        terminates by heap_length - root_index
     {
-        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_len - tail_count;
+                let left_child: u64 = heap_length - tail_count;
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        let right_child: u64 = heap_length - (tail_count - 1u64);
                         match unwind_order_gt(entries, order[right_child], order[left_child]) {
                             true -> right_child,
                             false -> left_child
@@ -347,12 +350,12 @@ public machine unwind_table_ensure_sorted_by_code_start(
                     },
                     false -> left_child
                 };
-                match heap_len - largest_child < heap_len - root_index && unwind_order_gt(entries, order[largest_child], order[root_index]) {
+                match heap_length - largest_child < heap_length - root_index && unwind_order_gt(entries, order[largest_child], order[root_index]) {
                     true -> {
                         let saved: u64 = order[root_index];
                         order[root_index] = order[largest_child];
                         order[largest_child] = saved;
-                        sift_down_order(entries, order, heap_len, largest_child)
+                        sift_down_order(entries, order, heap_length, largest_child)
                     },
                     false -> {}
                 }
@@ -382,15 +385,15 @@ public machine unwind_table_ensure_sorted_by_code_start(
     machine extract_order(
         entries: @[UnwindEntry],
         order: @mutable [u64],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= order.length
-        terminates by heap_len
+        requires heap_length <= order.length
+        terminates by heap_length
     {
-        match heap_len > 1u64 {
+        match heap_length > 1u64 {
             false -> {},
             true -> {
-                let last_index: u64 = heap_len - 1u64;
+                let last_index: u64 = heap_length - 1u64;
                 let saved: u64 = order[0u64];
                 order[0u64] = order[last_index];
                 order[last_index] = saved;
@@ -449,8 +452,8 @@ public machine unwind_table_ensure_sorted_by_code_start(
         let outcome: u8 = match start_index < count {
             false -> TABLE_OK,
             true -> {
-                let first_src: u64 = order[start_index];
-                match first_src == start_index || first_src == U64_VISITED {
+                let first_source: u64 = order[start_index];
+                match first_source == start_index || first_source == U64_VISITED {
                     true -> permute_cycles(entries, order, count, start_index + 1u64),
                     false -> {
                         let saved_entry: UnwindEntry = entries[start_index];
@@ -537,10 +540,11 @@ public machine unwind_table_find_pc(
 ) -> TableLookupResult
     ensures !result.found || result.index < entries.length
 {
-    let active: u64 = match state.count <= entries.length {
-        true -> state.count,
-        false -> entries.length
-    };
+    let active: u64 = match
+    state.count <= entries.length {
+        true -> state.count, false -> entries.length
+    }
+    ;
     transition state.sorted {
         true -> search_loop(entries, active, pc_offset, 0u64, active),
         false -> linear_loop(entries, active, pc_offset, 0u64)
@@ -677,9 +681,9 @@ public machine line_map_push_dedup(
     let outcome: PushDedupResult = match {
         !line_map_entry_valid(entry) -> PushDedupResult { status: TABLE_ERR_INVALID_ENTRY, pushed: false },
         current_count > 0u64 && current_count <= entries.length -> {
-            let prev: LineMapEntry = entries[current_count - 1u64];
-            let same_loc: bool8 = prev.file_id == entry.file_id && prev.line == entry.line && prev.column == entry.column && prev.flags == entry.flags;
-            match same_loc {
+            let previous: LineMapEntry = entries[current_count - 1u64];
+            let same_location: bool8 = previous.file_id == entry.file_id && previous.line == entry.line && previous.column == entry.column && previous.flags == entry.flags;
+            match same_location {
                 true -> PushDedupResult { status: TABLE_OK, pushed: false },
                 false -> {
                     let rc: u8 = line_map_push_unordered(state, entries, entry);
@@ -707,7 +711,7 @@ public machine line_cursor_advance_to(
         true -> target_byte_offset,
         false -> source.length
     };
-    let start_pos: u64 = match clamped < cursor.byte_offset {
+    let start_position: u64 = match clamped < cursor.byte_offset {
         true -> {
             cursor.byte_offset = 0u64;
             cursor.line = 1u32;
@@ -716,7 +720,7 @@ public machine line_cursor_advance_to(
         },
         false -> cursor.byte_offset
     };
-    scan_newlines(cursor, source, start_pos, clamped);
+    scan_newlines(cursor, source, start_position, clamped);
     cursor.byte_offset = clamped;
     let effective_end: u64 = match clamped > cursor.line_start_offset && clamped < source.length && source[clamped] == 10u8 && source[clamped - 1u64] == 13u8 {
         true -> clamped - 1u64,
@@ -735,16 +739,16 @@ public machine line_cursor_advance_to(
     machine scan_newlines(
         cursor: @mutable LineCursorState,
         source: @[u8],
-        pos: u64,
+        position: u64,
         limit: u64
     )
-        requires limit <= source.length && pos <= limit
-        terminates by limit - pos
+        requires limit <= source.length && position <= limit
+        terminates by limit - position
     {
-        match pos < limit {
+        match position < limit {
             false -> {},
             true -> {
-                match source[pos] == 10u8 {
+                match source[position] == 10u8 {
                     true -> {
                         match cursor.line < U32_ALL_ONES {
                             true -> {
@@ -752,11 +756,11 @@ public machine line_cursor_advance_to(
                             },
                             false -> {}
                         };
-                        cursor.line_start_offset = pos + 1u64;
+                        cursor.line_start_offset = position + 1u64;
                     },
                     false -> {}
                 };
-                scan_newlines(cursor, source, pos + 1u64, limit)
+                scan_newlines(cursor, source, position + 1u64, limit)
             }
         };
     }
@@ -783,7 +787,7 @@ machine record_with_cursor(
                 true -> lc.column as u16,
                 false -> U16_ALL_ONES
             };
-            let res: PushDedupResult = line_map_push_dedup(
+            let push_dedup_result: PushDedupResult = line_map_push_dedup(
                 state,
                 entries,
                 LineMapEntry {
@@ -794,9 +798,9 @@ machine record_with_cursor(
                     flags: 0u16
                 }
             );
-            match res.status == TABLE_OK {
+            match push_dedup_result.status == TABLE_OK {
                 true -> record_with_cursor(state, entries, cursor, file_id, source, pairs, index + 1u64),
-                false -> res.status
+                false -> push_dedup_result.status
             }
         }
     };
@@ -835,20 +839,22 @@ public machine line_map_reset_dirty(
     state: @mutable LineMapTableState,
     entries: @mutable [LineMapEntry]
 ) -> u64 {
-    let outcome: u64 = match state.dirty == 0u8 {
-        true -> 0u64,
-        false -> {
-            let clear_end: u64 = match state.count <= entries.length {
-                true -> state.count,
-                false -> entries.length
-            };
+    let outcome: u64 = match
+    state.dirty == 0u8 {
+        true -> 0u64, false -> {
+            let clear_end: u64 = match
+            state.count <= entries.length {
+                true -> state.count, false -> entries.length
+            }
+            ;
             clear_loop(entries, 0u64, clear_end);
             state.count = 0u64;
             state.dirty = 0u8;
             state.sorted = true;
             clear_end
         }
-    };
+    }
+    ;
     outcome
 
     machine clear_loop(
@@ -886,10 +892,11 @@ public machine line_map_find_pc(
 ) -> TableLookupResult
     ensures !result.found || result.index < entries.length
 {
-    let active: u64 = match state.count <= entries.length {
-        true -> state.count,
-        false -> entries.length
-    };
+    let active: u64 = match
+    state.count <= entries.length {
+        true -> state.count, false -> entries.length
+    }
+    ;
     transition {
         active == 0u64 -> TableLookupResult { found: false, index: 0u64 },
         !state.sorted -> linear_max_loop(entries, active, pc_offset, 0u64, false, 0u64, 0u32),
@@ -913,10 +920,10 @@ public machine line_map_find_pc(
         let outcome: TableLookupResult = match index < active {
             false -> TableLookupResult { found: found, index: best_index },
             true -> {
-                let off: u32 = entries[index].code_offset;
-                let better: bool8 = off <= pc_offset && (!found || off >= best_offset);
+                let offset: u32 = entries[index].code_offset;
+                let better: bool8 = offset <= pc_offset && (!found || offset >= best_offset);
                 match better {
-                    true -> linear_max_loop(entries, active, pc_offset, index + 1u64, true, index, off),
+                    true -> linear_max_loop(entries, active, pc_offset, index + 1u64, true, index, offset),
                     false -> linear_max_loop(entries, active, pc_offset, index + 1u64, found, best_index, best_offset)
                 }
             }

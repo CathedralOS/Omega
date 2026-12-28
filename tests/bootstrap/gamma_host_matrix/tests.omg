@@ -1,9 +1,9 @@
 use matrix.omg as host_matrix;
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
-use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -13,7 +13,7 @@ public trait GammaHostMatrixTests {
     machine run()
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort;
 }
@@ -22,7 +22,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -38,7 +39,8 @@ machine push_span_pair(
 ) -> |byte_buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let bytes: [u8; 16] = [
         (span_start & 255u64) as u8,
         ((span_start >> 8u64) & 255u64) as u8,
@@ -72,7 +74,8 @@ machine open_test_buffer(
 ) -> |byte_buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(initial_capacity) {
         |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferOpenOutcome::Failed -> {
@@ -87,7 +90,8 @@ public machine test_matrix_argument_parsing()
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     // Valid positional + flags
     let packed_valid: @[u8] = "--epsilon--wire--seconds45alpha_dirlinux_dirout_dir";
     let spans_valid_one: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(128u64), 0u64, 9u64);
@@ -187,7 +191,8 @@ public machine test_byte_range_and_wire_prefix()
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |host_matrix|::build_byte_range_payload(open_test_buffer(256u64)) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
@@ -209,7 +214,8 @@ public machine test_usage_mentions_flags()
     satisfies GammaHostMatrixTests::run
     terminates?
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let help: @[u8] = |host_matrix|::usage_text();
     require_true(!(|byte_buffer|::bytes_find_from(help, "--epsilon", 0u64) in |byte_buffer|::FindOutcome::Missing));
     require_true(!(|byte_buffer|::bytes_find_from(help, "--wire", 0u64) in |byte_buffer|::FindOutcome::Missing));

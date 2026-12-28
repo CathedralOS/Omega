@@ -1,4 +1,4 @@
-use operation_validation.omg as ov;
+use operation_validation.omg;
 
 public trait OperationValidationTests {
     machine run()
@@ -52,10 +52,10 @@ public machine test_routes_params_and_qualifications()
     crashes? Trap
 {
     // Type 1: Sum with case 7 -> field 11 -> Type 2 (FixedArray len 4 of Type 3 leaf)
-    let types: [|ov|::TypeNode; 4] = [
-        |ov|::TypeNode {
+    let types: [|operation_validation|::TypeNode; 4] = [
+        |operation_validation|::TypeNode {
             id: 1u64,
-            shape: |ov|::SHAPE_SUM,
+            shape: |operation_validation|::SHAPE_SUM,
             referent_or_element: 0u64,
             has_literal_length: false,
             literal_length: 0u64,
@@ -65,9 +65,9 @@ public machine test_routes_params_and_qualifications()
             case_start: 0u64,
             case_count: 1u64
         },
-        |ov|::TypeNode {
+        |operation_validation|::TypeNode {
             id: 2u64,
-            shape: |ov|::SHAPE_FIXED_ARRAY,
+            shape: |operation_validation|::SHAPE_FIXED_ARRAY,
             referent_or_element: 3u64,
             has_literal_length: true,
             literal_length: 4u64,
@@ -77,9 +77,9 @@ public machine test_routes_params_and_qualifications()
             case_start: 0u64,
             case_count: 0u64
         },
-        |ov|::TypeNode {
+        |operation_validation|::TypeNode {
             id: 3u64,
-            shape: |ov|::SHAPE_LEAF,
+            shape: |operation_validation|::SHAPE_LEAF,
             referent_or_element: 0u64,
             has_literal_length: false,
             literal_length: 0u64,
@@ -89,9 +89,9 @@ public machine test_routes_params_and_qualifications()
             case_start: 0u64,
             case_count: 0u64
         },
-        |ov|::TypeNode {
+        |operation_validation|::TypeNode {
             id: 4u64,
-            shape: |ov|::SHAPE_OPAQUE,
+            shape: |operation_validation|::SHAPE_OPAQUE,
             referent_or_element: 0u64,
             has_literal_length: false,
             literal_length: 0u64,
@@ -102,137 +102,155 @@ public machine test_routes_params_and_qualifications()
             case_count: 0u64
         }
     ];
-    let fields: [|ov|::FieldEntry; 1] = [|ov|::FieldEntry { identity: 11u64, is_erased: false, has_custody_type: true, next_type: 2u64 }];
-    let cases: [|ov|::CaseEntry; 1] = [|ov|::CaseEntry { case_id: 7u64, field_start: 0u64, field_count: 1u64 }];
+    let fields: [|operation_validation|::FieldEntry; 1] = [|operation_validation|::FieldEntry { identity: 11u64, is_erased: false, has_custody_type: true, next_type: 2u64 }];
+    let cases: [|operation_validation|::CaseEntry; 1] = [|operation_validation|::CaseEntry { case_id: 7u64, field_start: 0u64, field_count: 1u64 }];
 
     // Valid route: Case(7) -> Field(11) -> FixedIndex(3) => Type 3.
-    let route_ok: [|ov|::RouteStep; 3] = [
-        |ov|::RouteStep {
-            kind: |ov|::SEG_CASE,
+    let route_ok: [|operation_validation|::RouteStep; 3] = [
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_CASE,
             id_or_index: 7u64,
             view_valid: false,
             view_target_type: 0u64
         },
-        |ov|::RouteStep {
-            kind: |ov|::SEG_FIELD,
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_FIELD,
             id_or_index: 11u64,
             view_valid: false,
             view_target_type: 0u64
         },
-        |ov|::RouteStep {
-            kind: |ov|::SEG_FIXED_INDEX,
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_FIXED_INDEX,
             id_or_index: 3u64,
             view_valid: false,
             view_target_type: 0u64
         }
     ];
-    let out_ok: |ov|::RouteOutcome = |ov|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_ok[..]);
-    assert_eq_u32(out_ok.code, |ov|::OK);
+    let out_ok: |operation_validation|::RouteOutcome = |operation_validation|::validate_structural_route(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        @route_ok[..]
+    );
+    assert_eq_u32(out_ok.code, |operation_validation|::OK);
     assert_eq_u64(out_ok.endpoint_type, 3u64);
 
     // Out-of-bounds FixedIndex(4) rejects.
-    let route_oob: [|ov|::RouteStep; 3] = [
-        |ov|::RouteStep {
-            kind: |ov|::SEG_CASE,
+    let route_oob: [|operation_validation|::RouteStep; 3] = [
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_CASE,
             id_or_index: 7u64,
             view_valid: false,
             view_target_type: 0u64
         },
-        |ov|::RouteStep {
-            kind: |ov|::SEG_FIELD,
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_FIELD,
             id_or_index: 11u64,
             view_valid: false,
             view_target_type: 0u64
         },
-        |ov|::RouteStep {
-            kind: |ov|::SEG_FIXED_INDEX,
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_FIXED_INDEX,
             id_or_index: 4u64,
             view_valid: false,
             view_target_type: 0u64
         }
     ];
-    assert_eq_u32(|ov|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_oob[..]).code, |ov|::ERR_FIXED_INDEX_OOB);
+    assert_eq_u32(
+        |operation_validation|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_oob[..]).code,
+        |operation_validation|::ERR_FIXED_INDEX_OOB
+    );
 
     // Unknown RouteStep.kind on FixedArray rejects instead of acting as SEG_RUNTIME_INDEX.
-    let route_bad_kind: [|ov|::RouteStep; 3] = [
-        |ov|::RouteStep {
-            kind: |ov|::SEG_CASE,
+    let route_bad_kind: [|operation_validation|::RouteStep; 3] = [
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_CASE,
             id_or_index: 7u64,
             view_valid: false,
             view_target_type: 0u64
         },
-        |ov|::RouteStep {
-            kind: |ov|::SEG_FIELD,
+        |operation_validation|::RouteStep {
+            kind: |operation_validation|::SEG_FIELD,
             id_or_index: 11u64,
             view_valid: false,
             view_target_type: 0u64
         },
-        |ov|::RouteStep {
+        |operation_validation|::RouteStep {
             kind: 99u8,
             id_or_index: 0u64,
             view_valid: false,
             view_target_type: 0u64
         }
     ];
-    assert_eq_u32(|ov|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_bad_kind[..]).code, |ov|::ERR_NO_CHILDREN);
+    assert_eq_u32(
+        |operation_validation|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_bad_kind[..]).code,
+        |operation_validation|::ERR_NO_CHILDREN
+    );
 
     // RepresentationView forbidden on operand route.
-    let route_view: [|ov|::RouteStep; 1] = [|ov|::RouteStep { kind: |ov|::SEG_REPR_VIEW, id_or_index: 0u64, view_valid: true, view_target_type: 3u64 }];
-    assert_eq_u32(|ov|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_view[..]).code, |ov|::ERR_REPR_VIEW_FORBIDDEN);
+    let route_view: [|operation_validation|::RouteStep; 1] = [|operation_validation|::RouteStep { kind: |operation_validation|::SEG_REPR_VIEW, id_or_index: 0u64, view_valid: true, view_target_type: 3u64 }];
+    assert_eq_u32(
+        |operation_validation|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_view[..]).code,
+        |operation_validation|::ERR_REPR_VIEW_FORBIDDEN
+    );
 
     // Parameters + qualifications (including empty fast path & owned access carrier rejection).
-    let domains: [|ov|::DomainCarrier; 1] = [|ov|::DomainCarrier { domain_id: 100u64, carrier_type: 3u64 }];
+    let domains: [|operation_validation|::DomainCarrier; 1] = [|operation_validation|::DomainCarrier { domain_id: 100u64, carrier_type: 3u64 }];
     let whole_quals: [u64; 1] = [100u64];
-    let proj_quals: [|ov|::ProjectedQualEntry; 1] = [|ov|::ProjectedQualEntry { sort_key: 1u64, domain_id: 100u64, has_child_step: true, has_resolved_carrier: true, resolved_carrier: 3u64 }];
-    let params_ok: [|ov|::ParamDeclItem; 2] = [
-        |ov|::ParamDeclItem {
+    let proj_quals: [|operation_validation|::ProjectedQualEntry; 1] = [|operation_validation|::ProjectedQualEntry { sort_key: 1u64, domain_id: 100u64, has_child_step: true, has_resolved_carrier: true, resolved_carrier: 3u64 }];
+    let parameters_ok: [|operation_validation|::ParamDeclItem; 2] = [
+        |operation_validation|::ParamDeclItem {
             home_id: 10u64,
             structural_type: 3u64,
-            access: |ov|::ACCESS_OWNED,
+            access: |operation_validation|::ACCESS_OWNED,
             whole_start: 0u64,
             whole_count: 1u64,
             proj_start: 0u64,
             proj_count: 1u64
         },
-        |ov|::ParamDeclItem {
+        |operation_validation|::ParamDeclItem {
             home_id: 11u64,
             structural_type: 4u64,
-            access: |ov|::ACCESS_SHARED_BORROW,
+            access: |operation_validation|::ACCESS_SHARED_BORROW,
             whole_start: 0u64,
             whole_count: 0u64,
             proj_start: 0u64,
             proj_count: 0u64
         }
     ];
-    assert_eq_u32(|ov|::validate_structural_parameters(@types[..], @domains[..], @params_ok[..], @whole_quals[..], @proj_quals[..]), |ov|::OK);
+    assert_eq_u32(
+        |operation_validation|::validate_structural_parameters(@types[..], @domains[..], @parameters_ok[..], @whole_quals[..], @proj_quals[..]),
+        |operation_validation|::OK
+    );
 
     // Unknown ParamDeclItem.access (>= 3) fails closed.
-    let params_bad_access: [|ov|::ParamDeclItem; 1] = [|ov|::ParamDeclItem { home_id: 10u64, structural_type: 3u64, access: 99u8, whole_start: 0u64, whole_count: 0u64, proj_start: 0u64, proj_count: 0u64 }];
+    let parameters_bad_access: [|operation_validation|::ParamDeclItem; 1] = [|operation_validation|::ParamDeclItem { home_id: 10u64, structural_type: 3u64, access: 99u8, whole_start: 0u64, whole_count: 0u64, proj_start: 0u64, proj_count: 0u64 }];
     assert_eq_u32(
-        |ov|::validate_structural_parameters(@types[..], @domains[..], @params_bad_access[..], @whole_quals[..], @proj_quals[..]),
-        |ov|::ERR_OWNED_ACCESS_CARRIER
+        |operation_validation|::validate_structural_parameters(@types[..], @domains[..], @parameters_bad_access[..], @whole_quals[..], @proj_quals[..]),
+        |operation_validation|::ERR_OWNED_ACCESS_CARRIER
     );
 
     // Zero-length OOB qualification span fails closed.
     assert_eq_u32(
-        |ov|::validate_structural_qualifications(@domains[..], 3u64, @whole_quals[..], 99u64, 0u64, @proj_quals[..], 0u64, 0u64),
-        |ov|::ERR_QUALS_ORDER
+        |operation_validation|::validate_structural_qualifications(@domains[..], 3u64, @whole_quals[..], 99u64, 0u64, @proj_quals[..], 0u64, 0u64),
+        |operation_validation|::ERR_QUALS_ORDER
     );
 
-    let params_dup: [|ov|::ParamDeclItem; 2] = [
-        |ov|::ParamDeclItem {
+    let parameters_duplicate: [|operation_validation|::ParamDeclItem; 2] = [
+        |operation_validation|::ParamDeclItem {
             home_id: 10u64,
             structural_type: 3u64,
-            access: |ov|::ACCESS_OWNED,
+            access: |operation_validation|::ACCESS_OWNED,
             whole_start: 0u64,
             whole_count: 0u64,
             proj_start: 0u64,
             proj_count: 0u64
         },
-        |ov|::ParamDeclItem {
+        |operation_validation|::ParamDeclItem {
             home_id: 10u64,
             structural_type: 3u64,
-            access: |ov|::ACCESS_OWNED,
+            access: |operation_validation|::ACCESS_OWNED,
             whole_start: 0u64,
             whole_count: 0u64,
             proj_start: 0u64,
@@ -240,8 +258,8 @@ public machine test_routes_params_and_qualifications()
         }
     ];
     assert_eq_u32(
-        |ov|::validate_structural_parameters(@types[..], @domains[..], @params_dup[..], @whole_quals[..], @proj_quals[..]),
-        |ov|::ERR_DUPLICATE_PARAM_HOME
+        |operation_validation|::validate_structural_parameters(@types[..], @domains[..], @parameters_duplicate[..], @whole_quals[..], @proj_quals[..]),
+        |operation_validation|::ERR_DUPLICATE_PARAM_HOME
     );
 }
 
@@ -250,7 +268,7 @@ public machine test_atomic_activation_writes_and_claims()
     crashes? Trap
 {
     let ops_ok: [u64; 1] = [64u64];
-    let atomic_ok: |ov|::AtomicAccessSpec = |ov|::AtomicAccessSpec {
+    let atomic_ok: |operation_validation|::AtomicAccessSpec = |operation_validation|::AtomicAccessSpec {
         ordering_legal: true,
         cell_found: true,
         resident_scalar_type: 64u64,
@@ -259,13 +277,13 @@ public machine test_atomic_activation_writes_and_claims()
         has_resident_obligation: true,
         observes_resident: true,
         is_compare_exchange_once: false,
-        result_kind: |ov|::RESULT_SCALAR,
+        result_kind: |operation_validation|::RESULT_SCALAR,
         result_scalar_type: 64u64,
         once_result_plain_and_valid: false
     };
-    assert_eq_u32(|ov|::validate_atomic_access(atomic_ok, @ops_ok[..]), |ov|::OK);
+    assert_eq_u32(|operation_validation|::validate_atomic_access(atomic_ok, @ops_ok[..]), |operation_validation|::OK);
 
-    let atomic_missing_ob: |ov|::AtomicAccessSpec = |ov|::AtomicAccessSpec {
+    let atomic_missing_ob: |operation_validation|::AtomicAccessSpec = |operation_validation|::AtomicAccessSpec {
         ordering_legal: true,
         cell_found: true,
         resident_scalar_type: 64u64,
@@ -274,14 +292,14 @@ public machine test_atomic_activation_writes_and_claims()
         has_resident_obligation: false,
         observes_resident: true,
         is_compare_exchange_once: false,
-        result_kind: |ov|::RESULT_SCALAR,
+        result_kind: |operation_validation|::RESULT_SCALAR,
         result_scalar_type: 64u64,
         once_result_plain_and_valid: false
     };
-    assert_eq_u32(|ov|::validate_atomic_access(atomic_missing_ob, @ops_ok[..]), |ov|::ERR_ATOMIC_OBLIGATION);
+    assert_eq_u32(|operation_validation|::validate_atomic_access(atomic_missing_ob, @ops_ok[..]), |operation_validation|::ERR_ATOMIC_OBLIGATION);
 
     // Unknown AtomicAccessSpec.result_kind (>= 3) fails closed even when once_result_plain_and_valid is true.
-    let atomic_bad_res: |ov|::AtomicAccessSpec = |ov|::AtomicAccessSpec {
+    let atomic_bad_result: |operation_validation|::AtomicAccessSpec = |operation_validation|::AtomicAccessSpec {
         ordering_legal: true,
         cell_found: true,
         resident_scalar_type: 64u64,
@@ -294,46 +312,69 @@ public machine test_atomic_activation_writes_and_claims()
         result_scalar_type: 64u64,
         once_result_plain_and_valid: true
     };
-    assert_eq_u32(|ov|::validate_atomic_access(atomic_bad_res, @ops_ok[..]), |ov|::ERR_ATOMIC_RESULT_SHAPE);
+    assert_eq_u32(|operation_validation|::validate_atomic_access(atomic_bad_result, @ops_ok[..]), |operation_validation|::ERR_ATOMIC_RESULT_SHAPE);
 
     // Activation ops (including unknown kind >= 4 rejection), element-view write empty-quals fast path, decompose.
-    assert_eq_u32(|ov|::validate_activation_op(|ov|::ACT_SPLIT, |ov|::RESULT_STRUCTURAL, |ov|::ACCESS_OWNED, |ov|::ACCESS_OWNED, true, true), |ov|::OK);
-    assert_eq_u32(|ov|::validate_activation_op(99u8, |ov|::RESULT_STRUCTURAL, |ov|::ACCESS_OWNED, |ov|::ACCESS_OWNED, true, true), |ov|::ERR_ACTIVATION_SHAPE);
-    assert_eq_u32(|ov|::validate_element_view_write(true, true, true, false), |ov|::OK);
-    assert_eq_u32(|ov|::validate_element_view_write(true, true, false, false), |ov|::ERR_ELEM_VIEW_WRITE_CONFLICT);
-    assert_eq_u32(|ov|::validate_decompose_structural(true, |ov|::ACCESS_OWNED, false, true), |ov|::OK);
-    assert_eq_u32(|ov|::validate_decompose_structural(true, |ov|::ACCESS_OWNED, true, true), |ov|::ERR_DECOMPOSE_INVALID);
+    assert_eq_u32(
+        |operation_validation|::validate_activation_op(
+            |operation_validation|::ACT_SPLIT,
+            |operation_validation|::RESULT_STRUCTURAL,
+            |operation_validation|::ACCESS_OWNED,
+            |operation_validation|::ACCESS_OWNED,
+            true,
+            true
+        ),
+        |operation_validation|::OK
+    );
+    assert_eq_u32(
+        |operation_validation|::validate_activation_op(
+            99u8,
+            |operation_validation|::RESULT_STRUCTURAL,
+            |operation_validation|::ACCESS_OWNED,
+            |operation_validation|::ACCESS_OWNED,
+            true,
+            true
+        ),
+        |operation_validation|::ERR_ACTIVATION_SHAPE
+    );
+    assert_eq_u32(|operation_validation|::validate_element_view_write(true, true, true, false), |operation_validation|::OK);
+    assert_eq_u32(|operation_validation|::validate_element_view_write(true, true, false, false), |operation_validation|::ERR_ELEM_VIEW_WRITE_CONFLICT);
+    assert_eq_u32(|operation_validation|::validate_decompose_structural(true, |operation_validation|::ACCESS_OWNED, false, true), |operation_validation|::OK);
+    assert_eq_u32(
+        |operation_validation|::validate_decompose_structural(true, |operation_validation|::ACCESS_OWNED, true, true),
+        |operation_validation|::ERR_DECOMPOSE_INVALID
+    );
 
     // Payloadless return & owned cleanup check.
-    let blocks: [|ov|::PayloadlessReturnBlock; 2] = [
-        |ov|::PayloadlessReturnBlock {
+    let blocks: [|operation_validation|::PayloadlessReturnBlock; 2] = [
+        |operation_validation|::PayloadlessReturnBlock {
             is_return_structural: false,
             returned_claims_empty: false,
             producer_matches_plain_empty_case: false
         },
-        |ov|::PayloadlessReturnBlock {
+        |operation_validation|::PayloadlessReturnBlock {
             is_return_structural: true,
             returned_claims_empty: true,
             producer_matches_plain_empty_case: true
         }
     ];
-    assert_eq_bool(|ov|::callee_exact_payloadless_return(true, @blocks[..], false), true);
-    assert_eq_bool(|ov|::callee_exact_payloadless_return(true, @blocks[..], true), false);
-    assert_eq_bool(|ov|::is_owned_cleanup_operation_result(true, true, true, true, |ov|::MULT_LINEAR), true);
-    assert_eq_bool(|ov|::is_owned_cleanup_operation_result(true, true, true, true, |ov|::MULT_UNRESTRICTED), false);
+    assert_eq_bool(|operation_validation|::callee_exact_payloadless_return(true, @blocks[..], false), true);
+    assert_eq_bool(|operation_validation|::callee_exact_payloadless_return(true, @blocks[..], true), false);
+    assert_eq_bool(|operation_validation|::is_owned_cleanup_operation_result(true, true, true, true, |operation_validation|::MULT_LINEAR), true);
+    assert_eq_bool(|operation_validation|::is_owned_cleanup_operation_result(true, true, true, true, |operation_validation|::MULT_UNRESTRICTED), false);
 
     // Claim actions: valid, duplicate, undeclared.
     let declared: [u64; 2] = [101u64, 102u64];
-    let actions_ok: [|ov|::ClaimActionEntry; 2] = [
-        |ov|::ClaimActionEntry { claim_id: 101u64, argument_index: 0u32 },
-        |ov|::ClaimActionEntry { claim_id: 102u64, argument_index: 1u32 }
+    let actions_ok: [|operation_validation|::ClaimActionEntry; 2] = [
+        |operation_validation|::ClaimActionEntry { claim_id: 101u64, argument_index: 0u32 },
+        |operation_validation|::ClaimActionEntry { claim_id: 102u64, argument_index: 1u32 }
     ];
-    let actions_dup: [|ov|::ClaimActionEntry; 2] = [
-        |ov|::ClaimActionEntry { claim_id: 101u64, argument_index: 0u32 },
-        |ov|::ClaimActionEntry { claim_id: 101u64, argument_index: 1u32 }
+    let actions_dup: [|operation_validation|::ClaimActionEntry; 2] = [
+        |operation_validation|::ClaimActionEntry { claim_id: 101u64, argument_index: 0u32 },
+        |operation_validation|::ClaimActionEntry { claim_id: 101u64, argument_index: 1u32 }
     ];
-    let actions_undecl: [|ov|::ClaimActionEntry; 1] = [|ov|::ClaimActionEntry { claim_id: 999u64, argument_index: 0u32 }];
-    assert_eq_u32(|ov|::validate_claim_actions(2u64, @actions_ok[..], @declared[..]), |ov|::OK);
-    assert_eq_u32(|ov|::validate_claim_actions(2u64, @actions_dup[..], @declared[..]), |ov|::ERR_CLAIM_ACTION_DUPLICATE);
-    assert_eq_u32(|ov|::validate_claim_actions(2u64, @actions_undecl[..], @declared[..]), |ov|::ERR_CLAIM_ACTION_UNDECLARED);
+    let actions_undecl: [|operation_validation|::ClaimActionEntry; 1] = [|operation_validation|::ClaimActionEntry { claim_id: 999u64, argument_index: 0u32 }];
+    assert_eq_u32(|operation_validation|::validate_claim_actions(2u64, @actions_ok[..], @declared[..]), |operation_validation|::OK);
+    assert_eq_u32(|operation_validation|::validate_claim_actions(2u64, @actions_dup[..], @declared[..]), |operation_validation|::ERR_CLAIM_ACTION_DUPLICATE);
+    assert_eq_u32(|operation_validation|::validate_claim_actions(2u64, @actions_undecl[..], @declared[..]), |operation_validation|::ERR_CLAIM_ACTION_UNDECLARED);
 }

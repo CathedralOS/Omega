@@ -2,7 +2,7 @@
 // `materialize_boolean_for_select`, and `lower_arm_shared_defs` from
 // `selected_rewrites/vector_promotion/control_flow/if_convert/arm_lowering_and_branch_extract.rs`.
 
-use if_convert.omg as ic;
+use if_convert.omg;
 
 // InstOriginVregs states (mirroring zero-alloc `InstOriginVregs` in Rust).
 public const ORIGIN_EMPTY: u8 = 0u8;
@@ -86,15 +86,16 @@ public machine record_origin_vreg(
     current: InstOriginVregs,
     vreg: u32
 ) -> InstOriginVregs {
-    let outcome: InstOriginVregs = match current.state == ORIGIN_EMPTY {
-        true -> InstOriginVregs { state: ORIGIN_SINGLE, single_vreg: vreg },
-        false -> {
+    let outcome: InstOriginVregs = match current.
+    state == ORIGIN_EMPTY {
+        true -> InstOriginVregs { state: ORIGIN_SINGLE, single_vreg: vreg }, false -> {
             match current.state == ORIGIN_SINGLE && current.single_vreg == vreg {
                 true -> current,
                 false -> InstOriginVregs { state: ORIGIN_MULTIPLE, single_vreg: current.single_vreg }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -108,15 +109,16 @@ public machine origin_has_other_than(
     entry: InstOriginVregs,
     vreg: u32
 ) -> bool8 {
-    let outcome: bool8 = match entry.state == ORIGIN_EMPTY {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match entry.
+    state == ORIGIN_EMPTY {
+        true -> false, false -> {
             match entry.state == ORIGIN_MULTIPLE {
                 true -> true,
                 false -> entry.single_vreg != vreg
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -145,7 +147,7 @@ public machine materialize_boolean_for_select(
 public machine extract_conditional_branch(
     desc: BranchTerminatorDesc
 ) -> ExtractedBranch {
-    let none_res: ExtractedBranch = ExtractedBranch {
+    let absent_result: ExtractedBranch = ExtractedBranch {
         matched: false,
         select_condition: 0u8,
         true_target: 0u32,
@@ -153,168 +155,168 @@ public machine extract_conditional_branch(
         has_direct_operand: false,
         direct_operand_vreg: 0u32
     };
-    let direct_op_ok: bool8 = desc.operand_count == 1u8 && desc.operand_0_is_use && !desc.operand_0_has_fixed_view && !desc.operand_0_has_tied_to;
-    let flag_op_ok: bool8 = desc.operand_count == 0u8;
+    let direct_branch_operand_valid: bool8 = desc.operand_count == 1u8 && desc.operand_0_is_use && !desc.operand_0_has_fixed_view && !desc.operand_0_has_tied_to;
+    let flag_branch_has_no_operands: bool8 = desc.operand_count == 0u8;
     let outcome: ExtractedBranch = match desc.branch_kind {
         1u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_NE,
+                        select_condition: |if_convert|::COND_NE,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         2u8 -> {
-            match direct_op_ok {
+            match direct_branch_operand_valid {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_NE,
+                        select_condition: |if_convert|::COND_NE,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: true,
                         direct_operand_vreg: desc.operand_0_vreg
                     },
-                false -> none_res
+                false -> absent_result
             }
         },
         3u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_EQ,
+                        select_condition: |if_convert|::COND_EQ,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         4u8 -> {
-            match direct_op_ok {
+            match direct_branch_operand_valid {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_EQ,
+                        select_condition: |if_convert|::COND_EQ,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: true,
                         direct_operand_vreg: desc.operand_0_vreg
                     },
-                false -> none_res
+                false -> absent_result
             }
         },
         5u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_LO,
+                        select_condition: |if_convert|::COND_LO,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         6u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_LT,
+                        select_condition: |if_convert|::COND_LT,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         7u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_HS,
+                        select_condition: |if_convert|::COND_HS,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         8u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_GE,
+                        select_condition: |if_convert|::COND_GE,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         9u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_LS,
+                        select_condition: |if_convert|::COND_LS,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         10u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_LE,
+                        select_condition: |if_convert|::COND_LE,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         11u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_HI,
+                        select_condition: |if_convert|::COND_HI,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
         12u8 ->
-            match flag_op_ok {
+            match flag_branch_has_no_operands {
                 true ->
                     ExtractedBranch {
                         matched: true,
-                        select_condition: |ic|::COND_GT,
+                        select_condition: |if_convert|::COND_GT,
                         true_target: desc.primary_target,
                         false_target: desc.secondary_target,
                         has_direct_operand: false,
                         direct_operand_vreg: 0u32
                     },
-                false -> none_res
+                false -> absent_result
             },
-        _ -> none_res
+        _ -> absent_result
     };
     outcome
 }
@@ -417,22 +419,28 @@ data UpsertRemapResult [copy] {
 machine upsert_remap_entry(
     remaps: @mutable [VregRemapEntry],
     remap_count: u64,
-    from_vreg: u32,
-    to_vreg: u32
+    from_virtual_register: u32,
+    to_virtual_register: u32
 ) -> UpsertRemapResult
     requires remap_count <= remaps.length
     ensures result.next_count <= remaps.length
 {
-    let existing: u64 = find_remap_slot(@remaps[..], remap_count, from_vreg);
+    let existing: u64 = find_remap_slot(@remaps[..], remap_count, from_virtual_register);
     let outcome: UpsertRemapResult = match existing < remap_count {
         true -> {
-            remaps[existing] = VregRemapEntry { from_vreg: from_vreg, to_vreg: to_vreg };
+            remaps[existing] = VregRemapEntry {
+                from_vreg: from_virtual_register,
+                to_vreg: to_virtual_register
+            };
             UpsertRemapResult { next_count: remap_count, overflow_flag: 0u64 }
         },
         false ->
             match remap_count < remaps.length {
                 true -> {
-                    remaps[remap_count] = VregRemapEntry { from_vreg: from_vreg, to_vreg: to_vreg };
+                    remaps[remap_count] = VregRemapEntry {
+                        from_vreg: from_virtual_register,
+                        to_vreg: to_virtual_register
+                    };
                     UpsertRemapResult { next_count: remap_count + 1u64, overflow_flag: 0u64 }
                 },
                 false -> UpsertRemapResult { next_count: remap_count, overflow_flag: 1u64 }
@@ -483,25 +491,25 @@ machine sorted_u32_contains(
 
     machine search(
         array: @[u32],
-        lo: u64,
-        hi: u64,
+        lower_bound: u64,
+        upper_bound: u64,
         target: u32
     ) -> bool8
-        requires hi <= array.length && lo <= hi
-        terminates by hi - lo
+        requires upper_bound <= array.length && lower_bound <= upper_bound
+        terminates by upper_bound - lower_bound
     {
-        let outcome: bool8 = match lo < hi {
+        let outcome: bool8 = match lower_bound < upper_bound {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                     true -> {
-                        let value: u32 = array[mid];
+                        let value: u32 = array[midpoint];
                         match value == target {
                             true -> true,
                             false ->
                                 match value < target {
-                                    true -> search(array, mid + 1u64, hi, target),
-                                    false -> search(array, lo, mid, target)
+                                    true -> search(array, midpoint + 1u64, upper_bound, target),
+                                    false -> search(array, lower_bound, midpoint, target)
                                 }
                         }
                     },
@@ -601,142 +609,142 @@ public machine lower_arm_shared_defs(
     }
 
     machine step(
-        insts: @[LowerArmInstruction],
-        inst_count: u64,
-        inst_index: u64,
+        instructions: @[LowerArmInstruction],
+        instruction_count: u64,
+        instruction_index: u64,
         shared_mdefs: @[u32],
         shared_mdefs_count: u64,
-        origin_vregs_by_inst: @[InstOriginVregs],
+        origin_virtual_registers_by_instruction: @[InstOriginVregs],
         prov_mask: u64,
-        cur_next_vreg: u32,
-        out_instructions: @mutable [LowerArmInstruction],
-        out_remaps: @mutable [VregRemapEntry],
-        out_elided_ids: @mutable [u32],
-        out_count: u64,
+        current_next_virtual_register: u32,
+        output_instructions: @mutable [LowerArmInstruction],
+        output_remaps: @mutable [VregRemapEntry],
+        output_elided_ids: @mutable [u32],
+        output_count: u64,
         elided_count: u64,
         remap_count: u64
     ) -> LowerArmSharedDefsSummary
-        requires inst_count <= insts.length
-            && inst_count <= out_instructions.length
-            && inst_count <= out_elided_ids.length
+        requires instruction_count <= instructions.length
+            && instruction_count <= output_instructions.length
+            && instruction_count <= output_elided_ids.length
             && shared_mdefs_count <= shared_mdefs.length
-            && inst_index <= inst_count
-            && out_count <= inst_index
-            && elided_count <= inst_index
-            && remap_count <= out_remaps.length
-        ensures result.remap_count <= out_remaps.length
-        terminates by inst_count - inst_index
+            && instruction_index <= instruction_count
+            && output_count <= instruction_index
+            && elided_count <= instruction_index
+            && remap_count <= output_remaps.length
+        ensures result.remap_count <= output_remaps.length
+        terminates by instruction_count - instruction_index
     {
-        let outcome: LowerArmSharedDefsSummary = match inst_index < inst_count {
+        let outcome: LowerArmSharedDefsSummary = match instruction_index < instruction_count {
             false ->
                 LowerArmSharedDefsSummary {
-                    out_count: out_count,
+                    out_count: output_count,
                     elided_count: elided_count,
                     remap_count: remap_count,
                     merged_provenance_mask: prov_mask,
-                    next_vreg_id: cur_next_vreg,
+                    next_vreg_id: current_next_virtual_register,
                     overflow_flag: 0u32
                 },
             true -> {
-                mutable inst: LowerArmInstruction = insts[inst_index];
-                match inst.has_use_0 {
+                mutable instruction: LowerArmInstruction = instructions[instruction_index];
+                match instruction.has_use_0 {
                     true -> {
-                        inst.use_0 = lookup_remap_entry(@out_remaps[..], remap_count, inst.use_0);
+                        instruction.use_0 = lookup_remap_entry(@output_remaps[..], remap_count, instruction.use_0);
                     },
                     false -> {}
                 };
-                match inst.has_use_1 {
+                match instruction.has_use_1 {
                     true -> {
-                        inst.use_1 = lookup_remap_entry(@out_remaps[..], remap_count, inst.use_1);
+                        instruction.use_1 = lookup_remap_entry(@output_remaps[..], remap_count, instruction.use_1);
                     },
                     false -> {}
                 };
-                let is_shared_def: bool8 = inst.has_def && sorted_u32_contains(shared_mdefs, shared_mdefs_count, inst.def_vreg);
-                match !is_shared_def {
+                let is_shared_definition: bool8 = instruction.has_def && sorted_u32_contains(shared_mdefs, shared_mdefs_count, instruction.def_vreg);
+                match !is_shared_definition {
                     true -> {
-                        out_instructions[out_count] = inst;
+                        output_instructions[output_count] = instruction;
                         step(
-                            insts,
-                            inst_count,
-                            inst_index + 1u64,
+                            instructions,
+                            instruction_count,
+                            instruction_index + 1u64,
                             shared_mdefs,
                             shared_mdefs_count,
-                            origin_vregs_by_inst,
+                            origin_virtual_registers_by_instruction,
                             prov_mask,
-                            cur_next_vreg,
-                            out_instructions,
-                            out_remaps,
-                            out_elided_ids,
-                            out_count + 1u64,
+                            current_next_virtual_register,
+                            output_instructions,
+                            output_remaps,
+                            output_elided_ids,
+                            output_count + 1u64,
                             elided_count,
                             remap_count
                         )
                     },
                     false -> {
-                        let orig_def: u32 = inst.def_vreg;
-                        let inst_id_u64: u64 = inst.instruction_id as u64;
-                        let other_origin_depends: bool8 = match inst_id_u64 < origin_vregs_by_inst.length {
-                            true -> origin_has_other_than(origin_vregs_by_inst[inst_id_u64], orig_def),
+                        let original_definition: u32 = instruction.def_vreg;
+                        let instruction_id_u64: u64 = instruction.instruction_id as u64;
+                        let other_origin_depends: bool8 = match instruction_id_u64 < origin_virtual_registers_by_instruction.length {
+                            true -> origin_has_other_than(origin_virtual_registers_by_instruction[instruction_id_u64], original_definition),
                             false -> true
                         };
-                        let can_elide_copy: bool8 = inst.kind_tag == ARM_OP_COPY_I64 && inst.has_use_0 && !inst.has_use_1 && inst.use_0 != orig_def
-                            && !other_origin_depends;
+                        let can_elide_copy: bool8 = instruction.kind_tag == ARM_OP_COPY_I64 && instruction.has_use_0 && !instruction.has_use_1
+                            && instruction.use_0 != original_definition && !other_origin_depends;
                         match can_elide_copy {
                             true -> {
-                                out_elided_ids[elided_count] = inst.instruction_id;
-                                let next_prov: u64 = prov_mask | inst.provenance_mask;
-                                let up: UpsertRemapResult = upsert_remap_entry(out_remaps, remap_count, orig_def, inst.use_0);
+                                output_elided_ids[elided_count] = instruction.instruction_id;
+                                let next_prov: u64 = prov_mask | instruction.provenance_mask;
+                                let up: UpsertRemapResult = upsert_remap_entry(output_remaps, remap_count, original_definition, instruction.use_0);
                                 match up.overflow_flag != 0u64 {
                                     true ->
                                         LowerArmSharedDefsSummary {
-                                            out_count: out_count,
+                                            out_count: output_count,
                                             elided_count: elided_count + 1u64,
                                             remap_count: remap_count,
                                             merged_provenance_mask: next_prov,
-                                            next_vreg_id: cur_next_vreg,
+                                            next_vreg_id: current_next_virtual_register,
                                             overflow_flag: 1u32
                                         },
                                     false ->
                                         step(
-                                            insts,
-                                            inst_count,
-                                            inst_index + 1u64,
+                                            instructions,
+                                            instruction_count,
+                                            instruction_index + 1u64,
                                             shared_mdefs,
                                             shared_mdefs_count,
-                                            origin_vregs_by_inst,
+                                            origin_virtual_registers_by_instruction,
                                             next_prov,
-                                            cur_next_vreg,
-                                            out_instructions,
-                                            out_remaps,
-                                            out_elided_ids,
-                                            out_count,
+                                            current_next_virtual_register,
+                                            output_instructions,
+                                            output_remaps,
+                                            output_elided_ids,
+                                            output_count,
                                             elided_count + 1u64,
                                             up.next_count
                                         )
                                 }
                             },
                             false ->
-                                match cur_next_vreg == 4294967295u32 {
+                                match current_next_virtual_register == 4294967295u32 {
                                     true ->
                                         LowerArmSharedDefsSummary {
-                                            out_count: out_count,
+                                            out_count: output_count,
                                             elided_count: elided_count,
                                             remap_count: remap_count,
                                             merged_provenance_mask: prov_mask,
-                                            next_vreg_id: cur_next_vreg,
+                                            next_vreg_id: current_next_virtual_register,
                                             overflow_flag: 1u32
                                         },
                                     false -> {
-                                        let fresh_vreg: u32 = cur_next_vreg;
-                                        let next_vr: u32 = cur_next_vreg + 1u32;
-                                        inst.def_vreg = fresh_vreg;
-                                        out_instructions[out_count] = inst;
-                                        out_elided_ids[elided_count] = inst.instruction_id;
-                                        let up: UpsertRemapResult = upsert_remap_entry(out_remaps, remap_count, orig_def, fresh_vreg);
+                                        let fresh_virtual_register: u32 = current_next_virtual_register;
+                                        let next_vr: u32 = current_next_virtual_register + 1u32;
+                                        instruction.def_vreg = fresh_virtual_register;
+                                        output_instructions[output_count] = instruction;
+                                        output_elided_ids[elided_count] = instruction.instruction_id;
+                                        let up: UpsertRemapResult = upsert_remap_entry(output_remaps, remap_count, original_definition, fresh_virtual_register);
                                         match up.overflow_flag != 0u64 {
                                             true ->
                                                 LowerArmSharedDefsSummary {
-                                                    out_count: out_count + 1u64,
+                                                    out_count: output_count + 1u64,
                                                     elided_count: elided_count + 1u64,
                                                     remap_count: remap_count,
                                                     merged_provenance_mask: prov_mask,
@@ -745,18 +753,18 @@ public machine lower_arm_shared_defs(
                                                 },
                                             false ->
                                                 step(
-                                                    insts,
-                                                    inst_count,
-                                                    inst_index + 1u64,
+                                                    instructions,
+                                                    instruction_count,
+                                                    instruction_index + 1u64,
                                                     shared_mdefs,
                                                     shared_mdefs_count,
-                                                    origin_vregs_by_inst,
+                                                    origin_virtual_registers_by_instruction,
                                                     prov_mask,
                                                     next_vr,
-                                                    out_instructions,
-                                                    out_remaps,
-                                                    out_elided_ids,
-                                                    out_count + 1u64,
+                                                    output_instructions,
+                                                    output_remaps,
+                                                    output_elided_ids,
+                                                    output_count + 1u64,
                                                     elided_count + 1u64,
                                                     up.next_count
                                                 )
@@ -779,14 +787,14 @@ public machine ordered_difference_compared_pair(
     cmp_operand_count: u8,
     cmp_lhs: u32,
     cmp_rhs: u32
-) -> |ic|::OrderedDifferencePair {
-    |ic|::ordered_difference_compared_pair(cond, cmp_is_compare_i64, cmp_operand_count, cmp_lhs, cmp_rhs)
+) -> |if_convert|::OrderedDifferencePair {
+    |if_convert|::ordered_difference_compared_pair(cond, cmp_is_compare_i64, cmp_operand_count, cmp_lhs, cmp_rhs)
 }
 
 // Mirrors `arm_lowering_and_branch_extract.rs::is_ordered_difference_exact_subtract`.
 public machine is_ordered_difference_exact_subtract(
-    candidate: |ic|::ExactSubtractCandidate,
-    compared_pair: |ic|::OrderedDifferencePair
+    candidate: |if_convert|::ExactSubtractCandidate,
+    compared_pair: |if_convert|::OrderedDifferencePair
 ) -> bool8 {
-    |ic|::is_ordered_difference_exact_subtract(candidate, compared_pair)
+    |if_convert|::is_ordered_difference_exact_subtract(candidate, compared_pair)
 }

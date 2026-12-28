@@ -1,5 +1,5 @@
 // File-alias uses on the importing syntax page, in source order within each import.
-use storage/relocation.omg as rel;
+use storage/relocation.omg;
 
 // A file can use an alias at every path head. Keep the expression
 // checkpoint, declaration collector and grouped import page in step.
@@ -13,7 +13,7 @@ public data FileQualifierRole [copy] {
 }
 
 public data FileQualifier [copy] {
-    declaration: |rel|::SyntaxSpan;
+    declaration: |relocation|::SyntaxSpan;
     in_machine_body: bool8;
     offset: u64;
     role: FileQualifierRole;
@@ -22,7 +22,7 @@ public data FileQualifier [copy] {
 public machine file_qualifiers(
     page: @[FileQualifier],
     generation: u32,
-    span: |rel|::PageHandleSpan
+    span: |relocation|::PageHandleSpan
 ) -> @[FileQualifier]
     crashes? Trap
 {
@@ -45,16 +45,16 @@ public machine insert_file_qualifiers(
     used: u32,
     generation: u32,
     qualifiers: @[FileQualifier]
-) -> |rel|::PageHandleSpan
+) -> |relocation|::PageHandleSpan
     requires (used as u64) <= page.length, qualifiers.length <= page.length - (used as u64)
     requires qualifiers.length <= 4294967295u64 - (used as u64)
 {
-    let outcome: |rel|::PageHandleSpan = match used < 4294967295u32 && qualifiers.length > 0u64 {
-        false -> |rel|::PageHandleSpan { .. },
+    let outcome: |relocation|::PageHandleSpan = match used < 4294967295u32 && qualifiers.length > 0u64 {
+        false -> |relocation|::PageHandleSpan { .. },
         true -> {
             append(@mutable page[(used as u64)..], qualifiers, 0u64);
-            |rel|::PageHandleSpan {
-                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
+            |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: used + 1u32, generation: generation },
                 count: qualifiers.length as u32
             }
         }

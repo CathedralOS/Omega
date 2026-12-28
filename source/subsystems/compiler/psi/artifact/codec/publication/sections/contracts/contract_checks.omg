@@ -114,15 +114,15 @@ machine seed_param_intervals(
             match slot < input.param_count && slot < input.params.length {
                 false -> false,
                 true -> {
-                    let param: |scalar|::ScalarValue = input.params[slot].value;
-                    let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(param.scalar_type);
-                    match param.id > 0u64 && param.id < 256u64 && range.valid {
+                    let parameter: |scalar|::ScalarValue = input.params[slot].value;
+                    let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(parameter.scalar_type);
+                    match parameter.id > 0u64 && parameter.id < 256u64 && range.valid {
                         true -> {
-                            environment[param.id] = |ranges|::ScalarInterval {
+                            environment[parameter.id] = |ranges|::ScalarInterval {
                                 valid: true,
                                 lo: range.minimum,
                                 hi: range.maximum,
-                                ty: param.scalar_type,
+                                ty: parameter.scalar_type,
                                 ..
                             };
                         },
@@ -253,7 +253,7 @@ machine clear_bfs_visited_prefix(
 machine call_graph_reaches_machine(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    start_idx: u64,
+    start_index: u64,
     forbidden_idx: u64
 ) -> bool8 {
     let machine_limit: u64 = match input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
@@ -261,12 +261,12 @@ machine call_graph_reaches_machine(
         false -> |canon|::CANONICAL_MAX_MACHINES
     };
     let outcome: bool8 = match {
-        start_idx >= machine_limit || forbidden_idx >= machine_limit -> true,
-        start_idx == forbidden_idx -> true,
+        start_index >= machine_limit || forbidden_idx >= machine_limit -> true,
+        start_index == forbidden_idx -> true,
         _ -> {
             clear_bfs_visited_prefix(@mutable scratch.bfs_visited[..], 0u64, machine_limit);
-            scratch.bfs_visited[start_idx] = true;
-            scratch.bfs_queue[0] = start_idx;
+            scratch.bfs_visited[start_index] = true;
+            scratch.bfs_queue[0] = start_index;
             bfs(input, forbidden_idx, input.machines[forbidden_idx].id, @mutable scratch.bfs_visited, @mutable scratch.bfs_queue, 0u64, 1u64)
         }
     };
@@ -419,12 +419,13 @@ machine caller_requires_directly_proves(
             match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
                 false -> false,
                 true -> {
-                    let req: |evidence|::ScalarContractProp = input.contract_requires[slot];
-                    let direct: bool8 = req.left_value_id == left_id && req.right_value_id == right_id && (req.relation_tag == relation_tag || (relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL
-                        && (req.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || req.relation_tag == |evidence|::SCALAR_PROP_EQUAL)));
-                    let sym_eq: bool8 = req.relation_tag == |evidence|::SCALAR_PROP_EQUAL && req.left_value_id == right_id && req.right_value_id == left_id
-                        && (relation_tag == |evidence|::SCALAR_PROP_EQUAL || relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL);
-                    match direct || sym_eq {
+                    let scalar_contract_proposition: |evidence|::ScalarContractProp = input.contract_requires[slot];
+                    let direct: bool8 = scalar_contract_proposition.left_value_id == left_id && scalar_contract_proposition.right_value_id == right_id
+                        && (scalar_contract_proposition.relation_tag == relation_tag || (relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL
+                        && (scalar_contract_proposition.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || scalar_contract_proposition.relation_tag == |evidence|::SCALAR_PROP_EQUAL)));
+                    let symmetric_equality: bool8 = scalar_contract_proposition.relation_tag == |evidence|::SCALAR_PROP_EQUAL && scalar_contract_proposition.left_value_id == right_id
+                        && scalar_contract_proposition.right_value_id == left_id && (relation_tag == |evidence|::SCALAR_PROP_EQUAL || relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL);
+                    match direct || symmetric_equality {
                         true -> true,
                         false -> caller_requires_directly_proves(input, caller, left_id, right_id, relation_tag, count, offset + 1u64)
                     }
@@ -455,9 +456,9 @@ machine caller_requires_embedded_sum_proves(
             match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
                 false -> false,
                 true -> {
-                    let req: |evidence|::ScalarContractProp = input.contract_requires[slot];
-                    let direct: bool8 = req.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && req.left_value_id == addend_id && req.right_value_id == factor_id
-                        && req.left_literal == scale && req.right_literal <= endpoint;
+                    let scalar_contract_proposition: |evidence|::ScalarContractProp = input.contract_requires[slot];
+                    let direct: bool8 = scalar_contract_proposition.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && scalar_contract_proposition.left_value_id == addend_id
+                        && scalar_contract_proposition.right_value_id == factor_id && scalar_contract_proposition.left_literal == scale && scalar_contract_proposition.right_literal <= endpoint;
                     match direct {
                         true -> true,
                         false -> caller_requires_embedded_sum_proves(input, caller, addend_id, factor_id, scale, endpoint, count, offset + 1u64)
@@ -473,8 +474,8 @@ machine call_args_satisfy_callee_requires(
     input: @|canon|::CanonicalPublishInput,
     caller: |canon|::PublishedMachineSpec,
     callee: |canon|::PublishedMachineSpec,
-    arg_start: u64,
-    arg_count: u64,
+    argument_start: u64,
+    argument_count: u64,
     environment: @[|ranges|::ScalarInterval; 256],
     count: u64,
     offset: u64
@@ -489,75 +490,79 @@ machine call_args_satisfy_callee_requires(
             match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
                 false -> false,
                 true -> {
-                    let req: |evidence|::ScalarContractProp = input.contract_requires[slot];
-                    let left_pos: u64 = match req.left_value_id == 0u64 {
+                    let scalar_contract_proposition: |evidence|::ScalarContractProp = input.contract_requires[slot];
+                    let left_position: u64 = match scalar_contract_proposition.left_value_id == 0u64 {
                         true -> callee.param_count,
-                        false -> find_scalar_param_position(input, callee, req.left_value_id, 0u64)
+                        false -> find_scalar_param_position(input, callee, scalar_contract_proposition.left_value_id, 0u64)
                     };
-                    let right_pos: u64 = match req.right_value_id == 0u64 {
+                    let right_position: u64 = match scalar_contract_proposition.right_value_id == 0u64 {
                         true -> callee.param_count,
-                        false -> find_scalar_param_position(input, callee, req.right_value_id, 0u64)
+                        false -> find_scalar_param_position(input, callee, scalar_contract_proposition.right_value_id, 0u64)
                     };
-                    let left_arg_id: u64 = match req.left_value_id != 0u64 && left_pos < arg_count && arg_start +| left_pos < input.arg_count
-                            && arg_start +| left_pos < input.args.length {
-                        true -> input.args[arg_start +| left_pos],
+                    let left_argument_id: u64 = match scalar_contract_proposition.left_value_id != 0u64 && left_position < argument_count && argument_start +| left_position < input.arg_count
+                            && argument_start +| left_position < input.args.length {
+                        true -> input.args[argument_start +| left_position],
                         false -> 0u64
                     };
-                    let right_arg_id: u64 = match req.right_value_id != 0u64 && right_pos < arg_count && arg_start +| right_pos < input.arg_count
-                            && arg_start +| right_pos < input.args.length {
-                        true -> input.args[arg_start +| right_pos],
+                    let right_argument_id: u64 = match scalar_contract_proposition.right_value_id != 0u64 && right_position < argument_count && argument_start +| right_position < input.arg_count
+                            && argument_start +| right_position < input.args.length {
+                        true -> input.args[argument_start +| right_position],
                         false -> 0u64
                     };
                     let left_iv: |ranges|::ScalarInterval = match {
-                        req.left_value_id == 0u64 -> |ranges|::ScalarInterval {
+                        scalar_contract_proposition.left_value_id == 0u64 ->
+                            |ranges|::ScalarInterval {
                                 valid: true,
-                                lo: req.left_literal,
-                                hi: req.left_literal,
-                                ty: req.carrier,
+                                lo: scalar_contract_proposition.left_literal,
+                                hi: scalar_contract_proposition.left_literal,
+                                ty: scalar_contract_proposition.carrier,
                                 ..
                             },
-                        left_arg_id > 0u64 && left_arg_id < 256u64 -> environment[left_arg_id],
+                        left_argument_id > 0u64 && left_argument_id < 256u64 -> environment[left_argument_id],
                         _ -> |ranges|::ScalarInterval { .. }
                     };
                     let right_iv: |ranges|::ScalarInterval = match {
-                        req.right_value_id == 0u64 -> |ranges|::ScalarInterval {
+                        scalar_contract_proposition.right_value_id == 0u64 ->
+                            |ranges|::ScalarInterval {
                                 valid: true,
-                                lo: req.right_literal,
-                                hi: req.right_literal,
-                                ty: req.carrier,
+                                lo: scalar_contract_proposition.right_literal,
+                                hi: scalar_contract_proposition.right_literal,
+                                ty: scalar_contract_proposition.carrier,
                                 ..
                             },
-                        right_arg_id > 0u64 && right_arg_id < 256u64 -> environment[right_arg_id],
+                        right_argument_id > 0u64 && right_argument_id < 256u64 -> environment[right_argument_id],
                         _ -> |ranges|::ScalarInterval { .. }
                     };
-                    let same_val: bool8 = left_arg_id != 0u64 && left_arg_id == right_arg_id;
-                    let ok: bool8 = match req.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL {
+                    let same_value: bool8 = left_argument_id != 0u64 && left_argument_id == right_argument_id;
+                    let ok: bool8 = match scalar_contract_proposition.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL {
                         true ->
-                            (left_iv.valid && right_iv.valid && left_iv.hi >= 0i128 && right_iv.hi >= 0i128 && req.left_literal > 0i128 && req.right_literal >= 0i128
-                                && left_iv.hi <= req.right_literal && (right_iv.hi as u128) <= ((req.right_literal - left_iv.hi) as u128) / (req.left_literal as u128))
-                                || (left_arg_id != 0u64 && right_arg_id != 0u64 && caller_requires_embedded_sum_proves(
+                            (left_iv.valid && right_iv.valid && left_iv.hi >= 0i128 && right_iv.hi >= 0i128 && scalar_contract_proposition.left_literal > 0i128
+                                && scalar_contract_proposition.right_literal >= 0i128 && left_iv.hi <= scalar_contract_proposition.right_literal
+                                && (right_iv.hi as u128) <= ((scalar_contract_proposition.right_literal - left_iv.hi) as u128) / (scalar_contract_proposition.left_literal as u128))
+                                || (left_argument_id != 0u64 && right_argument_id != 0u64 && caller_requires_embedded_sum_proves(
                                 input,
                                 caller,
-                                left_arg_id,
-                                right_arg_id,
-                                req.left_literal,
-                                req.right_literal,
+                                left_argument_id,
+                                right_argument_id,
+                                scalar_contract_proposition.left_literal,
+                                scalar_contract_proposition.right_literal,
                                 caller.contract_require_count as u64,
                                 0u64
                             )),
                         false ->
-                            |ranges|::satisfy(left_iv, right_iv, same_val, req.relation_tag) || (left_arg_id != 0u64 && right_arg_id != 0u64 && caller_requires_directly_proves(
+                            |ranges|::satisfy(left_iv, right_iv, same_value, scalar_contract_proposition.relation_tag) || (left_argument_id != 0u64
+                                && right_argument_id != 0u64 && caller_requires_directly_proves(
                                 input,
                                 caller,
-                                left_arg_id,
-                                right_arg_id,
-                                req.relation_tag,
+                                left_argument_id,
+                                right_argument_id,
+                                scalar_contract_proposition.relation_tag,
                                 caller.contract_require_count as u64,
                                 0u64
                             ))
                     };
                     match ok {
-                        true -> call_args_satisfy_callee_requires(input, caller, callee, arg_start, arg_count, environment, count, offset + 1u64),
+                        true -> call_args_satisfy_callee_requires(input, caller, callee, argument_start, argument_count, environment, count, offset + 1u64),
                         false -> false
                     }
                 }
@@ -611,16 +616,16 @@ machine eval_block_ops_intervals(
         true -> {},
         false -> {
             let operation: |scalar|::ScalarOperation = input.ops[slot];
-            let res_id: u64 = operation.result.id;
-            let res_ty: |scalar|::ScalarType = operation.result.scalar_type;
-            let res_range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(res_ty);
-            match res_id > 0u64 && res_id < 256u64 && res_range.valid {
+            let result_id: u64 = operation.result.id;
+            let result_type: |scalar|::ScalarType = operation.result.scalar_type;
+            let result_range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(result_type);
+            match result_id > 0u64 && result_id < 256u64 && result_range.valid {
                 true -> {
                     let full: |ranges|::ScalarInterval = |ranges|::ScalarInterval {
                         valid: true,
-                        lo: res_range.minimum,
-                        hi: res_range.maximum,
-                        ty: res_ty,
+                        lo: result_range.minimum,
+                        hi: result_range.maximum,
+                        ty: result_type,
                         ..
                     };
                     let left_iv: |ranges|::ScalarInterval = match operation.left > 0u64 && operation.left < 256u64 {
@@ -642,17 +647,17 @@ machine eval_block_ops_intervals(
                                 true -> environment[sop.id_b],
                                 false -> |ranges|::ScalarInterval { .. }
                             };
-                            |ranges|::structural(sop.op_tag, sop.sub_tag, a_iv, b_iv, res_ty)
+                            |ranges|::structural(sop.op_tag, sop.sub_tag, a_iv, b_iv, result_type)
                         },
                         operation.kind == |scalar|::SCALAR_CALL -> {
-                            let callee_idx: u64 = find_machine_index_by_id(input, operation.callee, 0u64);
-                            match callee_idx < input.machine_count && callee_idx < |canon|::CANONICAL_MAX_MACHINES {
+                            let callee_index: u64 = find_machine_index_by_id(input, operation.callee, 0u64);
+                            match callee_index < input.machine_count && callee_index < |canon|::CANONICAL_MAX_MACHINES {
                                 false -> full,
                                 true -> {
-                                    let callee: |canon|::PublishedMachineSpec = input.machines[callee_idx];
+                                    let callee: |canon|::PublishedMachineSpec = input.machines[callee_index];
                                     match callee.contract_ensure_count > 0u32 && callee.param_count == operation.argument_count && |scalar|::same_type(
                                             callee.result.scalar_type,
-                                            res_ty
+                                            result_type
                                         ) && call_args_satisfy_callee_requires(
                                             input,
                                             spec,
@@ -662,7 +667,7 @@ machine eval_block_ops_intervals(
                                             environment,
                                             callee.contract_require_count as u64,
                                             0u64
-                                        ) && !call_graph_reaches_machine(input, scratch, callee_idx, m_idx) {
+                                        ) && !call_graph_reaches_machine(input, scratch, callee_index, m_idx) {
                                         true -> apply_callee_ensures_to_result(input, callee, full, callee.contract_ensure_count as u64, 0u64),
                                         false -> full
                                     }
@@ -671,7 +676,7 @@ machine eval_block_ops_intervals(
                         },
                         _ -> |ranges|::leaf(operation, left_iv, right_iv)
                     };
-                    environment[res_id] = match computed.valid {
+                    environment[result_id] = match computed.valid {
                         true -> computed,
                         false -> full
                     };
@@ -687,24 +692,24 @@ machine return_value_proves_prop(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
     environment: @[|ranges|::ScalarInterval; 256],
-    ret_val_id: u64,
+    ret_value_id: u64,
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
-    let outcome: bool8 = match ret_val_id == 0u64 || ret_val_id >= 256u64 {
+    let outcome: bool8 = match ret_value_id == 0u64 || ret_value_id >= 256u64 {
         true -> false,
         false -> {
-            let ret_iv: |ranges|::ScalarInterval = environment[ret_val_id];
-            let left_is_res: bool8 = prop.left_value_id == spec.result.id;
-            let left_id: u64 = match left_is_res {
-                true -> ret_val_id,
+            let ret_iv: |ranges|::ScalarInterval = environment[ret_value_id];
+            let left_is_result: bool8 = prop.left_value_id == spec.result.id;
+            let left_id: u64 = match left_is_result {
+                true -> ret_value_id,
                 false -> prop.left_value_id
             };
-            let right_id: u64 = match left_is_res {
+            let right_id: u64 = match left_is_result {
                 true -> prop.right_value_id,
-                false -> ret_val_id
+                false -> ret_value_id
             };
             let left_iv: |ranges|::ScalarInterval = match {
-                left_is_res -> ret_iv,
+                left_is_result -> ret_iv,
                 prop.left_value_id == 0u64 -> |ranges|::ScalarInterval {
                         valid: true,
                         lo: prop.left_literal,
@@ -716,7 +721,7 @@ machine return_value_proves_prop(
                 _ -> |ranges|::ScalarInterval { .. }
             };
             let right_iv: |ranges|::ScalarInterval = match {
-                !left_is_res -> ret_iv,
+                !left_is_result -> ret_iv,
                 prop.right_value_id == 0u64 -> |ranges|::ScalarInterval {
                         valid: true,
                         lo: prop.right_literal,
@@ -727,8 +732,8 @@ machine return_value_proves_prop(
                 prop.right_value_id < 256u64 -> environment[prop.right_value_id],
                 _ -> |ranges|::ScalarInterval { .. }
             };
-            let same_val: bool8 = left_id != 0u64 && left_id == right_id;
-            |ranges|::satisfy(left_iv, right_iv, same_val, prop.relation_tag) || (left_id != 0u64 && right_id != 0u64 && caller_requires_directly_proves(
+            let same_value: bool8 = left_id != 0u64 && left_id == right_id;
+            |ranges|::satisfy(left_iv, right_iv, same_value, prop.relation_tag) || (left_id != 0u64 && right_id != 0u64 && caller_requires_directly_proves(
                 input,
                 spec,
                 left_id,
@@ -1020,7 +1025,7 @@ machine validate_ensures_slice(
 machine validate_machine_contract_clauses(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    m_idx: u64,
+    machine_index: u64,
     spec: |canon|::PublishedMachineSpec
 ) -> bool8 {
     let rf: u64 = spec.first_contract_require as u64;
@@ -1030,12 +1035,6 @@ machine validate_machine_contract_clauses(
     let bounds_ok: bool8 = input.contract_require_count <= |canon|::CANONICAL_MAX_CONTRACT_REQUIRES && input.contract_ensure_count <= |canon|::CANONICAL_MAX_CONTRACT_ENSURES
         && rf <= input.contract_require_count && rc <= input.contract_require_count - rf && rc <= |evidence|::MAX_MACHINE_CONTRACT_PROPS && ef <= input.contract_ensure_count
         && ec <= input.contract_ensure_count - ef && ec <= |evidence|::MAX_MACHINE_CONTRACT_PROPS;
-    bounds_ok && m_idx < |canon|::CANONICAL_MAX_MACHINES && (rc == 0u64 || validate_requires_slice(input, spec, rc, 0u64)) && (ec == 0u64 || validate_ensures_slice(
-        input,
-        scratch,
-        m_idx,
-        spec,
-        ec,
-        0u64
-    ))
+    bounds_ok && machine_index < |canon|::CANONICAL_MAX_MACHINES && (rc == 0u64 || validate_requires_slice(input, spec, rc, 0u64)) && (ec == 0u64
+        || validate_ensures_slice(input, scratch, machine_index, spec, ec, 0u64))
 }

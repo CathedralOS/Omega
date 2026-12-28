@@ -89,12 +89,12 @@ fn tied_registers(ranges: &FunctionLiveRanges) -> Vec<VirtualRegisterId> {
     if ranges.tied_pairs.is_empty() {
         return Vec::new();
     }
-    let mut regs = Vec::with_capacity(ranges.tied_pairs.len() * 2);
+    let mut registers = Vec::with_capacity(ranges.tied_pairs.len() * 2);
     for row in &ranges.tied_pairs {
-        regs.push(row.use_virtual_register);
-        regs.push(row.def_virtual_register);
+        registers.push(row.use_virtual_register);
+        registers.push(row.def_virtual_register);
     }
-    regs.sort_unstable();
-    regs.dedup();
-    regs
+    registers.sort_unstable();
+    registers.dedup();
+    registers
 }

@@ -248,12 +248,12 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
 
     let m_callee = id(1);
     let m_caller = id(2);
-    let view_ty = StructuralTypeId::new(1).unwrap();
-    let view_decl = StructuralTypeDeclaration {
+    let view_type = StructuralTypeId::new(1).unwrap();
+    let view_declaration = StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: Vec::new(),
         quotient_carrier: None,
-        id: view_ty,
+        id: view_type,
         identity: TerminalIdentityIndex(1),
         owns_linear_claim: false,
         no_code_affine_cleanup: true,
@@ -272,10 +272,10 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
         let p_res = PlaceId::new(2).unwrap();
         let b_entry = BlockId::new(1).unwrap();
         let op_call = OperationId::new(1).unwrap();
-        let view_param = StructuralParameterDeclaration {
+        let view_parameter = StructuralParameterDeclaration {
             place: p_in,
             position: 0,
-            structural_type: view_ty,
+            structural_type: view_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
             qualifications: Vec::new(),
@@ -313,14 +313,14 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
             contract: MachineContract {
                 result: TerminalMachineResult::Structural(StructuralResultDeclaration {
                     place: p_in,
-                    structural_type: view_ty,
+                    structural_type: view_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     qualifications: Vec::new(),
                     projected_qualifications: Vec::new(),
                     reference_sources: Vec::new(),
                 }),
                 parameters: Vec::new(),
-                structural_parameters: vec![view_param.clone()],
+                structural_parameters: vec![view_parameter.clone()],
                 parameter_order: vec![BoundaryParameterKind::Structural],
                 ..MachineContract::empty(ContractId::new(1).unwrap())
             },
@@ -338,7 +338,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
             op_call,
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: p_res,
-                structural_type: view_ty,
+                structural_type: view_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -374,7 +374,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
                     id: p_res,
                     kind: StructuralPlaceKind::OperationResult {
                         producer: op_call,
-                        structural_type: view_ty,
+                        structural_type: view_type,
                     },
                 },
             ]
@@ -389,14 +389,14 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
             contract: MachineContract {
                 result: TerminalMachineResult::Unit,
                 parameters: Vec::new(),
-                structural_parameters: vec![view_param],
+                structural_parameters: vec![view_parameter],
                 parameter_order: vec![BoundaryParameterKind::Structural],
                 ..MachineContract::empty(ContractId::new(2).unwrap())
             },
         };
 
         let mut module = TerminalModule::for_entry(m_caller);
-        module.types.structural_types = vec![view_decl.clone()];
+        module.types.structural_types = vec![view_declaration.clone()];
         module.machines = vec![callee, caller];
         module
     };

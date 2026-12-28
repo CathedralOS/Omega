@@ -28,10 +28,10 @@ pub fn companion_wit_file_name(wasm_file_name: &str) -> String {
     let stem = wasm_file_name
         .strip_suffix(".wasm")
         .unwrap_or(wasm_file_name);
-    let mut out = String::with_capacity(stem.len() + 4);
-    out.push_str(stem);
-    out.push_str(".wit");
-    out
+    let mut output_text = String::with_capacity(stem.len() + 4);
+    output_text.push_str(stem);
+    output_text.push_str(".wit");
+    output_text
 }
 
 pub fn publish_wasm_with_companions(

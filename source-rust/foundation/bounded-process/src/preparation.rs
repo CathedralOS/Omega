@@ -112,7 +112,7 @@ impl BoundedProcessPrepared {
     ) -> io::Result<Self> {
         validate_limits(limits)?;
         #[cfg(target_os = "linux")]
-        let env_cleared = is_env_cleared(&command);
+        let environment_cleared = is_environment_cleared(&command);
         #[cfg(not(target_os = "linux"))]
         limits::configure_child_resource_limits(&mut command, limits)?;
         Ok(Self {
@@ -124,7 +124,7 @@ impl BoundedProcessPrepared {
             #[cfg(target_os = "linux")]
             create_private_files: false,
             #[cfg(target_os = "linux")]
-            env_cleared,
+            env_cleared: environment_cleared,
             private_root: None,
             stdin: None,
             stdout: None,
@@ -295,12 +295,12 @@ impl BoundedProcessPrepared {
             .map(|setup| crate::private_root::prepare_linux(self.command.get_program(), setup))
             .transpose()?;
 
-        let args = self
+        let arguments = self
             .command
             .get_args()
             .map(|argument| argument.to_os_string())
             .collect::<Vec<_>>();
-        let env_entries = self
+        let environment_entries = self
             .command
             .get_envs()
             .map(|(name, value)| (name.to_os_string(), value.map(|value| value.to_os_string())))
@@ -308,8 +308,8 @@ impl BoundedProcessPrepared {
 
         LinuxLaunchSpec::build(
             self.command.get_program(),
-            args,
-            env_entries,
+            arguments,
+            environment_entries,
             self.env_cleared,
             self.command.get_current_dir(),
             to_disposition(self.stdin),
@@ -426,7 +426,7 @@ impl BoundedProcessPrepared {
 // short-circuiting `fmt::Write` matcher that aborts on the first mismatch or
 // full prefix match without formatting the rest of the command.
 #[cfg(target_os = "linux")]
-fn is_env_cleared(command: &Command) -> bool {
+fn is_environment_cleared(command: &Command) -> bool {
     use std::fmt::{self, Write as _};
 
     struct PrefixMatcher<'a> {
@@ -590,19 +590,22 @@ mod tests {
     fn prefix_matcher_detects_env_clear_with_and_without_current_dir() {
         let mut plain = Command::new("/bin/true");
         plain.arg("alpha").env("KEY", "VALUE");
-        assert!(!is_env_cleared(&plain));
+        assert!(!is_environment_cleared(&plain));
 
         let mut cleared = Command::new("/bin/true");
         cleared.env_clear().arg("alpha").env("KEY", "VALUE");
-        assert!(is_env_cleared(&cleared));
+        assert!(is_environment_cleared(&cleared));
 
-        let mut plain_in_dir = Command::new("/bin/true");
-        plain_in_dir.current_dir("/tmp").arg("alpha");
-        assert!(!is_env_cleared(&plain_in_dir));
+        let mut plain_in_directory = Command::new("/bin/true");
+        plain_in_directory.current_dir("/tmp").arg("alpha");
+        assert!(!is_environment_cleared(&plain_in_directory));
 
-        let mut cleared_in_dir = Command::new("/bin/true");
-        cleared_in_dir.current_dir("/tmp").env_clear().arg("alpha");
-        assert!(is_env_cleared(&cleared_in_dir));
+        let mut cleared_in_directory = Command::new("/bin/true");
+        cleared_in_directory
+            .current_dir("/tmp")
+            .env_clear()
+            .arg("alpha");
+        assert!(is_environment_cleared(&cleared_in_directory));
     }
 
     #[test]

@@ -2,8 +2,8 @@
 // containers, and phase receipts.
 // Mirrors `instructions.rs`, `control_flow.rs`, and `evidence.rs` 1:1.
 
-use {backend_register_model}/register_vocabulary.omg as rv;
-use operands.omg as op;
+use {backend_register_model}/register_vocabulary.omg;
+use operands.omg;
 use addressing.omg as memory;
 
 // MachineAlternativeChoiceRule tags.
@@ -12,26 +12,26 @@ public const CHOICE_RULE_UNIQUE_APPLICABLE_IN_CATALOG_ORDER_V1: u8 = 0u8;
 public data PostAllocationMachineInstruction [copy] {
     instruction_id: u32;
     alternative_index: u32;
-    operands_range: |rv|::SliceRange;
+    operands_range: |register_vocabulary|::SliceRange;
     address: |memory|::PhysicalAddressOperation;
-    implicit_unit_uses: |rv|::RegisterUnitList6;
-    implicit_unit_defs: |rv|::RegisterUnitList6;
-    implicit_unit_clobbers: |rv|::RegisterUnitList6;
-    unit_uses: |rv|::RegisterUnitList6;
-    unit_defs: |rv|::RegisterUnitList6;
-    unit_clobbers: |rv|::RegisterUnitList6;
+    implicit_unit_uses: |register_vocabulary|::RegisterUnitList6;
+    implicit_unit_defs: |register_vocabulary|::RegisterUnitList6;
+    implicit_unit_clobbers: |register_vocabulary|::RegisterUnitList6;
+    unit_uses: |register_vocabulary|::RegisterUnitList6;
+    unit_defs: |register_vocabulary|::RegisterUnitList6;
+    unit_clobbers: |register_vocabulary|::RegisterUnitList6;
 }
 
 public data PostAllocationMachineBlock [copy] {
     block_id: u32;
-    instructions_range: |rv|::SliceRange;
+    instructions_range: |register_vocabulary|::SliceRange;
 }
 
 public data PostAllocationMachineFunction [copy] {
     machine_id: u64;
     local_storage_slot_count: u32;
     outgoing_argument_count: u32;
-    blocks_range: |rv|::SliceRange;
+    blocks_range: |register_vocabulary|::SliceRange;
 }
 
 public data PostAllocationMachinePhaseReceipt [copy] {
@@ -46,7 +46,7 @@ public data OptFootprintIndex [copy] {
 
 public machine find_operand_footprint(
     inst: @PostAllocationMachineInstruction,
-    operand_pool: @[|op|::PhysicalOperandFootprint],
+    operand_pool: @[|operands|::PhysicalOperandFootprint],
     operand: u16
 ) -> OptFootprintIndex {
     let start: u64 = inst.operands_range.start;
@@ -55,7 +55,7 @@ public machine find_operand_footprint(
         true -> {
             match end <= operand_pool.length {
                 true -> {
-                    let sub: @[|op|::PhysicalOperandFootprint] = @operand_pool[start..end];
+                    let sub: @[|operands|::PhysicalOperandFootprint] = @operand_pool[start..end];
                     let offset: u64 = operand as u64;
                     match offset < sub.length {
                         true -> {
@@ -80,7 +80,7 @@ public machine find_operand_footprint(
     outcome
 
     machine scan(
-        pool: @[|op|::PhysicalOperandFootprint],
+        pool: @[|operands|::PhysicalOperandFootprint],
         entry_index: u64,
         end: u64,
         target: u16
@@ -102,7 +102,7 @@ public machine find_operand_footprint(
 
 public machine count_function_instructions(
     blocks: @[PostAllocationMachineBlock],
-    blocks_range: |rv|::SliceRange
+    blocks_range: |register_vocabulary|::SliceRange
 ) -> u64 {
     transition blocks_range.start <= blocks_range.end && blocks_range.end <= blocks.length {
         true -> sum_loop(blocks, blocks_range.start, blocks_range.end, 0u64),
@@ -122,7 +122,7 @@ public machine count_function_instructions(
         let outcome: u64 = match index < end {
             false -> accumulator,
             _ -> {
-                let ir: |rv|::SliceRange = blocks[index].instructions_range;
+                let ir: |register_vocabulary|::SliceRange = blocks[index].instructions_range;
                 let byte_length: u64 = match ir.start <= ir.end {
                     true -> ir.end - ir.start,
                     _ -> 0u64

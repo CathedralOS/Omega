@@ -8,11 +8,11 @@ use installed/installed_prelude.omg as installed;
 use installed/installed_core.omg as core;
 use installed/installed_library.omg as optional_files;
 use {build_inputs_import_resolution}/file_imports.omg as files;
-use {compiler_facade_build_inputs}/imports.omg as ids;
+use {compiler_facade_build_inputs}/imports.omg;
 use {build_inputs}/package_construction.omg as bytes;
 use {build_inputs}/dependency_graph.omg as graph;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
@@ -128,7 +128,7 @@ public data DynamicEntryImportsAllocation {
 
 public machine allocate_imports(
 ) -> DynamicEntryImportsAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicEntryImportsAllocation = match |dynamic_buffer|::allocate::<Occurrence>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicEntryImportsAllocation::Failed,
@@ -157,7 +157,7 @@ machine allocate_owners(
     paths: |dynamic_buffer|::DynamicBuffer<u8>,
     local_paths: |dynamic_buffer|::DynamicBuffer<|custody|::TextSpan>
 ) -> DynamicEntryImportsAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicEntryImportsAllocation = match |dynamic_buffer|::allocate::<u64>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -206,7 +206,7 @@ machine reserve_local(
     imports: @mutable DynamicEntryImports,
     name_bytes: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let used: u64 = imports.header.used;
     let count: u64 = imports.header.local_count;
@@ -228,7 +228,7 @@ public machine reserve_request(
     name_bytes: u64,
     package: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = imports.header.count;
     let packages: u64 = imports.header.package_count;
@@ -243,7 +243,7 @@ public machine enqueue_dynamic(
     owner: u64,
     imports: @mutable DynamicEntryImports
 ) -> u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u64 = match reserve_local(imports, name.length) {
         false -> INVALID_SLOT,
@@ -264,8 +264,8 @@ public machine select_dynamic(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    root: |ids|::Identifier,
-    members: @[|ids|::Identifier],
+    root: |imports|::Identifier,
+    members: @[|imports|::Identifier],
     ordinal: u64,
     imports: @mutable DynamicEntryImports,
     context: Scope,
@@ -273,7 +273,7 @@ public machine select_dynamic(
     edges: @[|graph|::PackageDependencyEdge],
     aliases: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // Joined identifiers and the package root are disjoint parts of this source.
     reserve_request(imports, source.length, context in Scope::Build) && select_import_slices(
@@ -299,7 +299,7 @@ public machine select_dynamic(
 public machine release_dynamic_entry_imports(
     imports: DynamicEntryImports
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { header as _, edges, paths, local_paths, owners, packages } = move imports;
     |dynamic_buffer|::release::<Occurrence>(move edges);
@@ -318,7 +318,7 @@ public data DynamicSelectionBuffers [linear] {
 public machine release_dynamic_selection_buffers(
     buffers: DynamicSelectionBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { active, edges, expanded } = move buffers;
     |dynamic_buffer|::release::<bool8>(move active);
@@ -472,15 +472,15 @@ public machine request_slices(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    root: |ids|::Identifier,
-    members: @[|ids|::Identifier],
+    root: |imports|::Identifier,
+    members: @[|imports|::Identifier],
     ordinal: u64,
     header: @mutable EntryImportsHeader,
-    edges_buf: @mutable [Occurrence],
+    edges_buffer: @mutable [Occurrence],
     paths: @mutable [u8],
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64],
-    packages_buf: @mutable [PendingPackage]
+    packages_buffer: @mutable [PendingPackage]
 ) -> bool8 {
     let empty_packages: [|graph|::PackageKeyDigest; 0] = [];
     let empty_edges: [|graph|::PackageDependencyEdge; 0] = [];
@@ -492,11 +492,11 @@ public machine request_slices(
         members,
         ordinal,
         header,
-        edges_buf,
+        edges_buffer,
         paths,
         local_paths,
         owners,
-        packages_buf,
+        packages_buffer,
         Scope::Build,
         @empty_packages[..],
         @empty_edges[..],
@@ -508,8 +508,8 @@ public machine request(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    root: |ids|::Identifier,
-    members: @[|ids|::Identifier],
+    root: |imports|::Identifier,
+    members: @[|imports|::Identifier],
     ordinal: u64,
     imports: @mutable EntryImports
 ) -> bool8 {
@@ -520,8 +520,8 @@ machine request_in_scope(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    root: |ids|::Identifier,
-    members: @[|ids|::Identifier],
+    root: |imports|::Identifier,
+    members: @[|imports|::Identifier],
     ordinal: u64,
     imports: @mutable EntryImports,
     context: Scope
@@ -535,15 +535,15 @@ public machine select_import_slices(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    root: |ids|::Identifier,
-    members: @[|ids|::Identifier],
+    root: |imports|::Identifier,
+    members: @[|imports|::Identifier],
     ordinal: u64,
     header: @mutable EntryImportsHeader,
-    edges_buf: @mutable [Occurrence],
+    edges_buffer: @mutable [Occurrence],
     paths: @mutable [u8],
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64],
-    packages_buf: @mutable [PendingPackage],
+    packages_buffer: @mutable [PendingPackage],
     context: Scope,
     packages: @[|graph|::PackageKeyDigest],
     edges: @[|graph|::PackageDependencyEdge],
@@ -554,7 +554,7 @@ public machine select_import_slices(
         false -> |files|::SCOPE_PRODUCT
     };
     let at: u64 = header.count;
-    let location: |ids|::Location = |ids|::locate(source.length, source_id, generation, root);
+    let location: |imports|::Location = |imports|::locate(source.length, source_id, generation, root);
     let start: u64 = location.start;
     let end: u64 = location.end;
     let outcome: bool8 = match {
@@ -564,8 +564,8 @@ public machine select_import_slices(
         header.capture_only && !location.missing -> true,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
         _ -> {
-            mutable text: |ids|::IdentifierTextArena;
-            let name: @[u8] = |ids|::join(source, @mutable text, members);
+            mutable text: |imports|::IdentifierTextArena;
+            let name: @[u8] = |imports|::join(source, @mutable text, members);
             match name.length > 0 {
                 false -> false,
                 true -> {
@@ -575,11 +575,12 @@ public machine select_import_slices(
                     };
                     match {
                         owner > packages.length -> false,
-                        location.missing -> local_path_slices(name, source_id, ordinal, owner, header, edges_buf, paths, local_paths, owners),
+                        location.missing -> local_path_slices(name, source_id, ordinal, owner, header, edges_buffer, paths, local_paths, owners),
                         start >= end || end > source.length -> false,
                         !|bytes|::bytes_equal(@source[start..end], "omega") ->
                             match context {
-                                Scope::Build -> pending_package_slices(@source[start..end], name, source_id, generation, ordinal, header, paths, packages_buf),
+                                Scope::Build ->
+                                    pending_package_slices(@source[start..end], name, source_id, generation, ordinal, header, paths, packages_buffer),
                                 Scope::Standalone -> false,
                                 Scope::Product { root as entry } -> {
                                     let slot: u64 = dependency(entry, packages, edges, aliases, owner, @source[start..end]);
@@ -589,21 +590,21 @@ public machine select_import_slices(
                                         ordinal,
                                         slot + 1,
                                         header,
-                                        edges_buf,
+                                        edges_buffer,
                                         paths,
                                         local_paths,
                                         owners
                                     )
                                 }
                             },
-                        at >= edges_buf.length -> false,
+                        at >= edges_buffer.length -> false,
                         _ -> {
                             let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
                             let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(scope, name, slot < FILE_COUNT);
                             match route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
                                 false -> false,
                                 true -> {
-                                    edges_buf[at] = Occurrence {
+                                    edges_buffer[at] = Occurrence {
                                         importer: Importer::Authored { source_id: source_id },
                                         ordinal: ordinal,
                                         target: Target::Installed { slot: slot }
@@ -624,7 +625,7 @@ public machine select_import_slices(
         length: u64,
         source_id: u64,
         generation: u32,
-        members: @[|ids|::Identifier],
+        members: @[|imports|::Identifier],
         index: u64
     ) -> bool8
         requires index <= members.length
@@ -632,7 +633,7 @@ public machine select_import_slices(
     {
         let outcome: bool8 = match {
             index == members.length -> true,
-            !|ids|::locate(length, source_id, generation, members[index]).valid -> false,
+            !|imports|::locate(length, source_id, generation, members[index]).valid -> false,
             _ -> valid_members(length, source_id, generation, members, index + 1)
         };
         outcome
@@ -666,8 +667,8 @@ public machine select_import(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    root: |ids|::Identifier,
-    members: @[|ids|::Identifier],
+    root: |imports|::Identifier,
+    members: @[|imports|::Identifier],
     ordinal: u64,
     imports: @mutable EntryImports,
     context: Scope,
@@ -761,13 +762,13 @@ machine pending_package_slices(
     ordinal: u64,
     header: @mutable EntryImportsHeader,
     paths: @mutable [u8],
-    packages_buf: @mutable [PendingPackage]
+    packages_buffer: @mutable [PendingPackage]
 ) -> bool8 {
     let at: u64 = header.package_count;
     let used: u64 = header.used;
     let start: u64 = used +| root.length;
     let outcome: bool8 = match {
-        generation == 0 || header.entry_length != 0 || at >= packages_buf.length -> false,
+        generation == 0 || header.entry_length != 0 || at >= packages_buffer.length -> false,
         start <= used || start > paths.length || start - used != root.length -> false,
         _ -> {
             let limit: u64 = write_path(paths, start, name);
@@ -775,7 +776,7 @@ machine pending_package_slices(
                 false -> false,
                 true -> {
                     |source_bytes|::copy(@mutable paths[used..start], root);
-                    packages_buf[at] = PendingPackage {
+                    packages_buffer[at] = PendingPackage {
                         source_id: source_id,
                         generation: generation,
                         ordinal: ordinal,
@@ -804,13 +805,13 @@ machine local_path_slices(
     ordinal: u64,
     owner: u64,
     header: @mutable EntryImportsHeader,
-    edges_buf: @mutable [Occurrence],
+    edges_buffer: @mutable [Occurrence],
     paths: @mutable [u8],
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64]
 ) -> bool8 {
     let at: u64 = header.count;
-    let outcome: bool8 = match at < edges_buf.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
+    let outcome: bool8 = match at < edges_buffer.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
         false -> false,
         true -> {
             let reserved: Reservation = reserve_slices(name, owner, header, paths, local_paths, owners);
@@ -822,7 +823,7 @@ machine local_path_slices(
                         Reservation::Local { slot } -> Target::Local { slot: slot },
                         _ -> Target::Entry
                     };
-                    edges_buf[at] = Occurrence {
+                    edges_buffer[at] = Occurrence {
                         importer: Importer::Authored { source_id: source_id },
                         ordinal: ordinal,
                         target: target

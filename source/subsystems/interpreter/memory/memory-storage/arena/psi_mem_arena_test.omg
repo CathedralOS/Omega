@@ -1,4 +1,4 @@
-use arena/psi_mem_arena.omg as mem;
+use arena/psi_mem_arena.omg;
 
 public trait PsiMemArenaTests {
     machine run()
@@ -9,7 +9,8 @@ machine assert_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -20,20 +21,21 @@ machine assert_true(
 
 public machine test_scalar_machine_zero_overhead_reset()
     satisfies PsiMemArenaTests::run
-    crashes? Trap {
-    mutable arena: |mem|::PsiMemArena;
-    |mem|::psi_mem_arena_init(@mutable arena);
+    crashes? Trap
+{
+    mutable arena: |psi_mem_arena|::PsiMemArena;
+    |psi_mem_arena|::psi_mem_arena_init(@mutable arena);
     mutable empty_spill: [u8; 0];
 
     // Pure scalar machine never activates the arena; zero-size allocation stays inactive.
-    assert_true(!|mem|::psi_mem_is_active(@arena));
-    let zero_alloc: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 0u64, 8u64);
-    assert_true(zero_alloc.status == |mem|::MEM_OK && zero_alloc.address == 0u64);
-    assert_true(!|mem|::psi_mem_is_active(@arena));
+    assert_true(!|psi_mem_arena|::psi_mem_is_active(@arena));
+    let zero_allocation: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 0u64, 8u64);
+    assert_true(zero_allocation.status == |psi_mem_arena|::MEM_OK && zero_allocation.address == 0u64);
+    assert_true(!|psi_mem_arena|::psi_mem_is_active(@arena));
 
     // Repeated resets clear 0 bytes in O(1).
-    |mem|::psi_mem_reset(@mutable arena, @mutable empty_spill[..]);
-    |mem|::psi_mem_reset(@mutable arena, @mutable empty_spill[..]);
+    |psi_mem_arena|::psi_mem_reset(@mutable arena, @mutable empty_spill[..]);
+    |psi_mem_arena|::psi_mem_reset(@mutable arena, @mutable empty_spill[..]);
     assert_true(arena.reset_count == 2u64);
     assert_true(arena.total_bytes_cleared == 0u64);
     assert_true(arena.peak_bytes == 0u64);
@@ -41,48 +43,49 @@ public machine test_scalar_machine_zero_overhead_reset()
 
 public machine test_inline_alloc_aligned_le_rw_and_dirty_reset()
     satisfies PsiMemArenaTests::run
-    crashes? Trap {
-    mutable arena: |mem|::PsiMemArena;
-    |mem|::psi_mem_arena_init(@mutable arena);
+    crashes? Trap
+{
+    mutable arena: |psi_mem_arena|::PsiMemArena;
+    |psi_mem_arena|::psi_mem_arena_init(@mutable arena);
     mutable empty_spill: [u8; 0];
 
     // Sentinel byte beyond the dirty region must never be touched by O(dirty) reset.
     arena.inline_slab[512u64] = 171u8;
 
-    let a_u8: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 1u64, 1u64);
-    let a_u16: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 2u64, 2u64);
-    let a_u32: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 4u64, 4u64);
-    let a_u64: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 8u64, 8u64);
-    assert_true(a_u8.status == |mem|::MEM_OK && a_u8.address == 0u64);
-    assert_true(a_u16.status == |mem|::MEM_OK && a_u16.address == 2u64);
-    assert_true(a_u32.status == |mem|::MEM_OK && a_u32.address == 4u64);
-    assert_true(a_u64.status == |mem|::MEM_OK && a_u64.address == 8u64);
-    assert_true(|mem|::psi_mem_is_active(@arena) && arena.used_bytes == 16u64 && arena.dirty_bytes == 16u64);
+    let a_u8: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 1u64, 1u64);
+    let a_u16: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 2u64, 2u64);
+    let a_u32: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 4u64, 4u64);
+    let a_u64: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 8u64, 8u64);
+    assert_true(a_u8.status == |psi_mem_arena|::MEM_OK && a_u8.address == 0u64);
+    assert_true(a_u16.status == |psi_mem_arena|::MEM_OK && a_u16.address == 2u64);
+    assert_true(a_u32.status == |psi_mem_arena|::MEM_OK && a_u32.address == 4u64);
+    assert_true(a_u64.status == |psi_mem_arena|::MEM_OK && a_u64.address == 8u64);
+    assert_true(|psi_mem_arena|::psi_mem_is_active(@arena) && arena.used_bytes == 16u64 && arena.dirty_bytes == 16u64);
 
     // Little-endian store & load round-trips.
-    assert_true(|mem|::psi_mem_store_u8(@mutable arena, @mutable empty_spill[..], a_u8.address, 205u8) == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_store_u16(@mutable arena, @mutable empty_spill[..], a_u16.address, 48879u16) == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_store_u32(@mutable arena, @mutable empty_spill[..], a_u32.address, 305419896u32) == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_store_u64(@mutable arena, @mutable empty_spill[..], a_u64.address, 81985529216486895u64) == |mem|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_store_u8(@mutable arena, @mutable empty_spill[..], a_u8.address, 205u8) == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_store_u16(@mutable arena, @mutable empty_spill[..], a_u16.address, 48879u16) == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_store_u32(@mutable arena, @mutable empty_spill[..], a_u32.address, 305419896u32) == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_store_u64(@mutable arena, @mutable empty_spill[..], a_u64.address, 81985529216486895u64) == |psi_mem_arena|::MEM_OK);
 
-    let r_u8: |mem|::MemLoadResult = |mem|::psi_mem_load_u8(@arena, @empty_spill[..], a_u8.address);
-    let r_u16: |mem|::MemLoadResult = |mem|::psi_mem_load_u16(@arena, @empty_spill[..], a_u16.address);
-    let r_u32: |mem|::MemLoadResult = |mem|::psi_mem_load_u32(@arena, @empty_spill[..], a_u32.address);
-    let r_u64: |mem|::MemLoadResult = |mem|::psi_mem_load_u64(@arena, @empty_spill[..], a_u64.address);
-    assert_true(r_u8.status == |mem|::MEM_OK && r_u8.value == 205u64);
-    assert_true(r_u16.status == |mem|::MEM_OK && r_u16.value == 48879u64);
-    assert_true(r_u32.status == |mem|::MEM_OK && r_u32.value == 305419896u64);
-    assert_true(r_u64.status == |mem|::MEM_OK && r_u64.value == 81985529216486895u64);
+    let r_u8: |psi_mem_arena|::MemLoadResult = |psi_mem_arena|::psi_mem_load_u8(@arena, @empty_spill[..], a_u8.address);
+    let r_u16: |psi_mem_arena|::MemLoadResult = |psi_mem_arena|::psi_mem_load_u16(@arena, @empty_spill[..], a_u16.address);
+    let r_u32: |psi_mem_arena|::MemLoadResult = |psi_mem_arena|::psi_mem_load_u32(@arena, @empty_spill[..], a_u32.address);
+    let r_u64: |psi_mem_arena|::MemLoadResult = |psi_mem_arena|::psi_mem_load_u64(@arena, @empty_spill[..], a_u64.address);
+    assert_true(r_u8.status == |psi_mem_arena|::MEM_OK && r_u8.value == 205u64);
+    assert_true(r_u16.status == |psi_mem_arena|::MEM_OK && r_u16.value == 48879u64);
+    assert_true(r_u32.status == |psi_mem_arena|::MEM_OK && r_u32.value == 305419896u64);
+    assert_true(r_u64.status == |psi_mem_arena|::MEM_OK && r_u64.value == 81985529216486895u64);
 
     // Negative twins: non-power-of-two align, unaligned access, and out-of-bounds access.
-    let bad_align: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 4u64, 3u64);
-    assert_true(bad_align.status == |mem|::MEM_ERR_ALIGNMENT);
-    assert_true(|mem|::psi_mem_load_u32(@arena, @empty_spill[..], 2u64).status == |mem|::MEM_ERR_ALIGNMENT);
-    assert_true(|mem|::psi_mem_load_u64(@arena, @empty_spill[..], 16u64).status == |mem|::MEM_ERR_OUT_OF_BOUNDS);
+    let bad_align: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 4u64, 3u64);
+    assert_true(bad_align.status == |psi_mem_arena|::MEM_ERR_ALIGNMENT);
+    assert_true(|psi_mem_arena|::psi_mem_load_u32(@arena, @empty_spill[..], 2u64).status == |psi_mem_arena|::MEM_ERR_ALIGNMENT);
+    assert_true(|psi_mem_arena|::psi_mem_load_u64(@arena, @empty_spill[..], 16u64).status == |psi_mem_arena|::MEM_ERR_OUT_OF_BOUNDS);
 
     // O(dirty) reset clears exactly 16 bytes, leaving sentinel at [512] untouched.
-    |mem|::psi_mem_reset(@mutable arena, @mutable empty_spill[..]);
-    assert_true(!|mem|::psi_mem_is_active(@arena));
+    |psi_mem_arena|::psi_mem_reset(@mutable arena, @mutable empty_spill[..]);
+    assert_true(!|psi_mem_arena|::psi_mem_is_active(@arena));
     assert_true(arena.used_bytes == 0u64 && arena.dirty_bytes == 0u64);
     assert_true(arena.total_bytes_cleared == 16u64);
     assert_true(arena.inline_slab[0u64] == 0u8 && arena.inline_slab[15u64] == 0u8);
@@ -91,42 +94,43 @@ public machine test_inline_alloc_aligned_le_rw_and_dirty_reset()
 
 public machine test_growable_spill_beyond_16kib_and_cross_boundary_slice()
     satisfies PsiMemArenaTests::run
-    crashes? Trap {
-    mutable arena: |mem|::PsiMemArena;
-    |mem|::psi_mem_arena_init(@mutable arena);
+    crashes? Trap
+{
+    mutable arena: |psi_mem_arena|::PsiMemArena;
+    |psi_mem_arena|::psi_mem_arena_init(@mutable arena);
 
     // Fill inline slab up to 16380 bytes (4 bytes shy of 16 KiB boundary).
-    let fill: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 16380u64, 1u64);
-    assert_true(fill.status == |mem|::MEM_OK && fill.address == 0u64);
+    let fill: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 16380u64, 1u64);
+    assert_true(fill.status == |psi_mem_arena|::MEM_OK && fill.address == 0u64);
 
     // Requesting 16 more bytes with 0 spill reports MEM_ERR_NEEDS_GROWTH (12 spill bytes needed).
-    let needs_grow: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 16u64, 1u64);
-    assert_true(needs_grow.status == |mem|::MEM_ERR_NEEDS_GROWTH && needs_grow.required_spill_bytes == 12u64);
+    let needs_grow: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 16u64, 1u64);
+    assert_true(needs_grow.status == |psi_mem_arena|::MEM_ERR_NEEDS_GROWTH && needs_grow.required_spill_bytes == 12u64);
 
     // Caller supplies a 128-byte spill slice -> allocation succeeds straddling 16384!
     mutable spill: [u8; 128];
     spill[64u64] = 222u8;
-    let straddle: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, spill.length, 16u64, 1u64);
-    assert_true(straddle.status == |mem|::MEM_OK && straddle.address == 16380u64);
+    let straddle: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, spill.length, 16u64, 1u64);
+    assert_true(straddle.status == |psi_mem_arena|::MEM_OK && straddle.address == 16380u64);
 
     // Write and read back a 16-byte slice straddling [16380..16396).
     let payload: [u8; 16] = [
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8
     ];
-    assert_true(|mem|::psi_mem_write_slice(@mutable arena, @mutable spill[..], straddle.address, @payload[..]) == |mem|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_write_slice(@mutable arena, @mutable spill[..], straddle.address, @payload[..]) == |psi_mem_arena|::MEM_OK);
     mutable readback: [u8; 16];
-    assert_true(|mem|::psi_mem_read_slice(@arena, @spill[..], straddle.address, @mutable readback[..]) == |mem|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_read_slice(@arena, @spill[..], straddle.address, @mutable readback[..]) == |psi_mem_arena|::MEM_OK);
     assert_true(readback[0u64] == 1u8 && readback[3u64] == 4u8 && readback[4u64] == 5u8 && readback[15u64] == 16u8);
 
     // Also allocate an aligned u64 wholly inside the spill region and verify LE round-trip.
-    let spill_u64: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, spill.length, 8u64, 8u64);
-    assert_true(spill_u64.status == |mem|::MEM_OK && spill_u64.address == 16400u64);
-    assert_true(|mem|::psi_mem_store_u64(@mutable arena, @mutable spill[..], spill_u64.address, 1234567890123456789u64) == |mem|::MEM_OK);
-    let loaded: |mem|::MemLoadResult = |mem|::psi_mem_load_u64(@arena, @spill[..], spill_u64.address);
-    assert_true(loaded.status == |mem|::MEM_OK && loaded.value == 1234567890123456789u64);
+    let spill_u64: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, spill.length, 8u64, 8u64);
+    assert_true(spill_u64.status == |psi_mem_arena|::MEM_OK && spill_u64.address == 16400u64);
+    assert_true(|psi_mem_arena|::psi_mem_store_u64(@mutable arena, @mutable spill[..], spill_u64.address, 1234567890123456789u64) == |psi_mem_arena|::MEM_OK);
+    let loaded: |psi_mem_arena|::MemLoadResult = |psi_mem_arena|::psi_mem_load_u64(@arena, @spill[..], spill_u64.address);
+    assert_true(loaded.status == |psi_mem_arena|::MEM_OK && loaded.value == 1234567890123456789u64);
 
     // O(dirty) reset clears inline [0..16384) + spill [0..24), leaving spill[64] untouched!
-    |mem|::psi_mem_reset(@mutable arena, @mutable spill[..]);
+    |psi_mem_arena|::psi_mem_reset(@mutable arena, @mutable spill[..]);
     assert_true(arena.total_bytes_cleared == 16408u64);
     assert_true(spill[0u64] == 0u8 && spill[23u64] == 0u8);
     assert_true(spill[64u64] == 222u8);
@@ -134,189 +138,268 @@ public machine test_growable_spill_beyond_16kib_and_cross_boundary_slice()
 
 public machine test_extent_root_split_attenuate_and_merge()
     satisfies PsiMemArenaTests::run
-    crashes? Trap {
-    let root: |mem|::PsiExtent = |mem|::psi_extent_issue_root(0u64, 64u64, |mem|::EXTENT_PERM_RW, 7u32);
+    crashes? Trap
+{
+    let root: |psi_mem_arena|::PsiExtent = |psi_mem_arena|::psi_extent_issue_root(0u64, 64u64, |psi_mem_arena|::EXTENT_PERM_RW, 7u32);
     assert_true(root.alive && root.len == 64u64 && root.lineage_depth == 0u8);
 
-    let split: |mem|::ExtentSplitResult = |mem|::psi_extent_split_at(root, 24u64);
-    assert_true(split.status == |mem|::EXTENT_OK);
+    let split: |psi_mem_arena|::ExtentSplitResult = |psi_mem_arena|::psi_extent_split_at(root, 24u64);
+    assert_true(split.status == |psi_mem_arena|::EXTENT_OK);
     assert_true(split.left.base == 0u64 && split.left.len == 24u64 && split.left.lineage_depth == 1u8);
     assert_true(split.right.base == 24u64 && split.right.len == 40u64 && split.right.lineage_depth == 1u8);
 
     // Out-of-bounds split rejected.
-    let bad_split: |mem|::ExtentSplitResult = |mem|::psi_extent_split_at(root, 65u64);
-    assert_true(bad_split.status == |mem|::EXTENT_ERR_INVALID_SPLIT);
+    let bad_split: |psi_mem_arena|::ExtentSplitResult = |psi_mem_arena|::psi_extent_split_at(root, 65u64);
+    assert_true(bad_split.status == |psi_mem_arena|::EXTENT_ERR_INVALID_SPLIT);
 
     // Monotonic attenuation succeeds; widening fails closed.
-    let ro_left: |mem|::ExtentOpResult = |mem|::psi_extent_attenuate(split.left, |mem|::EXTENT_PERM_READ);
-    assert_true(ro_left.status == |mem|::EXTENT_OK && ro_left.extent.perms == |mem|::EXTENT_PERM_READ);
-    let widen_denied: |mem|::ExtentOpResult = |mem|::psi_extent_attenuate(ro_left.extent, |mem|::EXTENT_PERM_RW);
-    assert_true(widen_denied.status == |mem|::EXTENT_ERR_WIDENING_DENIED);
+    let ro_left: |psi_mem_arena|::ExtentOpResult = |psi_mem_arena|::psi_extent_attenuate(split.left, |psi_mem_arena|::EXTENT_PERM_READ);
+    assert_true(ro_left.status == |psi_mem_arena|::EXTENT_OK && ro_left.extent.perms == |psi_mem_arena|::EXTENT_PERM_READ);
+    let widen_denied: |psi_mem_arena|::ExtentOpResult = |psi_mem_arena|::psi_extent_attenuate(ro_left.extent, |psi_mem_arena|::EXTENT_PERM_RW);
+    assert_true(widen_denied.status == |psi_mem_arena|::EXTENT_ERR_WIDENING_DENIED);
 
     // Reversed sibling merge rejected; ordered sibling merge restores parent with intersected perms.
-    let wrong_order: |mem|::ExtentOpResult = |mem|::psi_extent_merge(split.right, ro_left.extent);
-    assert_true(wrong_order.status == |mem|::EXTENT_ERR_NOT_SIBLINGS);
-    let merged: |mem|::ExtentOpResult = |mem|::psi_extent_merge(ro_left.extent, split.right);
-    assert_true(merged.status == |mem|::EXTENT_OK);
+    let wrong_order: |psi_mem_arena|::ExtentOpResult = |psi_mem_arena|::psi_extent_merge(split.right, ro_left.extent);
+    assert_true(wrong_order.status == |psi_mem_arena|::EXTENT_ERR_NOT_SIBLINGS);
+    let merged: |psi_mem_arena|::ExtentOpResult = |psi_mem_arena|::psi_extent_merge(ro_left.extent, split.right);
+    assert_true(merged.status == |psi_mem_arena|::EXTENT_OK);
     assert_true(merged.extent.base == 0u64 && merged.extent.len == 64u64);
-    assert_true(merged.extent.perms == |mem|::EXTENT_PERM_READ && merged.extent.lineage_depth == 0u8);
+    assert_true(merged.extent.perms == |psi_mem_arena|::EXTENT_PERM_READ && merged.extent.lineage_depth == 0u8);
 }
 
 public machine test_init_bitset_cross_frame_refs_scalar_loans_and_free()
     satisfies PsiMemArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Per-byte init bitset across word boundaries (byte 62..67).
-    mutable init_bits: [u64; 2] = [0u64, 0u64];
-    assert_true(!|mem|::psi_mem_is_range_initialized(@init_bits[..], 62u64, 5u64));
-    assert_true(|mem|::psi_mem_mark_initialized(@mutable init_bits[..], 62u64, 5u64) == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_is_range_initialized(@init_bits[..], 62u64, 5u64));
-    assert_true(!|mem|::psi_mem_is_range_initialized(@init_bits[..], 61u64, 6u64));
-    assert_true(!|mem|::psi_mem_is_range_initialized(@init_bits[..], 62u64, 6u64));
+    mutable initial_bits: [u64; 2] = [0u64, 0u64];
+    assert_true(!|psi_mem_arena|::psi_mem_is_range_initialized(@initial_bits[..], 62u64, 5u64));
+    assert_true(|psi_mem_arena|::psi_mem_mark_initialized(@mutable initial_bits[..], 62u64, 5u64) == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_is_range_initialized(@initial_bits[..], 62u64, 5u64));
+    assert_true(!|psi_mem_arena|::psi_mem_is_range_initialized(@initial_bits[..], 61u64, 6u64));
+    assert_true(!|psi_mem_arena|::psi_mem_is_range_initialized(@initial_bits[..], 62u64, 6u64));
 
     // 2. Cross-frame borrows: shared+shared allowed, mutable overlap rejected, frame-escape refused.
-    mutable extents: [|mem|::ArenaExtentSlot; 2] = [
-        |mem|::ArenaExtentSlot {
+    mutable extents: [|psi_mem_arena|::ArenaExtentSlot; 2] = [
+        |psi_mem_arena|::ArenaExtentSlot {
             base: 16u64,
             len: 64u64,
-            perms: |mem|::EXTENT_PERM_RWF,
-            state: |mem|::EXTENT_STATE_LIVE
+            perms: |psi_mem_arena|::EXTENT_PERM_RWF,
+            state: |psi_mem_arena|::EXTENT_STATE_LIVE
         },
-        |mem|::ArenaExtentSlot {
+        |psi_mem_arena|::ArenaExtentSlot {
             base: 80u64,
             len: 32u64,
-            perms: |mem|::EXTENT_PERM_RW,
-            state: |mem|::EXTENT_STATE_LIVE
+            perms: |psi_mem_arena|::EXTENT_PERM_RW,
+            state: |psi_mem_arena|::EXTENT_STATE_LIVE
         }
     ];
-    mutable refs: [|mem|::ArenaRefSlot; 4];
-    mutable loans: [|mem|::ArenaLoanScope; 4];
+    mutable refs: [|psi_mem_arena|::ArenaRefSlot; 4];
+    mutable loans: [|psi_mem_arena|::ArenaLoanScope; 4];
 
-    let second_value: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], 0u64, 1u32, 0u64, 16u64, 1u64, false);
-    assert_true(second_value.status == |mem|::MEM_OK && second_value.handle == 1u32 && second_value.next_count == 1u64);
-    let r2: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], second_value.next_count, 1u32, 8u64, 16u64, 2u64, false);
-    assert_true(r2.status == |mem|::MEM_OK && r2.handle == 2u32);
+    let second_value: |psi_mem_arena|::ArenaHandleResult = |psi_mem_arena|::psi_mem_create_ref(
+        @extents[..],
+        2u64,
+        @mutable refs[..],
+        0u64,
+        1u32,
+        0u64,
+        16u64,
+        1u64,
+        false
+    );
+    assert_true(second_value.status == |psi_mem_arena|::MEM_OK && second_value.handle == 1u32 && second_value.next_count == 1u64);
+    let r2: |psi_mem_arena|::ArenaHandleResult = |psi_mem_arena|::psi_mem_create_ref(
+        @extents[..],
+        2u64,
+        @mutable refs[..],
+        second_value.next_count,
+        1u32,
+        8u64,
+        16u64,
+        2u64,
+        false
+    );
+    assert_true(r2.status == |psi_mem_arena|::MEM_OK && r2.handle == 2u32);
     // Negative twin: mutable borrow overlapping active shared borrow is rejected.
-    let r_conflict: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], r2.next_count, 1u32, 12u64, 8u64, 2u64, true);
-    assert_true(r_conflict.status == |mem|::MEM_ERR_ALIASING_CONFLICT);
+    let r_conflict: |psi_mem_arena|::ArenaHandleResult = |psi_mem_arena|::psi_mem_create_ref(
+        @extents[..],
+        2u64,
+        @mutable refs[..],
+        r2.next_count,
+        1u32,
+        12u64,
+        8u64,
+        2u64,
+        true
+    );
+    assert_true(r_conflict.status == |psi_mem_arena|::MEM_ERR_ALIASING_CONFLICT);
     // Positive twin: disjoint mutable borrow on same extent succeeds.
-    let r3: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], r2.next_count, 1u32, 32u64, 8u64, 2u64, true);
-    assert_true(r3.status == |mem|::MEM_OK && r3.handle == 3u32);
+    let r3: |psi_mem_arena|::ArenaHandleResult = |psi_mem_arena|::psi_mem_create_ref(
+        @extents[..],
+        2u64,
+        @mutable refs[..],
+        r2.next_count,
+        1u32,
+        32u64,
+        8u64,
+        2u64,
+        true
+    );
+    assert_true(r3.status == |psi_mem_arena|::MEM_OK && r3.handle == 3u32);
 
     // Return-ref escape check: r1 (frame 1) may return from frame 2; r2 (frame 2) cannot.
-    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, second_value.handle, 2u64) == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, r2.handle, 2u64) == |mem|::MEM_ERR_DANGLING_REF);
+    assert_true(|psi_mem_arena|::psi_mem_check_return_ref(@refs[..], r3.next_count, second_value.handle, 2u64) == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_check_return_ref(@refs[..], r3.next_count, r2.handle, 2u64) == |psi_mem_arena|::MEM_ERR_DANGLING_REF);
 
     // Freeing extent 1 while refs are active fails with ALIASING_CONFLICT.
-    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], 0u64, 1u32) == |mem|::MEM_ERR_ALIASING_CONFLICT);
+    assert_true(|psi_mem_arena|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], 0u64, 1u32) == |psi_mem_arena|::MEM_ERR_ALIASING_CONFLICT);
 
     // Release frame 2 and frame 1 refs -> freeing extent 1 succeeds, double-free fails.
-    |mem|::psi_mem_release_frame_refs(@mutable refs[..], r3.next_count, 2u64);
-    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, r2.handle, 3u64) == |mem|::MEM_ERR_DANGLING_REF);
-    |mem|::psi_mem_release_frame_refs(@mutable refs[..], r3.next_count, 1u64);
+    |psi_mem_arena|::psi_mem_release_frame_refs(@mutable refs[..], r3.next_count, 2u64);
+    assert_true(|psi_mem_arena|::psi_mem_check_return_ref(@refs[..], r3.next_count, r2.handle, 3u64) == |psi_mem_arena|::MEM_ERR_DANGLING_REF);
+    |psi_mem_arena|::psi_mem_release_frame_refs(@mutable refs[..], r3.next_count, 1u64);
 
     // 3. Bounded scalar loan write validation + end_loan.
-    let bad_loan: |mem|::ArenaHandleResult = |mem|::psi_mem_begin_loan(@extents[..], 2u64, @mutable loans[..], 0u64, 1u32, 4u64, 4u64, true, 100u64, 50u64);
-    assert_true(bad_loan.status == |mem|::MEM_ERR_LOAN_RANGE_VIOLATION);
-    let loan1: |mem|::ArenaHandleResult = |mem|::psi_mem_begin_loan(@extents[..], 2u64, @mutable loans[..], 0u64, 1u32, 4u64, 4u64, true, 10u64, 500u64);
-    assert_true(loan1.status == |mem|::MEM_OK && loan1.handle == 1u32);
+    let bad_loan: |psi_mem_arena|::ArenaHandleResult = |psi_mem_arena|::psi_mem_begin_loan(
+        @extents[..],
+        2u64,
+        @mutable loans[..],
+        0u64,
+        1u32,
+        4u64,
+        4u64,
+        true,
+        100u64,
+        50u64
+    );
+    assert_true(bad_loan.status == |psi_mem_arena|::MEM_ERR_LOAN_RANGE_VIOLATION);
+    let loan1: |psi_mem_arena|::ArenaHandleResult = |psi_mem_arena|::psi_mem_begin_loan(
+        @extents[..],
+        2u64,
+        @mutable loans[..],
+        0u64,
+        1u32,
+        4u64,
+        4u64,
+        true,
+        10u64,
+        500u64
+    );
+    assert_true(loan1.status == |psi_mem_arena|::MEM_OK && loan1.handle == 1u32);
 
-    let w_ok: |mem|::LoanWritePlan = |mem|::psi_mem_validate_scalar_loan_write(@extents[..], 2u64, @loans[..], loan1.next_count, loan1.handle, 250u64);
-    assert_true(w_ok.status == |mem|::MEM_OK && w_ok.abs_address == 20u64 && w_ok.byte_width == 4u64);
-    let w_oob: |mem|::LoanWritePlan = |mem|::psi_mem_validate_scalar_loan_write(@extents[..], 2u64, @loans[..], loan1.next_count, loan1.handle, 501u64);
-    assert_true(w_oob.status == |mem|::MEM_ERR_LOAN_RANGE_VIOLATION);
+    let w_ok: |psi_mem_arena|::LoanWritePlan = |psi_mem_arena|::psi_mem_validate_scalar_loan_write(
+        @extents[..],
+        2u64,
+        @loans[..],
+        loan1.next_count,
+        loan1.handle,
+        250u64
+    );
+    assert_true(w_ok.status == |psi_mem_arena|::MEM_OK && w_ok.abs_address == 20u64 && w_ok.byte_width == 4u64);
+    let w_oob: |psi_mem_arena|::LoanWritePlan = |psi_mem_arena|::psi_mem_validate_scalar_loan_write(
+        @extents[..],
+        2u64,
+        @loans[..],
+        loan1.next_count,
+        loan1.handle,
+        501u64
+    );
+    assert_true(w_oob.status == |psi_mem_arena|::MEM_ERR_LOAN_RANGE_VIOLATION);
 
     // Active loan blocks free; ending loan unblocks free; second end_loan returns LOAN_ENDED.
-    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |mem|::MEM_ERR_ALIASING_CONFLICT);
-    assert_true(|mem|::psi_mem_end_loan(@mutable loans[..], loan1.next_count, loan1.handle) == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_end_loan(@mutable loans[..], loan1.next_count, loan1.handle) == |mem|::MEM_ERR_LOAN_ENDED);
-    assert_true(|mem|::psi_mem_validate_scalar_loan_write(@extents[..], 2u64, @loans[..], loan1.next_count, loan1.handle, 250u64).status == |mem|::MEM_ERR_LOAN_ENDED);
+    assert_true(|psi_mem_arena|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |psi_mem_arena|::MEM_ERR_ALIASING_CONFLICT);
+    assert_true(|psi_mem_arena|::psi_mem_end_loan(@mutable loans[..], loan1.next_count, loan1.handle) == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_end_loan(@mutable loans[..], loan1.next_count, loan1.handle) == |psi_mem_arena|::MEM_ERR_LOAN_ENDED);
+    assert_true(|psi_mem_arena|::psi_mem_validate_scalar_loan_write(@extents[..], 2u64, @loans[..], loan1.next_count, loan1.handle, 250u64).status == |psi_mem_arena|::MEM_ERR_LOAN_ENDED);
 
     // Extent 2 lacks EXTENT_PERM_FREE -> PERMISSION_DENIED; Extent 1 frees cleanly, then DOUBLE_FREE.
-    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 2u32) == |mem|::MEM_ERR_PERMISSION_DENIED);
-    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |mem|::MEM_ERR_DOUBLE_FREE);
+    assert_true(|psi_mem_arena|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 2u32) == |psi_mem_arena|::MEM_ERR_PERMISSION_DENIED);
+    assert_true(|psi_mem_arena|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |psi_mem_arena|::MEM_ERR_DOUBLE_FREE);
 }
 
 public machine test_arena_overflow_atomicity_and_extent_bounds()
     satisfies PsiMemArenaTests::run
-    crashes? Trap {
-    let u64_max: u64 = 18446744073709551615u64;
+    crashes? Trap
+{
+    let u64_maximum: u64 = 18446744073709551615u64;
 
     // 1. psi_mem_alloc must return MEM_ERR_OVERFLOW on aligned + size overflow (even with huge spill_capacity)
     // and on alignment rounding overflow near u64::MAX.
-    mutable arena: |mem|::PsiMemArena;
-    |mem|::psi_mem_arena_init(@mutable arena);
-    let first: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, 0u64, 16u64, 8u64);
-    assert_true(first.status == |mem|::MEM_OK && first.address == 0u64);
-    let size_overflow: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, u64_max, u64_max, 8u64);
-    assert_true(size_overflow.status == |mem|::MEM_ERR_OVERFLOW);
+    mutable arena: |psi_mem_arena|::PsiMemArena;
+    |psi_mem_arena|::psi_mem_arena_init(@mutable arena);
+    let first: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, 0u64, 16u64, 8u64);
+    assert_true(first.status == |psi_mem_arena|::MEM_OK && first.address == 0u64);
+    let size_overflow: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, u64_maximum, u64_maximum, 8u64);
+    assert_true(size_overflow.status == |psi_mem_arena|::MEM_ERR_OVERFLOW);
     assert_true(arena.used_bytes == 16u64);
 
-    arena.used_bytes = u64_max - 2u64;
-    let align_overflow: |mem|::MemAllocResult = |mem|::psi_mem_alloc(@mutable arena, u64_max, 1u64, 8u64);
-    assert_true(align_overflow.status == |mem|::MEM_ERR_OVERFLOW);
+    arena.used_bytes = u64_maximum - 2u64;
+    let align_overflow: |psi_mem_arena|::MemAllocResult = |psi_mem_arena|::psi_mem_alloc(@mutable arena, u64_maximum, 1u64, 8u64);
+    assert_true(align_overflow.status == |psi_mem_arena|::MEM_ERR_OVERFLOW);
 
     // 2. Access/slice bounds must reject address + len overflow even if used_bytes == u64::MAX.
-    arena.used_bytes = u64_max;
+    arena.used_bytes = u64_maximum;
     mutable spill: [u8; 8];
     let payload: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    mutable out_buf: [u8; 4];
-    assert_true(|mem|::psi_mem_load_u64(@arena, @spill[..], u64_max - 7u64).status == |mem|::MEM_ERR_OUT_OF_BOUNDS);
-    assert_true(|mem|::psi_mem_write_slice(@mutable arena, @mutable spill[..], u64_max - 2u64, @payload[..]) == |mem|::MEM_ERR_OUT_OF_BOUNDS);
-    assert_true(|mem|::psi_mem_read_slice(@arena, @spill[..], u64_max - 2u64, @mutable out_buf[..]) == |mem|::MEM_ERR_OUT_OF_BOUNDS);
+    mutable output_buffer: [u8; 4];
+    assert_true(|psi_mem_arena|::psi_mem_load_u64(@arena, @spill[..], u64_maximum - 7u64).status == |psi_mem_arena|::MEM_ERR_OUT_OF_BOUNDS);
+    assert_true(|psi_mem_arena|::psi_mem_write_slice(@mutable arena, @mutable spill[..], u64_maximum - 2u64, @payload[..]) == |psi_mem_arena|::MEM_ERR_OUT_OF_BOUNDS);
+    assert_true(|psi_mem_arena|::psi_mem_read_slice(@arena, @spill[..], u64_maximum - 2u64, @mutable output_buffer[..]) == |psi_mem_arena|::MEM_ERR_OUT_OF_BOUNDS);
 
     // 3. Extent split and merge reject overflowing ranges and saturated fake contiguity.
-    let overflow_root: |mem|::PsiExtent = |mem|::psi_extent_issue_root(u64_max - 4u64, 16u64, |mem|::EXTENT_PERM_RW, 1u32);
-    assert_true(|mem|::psi_extent_split_at(overflow_root, 8u64).status == |mem|::EXTENT_ERR_INVALID_SPLIT);
+    let overflow_root: |psi_mem_arena|::PsiExtent = |psi_mem_arena|::psi_extent_issue_root(u64_maximum - 4u64, 16u64, |psi_mem_arena|::EXTENT_PERM_RW, 1u32);
+    assert_true(|psi_mem_arena|::psi_extent_split_at(overflow_root, 8u64).status == |psi_mem_arena|::EXTENT_ERR_INVALID_SPLIT);
 
-    let sat_left: |mem|::PsiExtent = |mem|::PsiExtent {
-        base: u64_max,
+    let sat_left: |psi_mem_arena|::PsiExtent = |psi_mem_arena|::PsiExtent {
+        base: u64_maximum,
         len: 16u64,
-        perms: |mem|::EXTENT_PERM_RW,
+        perms: |psi_mem_arena|::EXTENT_PERM_RW,
         lineage_bits: 0u64,
         lineage_depth: 1u8,
         generation: 1u32,
         alive: true
     };
-    let sat_right: |mem|::PsiExtent = |mem|::PsiExtent {
-        base: u64_max,
+    let sat_right: |psi_mem_arena|::PsiExtent = |psi_mem_arena|::PsiExtent {
+        base: u64_maximum,
         len: 16u64,
-        perms: |mem|::EXTENT_PERM_RW,
+        perms: |psi_mem_arena|::EXTENT_PERM_RW,
         lineage_bits: 1u64,
         lineage_depth: 1u8,
         generation: 1u32,
         alive: true
     };
-    assert_true(|mem|::psi_extent_merge(sat_left, sat_right).status == |mem|::EXTENT_ERR_NOT_SIBLINGS);
+    assert_true(|psi_mem_arena|::psi_extent_merge(sat_left, sat_right).status == |psi_mem_arena|::EXTENT_ERR_NOT_SIBLINGS);
 
     // 4. psi_mem_mark_initialized must be atomic on OOB (leaves word 0 untouched).
-    mutable init_bits: [u64; 1] = [0u64];
-    assert_true(|mem|::psi_mem_mark_initialized(@mutable init_bits[..], 0u64, 65u64) == |mem|::MEM_ERR_OUT_OF_BOUNDS);
-    assert_true(init_bits[0u64] == 0u64);
-    assert_true(|mem|::psi_mem_mark_initialized(@mutable init_bits[..], 0u64, 64u64) == |mem|::MEM_OK);
-    assert_true(init_bits[0u64] == u64_max);
+    mutable initial_bits: [u64; 1] = [0u64];
+    assert_true(|psi_mem_arena|::psi_mem_mark_initialized(@mutable initial_bits[..], 0u64, 65u64) == |psi_mem_arena|::MEM_ERR_OUT_OF_BOUNDS);
+    assert_true(initial_bits[0u64] == 0u64);
+    assert_true(|psi_mem_arena|::psi_mem_mark_initialized(@mutable initial_bits[..], 0u64, 64u64) == |psi_mem_arena|::MEM_OK);
+    assert_true(initial_bits[0u64] == u64_maximum);
 
     // 5. psi_mem_check_extent_access rejects align == 0, non-power-of-two align, and abs_addr + size overflow;
     // psi_mem_free_extent rejects unknown corrupted extent state.
-    mutable extents: [|mem|::ArenaExtentSlot; 2] = [
-        |mem|::ArenaExtentSlot {
-            base: u64_max - 4u64,
+    mutable extents: [|psi_mem_arena|::ArenaExtentSlot; 2] = [
+        |psi_mem_arena|::ArenaExtentSlot {
+            base: u64_maximum - 4u64,
             len: 16u64,
-            perms: |mem|::EXTENT_PERM_RWF,
-            state: |mem|::EXTENT_STATE_LIVE
+            perms: |psi_mem_arena|::EXTENT_PERM_RWF,
+            state: |psi_mem_arena|::EXTENT_STATE_LIVE
         },
-        |mem|::ArenaExtentSlot {
+        |psi_mem_arena|::ArenaExtentSlot {
             base: 16u64,
             len: 32u64,
-            perms: |mem|::EXTENT_PERM_RWF,
+            perms: |psi_mem_arena|::EXTENT_PERM_RWF,
             state: 99u8
         }
     ];
-    mutable refs: [|mem|::ArenaRefSlot; 1];
-    mutable loans: [|mem|::ArenaLoanScope; 1];
-    assert_true(|mem|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 8u64, 1u64, |mem|::EXTENT_PERM_READ).status == |mem|::MEM_ERR_OUT_OF_BOUNDS);
-    assert_true(|mem|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 4u64, 0u64, |mem|::EXTENT_PERM_READ).status == |mem|::MEM_ERR_ALIGNMENT);
-    assert_true(|mem|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 4u64, 3u64, |mem|::EXTENT_PERM_READ).status == |mem|::MEM_ERR_ALIGNMENT);
-    assert_true(|mem|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 4u64, 1u64, |mem|::EXTENT_PERM_READ).status == |mem|::MEM_OK);
-    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], 0u64, @loans[..], 0u64, 2u32) == |mem|::MEM_ERR_USE_AFTER_FREE);
+    mutable refs: [|psi_mem_arena|::ArenaRefSlot; 1];
+    mutable loans: [|psi_mem_arena|::ArenaLoanScope; 1];
+    assert_true(|psi_mem_arena|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 8u64, 1u64, |psi_mem_arena|::EXTENT_PERM_READ).status == |psi_mem_arena|::MEM_ERR_OUT_OF_BOUNDS);
+    assert_true(|psi_mem_arena|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 4u64, 0u64, |psi_mem_arena|::EXTENT_PERM_READ).status == |psi_mem_arena|::MEM_ERR_ALIGNMENT);
+    assert_true(|psi_mem_arena|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 4u64, 3u64, |psi_mem_arena|::EXTENT_PERM_READ).status == |psi_mem_arena|::MEM_ERR_ALIGNMENT);
+    assert_true(|psi_mem_arena|::psi_mem_check_extent_access(@extents[..], 2u64, 1u32, 0u64, 4u64, 1u64, |psi_mem_arena|::EXTENT_PERM_READ).status == |psi_mem_arena|::MEM_OK);
+    assert_true(|psi_mem_arena|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], 0u64, @loans[..], 0u64, 2u32) == |psi_mem_arena|::MEM_ERR_USE_AFTER_FREE);
 }

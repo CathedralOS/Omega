@@ -2,11 +2,11 @@
 // ported 1:1 from `tools/xtask/src/portable_services.rs`.
 
 use {xtask_rules}/bytes_core.omg as byte_helpers;
-use {xtask_rules}/dynamic_storage.omg as dyn;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {xtask_rules}/dynamic_storage.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm_api;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data WordToken [copy] {
     found: bool8;
@@ -28,13 +28,13 @@ data SplitTwoOutcome<'a> {
 }
 
 public data ProviderSelectionTable [linear] {
-    services: |dyn|::StringList;
-    targets: |dyn|::StringList;
-    files: |dyn|::StringList;
-    providers: |dyn|::StringList;
-    pair_map: |dyn|::StringMap;
-    distinct_services: |dyn|::StringList;
-    distinct_service_map: |dyn|::StringMap;
+    services: |dynamic_storage|::StringList;
+    targets: |dynamic_storage|::StringList;
+    files: |dynamic_storage|::StringList;
+    providers: |dynamic_storage|::StringList;
+    pair_map: |dynamic_storage|::StringMap;
+    distinct_services: |dynamic_storage|::StringList;
+    distinct_service_map: |dynamic_storage|::StringMap;
 }
 
 public data SelectionTableOutcome {
@@ -43,9 +43,9 @@ public data SelectionTableOutcome {
 }
 
 public data FileAliasTable [linear] {
-    aliases: |dyn|::StringList;
-    paths: |dyn|::StringList;
-    alias_map: |dyn|::StringMap;
+    aliases: |dynamic_storage|::StringList;
+    paths: |dynamic_storage|::StringList;
+    alias_map: |dynamic_storage|::StringMap;
 }
 
 public data AliasTableOutcome {
@@ -64,7 +64,8 @@ machine append_bytes_safe(
 ) -> |byte_helpers|::DynamicBytes
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move target, slice) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
@@ -81,7 +82,8 @@ machine append_byte_safe(
 ) -> |byte_helpers|::DynamicBytes
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move target, byte_value) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
@@ -97,7 +99,8 @@ public machine make_bytes(
 ) -> |byte_helpers|::DynamicBytes
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let initial_capacity: u64 = match text.length > 64 {
         true -> text.length +| 16,
         false -> 64
@@ -112,16 +115,17 @@ public machine make_bytes(
 }
 
 machine push_string_safe(
-    list: |dyn|::StringList,
+    list: |dynamic_storage|::StringList,
     text: @[u8]
-) -> |dyn|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringList = match |dyn|::string_list_push(move list, text) {
-        |dyn|::StringListPushOutcome::Ok { list as updated } -> move updated,
-        |dyn|::StringListPushOutcome::Failed { list as unchanged } -> {
-            |dyn|::string_list_release(move unchanged);
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(move list, text) {
+        |dynamic_storage|::StringListPushOutcome::Ok { list as updated } -> move updated,
+        |dynamic_storage|::StringListPushOutcome::Failed { list as unchanged } -> {
+            |dynamic_storage|::string_list_release(move unchanged);
             crash Abort;
         }
     };
@@ -129,18 +133,19 @@ machine push_string_safe(
 }
 
 machine insert_map_safe(
-    map: |dyn|::StringMap,
+    map: |dynamic_storage|::StringMap,
     key: @[u8],
     mapped_value: u64
-) -> |dyn|::StringMap
+) -> |dynamic_storage|::StringMap
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move map, key, mapped_value) {
-        |dyn|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
-        |dyn|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
-        |dyn|::MapInsertOutcome::Failed { map as unchanged } -> {
-            |dyn|::string_map_release(move unchanged);
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_insert_or_set(move map, key, mapped_value) {
+        |dynamic_storage|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
+        |dynamic_storage|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
+        |dynamic_storage|::MapInsertOutcome::Failed { map as unchanged } -> {
+            |dynamic_storage|::string_map_release(move unchanged);
             crash Abort;
         }
     };
@@ -150,14 +155,16 @@ machine insert_map_safe(
 public machine is_word(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte_value >= 97 && byte_value <= 122) || (byte_value >= 65 && byte_value <= 90) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95
 }
 
 public machine is_ascii_alpha(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte_value >= 97 && byte_value <= 122) || (byte_value >= 65 && byte_value <= 90)
 }
 
@@ -165,7 +172,8 @@ public machine ident<'a>(
     text: @'a [u8]
 ) -> @'a [u8]
     ensures result.length <= text.length
-    reaches none {
+    reaches none
+{
     let outcome: @'a [u8] = match text.length == 0 {
         true -> @text[0..0],
         false -> {
@@ -188,7 +196,8 @@ public machine ident<'a>(
         requires offset <= text.length
         terminates by text.length - offset
         reaches none
-        ensures result >= offset && result <= text.length {
+        ensures result >= offset && result <= text.length
+    {
         let outcome: u64 = match offset < text.length {
             false -> offset,
             true ->
@@ -207,7 +216,8 @@ public machine next_word(
 ) -> WordToken
     ensures !result.found || (result.start <= result.end && result.end <= text.length && result.next_offset <= text.length)
     terminates?
-    reaches none {
+    reaches none
+{
     scan_loop(text, start_offset)
 
     machine scan_loop(
@@ -216,7 +226,8 @@ public machine next_word(
     ) -> WordToken
         ensures !result.found || (result.start <= result.end && result.end <= text.length && result.next_offset <= text.length)
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: WordToken = match offset < text.length {
             false -> WordToken { found: false, start: 0, end: 0, next_offset: text.length },
             true -> {
@@ -248,7 +259,8 @@ public machine next_word(
         requires offset <= text.length
         terminates by text.length - offset
         reaches none
-        ensures result >= offset && result <= text.length {
+        ensures result >= offset && result <= text.length
+    {
         let outcome: u64 = match offset < text.length {
             false -> offset,
             true ->
@@ -264,7 +276,8 @@ public machine next_word(
 public machine is_lower_ident(
     word: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match word.length == 0 {
         true -> false,
         false -> {
@@ -283,7 +296,8 @@ public machine is_lower_ident(
     ) -> bool8
         requires offset <= word.length
         terminates by word.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match offset < word.length {
             false -> true,
             true -> {
@@ -306,7 +320,8 @@ machine skip_whitespace(
     requires offset <= text.length
     terminates by text.length - offset
     reaches none
-    ensures result <= text.length {
+    ensures result <= text.length
+{
     let outcome: u64 = match offset < text.length {
         false -> offset,
         true ->
@@ -321,7 +336,8 @@ machine skip_whitespace(
 public machine call_arguments_start(
     text: @[u8]
 ) -> |byte_helpers|::FindOutcome
-    reaches none {
+    reaches none
+{
     let after_leading: u64 = skip_whitespace(text, 0);
     let trimmed: @[u8] = @text[after_leading..text.length];
     let after_generics: u64 = match |byte_helpers|::starts_with(trimmed, "::<") {
@@ -351,7 +367,8 @@ public machine call_arguments_start(
         requires offset <= text.length
         ensures result == 18446744073709551615u64 || result <= text.length
         terminates by text.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match offset < text.length {
             false -> 18446744073709551615u64,
             true -> {
@@ -373,7 +390,8 @@ public machine call_arguments_start(
 public machine opens_call(
     text: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match call_arguments_start(text) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
@@ -388,7 +406,8 @@ public machine strip_comments(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable mutable_output: |byte_helpers|::DynamicBytes = move output;
     |byte_helpers|::buffer_clear(@mutable mutable_output);
     strip_lines(text, 0, move mutable_output)
@@ -402,7 +421,8 @@ public machine strip_comments(
         crashes? Trap
         crashes? Abort
         terminates by text.length - offset
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |byte_helpers|::DynamicBytes = match offset < text.length {
             false -> move out,
             true ->
@@ -435,7 +455,8 @@ public machine strip_comments(
 public machine service_name<'a>(
     name: @'a [u8]
 ) -> @'a [u8]
-    reaches none {
+    reaches none
+{
     scan_last_colon(name, name.length)
 
     machine scan_last_colon(
@@ -444,7 +465,8 @@ public machine service_name<'a>(
     ) -> @'a [u8]
         requires remaining_position <= name.length
         terminates by remaining_position
-        reaches none {
+        reaches none
+    {
         let outcome: @'a [u8] = match remaining_position >= 2 {
             false -> name,
             true ->
@@ -462,10 +484,11 @@ public machine release_file_alias_table(
 )
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    |dyn|::string_list_release(move table.aliases);
-    |dyn|::string_list_release(move table.paths);
-    |dyn|::string_map_release(move table.alias_map);
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_storage|::string_list_release(move table.aliases);
+    |dynamic_storage|::string_list_release(move table.paths);
+    |dynamic_storage|::string_map_release(move table.alias_map);
 }
 
 public machine file_aliases(
@@ -474,23 +497,24 @@ public machine file_aliases(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
-    let outcome: AliasTableOutcome = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Failed -> AliasTableOutcome::Failed,
-        |dyn|::StringListOutcome::Ok { list as aliases_list } ->
-            match |dyn|::string_list_new() {
-                |dyn|::StringListOutcome::Failed -> {
-                    |dyn|::string_list_release(move aliases_list);
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: AliasTableOutcome = match |dynamic_storage|::string_list_new() {
+        |dynamic_storage|::StringListOutcome::Failed -> AliasTableOutcome::Failed,
+        |dynamic_storage|::StringListOutcome::Ok { list as aliases_list } ->
+            match |dynamic_storage|::string_list_new() {
+                |dynamic_storage|::StringListOutcome::Failed -> {
+                    |dynamic_storage|::string_list_release(move aliases_list);
                     AliasTableOutcome::Failed
                 },
-                |dyn|::StringListOutcome::Ok { list as paths_list } ->
-                    match |dyn|::string_map_new() {
-                        |dyn|::StringMapOutcome::Failed -> {
-                            |dyn|::string_list_release(move aliases_list);
-                            |dyn|::string_list_release(move paths_list);
+                |dynamic_storage|::StringListOutcome::Ok { list as paths_list } ->
+                    match |dynamic_storage|::string_map_new() {
+                        |dynamic_storage|::StringMapOutcome::Failed -> {
+                            |dynamic_storage|::string_list_release(move aliases_list);
+                            |dynamic_storage|::string_list_release(move paths_list);
                             AliasTableOutcome::Failed
                         },
-                        |dyn|::StringMapOutcome::Ok { map as created_map } -> {
+                        |dynamic_storage|::StringMapOutcome::Ok { map as created_map } -> {
                             let built: FileAliasTable = parse_lines(
                                 source,
                                 0,
@@ -515,11 +539,12 @@ public machine file_aliases(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: FileAliasTable = match offset < source.length {
             false -> move table,
             true -> {
-                let split: |dyn|::LineSplit = |dyn|::next_line_split(source, offset);
+                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source, offset);
                 match split.has_line {
                     false -> move table,
                     true -> {
@@ -548,7 +573,8 @@ public machine file_aliases(
     ) -> FileAliasTable
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: FileAliasTable = match |byte_helpers|::find_subslice_from(import_body, " as ", 0) {
             |byte_helpers|::FindOutcome::Found { index as as_position } -> {
                 let file_part_view: @[u8] = @import_body[0..as_position];
@@ -577,7 +603,8 @@ public machine file_aliases(
     ) -> FileAliasTable
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: FileAliasTable = match resolved_alias.length > 0 && resolved_file.length > 0 {
             false -> move table,
             true -> {
@@ -587,9 +614,9 @@ public machine file_aliases(
                     alias_map as old_map
                 } = move table;
                 let entry_index: u64 = old_aliases.count;
-                let new_aliases: |dyn|::StringList = push_string_safe(move old_aliases, resolved_alias);
-                let new_paths: |dyn|::StringList = push_string_safe(move old_paths, resolved_file);
-                let new_map: |dyn|::StringMap = insert_map_safe(move old_map, resolved_alias, entry_index);
+                let new_aliases: |dynamic_storage|::StringList = push_string_safe(move old_aliases, resolved_alias);
+                let new_paths: |dynamic_storage|::StringList = push_string_safe(move old_paths, resolved_file);
+                let new_map: |dynamic_storage|::StringMap = insert_map_safe(move old_map, resolved_alias, entry_index);
                 FileAliasTable {
                     aliases: move new_aliases,
                     paths: move new_paths,
@@ -602,13 +629,14 @@ public machine file_aliases(
 }
 
 machine new_list_abort(
-) -> |dyn|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Ok { list } -> move list,
-        |dyn|::StringListOutcome::Failed -> {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
+        |dynamic_storage|::StringListOutcome::Ok { list } -> move list,
+        |dynamic_storage|::StringListOutcome::Failed -> {
             crash Abort;
         }
     };
@@ -616,13 +644,14 @@ machine new_list_abort(
 }
 
 machine new_map_abort(
-) -> |dyn|::StringMap
+) -> |dynamic_storage|::StringMap
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringMap = match |dyn|::string_map_new() {
-        |dyn|::StringMapOutcome::Ok { map } -> move map,
-        |dyn|::StringMapOutcome::Failed -> {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_new() {
+        |dynamic_storage|::StringMapOutcome::Ok { map } -> move map,
+        |dynamic_storage|::StringMapOutcome::Failed -> {
             crash Abort;
         }
     };
@@ -633,7 +662,8 @@ public machine provider_selection_table_new(
 ) -> SelectionTableOutcome
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     SelectionTableOutcome::Ok {
         table: ProviderSelectionTable {
             services: new_list_abort(),
@@ -652,14 +682,15 @@ public machine release_provider_selection_table(
 )
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    |dyn|::string_list_release(move table.services);
-    |dyn|::string_list_release(move table.targets);
-    |dyn|::string_list_release(move table.files);
-    |dyn|::string_list_release(move table.providers);
-    |dyn|::string_map_release(move table.pair_map);
-    |dyn|::string_list_release(move table.distinct_services);
-    |dyn|::string_map_release(move table.distinct_service_map);
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_storage|::string_list_release(move table.services);
+    |dynamic_storage|::string_list_release(move table.targets);
+    |dynamic_storage|::string_list_release(move table.files);
+    |dynamic_storage|::string_list_release(move table.providers);
+    |dynamic_storage|::string_map_release(move table.pair_map);
+    |dynamic_storage|::string_list_release(move table.distinct_services);
+    |dynamic_storage|::string_map_release(move table.distinct_service_map);
 }
 
 public machine format_selection_key(
@@ -669,7 +700,8 @@ public machine format_selection_key(
 ) -> |byte_helpers|::DynamicBytes
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable cleared_out: |byte_helpers|::DynamicBytes = move storage;
     |byte_helpers|::buffer_clear(@mutable cleared_out);
     let out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move cleared_out, service);
@@ -685,14 +717,16 @@ public machine selection_lookup(
 ) -> SelectionLookupOutcome
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let key_storage: |byte_helpers|::DynamicBytes = format_selection_key(service, target, move scratch);
     let key_view: @[u8] = |pages|::as_slice::<u8>(@key_storage.run);
     let safe_key_length: u64 = |byte_helpers|::min_u64(key_storage.length, key_view.length);
     let key_slice: @[u8] = @key_view[0..safe_key_length];
-    let outcome: SelectionLookupOutcome = match |dyn|::string_map_lookup(@table.pair_map, key_slice) {
-        |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> SelectionLookupOutcome { found: true, row_index: value, scratch: move key_storage },
-        |dyn|::MapLookupOutcome::NotFound -> SelectionLookupOutcome { found: false, row_index: 0, scratch: move key_storage }
+    let outcome: SelectionLookupOutcome = match |dynamic_storage|::string_map_lookup(@table.pair_map, key_slice) {
+        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value } ->
+            SelectionLookupOutcome { found: true, row_index: value, scratch: move key_storage },
+        |dynamic_storage|::MapLookupOutcome::NotFound -> SelectionLookupOutcome { found: false, row_index: 0, scratch: move key_storage }
     };
     outcome
 }
@@ -708,14 +742,15 @@ machine selection_insert_entry(
 ) -> SelectionTableOutcome
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let key_storage: |byte_helpers|::DynamicBytes = format_selection_key(service, target, make_bytes(""));
     let key_view: @[u8] = |pages|::as_slice::<u8>(@key_storage.run);
     let safe_key_length: u64 = |byte_helpers|::min_u64(key_storage.length, key_view.length);
     let key_slice: @[u8] = @key_view[0..safe_key_length];
-    let existing: bool8 = match |dyn|::string_map_lookup(@table.pair_map, key_slice) {
-        |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-        |dyn|::MapLookupOutcome::NotFound -> false
+    let existing: bool8 = match |dynamic_storage|::string_map_lookup(@table.pair_map, key_slice) {
+        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
+        |dynamic_storage|::MapLookupOutcome::NotFound -> false
     };
     let outcome: SelectionTableOutcome = match existing && reject_duplicate {
         true -> {
@@ -739,22 +774,22 @@ machine selection_insert_entry(
                 distinct_service_map as old_distinct_map
             } = move table;
             let row_index: u64 = old_services.count;
-            let new_services: |dyn|::StringList = push_string_safe(move old_services, service);
-            let new_targets: |dyn|::StringList = push_string_safe(move old_targets, target);
-            let new_files: |dyn|::StringList = push_string_safe(move old_files, file);
-            let new_providers: |dyn|::StringList = push_string_safe(move old_providers, provider);
-            let new_pair_map: |dyn|::StringMap = insert_map_safe(move old_pair_map, key_slice, row_index);
+            let new_services: |dynamic_storage|::StringList = push_string_safe(move old_services, service);
+            let new_targets: |dynamic_storage|::StringList = push_string_safe(move old_targets, target);
+            let new_files: |dynamic_storage|::StringList = push_string_safe(move old_files, file);
+            let new_providers: |dynamic_storage|::StringList = push_string_safe(move old_providers, provider);
+            let new_pair_map: |dynamic_storage|::StringMap = insert_map_safe(move old_pair_map, key_slice, row_index);
             |byte_helpers|::buffer_release(move key_storage);
-            let has_service: bool8 = match |dyn|::string_map_lookup(@old_distinct_map, service) {
-                |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                |dyn|::MapLookupOutcome::NotFound -> false
+            let has_service: bool8 = match |dynamic_storage|::string_map_lookup(@old_distinct_map, service) {
+                |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
+                |dynamic_storage|::MapLookupOutcome::NotFound -> false
             };
             let svc_index: u64 = old_distinct.count;
-            let new_distinct: |dyn|::StringList = match has_service {
+            let new_distinct: |dynamic_storage|::StringList = match has_service {
                 true -> move old_distinct,
                 false -> push_string_safe(move old_distinct, service)
             };
-            let new_distinct_map: |dyn|::StringMap = match has_service {
+            let new_distinct_map: |dynamic_storage|::StringMap = match has_service {
                 true -> move old_distinct_map,
                 false -> insert_map_safe(move old_distinct_map, service, svc_index)
             };
@@ -781,7 +816,8 @@ public machine provider_selections(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: SelectionTableOutcome = match file_aliases(build_text) {
         AliasTableOutcome::Failed -> {
             release_provider_selection_table(move table);
@@ -804,7 +840,8 @@ public machine provider_selections(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let marker: @[u8] = "Build::select_provider::<";
         let outcome: SelectionTableOutcome = match |byte_helpers|::find_subslice_from(build_text, marker, offset) {
             |byte_helpers|::FindOutcome::NotFound -> SelectionTableOutcome::Ok { table: move table },
@@ -843,7 +880,8 @@ public machine provider_selections(
     machine split_two_trimmed<'a>(
         text: @'a [u8]
     ) -> SplitTwoOutcome<'a>
-        reaches none {
+        reaches none
+    {
         let outcome: SplitTwoOutcome<'a> = match |byte_helpers|::find_byte_from(text, 44, 0) {
             |byte_helpers|::FindOutcome::NotFound -> SplitTwoOutcome { valid: false, first: "", second: "" },
             |byte_helpers|::FindOutcome::Found { index as first_comma } ->
@@ -868,7 +906,8 @@ public machine provider_selections(
     ) -> SelectionTableOutcome
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let generic_parts: SplitTwoOutcome<'_> = split_two_trimmed(generics_slice);
         let arg_parts: SplitTwoOutcome<'_> = split_two_trimmed(args_slice);
         let outcome: SelectionTableOutcome = match generic_parts.valid && arg_parts.valid {
@@ -886,8 +925,8 @@ public machine provider_selections(
                             |byte_helpers|::FindOutcome::Found { index as sep_position } -> {
                                 let alias: @[u8] = @provider_expr[1..sep_position];
                                 let provider_name: @[u8] = @provider_expr[(sep_position + 3)..provider_expr.length];
-                                match |dyn|::string_map_lookup(@aliases.alias_map, alias) {
-                                    |dyn|::MapLookupOutcome::NotFound -> {
+                                match |dynamic_storage|::string_map_lookup(@aliases.alias_map, alias) {
+                                    |dynamic_storage|::MapLookupOutcome::NotFound -> {
                                         let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(
                                             make_bytes("unknown provider file alias `"),
                                             alias
@@ -896,9 +935,13 @@ public machine provider_selections(
                                         release_provider_selection_table(move table);
                                         SelectionTableOutcome::Failed { error_message: move failure_message_buffer }
                                     },
-                                    |dyn|::MapLookupOutcome::Found { entry_index as _, value as alias_index } -> {
+                                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as alias_index } -> {
                                         let ap_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.paths.text.run);
-                                        let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.paths, alias_index, ap_text_view.length);
+                                        let fp_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(
+                                            @aliases.paths,
+                                            alias_index,
+                                            ap_text_view.length
+                                        );
                                         let file_path: @[u8] = @ap_text_view[fp_span.start..fp_span.end_offset];
                                         selection_insert_entry(
                                             move table,
@@ -923,7 +966,8 @@ public machine provider_selections(
 public machine is_package_relative_import(
     file: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match file.length == 0 || |byte_helpers|::is_path_separator(file[0]) {
         true -> false,
         false -> check_segments(file, 0)
@@ -936,7 +980,8 @@ public machine is_package_relative_import(
     ) -> bool8
         requires segment_start <= file.length
         terminates by file.length - segment_start
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match segment_start < file.length {
             false -> true,
             true -> {
@@ -969,7 +1014,8 @@ public machine is_package_relative_import(
         requires offset <= file.length
         terminates by file.length - offset
         reaches none
-        ensures result >= offset && result <= file.length {
+        ensures result >= offset && result <= file.length
+    {
         let outcome: u64 = match offset < file.length {
             false -> offset,
             true ->
@@ -984,7 +1030,8 @@ public machine is_package_relative_import(
     machine has_drive_colon(
         segment: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         segment.length >= 2 && segment[1] == 58 && is_ascii_alpha(segment[0])
     }
 }
@@ -997,23 +1044,27 @@ public machine system_source(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     let outcome: SourceReadOutcome = match is_package_relative_import(relative_file) {
         false -> {
             let failure_message_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("expected a package-relative import: "), relative_file);
             SourceReadOutcome::Failed { error_message: move failure_message_buffer }
         },
         true -> {
-            let full_path: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(make_bytes(""), system_root, relative_file) {
+            let full_path: |byte_helpers|::DynamicBytes = match |dynamic_storage|::path_join_posix(make_bytes(""), system_root, relative_file) {
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
             };
             let bytes_view: |byte_helpers|::DynamicBytes = make_bytes("");
             let full_path_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
             let safe_fp_length: u64 = |byte_helpers|::min_u64(full_path.length, full_path_view.length);
-            let read_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(@full_path_view[0..safe_fp_length], move bytes_view);
+            let read_outcome: |dynamic_storage|::FileReadOutcome = blocks? |dynamic_storage|::read_entire_file_exact(
+                @full_path_view[0..safe_fp_length],
+                move bytes_view
+            );
             match read_outcome {
-                |dyn|::FileReadOutcome::Failed { buffer as failed_read } -> {
+                |dynamic_storage|::FileReadOutcome::Failed { buffer as failed_read } -> {
                     |byte_helpers|::buffer_release(move failed_read);
                     let fp_err_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     let safe_fp_err_length: u64 = |byte_helpers|::min_u64(full_path.length, fp_err_view.length);
@@ -1024,10 +1075,10 @@ public machine system_source(
                     |byte_helpers|::buffer_release(move full_path);
                     SourceReadOutcome::Failed { error_message: move failure_message_buffer }
                 },
-                |dyn|::FileReadOutcome::Ok { buffer as loaded } -> {
+                |dynamic_storage|::FileReadOutcome::Ok { buffer as loaded } -> {
                     let loaded_view: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                     let safe_loaded_length: u64 = |byte_helpers|::min_u64(loaded.length, loaded_view.length);
-                    let valid_text: bool8 = |byte_obs|::valid_utf8(@loaded_view[0..safe_loaded_length]);
+                    let valid_text: bool8 = |byte_observation|::valid_utf8(@loaded_view[0..safe_loaded_length]);
                     match valid_text {
                         false -> {
                             |byte_helpers|::buffer_release(move loaded);
@@ -1064,7 +1115,8 @@ public machine system_selections(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     let outcome: SelectionTableOutcome = match blocks? system_source(system_root, "build.omg") {
         SourceReadOutcome::Failed { error_message } -> SelectionTableOutcome::Failed { error_message: move error_message },
         SourceReadOutcome::Ok { text as build_source } ->
@@ -1123,14 +1175,15 @@ public machine system_selections(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: SelectionTableOutcome = match alias_position < aliases.aliases.count {
             false -> SelectionTableOutcome::Ok { table: move table },
             true -> {
                 let al_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.aliases.text.run);
                 let pa_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.paths.text.run);
-                let al_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.aliases, alias_position, al_text_view.length);
-                let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.paths, alias_position, pa_text_view.length);
+                let al_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@aliases.aliases, alias_position, al_text_view.length);
+                let fp_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@aliases.paths, alias_position, pa_text_view.length);
                 let alias: @[u8] = @al_text_view[al_span.start..al_span.end_offset];
                 let file_path: @[u8] = @pa_text_view[fp_span.start..fp_span.end_offset];
                 let call_pattern0: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("|"), alias);
@@ -1196,7 +1249,8 @@ public machine system_selections(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: SelectionTableOutcome = match row_position < source.services.count {
             false -> SelectionTableOutcome::Ok { table: move destination },
             true -> {
@@ -1204,10 +1258,10 @@ public machine system_selections(
                 let st_text_view: @[u8] = |pages|::as_slice::<u8>(@source.targets.text.run);
                 let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@source.files.text.run);
                 let sp_text_view: @[u8] = |pages|::as_slice::<u8>(@source.providers.text.run);
-                let ss_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.services, row_position, ss_text_view.length);
-                let selection_target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.targets, row_position, st_text_view.length);
-                let selection_file_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.files, row_position, sf_text_view.length);
-                let sp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.providers, row_position, sp_text_view.length);
+                let ss_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(source.services, row_position, ss_text_view.length);
+                let selection_target_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(source.targets, row_position, st_text_view.length);
+                let selection_file_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(source.files, row_position, sf_text_view.length);
+                let sp_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(source.providers, row_position, sp_text_view.length);
                 let inserted: SelectionTableOutcome = selection_insert_entry(
                     move destination,
                     @ss_text_view[ss_span.start..ss_span.end_offset],
@@ -1230,7 +1284,8 @@ public machine system_selections(
 public machine comparison_operand<'a>(
     text: @'a [u8]
 ) -> @'a [u8]
-    reaches none {
+    reaches none
+{
     let digit_length: u64 = count_digits(text, 0);
     let outcome: @'a [u8] = match digit_length > 0 {
         true -> {
@@ -1274,7 +1329,8 @@ public machine comparison_operand<'a>(
         requires offset <= text.length
         terminates by text.length - offset
         reaches none
-        ensures result <= text.length {
+        ensures result <= text.length
+    {
         let outcome: u64 = match offset < text.length {
             false -> offset,
             true ->
@@ -1293,7 +1349,8 @@ public machine comparison_operand<'a>(
         requires offset <= text.length
         terminates by text.length - offset
         reaches none
-        ensures result <= text.length {
+        ensures result <= text.length
+    {
         let outcome: u64 = match offset < text.length {
             false -> offset,
             true -> {
@@ -1310,19 +1367,21 @@ public machine comparison_operand<'a>(
 
 public machine limits(
     clause: @[u8],
-    out_facts: |dyn|::StringMap
-) -> |dyn|::StringMap
+    out_facts: |dynamic_storage|::StringMap
+) -> |dynamic_storage|::StringMap
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     scan_clause(clause, 0, move out_facts)
 
     machine match_operator(
         slice: @[u8]
     ) -> @[u8]
         ensures result.length <= slice.length
-        reaches none {
+        reaches none
+    {
         let outcome: @[u8] = match |byte_helpers|::starts_with(slice, "<=") {
             true -> "<=",
             false ->
@@ -1353,21 +1412,23 @@ public machine limits(
     machine is_trivial_bound(
         text: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         |byte_helpers|::slice_equal(text, "0") || |byte_helpers|::slice_equal(text, "1")
     }
 
     machine scan_clause(
         clause: @[u8],
         offset: u64,
-        out_facts: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        out_facts: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         requires offset <= clause.length
         crashes? Trap
         crashes? Abort
         terminates by clause.length - offset
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringMap = match offset < clause.length {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringMap = match offset < clause.length {
             false -> move out_facts,
             true -> {
                 let operator_text: @[u8] = match_operator(@clause[offset..clause.length]);
@@ -1376,7 +1437,7 @@ public machine limits(
                     true -> {
                         let rhs_start: u64 = skip_whitespace(clause, offset + operator_text.length);
                         let rhs_text: @[u8] = @clause[rhs_start..clause.length];
-                        let next_facts: |dyn|::StringMap = match rhs_text.length > 0 && rhs_text[0] == 45 {
+                        let next_facts: |dynamic_storage|::StringMap = match rhs_text.length > 0 && rhs_text[0] == 45 {
                             true -> {
                                 let mag_start: u64 = skip_whitespace(rhs_text, 1);
                                 let digits: @[u8] = comparison_operand(@rhs_text[mag_start..rhs_text.length]);
@@ -1405,11 +1466,12 @@ public machine limits(
         operator_text: @[u8],
         negated: bool8,
         operand: @[u8],
-        out_facts: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        out_facts: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let fact0: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("limit "), operator_text);
         let fact1: |byte_helpers|::DynamicBytes = append_byte_safe(move fact0, 32);
         let fact2: |byte_helpers|::DynamicBytes = match negated {
@@ -1419,7 +1481,7 @@ public machine limits(
         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact2, operand);
         let ft_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
         let safe_ft_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_view.length);
-        let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_view[0..safe_ft_length], 1);
+        let updated: |dynamic_storage|::StringMap = insert_map_safe(move out_facts, @ft_view[0..safe_ft_length], 1);
         |byte_helpers|::buffer_release(move fact_text);
         move updated
     }
@@ -1427,12 +1489,13 @@ public machine limits(
 
 public machine top_level_arguments(
     text: @[u8],
-    out_args: |dyn|::StringList
-) -> |dyn|::StringList
+    out_args: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     scan_args(text, 0, 0, 0, move out_args)
 
     machine scan_args(
@@ -1440,17 +1503,18 @@ public machine top_level_arguments(
         offset: u64,
         depth: u64,
         arg_start: u64,
-        out_args: |dyn|::StringList
-    ) -> |dyn|::StringList
+        out_args: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         requires arg_start <= offset && offset <= text.length
         crashes? Trap
         crashes? Abort
         terminates by text.length - offset
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match offset < text.length {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match offset < text.length {
             false -> {
-                mutable cleared: |dyn|::StringList = move out_args;
-                |dyn|::string_list_clear(@mutable cleared);
+                mutable cleared: |dynamic_storage|::StringList = move out_args;
+                |dynamic_storage|::string_list_clear(@mutable cleared);
                 move cleared
             },
             true -> {
@@ -1469,7 +1533,7 @@ public machine top_level_arguments(
                             false ->
                                 match byte_value == 44 && depth == 0 {
                                     true -> {
-                                        let next_args: |dyn|::StringList = push_string_safe(
+                                        let next_args: |dynamic_storage|::StringList = push_string_safe(
                                             move out_args,
                                             |byte_helpers|::trim_ascii_whitespace(@text[arg_start..offset])
                                         );
@@ -1487,45 +1551,47 @@ public machine top_level_arguments(
 
 public machine facts(
     body: @[u8],
-    out_facts: |dyn|::StringMap
-) -> |dyn|::StringMap
+    out_facts: |dynamic_storage|::StringMap
+) -> |dynamic_storage|::StringMap
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
-    let after_errors: |dyn|::StringMap = scan_error_kinds(body, 0, move out_facts);
-    let args_scratch: |dyn|::StringList = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Ok { list } -> move list,
-        |dyn|::StringListOutcome::Failed -> {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let after_errors: |dynamic_storage|::StringMap = scan_error_kinds(body, 0, move out_facts);
+    let args_scratch: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
+        |dynamic_storage|::StringListOutcome::Ok { list } -> move list,
+        |dynamic_storage|::StringListOutcome::Failed -> {
             crash Abort;
         }
     };
-    let final_facts: |dyn|::StringMap = scan_words(body, 0, move args_scratch, move after_errors);
+    let final_facts: |dynamic_storage|::StringMap = scan_words(body, 0, move args_scratch, move after_errors);
     move final_facts
 
     machine scan_error_kinds(
         body: @[u8],
         offset: u64,
-        out_facts: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        out_facts: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let marker: @[u8] = "ErrorKind::";
-        let outcome: |dyn|::StringMap = match |byte_helpers|::find_subslice_from(body, marker, offset) {
+        let outcome: |dynamic_storage|::StringMap = match |byte_helpers|::find_subslice_from(body, marker, offset) {
             |byte_helpers|::FindOutcome::NotFound -> move out_facts,
             |byte_helpers|::FindOutcome::Found { index as match_at } -> {
                 let kind_start: u64 = match_at + marker.length;
                 let kind_end: u64 = scan_alpha_end(body, kind_start);
                 let after_ws: u64 = skip_whitespace(body, kind_end);
-                let next_facts: |dyn|::StringMap = match kind_end > kind_start && after_ws < body.length && body[after_ws] == 125 {
+                let next_facts: |dynamic_storage|::StringMap = match kind_end > kind_start && after_ws < body.length && body[after_ws] == 125 {
                     false -> move out_facts,
                     true -> {
                         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("refuse "), @body[kind_start..kind_end]);
                         let ft_ref_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
                         let safe_ft_ref_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_ref_view.length);
-                        let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_ref_view[0..safe_ft_ref_length], 1);
+                        let updated: |dynamic_storage|::StringMap = insert_map_safe(move out_facts, @ft_ref_view[0..safe_ft_ref_length], 1);
                         |byte_helpers|::buffer_release(move fact_text);
                         move updated
                     }
@@ -1543,7 +1609,8 @@ public machine facts(
         requires offset <= text.length
         terminates by text.length - offset
         reaches none
-        ensures result <= text.length {
+        ensures result <= text.length
+    {
         let outcome: u64 = match offset < text.length {
             false -> offset,
             true ->
@@ -1560,7 +1627,8 @@ public machine facts(
         offset: u64
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match offset < text.length {
             false -> true,
             true ->
@@ -1576,7 +1644,8 @@ public machine facts(
         haystack: @[u8],
         needle: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match |byte_helpers|::find_subslice_from(haystack, needle, 0) {
             |byte_helpers|::FindOutcome::Found { index as _ } -> true,
             |byte_helpers|::FindOutcome::NotFound -> false
@@ -1588,16 +1657,17 @@ public machine facts(
         clause: @[u8],
         offset: u64,
         line_index: u64,
-        out_facts: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        out_facts: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringMap = match offset < clause.length {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringMap = match offset < clause.length {
             false -> move out_facts,
             true -> {
-                let split: |dyn|::LineSplit = |dyn|::next_line_split(clause, offset);
+                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(clause, offset);
                 match split.has_line {
                     false -> move out_facts,
                     true -> {
@@ -1611,7 +1681,7 @@ public machine facts(
                                 match |byte_helpers|::find_byte_from(line, 123, 0) {
                                     |byte_helpers|::FindOutcome::Found { index as brace_position } -> limits(@line[0..brace_position], move out_facts),
                                     |byte_helpers|::FindOutcome::NotFound -> {
-                                        let next_facts: |dyn|::StringMap = limits(line, move out_facts);
+                                        let next_facts: |dynamic_storage|::StringMap = limits(line, move out_facts);
                                         scan_clause_lines(clause, split.next_offset, line_index +| 1, move next_facts)
                                     }
                                 }
@@ -1625,21 +1695,22 @@ public machine facts(
 
     machine record_call_args(
         word: @[u8],
-        args: @|dyn|::StringList,
+        args: @|dynamic_storage|::StringList,
         position: u64,
-        out_facts: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        out_facts: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringMap = match position < args.count {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringMap = match position < args.count {
             false -> move out_facts,
             true -> {
                 let a_text_view: @[u8] = |pages|::as_slice::<u8>(@args.text.run);
-                let arg_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(args, position, a_text_view.length);
+                let arg_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(args, position, a_text_view.length);
                 let argument: @[u8] = @a_text_view[arg_span.start..arg_span.end_offset];
-                let next_facts: |dyn|::StringMap = match argument.length >= 3 && is_all_digits(argument, 0) {
+                let next_facts: |dynamic_storage|::StringMap = match argument.length >= 3 && is_all_digits(argument, 0) {
                     false -> move out_facts,
                     true -> {
                         let fact0: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("const "), word);
@@ -1648,7 +1719,7 @@ public machine facts(
                         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact2, "..)");
                         let ft_const_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
                         let safe_ft_const_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_const_view.length);
-                        let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_const_view[0..safe_ft_const_length], 1);
+                        let updated: |dynamic_storage|::StringMap = insert_map_safe(move out_facts, @ft_const_view[0..safe_ft_const_length], 1);
                         |byte_helpers|::buffer_release(move fact_text);
                         move updated
                     }
@@ -1662,17 +1733,18 @@ public machine facts(
     machine scan_words(
         body: @[u8],
         offset: u64,
-        args_scratch: |dyn|::StringList,
-        out_facts: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        args_scratch: |dynamic_storage|::StringList,
+        out_facts: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let token: WordToken = next_word(body, offset);
-        let outcome: |dyn|::StringMap = match token.found {
+        let outcome: |dynamic_storage|::StringMap = match token.found {
             false -> {
-                |dyn|::string_list_release(move args_scratch);
+                |dynamic_storage|::string_list_release(move args_scratch);
                 move out_facts
             },
             true -> {
@@ -1682,7 +1754,7 @@ public machine facts(
                     word,
                     "ensures"
                 );
-                let next_facts0: |dyn|::StringMap = match is_clause_kw && after.length > 0 && |byte_helpers|::is_ascii_whitespace(after[0]) {
+                let next_facts0: |dynamic_storage|::StringMap = match is_clause_kw && after.length > 0 && |byte_helpers|::is_ascii_whitespace(after[0]) {
                     false -> move out_facts,
                     true -> {
                         let clause_start: u64 = skip_whitespace(after, 0);
@@ -1697,24 +1769,24 @@ public machine facts(
                             |byte_helpers|::FindOutcome::NotFound -> scan_words(body, token.next_offset, move args_scratch, move next_facts0),
                             |byte_helpers|::FindOutcome::Found { index as open_position } -> {
                                 let is_clamp: bool8 = contains_bytes(word, "min_u64") || contains_bytes(word, "saturating") || contains_bytes(word, "wrapping");
-                                let next_facts1: |dyn|::StringMap = match is_clamp {
+                                let next_facts1: |dynamic_storage|::StringMap = match is_clamp {
                                     false -> move next_facts0,
                                     true -> {
                                         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("clamp "), word);
                                         let ft_cl_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
                                         let safe_ft_cl_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_cl_view.length);
-                                        let clamped: |dyn|::StringMap = insert_map_safe(move next_facts0, @ft_cl_view[0..safe_ft_cl_length], 1);
+                                        let clamped: |dynamic_storage|::StringMap = insert_map_safe(move next_facts0, @ft_cl_view[0..safe_ft_cl_length], 1);
                                         |byte_helpers|::buffer_release(move fact_text);
                                         move clamped
                                     }
                                 };
-                                mutable cleared_args: |dyn|::StringList = move args_scratch;
-                                |dyn|::string_list_clear(@mutable cleared_args);
-                                let next_args: |dyn|::StringList = match open_position <= after.length {
+                                mutable cleared_args: |dynamic_storage|::StringList = move args_scratch;
+                                |dynamic_storage|::string_list_clear(@mutable cleared_args);
+                                let next_args: |dynamic_storage|::StringList = match open_position <= after.length {
                                     true -> top_level_arguments(@after[open_position..after.length], move cleared_args),
                                     false -> move cleared_args
                                 };
-                                let next_facts2: |dyn|::StringMap = record_call_args(word, @next_args, 0, move next_facts1);
+                                let next_facts2: |dynamic_storage|::StringMap = record_call_args(word, @next_args, 0, move next_facts1);
                                 scan_words(body, token.next_offset, move next_args, move next_facts2)
                             }
                         }

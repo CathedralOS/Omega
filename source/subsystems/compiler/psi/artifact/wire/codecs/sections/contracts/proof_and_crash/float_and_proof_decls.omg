@@ -641,12 +641,12 @@ public machine decode_proposition_applications_loop(
                 application_index > 0u64 && id_result.value <= previous_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> {
                     let declaration_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    let binder_args_status: u8 = match declaration_id.status != |codec|::CODEC_OK {
+                    let binder_arguments_status: u8 = match declaration_id.status != |codec|::CODEC_OK {
                         true -> declaration_id.status,
                         false -> decode_binder_arguments(reader, bytes)
                     };
-                    let arguments_status: u8 = match binder_args_status != |codec|::CODEC_OK {
-                        true -> binder_args_status,
+                    let arguments_status: u8 = match binder_arguments_status != |codec|::CODEC_OK {
+                        true -> binder_arguments_status,
                         false -> |pc_wire|::skip_string_list(reader, bytes, 1u64)
                     };
                     let interface_status: u8 = match arguments_status != |codec|::CODEC_OK {

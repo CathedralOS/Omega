@@ -1,7 +1,7 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/representation.rs.
 
-use element_views.omg as ev;
+use element_views.omg;
 use {wire}/codec_bytes.omg as codec;
 
 public const REP_STORAGE_EMPTY: u8 = 0u8;
@@ -351,7 +351,7 @@ public machine rep_scalar_position_slice(
 }
 
 machine provider_scalar_position_slice(
-    view: |ev|::ElementViewMeta,
+    view: |element_views|::ElementViewMeta,
     rep: RepresentationViewHeader,
     leaves: @[RepLeaf],
     allocation: ProviderAllocation,
@@ -361,10 +361,10 @@ machine provider_scalar_position_slice(
     writing: bool8
 ) -> ScalarPositionResult {
     let allowed: bool8 = match writing {
-        true -> view.access == |ev|::ACCESS_MUTABLE_BORROW,
-        false -> view.access == |ev|::ACCESS_OWNED || |ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, view.access)
+        true -> view.access == |element_views|::ACCESS_MUTABLE_BORROW,
+        false -> view.access == |element_views|::ACCESS_OWNED || |element_views|::access_admits_referent(|element_views|::ACCESS_SHARED_BORROW, view.access)
     };
-    let outcome: ScalarPositionResult = match !allowed || view.backing_kind != |ev|::BACKING_REPRESENTATION || rep.storage_kind != REP_STORAGE_PROVIDER
+    let outcome: ScalarPositionResult = match !allowed || view.backing_kind != |element_views|::BACKING_REPRESENTATION || rep.storage_kind != REP_STORAGE_PROVIDER
             || !allocation.live || allocation.allocation_id != rep.allocation_id {
         true -> fail_scalar_pos(),
         false -> {
@@ -386,7 +386,7 @@ machine provider_scalar_position_slice(
 }
 
 public machine read_provider_element_slice(
-    view: |ev|::ElementViewMeta,
+    view: |element_views|::ElementViewMeta,
     rep: RepresentationViewHeader,
     leaves: @[RepLeaf],
     allocation: ProviderAllocation,
@@ -423,7 +423,7 @@ public machine read_provider_element_slice(
 }
 
 public machine write_provider_element_slice(
-    view: |ev|::ElementViewMeta,
+    view: |element_views|::ElementViewMeta,
     rep: RepresentationViewHeader,
     leaves: @[RepLeaf],
     allocation: ProviderAllocation,

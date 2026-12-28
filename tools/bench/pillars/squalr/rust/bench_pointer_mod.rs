@@ -26,34 +26,35 @@ pub fn scan_with_kernel(
     const FNV_OFFSET: u64 = 14695981039346656037;
     const FNV_PRIME: u64 = 1099511628211;
     let range_set = PointerScanTargetRangeSet::from_target_addresses(targets, offset_radius);
-    let ctx = PointerScanSearchKernelContext::new(&range_set, PointerScanPointerSize::Pointer64);
+    let scan_context =
+        PointerScanSearchKernelContext::new(&range_set, PointerScanPointerSize::Pointer64);
     let mut matches: u64 = 0;
-    let mut ck: u64 = FNV_OFFSET;
-    let t0 = std::time::Instant::now();
+    let mut checksum: u64 = FNV_OFFSET;
+    let scan_started = std::time::Instant::now();
     for _ in 0..passes {
-        for mem in slices {
-            let mut visit = |m: PointerScanRegionMatch| {
+        for memory_region in slices {
+            let mut visit = |pointer_match: PointerScanRegionMatch| {
                 matches = matches.wrapping_add(1);
-                ck = ck
-                    .wrapping_mul(FNV_PRIME)
-                    .wrapping_add(m.get_pointer_address() ^ m.get_pointer_value());
+                checksum = checksum.wrapping_mul(FNV_PRIME).wrapping_add(
+                    pointer_match.get_pointer_address() ^ pointer_match.get_pointer_value(),
+                );
             };
             if use_binary {
                 ScalarBinaryPointerScanKernel.scan_region_with_visitor(
-                    &ctx,
+                    &scan_context,
                     base_address,
-                    mem,
+                    memory_region,
                     &mut visit,
                 );
             } else {
                 ScalarLinearPointerScanKernel.scan_region_with_visitor(
-                    &ctx,
+                    &scan_context,
                     base_address,
-                    mem,
+                    memory_region,
                     &mut visit,
                 );
             }
         }
     }
-    (t0.elapsed().as_nanos() as u64, matches, ck)
+    (scan_started.elapsed().as_nanos() as u64, matches, checksum)
 }

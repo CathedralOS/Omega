@@ -12,8 +12,8 @@ use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as cata
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_declaration_encoding}/tags.omg;
 use {wire}/codec_bytes.omg as bytes;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Result [copy] {
     case Invalid;
@@ -43,10 +43,10 @@ public machine read(
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
-    output: @mutable |db|::DynamicBuffer<u8>,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     start: u64
 ) -> Result
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let table: Record = child(semantic, identities, records, home, "table");
     let field: Record = child(semantic, identities, records, home, "field");
@@ -169,17 +169,17 @@ machine describe(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     root: u64,
     owner: Record,
     parameter: bool8,
-    output: @mutable |db|::DynamicBuffer<u8>,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     result: @mutable Description,
     slot: u64,
     count: u64
 ) -> bool8
     requires slot <= count
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by count - slot
 {
     let outcome: bool8 = match {
@@ -199,8 +199,8 @@ machine describe(
                     result.layout[slot] = |queries|::RecordFieldExpectation { field_slot_index: slot as u8, field_shape: kind };
                     match {
                         value.header.identity == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
-                        !observe(semantic, vm, root, path, kind, output, result, slot) -> false,
-                        _ -> describe(semantic, identities, records, vm, root, owner, parameter, output, result, slot + 1, count)
+                        !observe(semantic, interpreter, root, path, kind, output, result, slot) -> false,
+                        _ -> describe(semantic, identities, records, interpreter, root, owner, parameter, output, result, slot + 1, count)
                     }
                 },
                 _ -> false
@@ -211,20 +211,20 @@ machine describe(
 
 machine observe(
     semantic: @[u8],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     root: u64,
     path: |storage|::PathKey,
     kind: u8,
-    output: @mutable |db|::DynamicBuffer<u8>,
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     result: @mutable Description,
     slot: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         slot >= result.members.length -> false,
         kind == |queries|::VALUE_SHAPE_BYTES -> {
-            let view: |storage|::PlaceLookupResult = |storage|::byte_field_get(vm, root, path);
+            let view: |storage|::PlaceLookupResult = |storage|::byte_field_get(interpreter, root, path);
             let binding: |storage|::PlaceBinding = view.binding;
             let start: u64 = result.next;
             let end: u64 = start +| binding.len;
@@ -232,14 +232,14 @@ machine observe(
                 !view.found || binding.len > binding.cap -> false,
                 binding.access != |tags|::ACCESS_SHARED_BORROW && binding.access != |tags|::ACCESS_OWNED -> false,
                 end < start || end - start != binding.len -> false,
-                output.length < end && !|db|::resize_zeroed_in_place::<u8>(output, end) -> false,
+                output.length < end && !|dynamic_buffer|::resize_zeroed_in_place::<u8>(output, end) -> false,
                 _ -> {
-                    let out_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(output);
+                    let output_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(output);
                     let ok: bool8 = match {
-                        start > out_slice.length || binding.len > out_slice.length - start -> false,
-                        binding.kind == |storage|::PLACE_BYTES_SEMANTIC -> copy(semantic, binding, out_slice, start),
-                        binding.kind == |storage|::PLACE_BYTES_ARENA && vm.byte_arena_used <= vm.byte_arena.length ->
-                            copy(|storage|::committed_arena(vm), binding, out_slice, start),
+                        start > output_slice.length || binding.len > output_slice.length - start -> false,
+                        binding.kind == |storage|::PLACE_BYTES_SEMANTIC -> copy(semantic, binding, output_slice, start),
+                        binding.kind == |storage|::PLACE_BYTES_ARENA && interpreter.byte_arena_used <= interpreter.byte_arena.length ->
+                            copy(|storage|::committed_arena(interpreter), binding, output_slice, start),
                         _ -> false
                     };
                     match ok {
@@ -254,7 +254,7 @@ machine observe(
             }
         },
         _ -> {
-            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, root, path);
             let scalar: |values|::ScalarVal = cell.val;
             match {
                 !cell.found -> false,

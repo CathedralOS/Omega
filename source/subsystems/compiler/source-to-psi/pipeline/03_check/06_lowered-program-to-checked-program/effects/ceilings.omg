@@ -40,17 +40,17 @@ machine binary_search_u64_loop(
     let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let value: u64 = sorted[mid];
+                    let value: u64 = sorted[midpoint];
                     match value == target {
                         true -> true,
                         false ->
                             match value < target {
-                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target),
-                                false -> binary_search_u64_loop(sorted, lo, mid, target)
+                                true -> binary_search_u64_loop(sorted, midpoint + 1u64, hi, target),
+                                false -> binary_search_u64_loop(sorted, lo, midpoint, target)
                             }
                     }
                 }
@@ -174,9 +174,9 @@ machine validate_service_entries_loop(
                     let parents_ok: bool8 = match check_parents {
                         false -> true,
                         true -> {
-                            let decl: ServiceDeclRow = services[slot];
-                            match decl.parent_start <= parent_pool.length && decl.parent_count <= parent_pool.length - decl.parent_start {
-                                true -> check_parents_in_row_loop(parent_pool, decl.parent_start, decl.parent_count, 0u64, row, row_count),
+                            let declaration: ServiceDeclRow = services[slot];
+                            match declaration.parent_start <= parent_pool.length && declaration.parent_count <= parent_pool.length - declaration.parent_start {
+                                true -> check_parents_in_row_loop(parent_pool, declaration.parent_start, declaration.parent_count, 0u64, row, row_count),
                                 false -> false
                             }
                         }

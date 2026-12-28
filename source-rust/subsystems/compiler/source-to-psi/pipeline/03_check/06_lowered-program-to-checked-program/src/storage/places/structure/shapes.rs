@@ -1541,12 +1541,12 @@ impl<'a> Storage<'a> {
             }
             let root = self.root_type(projection.root, concerns)?;
             let prefix = &projection.path[..step_position];
-            let owner_decl =
+            let owner_declaration =
                 terminal_semantics::runtime_structural_path_tip(self.type_index, root, prefix)
                     .ok_or_else(|| {
                         self.foreign(concerns, "an indexed path lost its actual array type")
                     })?;
-            match owner_decl.shape {
+            match owner_declaration.shape {
                 StructuralTypeShape::FixedArray {
                     length: terminal_psi::ArrayExtent::Literal(extent),
                     ..
@@ -2042,7 +2042,7 @@ mod tests {
 
     #[test]
     fn malformed_field_on_sum_and_case_on_record_refuse_as_foreign_identity() {
-        let src = r#"
+        let source = r#"
             public data Pair [copy] { value: u64; }
             public data Choice [copy] { case Left(x: u64); case Right; }
             public machine inspect(pair: Pair, choice: Choice) -> u64 {
@@ -2050,7 +2050,7 @@ mod tests {
                 pair.value
             }
         "#;
-        let TerminalCompilation::Prepared(mut prepared) = prepare(src) else {
+        let TerminalCompilation::Prepared(mut prepared) = prepare(source) else {
             panic!("expected prepared compilation");
         };
         let elaboration = prepared.closure.as_mut().expect("one closure");

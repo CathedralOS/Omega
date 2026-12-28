@@ -144,11 +144,11 @@ public machine expand_domain_alias(
     visited: @mutable [u32],
     out: @mutable [ExpandedMember]
 ) -> ExpandResult {
-    let root_idx: u64 = root_symbol as u64;
-    let outcome: ExpandResult = match root_idx < decls.length {
+    let root_index: u64 = root_symbol as u64;
+    let outcome: ExpandResult = match root_index < decls.length {
         false -> ExpandResult { status: 0u8, member_count: 0u64, offending_symbol: 0u32 },
         true -> {
-            let root: DomainDecl = decls[root_idx];
+            let root: DomainDecl = decls[root_index];
             match root.is_alias {
                 false ->
                     match out.length > 0u64 {
@@ -183,14 +183,14 @@ public machine expand_domain_alias(
                                         c_end: root.constituent_end,
                                         carrier: root.carrier_type
                                     };
-                                    let vis_len: u64 = match visited.length > 0u64 {
+                                    let visited_length: u64 = match visited.length > 0u64 {
                                         true -> {
                                             visited[0u64] = root_symbol;
                                             1u64
                                         },
                                         false -> 0u64
                                     };
-                                    step(decls, constituents, frames, 1u64, visited, vis_len, out, 0u64, 1024u64)
+                                    step(decls, constituents, frames, 1u64, visited, visited_length, out, 0u64, 1024u64)
                                 }
                             }
                     }
@@ -229,73 +229,73 @@ public machine expand_domain_alias(
                 match frame.c_idx < frame.c_end && frame.c_idx < constituents.length {
                     false -> step(decls, constituents, frames, top_i, visited, vis_len, out, out_len, budget - 1u64),
                     true -> {
-                        let child_sym: u32 = constituents[frame.c_idx];
+                        let child_symbol: u32 = constituents[frame.c_idx];
                         frames[top_i] = AliasFrame {
                             symbol: frame.symbol,
                             c_idx: frame.c_idx + 1u64,
                             c_end: frame.c_end,
                             carrier: frame.carrier
                         };
-                        match frame_stack_contains(@frames[..], sp, child_sym) {
+                        match frame_stack_contains(@frames[..], sp, child_symbol) {
                             true -> ExpandResult {
                                     status: 1u8,
                                     member_count: out_len,
-                                    offending_symbol: child_sym
+                                    offending_symbol: child_symbol
                                 },
                             false -> {
-                                let c_idx: u64 = child_sym as u64;
+                                let c_idx: u64 = child_symbol as u64;
                                 let is_al: bool8 = match c_idx < decls.length {
                                     true -> decls[c_idx].is_alias,
                                     false -> false
                                 };
                                 match is_al {
                                     false ->
-                                        match contains_member(@out[..], out_len, child_sym, frame.carrier) {
+                                        match contains_member(@out[..], out_len, child_symbol, frame.carrier) {
                                             true -> step(decls, constituents, frames, sp, visited, vis_len, out, out_len, budget - 1u64),
                                             false ->
                                                 match out_len < out.length {
                                                     false -> ExpandResult {
                                                             status: 3u8,
                                                             member_count: out_len,
-                                                            offending_symbol: child_sym
+                                                            offending_symbol: child_symbol
                                                         },
                                                     true -> {
-                                                        out[out_len] = ExpandedMember { symbol: child_sym, carrier_type: frame.carrier };
+                                                        out[out_len] = ExpandedMember { symbol: child_symbol, carrier_type: frame.carrier };
                                                         step(decls, constituents, frames, sp, visited, vis_len, out, out_len + 1u64, budget - 1u64)
                                                     }
                                                 }
                                         },
                                     true ->
-                                        match contains_u32(@visited[..], vis_len, child_sym) {
+                                        match contains_u32(@visited[..], vis_len, child_symbol) {
                                             true -> step(decls, constituents, frames, sp, visited, vis_len, out, out_len, budget - 1u64),
                                             false -> {
-                                                let child_decl: DomainDecl = decls[c_idx];
-                                                match child_decl.constituent_start >= child_decl.constituent_end {
+                                                let child_declaration: DomainDecl = decls[c_idx];
+                                                match child_declaration.constituent_start >= child_declaration.constituent_end {
                                                     true -> ExpandResult {
                                                             status: 2u8,
                                                             member_count: out_len,
-                                                            offending_symbol: child_sym
+                                                            offending_symbol: child_symbol
                                                         },
                                                     false ->
                                                         match sp < frames.length {
                                                             false -> ExpandResult {
                                                                     status: 1u8,
                                                                     member_count: out_len,
-                                                                    offending_symbol: child_sym
+                                                                    offending_symbol: child_symbol
                                                                 },
                                                             true -> {
                                                                 let next_vis: u64 = match vis_len < visited.length {
                                                                     true -> {
-                                                                        visited[vis_len] = child_sym;
+                                                                        visited[vis_len] = child_symbol;
                                                                         vis_len + 1u64
                                                                     },
                                                                     false -> vis_len
                                                                 };
                                                                 frames[sp] = AliasFrame {
-                                                                    symbol: child_sym,
-                                                                    c_idx: child_decl.constituent_start,
-                                                                    c_end: child_decl.constituent_end,
-                                                                    carrier: child_decl.carrier_type
+                                                                    symbol: child_symbol,
+                                                                    c_idx: child_declaration.constituent_start,
+                                                                    c_end: child_declaration.constituent_end,
+                                                                    carrier: child_declaration.carrier_type
                                                                 };
                                                                 step(decls, constituents, frames, sp + 1u64, visited, next_vis, out, out_len, budget - 1u64)
                                                             }
@@ -538,9 +538,9 @@ machine mark_duplicate_member_keys(
     match key_index >= key_count {
         true -> {},
         false -> {
-            let prev: IndexedMemberKey = indexed_keys[key_index - 1u64];
+            let previous: IndexedMemberKey = indexed_keys[key_index - 1u64];
             let curr: IndexedMemberKey = indexed_keys[key_index];
-            match expanded_key_equal(prev.key, curr.key) && curr.original_index < member_count {
+            match expanded_key_equal(previous.key, curr.key) && curr.original_index < member_count {
                 true -> {
                     keep[curr.original_index] = false;
                 },

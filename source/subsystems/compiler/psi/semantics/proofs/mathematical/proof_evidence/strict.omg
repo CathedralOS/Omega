@@ -5,7 +5,7 @@
 use proof_evidence/abstraction.omg;
 use proof_evidence/postorder.omg;
 use typing/strict_and_conversion.omg as strict_conv;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 
 public const STRICT_ABS_OK: u8 = 0u8;
 public const STRICT_ABS_STAGE_STRICT: u8 = 1u8;
@@ -19,7 +19,7 @@ public data StrictAndAbstractResult [copy] {
     context_len: u64;
     term: u32;
     expected: u32;
-    budget: |tw|::Budget;
+    budget: |term_reduction|::Budget;
 }
 
 // Lift `proof_evidence` to Strict (`Squash`) premises and conclusion via
@@ -27,16 +27,16 @@ public data StrictAndAbstractResult [copy] {
 // plan abstraction bindings for `selected`, rewrite the lifted term and context,
 // and quantify the lifted conclusion via `abstraction::quantify_declaration_parameters`.
 public machine strict_and_abstract_proof_evidence(
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     node_len: u32,
-    decls: @[|tw|::Declaration],
+    decls: @[|term_reduction|::Declaration],
     context: @[u32],
     term: u32,
     expected: u32,
     hypotheses: @[u32],
     selected: @[u32],
     out_context: @mutable [u32],
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     context_visits: @mutable [|strict_conv|::ContextVisit],
     out_bindings: @mutable [|abstraction|::AbsBinding],
     dependencies: @mutable [bool8],
@@ -215,7 +215,7 @@ public machine strict_and_abstract_proof_evidence(
     }
 
     machine rewrite_context_entries(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         current_len: u32,
         bindings: @[|abstraction|::AbsBinding],
         available: u32,
@@ -223,7 +223,7 @@ public machine strict_and_abstract_proof_evidence(
         rewritten_term: u32,
         rewritten_expected: u32,
         entry_index: u64,
-        budget: |tw|::Budget,
+        budget: |term_reduction|::Budget,
         work: @mutable [|abstraction|::RewriteWork],
         values: @mutable [u32]
     ) -> StrictAndAbstractResult

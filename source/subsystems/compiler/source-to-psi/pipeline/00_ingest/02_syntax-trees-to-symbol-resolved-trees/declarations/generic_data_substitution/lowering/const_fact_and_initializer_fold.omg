@@ -39,9 +39,9 @@ machine checked_sub_i64(
     left: i64,
     right: i64
 ) -> CheckedI64 {
-    let diff: i128 = (left as i128) - (right as i128);
-    transition diff >= (I64_MIN_VAL as i128) && diff <= (I64_MAX_VAL as i128) {
-        true -> CheckedI64 { ok: true, value: diff as i64 },
+    let difference: i128 = (left as i128) - (right as i128);
+    transition difference >= (I64_MIN_VAL as i128) && difference <= (I64_MAX_VAL as i128) {
+        true -> CheckedI64 { ok: true, value: difference as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
@@ -75,8 +75,8 @@ machine checked_mul_i64(
                                 true -> (0i64 - right) as u64,
                                 false -> right as u64
                             };
-                            let neg: bool8 = (left < 0i64) != (right < 0i64);
-                            let limit: u64 = match neg {
+                            let negative: bool8 = (left < 0i64) != (right < 0i64);
+                            let limit: u64 = match negative {
                                 true -> 9223372036854775808u64,
                                 false -> 9223372036854775807u64
                             };
@@ -87,7 +87,7 @@ machine checked_mul_i64(
                                     let wb: u64 in |numeric_policy|::Wrapping = ub as + |numeric_policy|::Wrapping;
                                     let prod_w: u64 in |numeric_policy|::Wrapping = wa * wb;
                                     let up: u64 = prod_w as - |numeric_policy|::Wrapping;
-                                    match neg {
+                                    match negative {
                                         false ->
                                             match up <= 9223372036854775807u64 {
                                                 true -> CheckedI64 { ok: true, value: up as i64 },
@@ -423,15 +423,15 @@ machine eval_const_loop(
                 false -> {
                     let top: u64 = sp - 1u64;
                     let apply: bool8 = step_is_apply[top];
-                    let node_idx: u64 = step_node[top];
-                    match node_idx < nodes.length {
+                    let node_index: u64 = step_node[top];
+                    match node_index < nodes.length {
                         false -> EvalConstResult {
                                 status: EvalConstStatus::ErrInvalid,
                                 value: 0i64,
                                 stayed_anonymous: false
                             },
                         true -> {
-                            let node: ConstExprNode = nodes[node_idx];
+                            let node: ConstExprNode = nodes[node_index];
                             match apply {
                                 false ->
                                     match node.kind {
@@ -443,13 +443,13 @@ machine eval_const_loop(
                                                         stayed_anonymous: false
                                                     },
                                                 true -> {
-                                                    let ok_val: bool8 = match dest_carrier {
+                                                    let valid_value: bool8 = match dest_carrier {
                                                         ConstCarrier::FixedU64 -> node.int_val >= 0i64,
                                                         ConstCarrier::FixedI64 -> true,
                                                         ConstCarrier::UnboundedInt -> true,
                                                         ConstCarrier::Boolean -> false
                                                     };
-                                                    match ok_val && op_len < op_val.length {
+                                                    match valid_value && op_len < op_val.length {
                                                         false -> EvalConstResult {
                                                                 status: EvalConstStatus::ErrInvalid,
                                                                 value: 0i64,
@@ -483,13 +483,13 @@ machine eval_const_loop(
                                                         stayed_anonymous: false
                                                     },
                                                 true -> {
-                                                    let ok_val: bool8 = match dest_carrier {
+                                                    let valid_value: bool8 = match dest_carrier {
                                                         ConstCarrier::FixedU64 -> node.int_val >= 0i64,
                                                         ConstCarrier::FixedI64 -> true,
                                                         ConstCarrier::UnboundedInt -> true,
                                                         ConstCarrier::Boolean -> false
                                                     };
-                                                    match ok_val && op_len < op_val.length {
+                                                    match valid_value && op_len < op_val.length {
                                                         false -> EvalConstResult {
                                                                 status: EvalConstStatus::ErrInvalid,
                                                                 value: 0i64,
@@ -625,7 +625,7 @@ machine eval_const_loop(
                                                                     },
                                                                 true -> {
                                                                     step_is_apply[top] = true;
-                                                                    step_node[top] = node_idx;
+                                                                    step_node[top] = node_index;
                                                                     step_is_apply[slot1] = false;
                                                                     step_node[slot1] = node.right;
                                                                     step_is_apply[slot2] = false;
@@ -661,12 +661,12 @@ machine eval_const_loop(
                                             let r_idx: u64 = op_len - 1u64;
                                             let l_idx: u64 = op_len - 2u64;
                                             let lv: i64 = op_val[l_idx];
-                                            let rv: i64 = op_val[r_idx];
+                                            let return_value: i64 = op_val[r_idx];
                                             let both_anon: bool8 = op_is_anon[l_idx] && op_is_anon[r_idx];
                                             let combined: CheckedI64 = match node.kind {
-                                                ConstExprKind::ExactAdd -> checked_add_i64(lv, rv),
-                                                ConstExprKind::ExactSub -> checked_sub_i64(lv, rv),
-                                                ConstExprKind::ExactMul -> checked_mul_i64(lv, rv),
+                                                ConstExprKind::ExactAdd -> checked_add_i64(lv, return_value),
+                                                ConstExprKind::ExactSub -> checked_sub_i64(lv, return_value),
+                                                ConstExprKind::ExactMul -> checked_mul_i64(lv, return_value),
                                                 _ -> CheckedI64 { ok: false, value: 0i64 }
                                             };
                                             let ok_carrier: bool8 = match dest_carrier {
@@ -791,11 +791,11 @@ machine scan_const_deps_loop(
                 true -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
                 false -> {
                     let top: u64 = sp - 1u64;
-                    let node_idx: u64 = work[top];
-                    match node_idx < nodes.length {
+                    let node_index: u64 = work[top];
+                    match node_index < nodes.length {
                         false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
                         true -> {
-                            let node: ConstExprNode = nodes[node_idx];
+                            let node: ConstExprNode = nodes[node_index];
                             match node.kind {
                                 ConstExprKind::AnonymousInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
                                 ConstExprKind::LandedInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
@@ -806,16 +806,16 @@ machine scan_const_deps_loop(
                                         false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
                                         true -> {
                                             let target: u64 = node.target_const;
-                                            let target_decl: ConstDeclRow = decls[target];
+                                            let target_declaration: ConstDeclRow = decls[target];
                                             match fold_state_tag(folds[target]) {
                                                 0u8 -> DepScanResult { kind: 1u8, dep_ordinal: target },
                                                 1u8 -> DepScanResult { kind: 3u8, dep_ordinal: target },
                                                 2u8 -> DepScanResult { kind: 2u8, dep_ordinal: target },
                                                 _ ->
-                                                    match !target_decl.is_public && !target_decl.same_package {
+                                                    match !target_declaration.is_public && !target_declaration.same_package {
                                                         true -> DepScanResult { kind: 4u8, dep_ordinal: target },
                                                         false ->
-                                                            match target_decl.has_call_custody {
+                                                            match target_declaration.has_call_custody {
                                                                 true -> DepScanResult { kind: 2u8, dep_ordinal: target },
                                                                 false -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64)
                                                             }
@@ -954,8 +954,8 @@ machine settle_forest_dfs(
                             },
                         true -> {
                             folds[current] = FoldState::Active;
-                            let decl: ConstDeclRow = decls[current];
-                            match decl.already_normalized {
+                            let declaration: ConstDeclRow = decls[current];
+                            match declaration.already_normalized {
                                 true -> {
                                     folds[current] = FoldState::Closed;
                                     settle_forest_dfs(
@@ -975,7 +975,7 @@ machine settle_forest_dfs(
                                     )
                                 },
                                 false ->
-                                    match decl.pending_target_observation {
+                                    match declaration.pending_target_observation {
                                         true -> {
                                             folds[current] = FoldState::Carried;
                                             settle_forest_dfs(
@@ -995,7 +995,7 @@ machine settle_forest_dfs(
                                             )
                                         },
                                         false ->
-                                            match !decl.requires_eval {
+                                            match !declaration.requires_eval {
                                                 true -> {
                                                     folds[current] = FoldState::Closed;
                                                     settle_forest_dfs(
@@ -1015,7 +1015,7 @@ machine settle_forest_dfs(
                                                     )
                                                 },
                                                 false -> {
-                                                    let dep: DepScanResult = scan_const_dependencies(nodes, decl.root_expr, decls, folds, scan_work);
+                                                    let dep: DepScanResult = scan_const_dependencies(nodes, declaration.root_expr, decls, folds, scan_work);
                                                     match dep.kind {
                                                         1u8 ->
                                                             match sp < dfs_stack.length {
@@ -1078,10 +1078,10 @@ machine settle_forest_dfs(
                                                                 failed_const: dep.dep_ordinal
                                                             },
                                                         _ -> {
-                                                            let ev: EvalConstResult = evaluate_closed_const_expr(
+                                                            let evaluation_constant_result: EvalConstResult = evaluate_closed_const_expr(
                                                                 nodes,
-                                                                decl.root_expr,
-                                                                decl.carrier,
+                                                                declaration.root_expr,
+                                                                declaration.carrier,
                                                                 resolved_values,
                                                                 resolved_carriers,
                                                                 step_is_apply,
@@ -1089,9 +1089,9 @@ machine settle_forest_dfs(
                                                                 op_is_anon,
                                                                 op_val
                                                             );
-                                                            match ev.status {
+                                                            match evaluation_constant_result.status {
                                                                 EvalConstStatus::OkValue -> {
-                                                                    resolved_values[current] = ev.value;
+                                                                    resolved_values[current] = evaluation_constant_result.value;
                                                                     folds[current] = FoldState::Closed;
                                                                     settle_forest_dfs(
                                                                         decls,
@@ -1239,7 +1239,7 @@ machine visit_forest_roots(
                             },
                         false -> {
                             dfs_stack[0u64] = root;
-                            let step_res: FoldForestSummary = settle_forest_dfs(
+                            let step_result: FoldForestSummary = settle_forest_dfs(
                                 decls,
                                 nodes,
                                 folds,
@@ -1254,7 +1254,7 @@ machine visit_forest_roots(
                                 1u64,
                                 saturating_budget_4x_plus_8(decls.length)
                             );
-                            match outcome_is_settled_ok(step_res.outcome) {
+                            match outcome_is_settled_ok(step_result.outcome) {
                                 true ->
                                     visit_forest_roots(
                                         decls,
@@ -1270,7 +1270,7 @@ machine visit_forest_roots(
                                         op_val,
                                         root + 1u64
                                     ),
-                                false -> step_res
+                                false -> step_result
                             }
                         }
                     },
@@ -1381,11 +1381,11 @@ machine eval_fact_loop(
                 false -> {
                     let top: u64 = sp - 1u64;
                     let apply: bool8 = step_is_apply[top];
-                    let node_idx: u64 = step_node[top];
-                    match node_idx < nodes.length {
+                    let node_index: u64 = step_node[top];
+                    match node_index < nodes.length {
                         false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
                         true -> {
-                            let node: ConstFactNode = nodes[node_idx];
+                            let node: ConstFactNode = nodes[node_index];
                             match apply {
                                 false ->
                                     match node.kind {
@@ -1501,7 +1501,7 @@ machine eval_fact_loop(
                                                 false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
                                                 true -> {
                                                     step_is_apply[top] = true;
-                                                    step_node[top] = node_idx;
+                                                    step_node[top] = node_index;
                                                     step_is_apply[slot1] = false;
                                                     step_node[slot1] = node.left;
                                                     eval_fact_loop(
@@ -1533,7 +1533,7 @@ machine eval_fact_loop(
                                                         false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
                                                         true -> {
                                                             step_is_apply[top] = true;
-                                                            step_node[top] = node_idx;
+                                                            step_node[top] = node_index;
                                                             step_is_apply[slot1] = false;
                                                             step_node[slot1] = node.right;
                                                             step_is_apply[slot2] = false;
@@ -1765,9 +1765,9 @@ machine push_domain_aliases(
             match sp < domain_stack.length {
                 false -> PushAliasesOutcome { ok: false, sp: sp },
                 true -> {
-                    let rev: u64 = end - 1u64;
-                    domain_stack[sp] = alias_targets[rev];
-                    push_domain_aliases(alias_targets, start, rev, domain_stack, sp + 1u64)
+                    let reverse: u64 = end - 1u64;
+                    domain_stack[sp] = alias_targets[reverse];
+                    push_domain_aliases(alias_targets, start, reverse, domain_stack, sp + 1u64)
                 }
             }
     };
@@ -1809,11 +1809,11 @@ machine eval_domains_loop(
                 true -> DomainFactProof::Holds,
                 false -> {
                     let top: u64 = sp - 1u64;
-                    let dom_idx: u64 = domain_stack[top];
-                    match dom_idx < domains.length {
+                    let domain_index: u64 = domain_stack[top];
+                    match domain_index < domains.length {
                         false -> DomainFactProof::Undecided,
                         true -> {
-                            let dom: DomainSpecRow = domains[dom_idx];
+                            let dom: DomainSpecRow = domains[domain_index];
                             // Fast gate: access policy domains never close in const-eval.
                             match dom.has_access_policy {
                                 true -> DomainFactProof::Undecided,
@@ -1838,7 +1838,7 @@ machine eval_domains_loop(
                                                     let fact_code: u8 = match dom.has_fact {
                                                         false -> 0u8,
                                                         true -> {
-                                                            let ev: FactEvalValue = evaluate_const_fact_tree(
+                                                            let fact_evaluation_value: FactEvalValue = evaluate_const_fact_tree(
                                                                 fact_nodes,
                                                                 dom.fact_root,
                                                                 subject_mode_for_carrier(dom.is_generic_carrier),
@@ -1851,9 +1851,9 @@ machine eval_domains_loop(
                                                                 val_int,
                                                                 val_bool
                                                             );
-                                                            match ev.tag {
+                                                            match fact_evaluation_value.tag {
                                                                 FactEvalTag::KnownBool ->
-                                                                    match ev.bool_val {
+                                                                    match fact_evaluation_value.bool_val {
                                                                         true -> 0u8,
                                                                         false -> 1u8
                                                                     },

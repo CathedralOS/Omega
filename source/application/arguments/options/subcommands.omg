@@ -270,8 +270,8 @@ public machine has_psi_extension(
         true -> false,
         false -> {
             let dot_index: u64 = bytes.length - 4u64;
-            let prev: u8 = bytes[dot_index - 1u64];
-            match prev == 47u8 || prev == 92u8 {
+            let previous: u8 = bytes[dot_index - 1u64];
+            match previous == 47u8 || previous == 92u8 {
                 true -> false,
                 false -> {
                     let is_dot: bool8 = bytes[dot_index] == 46u8;

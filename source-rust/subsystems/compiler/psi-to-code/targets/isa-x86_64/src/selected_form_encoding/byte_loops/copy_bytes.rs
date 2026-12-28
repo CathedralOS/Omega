@@ -12,11 +12,11 @@ fn vex3_ymm0_sib(index: u8, base: u8) -> [u8; 3] {
 }
 
 pub(super) fn encode_bytes([source, destination, count, cursor, scratch]: [u8; 5]) -> [u8; 94] {
-    let src_sib = ((cursor & 7) << 3) | (source & 7);
-    let dst_sib = ((cursor & 7) << 3) | (destination & 7);
+    let source_sib = ((cursor & 7) << 3) | (source & 7);
+    let destination_sib = ((cursor & 7) << 3) | (destination & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
-    let src_vex = vex3_ymm0_sib(cursor, source);
-    let dst_vex = vex3_ymm0_sib(cursor, destination);
+    let source_vex = vex3_ymm0_sib(cursor, source);
+    let destination_vex = vex3_ymm0_sib(cursor, destination);
     // 32-byte AVX vector loop followed by 8-byte QWORD loop and 1-byte tail;
     // preserves source, destination, and count; clobbers condition_flags and ymm0.
     // We bias `cursor` ahead by the active stride (32, then 8) and index at
@@ -38,20 +38,20 @@ pub(super) fn encode_bytes([source, destination, count, cursor, scratch]: [u8; 5
         0x77,
         25,
         // vec_loop (11): vmovdqu ymm0, YMMWORD PTR [source + cursor - 32] (7B, offsets 11..18)
-        src_vex[0],
-        src_vex[1],
-        src_vex[2],
+        source_vex[0],
+        source_vex[1],
+        source_vex[2],
         0x6f,
         modrm(1, 0, 4),
-        src_sib,
+        source_sib,
         (-32i8) as u8,
         // vmovdqu YMMWORD PTR [destination + cursor - 32], ymm0 (7B, offsets 18..25)
-        dst_vex[0],
-        dst_vex[1],
-        dst_vex[2],
+        destination_vex[0],
+        destination_vex[1],
+        destination_vex[2],
         0x7f,
         modrm(1, 0, 4),
-        dst_sib,
+        destination_sib,
         (-32i8) as u8,
         // add cursor, 32 (4B, offsets 25..29)
         rex64(0, 0, cursor),
@@ -84,13 +84,13 @@ pub(super) fn encode_bytes([source, destination, count, cursor, scratch]: [u8; 5
         rex64(scratch, cursor, source),
         0x8b,
         modrm(1, scratch, 4),
-        src_sib,
+        source_sib,
         (-8i8) as u8,
         // mov QWORD PTR [destination + cursor - 8], scratch (5B, offsets 50..55)
         rex64(scratch, cursor, destination),
         0x89,
         modrm(1, scratch, 4),
-        dst_sib,
+        destination_sib,
         (-8i8) as u8,
         // add cursor, 8 (4B, offsets 55..59)
         rex64(0, 0, cursor),
@@ -124,13 +124,13 @@ pub(super) fn encode_bytes([source, destination, count, cursor, scratch]: [u8; 5
         0x0f,
         0xb6,
         modrm(1, scratch, 4),
-        src_sib,
+        source_sib,
         0,
         // mov BYTE PTR [destination + cursor + 0], tmp_b (5B, offsets 81..86)
         rex(false, scratch, cursor, destination),
         0x88,
         modrm(1, scratch, 4),
-        dst_sib,
+        destination_sib,
         0,
         // inc cursor (3B, offsets 86..89)
         rex64(0, 0, cursor),
@@ -153,11 +153,11 @@ fn request(
     displacement: u32,
     family: Family,
 ) -> Result<[u8; 5], Error> {
-    let regs = byte_loop_registers::<5>(physical, alternative, family, operands, 3)?;
+    let registers = byte_loop_registers::<5>(physical, alternative, family, operands, 3)?;
     if displacement != 0 {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(regs)
+    Ok(registers)
 }
 
 fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
@@ -243,8 +243,8 @@ fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
 }
 
 fn encode_scalar_bytes([source, destination, count, cursor, scratch]: [u8; 5]) -> [u8; 60] {
-    let src_sib = ((cursor & 7) << 3) | (source & 7);
-    let dst_sib = ((cursor & 7) << 3) | (destination & 7);
+    let source_sib = ((cursor & 7) << 3) | (source & 7);
+    let destination_sib = ((cursor & 7) << 3) | (destination & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
     // 8-byte QWORD loop followed by 1-byte tail; preserves source, destination, and count.
     // Clobbers only condition_flags (no XMM/YMM/VEX).
@@ -267,13 +267,13 @@ fn encode_scalar_bytes([source, destination, count, cursor, scratch]: [u8; 5]) -
         rex64(scratch, cursor, source),
         0x8b,
         modrm(1, scratch, 4),
-        src_sib,
+        source_sib,
         (-8i8) as u8,
         // mov QWORD PTR [destination + cursor - 8], scratch (5B, offsets 16..21)
         rex64(scratch, cursor, destination),
         0x89,
         modrm(1, scratch, 4),
-        dst_sib,
+        destination_sib,
         (-8i8) as u8,
         // add cursor, 8 (4B, offsets 21..25)
         rex64(0, 0, cursor),
@@ -307,13 +307,13 @@ fn encode_scalar_bytes([source, destination, count, cursor, scratch]: [u8; 5]) -
         0x0f,
         0xb6,
         modrm(1, scratch, 4),
-        src_sib,
+        source_sib,
         0,
         // mov BYTE PTR [destination + cursor + 0], tmp_b (5B, offsets 47..52)
         rex(false, scratch, cursor, destination),
         0x88,
         modrm(1, scratch, 4),
-        dst_sib,
+        destination_sib,
         0,
         // inc cursor (3B, offsets 52..55)
         rex64(0, 0, cursor),
@@ -377,18 +377,18 @@ pub(in super::super) fn encode(
     ) {
         return Err(Error::AlternativeMismatch);
     }
-    let regs = request(physical, alternative, operands, displacement, family)?;
+    let registers = request(physical, alternative, operands, displacement, family)?;
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     match family {
         Family::StreamingCopy => finish(
             physical,
             operands,
-            &encode_streaming_bytes(regs)?,
+            &encode_streaming_bytes(registers)?,
             &["xmm0", "xmm1"],
         ),
-        Family::VectorCopyBytes => finish(physical, operands, &encode_bytes(regs), &["ymm0"]),
-        _ => finish(physical, operands, &encode_scalar_bytes(regs), &[]),
+        Family::VectorCopyBytes => finish(physical, operands, &encode_bytes(registers), &["ymm0"]),
+        _ => finish(physical, operands, &encode_scalar_bytes(registers), &[]),
     }
 }
 

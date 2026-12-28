@@ -740,22 +740,22 @@ fn inline_field_presentation_indexed(
     let Some(expected_id) = expected else {
         return Some(declared.id);
     };
-    let expected_decl = declarations.get(expected_id).copied()?;
+    let expected_declaration = declarations.get(expected_id).copied()?;
     let compatible = match contract {
-        Some(contract) => contract.declares_leaf(expected_decl),
+        Some(contract) => contract.declares_leaf(expected_declaration),
         None if field.field_type.byte_sequence_carrier().is_some() => {
             terminal_semantics::borrowed_referent_presentation(
                 crate::target_lowering::structural_type_lookup::StructuralLayoutsDeclarations::new(
                     declarations,
                 ),
                 declared.id,
-                expected_decl.id,
+                expected_declaration.id,
             )
             .is_some()
         }
         None => false,
     };
-    compatible.then_some(expected_decl.id)
+    compatible.then_some(expected_declaration.id)
 }
 
 fn storage_projection_path(
@@ -1330,7 +1330,7 @@ mod write_only_case_field_tests {
         let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
         let sum_id = StructuralTypeId::new(1).unwrap();
         let case_id = StructuralCaseId::new(1).unwrap();
-        let sum_decl = StructuralTypeDeclaration {
+        let sum_declaration = StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             id: sum_id,
             identity: TerminalIdentityIndex(1),
@@ -1382,7 +1382,7 @@ mod write_only_case_field_tests {
             nominal_cleanup: None,
             scalar_restriction: None,
         };
-        let declarations = StructuralLayouts::new([&sum_decl]).unwrap();
+        let declarations = StructuralLayouts::new([&sum_declaration]).unwrap();
         let layout = structural_sum_layout(sum_id, &declarations).unwrap();
         let direct_path = [
             StructuralPathSegment::Case(case_id),

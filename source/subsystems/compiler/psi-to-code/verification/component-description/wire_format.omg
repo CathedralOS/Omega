@@ -95,21 +95,21 @@ machine is_valid_utf8(
 
 machine write_span(
     output_bytes: @mutable [u8],
-    write_pos: u64,
+    write_position: u64,
     pool: @[u8],
     span: |records_mod|::ByteSpan
 ) -> |codec_bytes|::WriteResult
-    requires write_pos <= output_bytes.length
+    requires write_position <= output_bytes.length
 {
     let start: u64 = span.start as u64;
     let length: u64 = span.len as u64;
     let outcome: |codec_bytes|::WriteResult = match start <= pool.length && length <= pool.length - start {
-        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
         true -> {
-            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, span.len);
-            match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
-                true -> |codec_bytes|::write_bytes(output_bytes, write_pos_1.next_pos, @pool[start..(start + length)]),
-                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+            let after_writing_span_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_position, span.len);
+            match after_writing_span_length.ok && after_writing_span_length.next_pos <= output_bytes.length {
+                true -> |codec_bytes|::write_bytes(output_bytes, after_writing_span_length.next_pos, @pool[start..(start + length)]),
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
             }
         }
     };
@@ -118,12 +118,12 @@ machine write_span(
 
 machine write_raw32(
     output_bytes: @mutable [u8],
-    write_pos: u64,
+    write_position: u64,
     digest: @[u8]
 ) -> |codec_bytes|::WriteResult
-    requires write_pos <= output_bytes.length && digest.length == 32u64
+    requires write_position <= output_bytes.length && digest.length == 32u64
 {
-    |codec_bytes|::write_bytes(output_bytes, write_pos, digest)
+    |codec_bytes|::write_bytes(output_bytes, write_position, digest)
 }
 
 public machine encode_component_description_slices(
@@ -146,11 +146,11 @@ public machine encode_component_description_slices(
     let outcome: EncodeResult = match |records_mod|::frontier_tag_valid(header.frontier) {
         false -> EncodeResult { ok: false, written: 0u64 },
         true -> {
-            let write_pos_0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, @MAGIC_PREFIX[..]);
-            match write_pos_0.ok && write_pos_0.next_pos <= output_bytes.length {
+            let after_writing_magic_prefix: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, @MAGIC_PREFIX[..]);
+            match after_writing_magic_prefix.ok && after_writing_magic_prefix.next_pos <= output_bytes.length {
                 false -> EncodeResult { ok: false, written: 0u64 },
                 true -> {
-                    let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos_0.next_pos, 0u8);
+                    let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, after_writing_magic_prefix.next_pos, 0u8);
                     match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
                         false -> EncodeResult { ok: false, written: 0u64 },
                         true -> {
@@ -158,8 +158,12 @@ public machine encode_component_description_slices(
                             match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
                                 false -> EncodeResult { ok: false, written: 0u64 },
                                 true -> {
-                                    let write_pos_3: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos_2.next_pos, header.frontier);
-                                    match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length && header.artifact_len <= artifact_bytes.length
+                                    let after_writing_frontier: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
+                                        output_bytes,
+                                        write_pos_2.next_pos,
+                                        header.frontier
+                                    );
+                                    match after_writing_frontier.ok && after_writing_frontier.next_pos <= output_bytes.length && header.artifact_len <= artifact_bytes.length
                                             && header.artifact_len <= U32_MAX_U64 {
                                         false -> EncodeResult { ok: false, written: 0u64 },
                                         true ->
@@ -179,7 +183,7 @@ public machine encode_component_description_slices(
                                                 obligations,
                                                 assumptions,
                                                 output_bytes,
-                                                write_pos_3.next_pos
+                                                after_writing_frontier.next_pos
                                             )
                                     }
                                 }
@@ -208,20 +212,20 @@ public machine encode_component_description_slices(
         obligations: @[|records_mod|::InstallationObligation],
         assumptions: @[[u8; 32]],
         output_bytes: @mutable [u8],
-        write_pos: u64
+        write_position: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length && header.artifact_len <= artifact_bytes.length && header.artifact_len <= U32_MAX_U64
+        requires write_position <= output_bytes.length && header.artifact_len <= artifact_bytes.length && header.artifact_len <= U32_MAX_U64
     {
-        let write_artifact_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, header.artifact_len as u32);
-        let outcome: EncodeResult = match write_artifact_len_pos.ok && write_artifact_len_pos.next_pos <= output_bytes.length {
+        let write_artifact_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_position, header.artifact_len as u32);
+        let outcome: EncodeResult = match write_artifact_length_position.ok && write_artifact_length_position.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             true -> {
-                let write_artifact_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                let write_artifact_position: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
                     output_bytes,
-                    write_artifact_len_pos.next_pos,
+                    write_artifact_length_position.next_pos,
                     @artifact_bytes[0u64..header.artifact_len]
                 );
-                match write_artifact_pos.ok && write_artifact_pos.next_pos <= output_bytes.length {
+                match write_artifact_position.ok && write_artifact_position.next_pos <= output_bytes.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
                     true ->
                         encode_identity_and_imports(
@@ -239,7 +243,7 @@ public machine encode_component_description_slices(
                             obligations,
                             assumptions,
                             output_bytes,
-                            write_artifact_pos.next_pos
+                            write_artifact_position.next_pos
                         )
                 }
             }
@@ -262,20 +266,32 @@ public machine encode_component_description_slices(
         obligations: @[|records_mod|::InstallationObligation],
         assumptions: @[[u8; 32]],
         output_bytes: @mutable [u8],
-        write_pos: u64
+        write_position: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
+        requires write_position <= output_bytes.length
     {
-        let step_1_pos: |codec_bytes|::WriteResult = encode_imports(imports, header.import_count, text_pool, output_bytes, write_pos);
-        let outcome: EncodeResult = match step_1_pos.ok && step_1_pos.next_pos <= output_bytes.length {
+        let step_1_position: |codec_bytes|::WriteResult = encode_imports(imports, header.import_count, text_pool, output_bytes, write_position);
+        let outcome: EncodeResult = match step_1_position.ok && step_1_position.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             true -> {
-                let step_2_pos: |codec_bytes|::WriteResult = encode_exports(exports, header.export_count, text_pool, output_bytes, step_1_pos.next_pos);
-                match step_2_pos.ok && step_2_pos.next_pos <= output_bytes.length {
+                let step_2_position: |codec_bytes|::WriteResult = encode_exports(
+                    exports,
+                    header.export_count,
+                    text_pool,
+                    output_bytes,
+                    step_1_position.next_pos
+                );
+                match step_2_position.ok && step_2_position.next_pos <= output_bytes.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
                     true -> {
-                        let step_3_pos: |codec_bytes|::WriteResult = encode_entries(entries, header.entry_count, text_pool, output_bytes, step_2_pos.next_pos);
-                        match step_3_pos.ok && step_3_pos.next_pos <= output_bytes.length {
+                        let step_3_position: |codec_bytes|::WriteResult = encode_entries(
+                            entries,
+                            header.entry_count,
+                            text_pool,
+                            output_bytes,
+                            step_2_position.next_pos
+                        );
+                        match step_3_position.ok && step_3_position.next_pos <= output_bytes.length {
                             false -> EncodeResult { ok: false, written: 0u64 },
                             true ->
                                 encode_entries_and_bounds(
@@ -290,7 +306,7 @@ public machine encode_component_description_slices(
                                     obligations,
                                     assumptions,
                                     output_bytes,
-                                    step_3_pos.next_pos
+                                    step_3_position.next_pos
                                 )
                         }
                     }
@@ -312,27 +328,33 @@ public machine encode_component_description_slices(
         obligations: @[|records_mod|::InstallationObligation],
         assumptions: @[[u8; 32]],
         output_bytes: @mutable [u8],
-        write_pos: u64
+        write_position: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
+        requires write_position <= output_bytes.length
     {
-        let step_4_pos: |codec_bytes|::WriteResult = encode_outgoing(outgoing, header.outgoing_count, text_pool, output_bytes, write_pos);
-        let outcome: EncodeResult = match step_4_pos.ok && step_4_pos.next_pos <= output_bytes.length {
+        let step_4_position: |codec_bytes|::WriteResult = encode_outgoing(outgoing, header.outgoing_count, text_pool, output_bytes, write_position);
+        let outcome: EncodeResult = match step_4_position.ok && step_4_position.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             true -> {
-                let step_5_pos: |codec_bytes|::WriteResult = encode_service_bounds(
+                let step_5_position: |codec_bytes|::WriteResult = encode_service_bounds(
                     service_bounds,
                     header.service_bound_count,
                     service_ids,
                     text_pool,
                     output_bytes,
-                    step_4_pos.next_pos
+                    step_4_position.next_pos
                 );
-                match step_5_pos.ok && step_5_pos.next_pos <= output_bytes.length {
+                match step_5_position.ok && step_5_position.next_pos <= output_bytes.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
                     true -> {
-                        let step_6_pos: |codec_bytes|::WriteResult = encode_custody(custody, header.custody_count, text_pool, output_bytes, step_5_pos.next_pos);
-                        match step_6_pos.ok && step_6_pos.next_pos <= output_bytes.length {
+                        let step_6_position: |codec_bytes|::WriteResult = encode_custody(
+                            custody,
+                            header.custody_count,
+                            text_pool,
+                            output_bytes,
+                            step_5_position.next_pos
+                        );
+                        match step_6_position.ok && step_6_position.next_pos <= output_bytes.length {
                             false -> EncodeResult { ok: false, written: 0u64 },
                             true ->
                                 encode_custody_and_obligations(
@@ -343,7 +365,7 @@ public machine encode_component_description_slices(
                                     obligations,
                                     assumptions,
                                     output_bytes,
-                                    step_6_pos.next_pos
+                                    step_6_position.next_pos
                                 )
                         }
                     }
@@ -361,37 +383,41 @@ public machine encode_component_description_slices(
         obligations: @[|records_mod|::InstallationObligation],
         assumptions: @[[u8; 32]],
         output_bytes: @mutable [u8],
-        write_pos: u64
+        write_position: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
+        requires write_position <= output_bytes.length
     {
-        let step_7_pos: |codec_bytes|::WriteResult = encode_providers(providers, header.provider_count, req_spans, text_pool, output_bytes, write_pos);
-        let outcome: EncodeResult = match step_7_pos.ok && step_7_pos.next_pos <= output_bytes.length {
+        let step_7_position: |codec_bytes|::WriteResult = encode_providers(providers, header.provider_count, req_spans, text_pool, output_bytes, write_position);
+        let outcome: EncodeResult = match step_7_position.ok && step_7_position.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             true -> {
-                let step_7_digest_pos: |codec_bytes|::WriteResult = write_raw32(output_bytes, step_7_pos.next_pos, @header.provider_closure_digest[..]);
-                match step_7_digest_pos.ok && step_7_digest_pos.next_pos <= output_bytes.length {
+                let step_7_digest_position: |codec_bytes|::WriteResult = write_raw32(
+                    output_bytes,
+                    step_7_position.next_pos,
+                    @header.provider_closure_digest[..]
+                );
+                match step_7_digest_position.ok && step_7_digest_position.next_pos <= output_bytes.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
                     true -> {
-                        let step_8_pos: |codec_bytes|::WriteResult = encode_obligations(
+                        let step_8_position: |codec_bytes|::WriteResult = encode_obligations(
                             obligations,
                             header.obligation_count,
                             text_pool,
                             output_bytes,
-                            step_7_digest_pos.next_pos
+                            step_7_digest_position.next_pos
                         );
-                        match step_8_pos.ok && step_8_pos.next_pos <= output_bytes.length {
+                        match step_8_position.ok && step_8_position.next_pos <= output_bytes.length {
                             false -> EncodeResult { ok: false, written: 0u64 },
                             true -> {
-                                let step_9_pos: |codec_bytes|::WriteResult = encode_assumptions(
+                                let step_9_position: |codec_bytes|::WriteResult = encode_assumptions(
                                     assumptions,
                                     header.assumption_count,
                                     output_bytes,
-                                    step_8_pos.next_pos
+                                    step_8_position.next_pos
                                 );
-                                match step_9_pos.ok && step_9_pos.next_pos <= output_bytes.length {
+                                match step_9_position.ok && step_9_position.next_pos <= output_bytes.length {
                                     false -> EncodeResult { ok: false, written: 0u64 },
-                                    true -> encode_realization(header, output_bytes, step_9_pos.next_pos)
+                                    true -> encode_realization(header, output_bytes, step_9_position.next_pos)
                                 }
                             }
                         }
@@ -405,18 +431,22 @@ public machine encode_component_description_slices(
     machine encode_realization(
         header: @|records_mod|::ComponentDescriptionHeader,
         output_bytes: @mutable [u8],
-        write_pos: u64
+        write_position: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
+        requires write_position <= output_bytes.length
     {
         let outcome: EncodeResult = match header.has_realization_identity {
             true -> {
-                let write_tail_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, 1u8);
-                match write_tail_pos.ok && write_tail_pos.next_pos <= output_bytes.length {
+                let write_tail_position: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_position, 1u8);
+                match write_tail_position.ok && write_tail_position.next_pos <= output_bytes.length {
                     true -> {
-                        let write_digest_pos: |codec_bytes|::WriteResult = write_raw32(output_bytes, write_tail_pos.next_pos, @header.realization_identity[..]);
-                        match write_digest_pos.ok {
-                            true -> EncodeResult { ok: true, written: write_digest_pos.next_pos },
+                        let write_digest_position: |codec_bytes|::WriteResult = write_raw32(
+                            output_bytes,
+                            write_tail_position.next_pos,
+                            @header.realization_identity[..]
+                        );
+                        match write_digest_position.ok {
+                            true -> EncodeResult { ok: true, written: write_digest_position.next_pos },
                             false -> EncodeResult { ok: false, written: 0u64 }
                         }
                     },
@@ -424,9 +454,9 @@ public machine encode_component_description_slices(
                 }
             },
             false -> {
-                let write_tail_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, 0u8);
-                match write_tail_pos.ok {
-                    true -> EncodeResult { ok: true, written: write_tail_pos.next_pos },
+                let write_tail_position: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_position, 0u8);
+                match write_tail_position.ok {
+                    true -> EncodeResult { ok: true, written: write_tail_position.next_pos },
                     false -> EncodeResult { ok: false, written: 0u64 }
                 }
             }
@@ -446,10 +476,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match import_count <= imports.length && import_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, import_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_import_loop(imports, text_pool, output_bytes, write_len_pos.next_pos, import_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, import_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_import_loop(imports, text_pool, output_bytes, write_length_position.next_pos, import_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -459,29 +489,41 @@ public machine encode_component_description_slices(
             imports: @[|records_mod|::ImportSlot],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             import_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= imports.length && import_index <= count
+            requires write_position <= output_bytes.length && count <= imports.length && import_index <= count
             terminates by count - import_index
         {
             let outcome: |codec_bytes|::WriteResult = match import_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
                     let row: |records_mod|::ImportSlot = imports[import_index];
-                    let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, row.slot);
+                    let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_position, row.slot);
                     match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                         true -> {
                             let write_pos_2: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos_1.next_pos, text_pool, row.requirement_identity);
                             match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
-                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                 true -> {
-                                    let write_pos_3: |codec_bytes|::WriteResult = write_raw32(output_bytes, write_pos_2.next_pos, @row.contract_identity[..]);
-                                    match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length {
-                                        true -> encode_import_loop(imports, text_pool, output_bytes, write_pos_3.next_pos, count, import_index + 1u64),
-                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                                    let after_writing_contract_identity: |codec_bytes|::WriteResult = write_raw32(
+                                        output_bytes,
+                                        write_pos_2.next_pos,
+                                        @row.contract_identity[..]
+                                    );
+                                    match after_writing_contract_identity.ok && after_writing_contract_identity.next_pos <= output_bytes.length {
+                                        true ->
+                                            encode_import_loop(
+                                                imports,
+                                                text_pool,
+                                                output_bytes,
+                                                after_writing_contract_identity.next_pos,
+                                                count,
+                                                import_index + 1u64
+                                            ),
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                                     }
                                 }
                             }
@@ -505,10 +547,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match export_count <= exports.length && export_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, export_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_export_loop(exports, text_pool, output_bytes, write_len_pos.next_pos, export_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, export_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_export_loop(exports, text_pool, output_bytes, write_length_position.next_pos, export_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -518,20 +560,20 @@ public machine encode_component_description_slices(
             exports: @[|records_mod|::ExportSurface],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             export_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= exports.length && export_index <= count
+            requires write_position <= output_bytes.length && count <= exports.length && export_index <= count
             terminates by count - export_index
         {
             let outcome: |codec_bytes|::WriteResult = match export_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
-                    let write_pos_1: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos, text_pool, exports[export_index].identity);
+                    let write_pos_1: |codec_bytes|::WriteResult = write_span(output_bytes, write_position, text_pool, exports[export_index].identity);
                     match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
                         true -> encode_export_loop(exports, text_pool, output_bytes, write_pos_1.next_pos, count, export_index + 1u64),
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                     }
                 }
             };
@@ -551,10 +593,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match entry_count <= entries.length && entry_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, entry_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_entry_loop(entries, text_pool, output_bytes, write_len_pos.next_pos, entry_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, entry_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_entry_loop(entries, text_pool, output_bytes, write_length_position.next_pos, entry_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -564,58 +606,65 @@ public machine encode_component_description_slices(
             entries: @[|records_mod|::ComponentEntry],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             entry_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= entries.length && entry_index <= count
+            requires write_position <= output_bytes.length && count <= entries.length && entry_index <= count
             terminates by count - entry_index
         {
             let outcome: |codec_bytes|::WriteResult = match entry_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
                     let entry: |records_mod|::ComponentEntry = entries[entry_index];
                     match !|records_mod|::entry_kind_tag_valid(entry.kind) || !|records_mod|::entry_evidence_tag_valid(entry.evidence_kind) {
-                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                         false -> {
-                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, entry.kind);
+                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_position, entry.kind);
                             match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
-                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                 true -> {
                                     let write_pos_2: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos_1.next_pos, text_pool, entry.identity);
                                     match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
-                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                         true -> {
-                                            let write_pos_3: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
+                                            let after_writing_evidence_kind: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
                                                 output_bytes,
                                                 write_pos_2.next_pos,
                                                 entry.evidence_kind
                                             );
-                                            match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length {
-                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                            match after_writing_evidence_kind.ok && after_writing_evidence_kind.next_pos <= output_bytes.length {
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                                 true ->
                                                     match entry.evidence_kind == |records_mod|::EV_ASSUMPTION_BOUND {
                                                         true -> {
-                                                            let write_pos_4: |codec_bytes|::WriteResult = write_raw32(
+                                                            let after_writing_evidence_digest: |codec_bytes|::WriteResult = write_raw32(
                                                                 output_bytes,
-                                                                write_pos_3.next_pos,
+                                                                after_writing_evidence_kind.next_pos,
                                                                 @entry.evidence_digest[..]
                                                             );
-                                                            match write_pos_4.ok && write_pos_4.next_pos <= output_bytes.length {
+                                                            match after_writing_evidence_digest.ok && after_writing_evidence_digest.next_pos <= output_bytes.length {
                                                                 true ->
                                                                     encode_entry_loop(
                                                                         entries,
                                                                         text_pool,
                                                                         output_bytes,
-                                                                        write_pos_4.next_pos,
+                                                                        after_writing_evidence_digest.next_pos,
                                                                         count,
                                                                         entry_index + 1u64
                                                                     ),
-                                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                                                             }
                                                         },
                                                         false ->
-                                                            encode_entry_loop(entries, text_pool, output_bytes, write_pos_3.next_pos, count, entry_index + 1u64)
+                                                            encode_entry_loop(
+                                                                entries,
+                                                                text_pool,
+                                                                output_bytes,
+                                                                after_writing_evidence_kind.next_pos,
+                                                                count,
+                                                                entry_index + 1u64
+                                                            )
                                                     }
                                             }
                                         }
@@ -642,10 +691,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match outgoing_count <= outgoing.length && outgoing_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, outgoing_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_outgoing_loop(outgoing, text_pool, output_bytes, write_len_pos.next_pos, outgoing_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, outgoing_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_outgoing_loop(outgoing, text_pool, output_bytes, write_length_position.next_pos, outgoing_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -655,54 +704,54 @@ public machine encode_component_description_slices(
             outgoing: @[|records_mod|::OutgoingAuthority],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             outgoing_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= outgoing.length && outgoing_index <= count
+            requires write_position <= output_bytes.length && count <= outgoing.length && outgoing_index <= count
             terminates by count - outgoing_index
         {
             let outcome: |codec_bytes|::WriteResult = match outgoing_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
                     let row: |records_mod|::OutgoingAuthority = outgoing[outgoing_index];
                     match !|records_mod|::outgoing_class_tag_valid(row.class_tag) || !|records_mod|::outgoing_evidence_tag_valid(row.evidence_kind) {
-                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                         false -> {
-                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, row.class_tag);
+                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_position, row.class_tag);
                             match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
-                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                 true -> {
                                     let write_pos_2: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos_1.next_pos, text_pool, row.identity);
                                     match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
-                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                         true -> {
-                                            let write_pos_3: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
+                                            let after_writing_evidence_kind: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
                                                 output_bytes,
                                                 write_pos_2.next_pos,
                                                 row.evidence_kind
                                             );
-                                            match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length {
-                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                            match after_writing_evidence_kind.ok && after_writing_evidence_kind.next_pos <= output_bytes.length {
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                                 true ->
                                                     match row.evidence_kind != |records_mod|::OUT_EV_MODULE_DERIVED {
                                                         true -> {
-                                                            let write_pos_4: |codec_bytes|::WriteResult = write_raw32(
+                                                            let after_writing_evidence_digest: |codec_bytes|::WriteResult = write_raw32(
                                                                 output_bytes,
-                                                                write_pos_3.next_pos,
+                                                                after_writing_evidence_kind.next_pos,
                                                                 @row.evidence_digest[..]
                                                             );
-                                                            match write_pos_4.ok && write_pos_4.next_pos <= output_bytes.length {
+                                                            match after_writing_evidence_digest.ok && after_writing_evidence_digest.next_pos <= output_bytes.length {
                                                                 true ->
                                                                     encode_outgoing_loop(
                                                                         outgoing,
                                                                         text_pool,
                                                                         output_bytes,
-                                                                        write_pos_4.next_pos,
+                                                                        after_writing_evidence_digest.next_pos,
                                                                         count,
                                                                         outgoing_index + 1u64
                                                                     ),
-                                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                                                             }
                                                         },
                                                         false ->
@@ -710,7 +759,7 @@ public machine encode_component_description_slices(
                                                                 outgoing,
                                                                 text_pool,
                                                                 output_bytes,
-                                                                write_pos_3.next_pos,
+                                                                after_writing_evidence_kind.next_pos,
                                                                 count,
                                                                 outgoing_index + 1u64
                                                             )
@@ -741,10 +790,19 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match service_bound_count <= service_bounds.length && service_bound_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, service_bound_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_service_bound_loop(service_bounds, service_ids, text_pool, output_bytes, write_len_pos.next_pos, service_bound_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, service_bound_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true ->
+                        encode_service_bound_loop(
+                            service_bounds,
+                            service_ids,
+                            text_pool,
+                            output_bytes,
+                            write_length_position.next_pos,
+                            service_bound_count,
+                            0u64
+                        ),
+                    false -> write_length_position
                 }
             }
         };
@@ -753,21 +811,21 @@ public machine encode_component_description_slices(
         machine encode_service_id_loop(
             service_ids: @[u64],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             start: u64,
             length: u64,
             service_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && start <= service_ids.length && length <= service_ids.length - start && service_index <= length
+            requires write_position <= output_bytes.length && start <= service_ids.length && length <= service_ids.length - start && service_index <= length
             terminates by length - service_index
         {
             let outcome: |codec_bytes|::WriteResult = match service_index < length {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
-                    let write_cursor: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, write_pos, service_ids[start + service_index]);
+                    let write_cursor: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, write_position, service_ids[start + service_index]);
                     match write_cursor.ok && write_cursor.next_pos <= output_bytes.length {
                         true -> encode_service_id_loop(service_ids, output_bytes, write_cursor.next_pos, start, length, service_index + 1u64),
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                     }
                 }
             };
@@ -779,47 +837,47 @@ public machine encode_component_description_slices(
             service_ids: @[u64],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             bound_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= service_bounds.length && bound_index <= count
+            requires write_position <= output_bytes.length && count <= service_bounds.length && bound_index <= count
             terminates by count - bound_index
         {
             let outcome: |codec_bytes|::WriteResult = match bound_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
                     let row: |records_mod|::InstallationServiceBound = service_bounds[bound_index];
-                    let write_pos_1: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos, text_pool, row.requirement_identity);
+                    let write_pos_1: |codec_bytes|::WriteResult = write_span(output_bytes, write_position, text_pool, row.requirement_identity);
                     let bound_start: u64 = row.bound_start as u64;
-                    let bound_len: u64 = row.bound_len as u64;
-                    match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length && bound_start <= service_ids.length && bound_len <= service_ids.length - bound_start {
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                    let bound_length: u64 = row.bound_len as u64;
+                    match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length && bound_start <= service_ids.length && bound_length <= service_ids.length - bound_start {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                         true -> {
                             let write_pos_2: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos_1.next_pos, row.bound_len);
                             match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
-                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                 true -> {
-                                    let write_pos_3: |codec_bytes|::WriteResult = encode_service_id_loop(
+                                    let field_write_3: |codec_bytes|::WriteResult = encode_service_id_loop(
                                         service_ids,
                                         output_bytes,
                                         write_pos_2.next_pos,
                                         bound_start,
-                                        bound_len,
+                                        bound_length,
                                         0u64
                                     );
-                                    match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length {
+                                    match field_write_3.ok && field_write_3.next_pos <= output_bytes.length {
                                         true ->
                                             encode_service_bound_loop(
                                                 service_bounds,
                                                 service_ids,
                                                 text_pool,
                                                 output_bytes,
-                                                write_pos_3.next_pos,
+                                                field_write_3.next_pos,
                                                 count,
                                                 bound_index + 1u64
                                             ),
-                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                                     }
                                 }
                             }
@@ -843,10 +901,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match custody_count <= custody.length && custody_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, custody_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_custody_loop(custody, text_pool, output_bytes, write_len_pos.next_pos, custody_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, custody_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_custody_loop(custody, text_pool, output_bytes, write_length_position.next_pos, custody_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -856,54 +914,54 @@ public machine encode_component_description_slices(
             custody: @[|records_mod|::CustodyConstraint],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             custody_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= custody.length && custody_index <= count
+            requires write_position <= output_bytes.length && count <= custody.length && custody_index <= count
             terminates by count - custody_index
         {
             let outcome: |codec_bytes|::WriteResult = match custody_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
                     let row: |records_mod|::CustodyConstraint = custody[custody_index];
                     match !|records_mod|::custody_kind_tag_valid(row.kind) || !|records_mod|::entry_evidence_tag_valid(row.evidence_kind) {
-                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                         false -> {
-                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, row.kind);
+                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_position, row.kind);
                             match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
-                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                 true -> {
                                     let write_pos_2: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos_1.next_pos, text_pool, row.identity);
                                     match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
-                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                         true -> {
-                                            let write_pos_3: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
+                                            let after_writing_evidence_kind: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
                                                 output_bytes,
                                                 write_pos_2.next_pos,
                                                 row.evidence_kind
                                             );
-                                            match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length {
-                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                            match after_writing_evidence_kind.ok && after_writing_evidence_kind.next_pos <= output_bytes.length {
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                                 true ->
                                                     match row.evidence_kind == |records_mod|::EV_ASSUMPTION_BOUND {
                                                         true -> {
-                                                            let write_pos_4: |codec_bytes|::WriteResult = write_raw32(
+                                                            let after_writing_evidence_digest: |codec_bytes|::WriteResult = write_raw32(
                                                                 output_bytes,
-                                                                write_pos_3.next_pos,
+                                                                after_writing_evidence_kind.next_pos,
                                                                 @row.evidence_digest[..]
                                                             );
-                                                            match write_pos_4.ok && write_pos_4.next_pos <= output_bytes.length {
+                                                            match after_writing_evidence_digest.ok && after_writing_evidence_digest.next_pos <= output_bytes.length {
                                                                 true ->
                                                                     encode_custody_loop(
                                                                         custody,
                                                                         text_pool,
                                                                         output_bytes,
-                                                                        write_pos_4.next_pos,
+                                                                        after_writing_evidence_digest.next_pos,
                                                                         count,
                                                                         custody_index + 1u64
                                                                     ),
-                                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                                                             }
                                                         },
                                                         false ->
@@ -911,7 +969,7 @@ public machine encode_component_description_slices(
                                                                 custody,
                                                                 text_pool,
                                                                 output_bytes,
-                                                                write_pos_3.next_pos,
+                                                                after_writing_evidence_kind.next_pos,
                                                                 count,
                                                                 custody_index + 1u64
                                                             )
@@ -942,10 +1000,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match provider_count <= providers.length && provider_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, provider_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_provider_loop(providers, req_spans, text_pool, output_bytes, write_len_pos.next_pos, provider_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, provider_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_provider_loop(providers, req_spans, text_pool, output_bytes, write_length_position.next_pos, provider_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -955,21 +1013,21 @@ public machine encode_component_description_slices(
             req_spans: @[|records_mod|::ByteSpan],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             start: u64,
             length: u64,
             req_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && start <= req_spans.length && length <= req_spans.length - start && req_index <= length
+            requires write_position <= output_bytes.length && start <= req_spans.length && length <= req_spans.length - start && req_index <= length
             terminates by length - req_index
         {
             let outcome: |codec_bytes|::WriteResult = match req_index < length {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
-                    let write_cursor: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos, text_pool, req_spans[start + req_index]);
+                    let write_cursor: |codec_bytes|::WriteResult = write_span(output_bytes, write_position, text_pool, req_spans[start + req_index]);
                     match write_cursor.ok && write_cursor.next_pos <= output_bytes.length {
                         true -> encode_requirement_span_loop(req_spans, text_pool, output_bytes, write_cursor.next_pos, start, length, req_index + 1u64),
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                     }
                 }
             };
@@ -981,60 +1039,66 @@ public machine encode_component_description_slices(
             req_spans: @[|records_mod|::ByteSpan],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             provider_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= providers.length && provider_index <= count
+            requires write_position <= output_bytes.length && count <= providers.length && provider_index <= count
             terminates by count - provider_index
         {
             let outcome: |codec_bytes|::WriteResult = match provider_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
                     let provider: |records_mod|::RetainedProvider = providers[provider_index];
-                    let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, write_pos, provider.report_identity);
+                    let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, write_position, provider.report_identity);
                     match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                         true -> {
                             let write_pos_2: |codec_bytes|::WriteResult = write_raw32(output_bytes, write_pos_1.next_pos, @provider.plan_digest[..]);
                             match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
-                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                 true -> {
-                                    let write_pos_3: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos_2.next_pos, text_pool, provider.plan_input);
+                                    let after_writing_provider_plan_input: |codec_bytes|::WriteResult = write_span(
+                                        output_bytes,
+                                        write_pos_2.next_pos,
+                                        text_pool,
+                                        provider.plan_input
+                                    );
                                     let req_start: u64 = provider.req_start as u64;
                                     let requirement_count: u64 = provider.req_len as u64;
-                                    match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length && req_start <= req_spans.length && requirement_count <= req_spans.length - req_start {
-                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                    match after_writing_provider_plan_input.ok && after_writing_provider_plan_input.next_pos <= output_bytes.length
+                                            && req_start <= req_spans.length && requirement_count <= req_spans.length - req_start {
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                         true -> {
-                                            let write_pos_4: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
+                                            let after_writing_provider_request_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
                                                 output_bytes,
-                                                write_pos_3.next_pos,
+                                                after_writing_provider_plan_input.next_pos,
                                                 provider.req_len
                                             );
-                                            match write_pos_4.ok && write_pos_4.next_pos <= output_bytes.length {
-                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                            match after_writing_provider_request_length.ok && after_writing_provider_request_length.next_pos <= output_bytes.length {
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                                 true -> {
-                                                    let write_pos_5: |codec_bytes|::WriteResult = encode_requirement_span_loop(
+                                                    let field_write_5: |codec_bytes|::WriteResult = encode_requirement_span_loop(
                                                         req_spans,
                                                         text_pool,
                                                         output_bytes,
-                                                        write_pos_4.next_pos,
+                                                        after_writing_provider_request_length.next_pos,
                                                         req_start,
                                                         requirement_count,
                                                         0u64
                                                     );
-                                                    match write_pos_5.ok && write_pos_5.next_pos <= output_bytes.length {
+                                                    match field_write_5.ok && field_write_5.next_pos <= output_bytes.length {
                                                         true ->
                                                             encode_provider_loop(
                                                                 providers,
                                                                 req_spans,
                                                                 text_pool,
                                                                 output_bytes,
-                                                                write_pos_5.next_pos,
+                                                                field_write_5.next_pos,
                                                                 count,
                                                                 provider_index + 1u64
                                                             ),
-                                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                                                     }
                                                 }
                                             }
@@ -1062,10 +1126,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match obligation_count <= obligations.length && obligation_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, obligation_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_obligation_loop(obligations, text_pool, output_bytes, write_len_pos.next_pos, obligation_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, obligation_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_obligation_loop(obligations, text_pool, output_bytes, write_length_position.next_pos, obligation_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -1075,45 +1139,45 @@ public machine encode_component_description_slices(
             obligations: @[|records_mod|::InstallationObligation],
             text_pool: @[u8],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             obligation_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= obligations.length && obligation_index <= count
+            requires write_position <= output_bytes.length && count <= obligations.length && obligation_index <= count
             terminates by count - obligation_index
         {
             let outcome: |codec_bytes|::WriteResult = match obligation_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
                     let obligation: |records_mod|::InstallationObligation = obligations[obligation_index];
                     match !|records_mod|::obligation_kind_tag_valid(obligation.kind) {
-                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                         false -> {
-                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, obligation.kind);
+                            let write_pos_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_position, obligation.kind);
                             match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
-                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                 true -> {
                                     let write_pos_2: |codec_bytes|::WriteResult = write_span(output_bytes, write_pos_1.next_pos, text_pool, obligation.identity);
                                     match write_pos_2.ok && write_pos_2.next_pos <= output_bytes.length {
-                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position },
                                         true -> {
-                                            let write_pos_3: |codec_bytes|::WriteResult = write_span(
+                                            let after_writing_obligation_detail: |codec_bytes|::WriteResult = write_span(
                                                 output_bytes,
                                                 write_pos_2.next_pos,
                                                 text_pool,
                                                 obligation.detail
                                             );
-                                            match write_pos_3.ok && write_pos_3.next_pos <= output_bytes.length {
+                                            match after_writing_obligation_detail.ok && after_writing_obligation_detail.next_pos <= output_bytes.length {
                                                 true ->
                                                     encode_obligation_loop(
                                                         obligations,
                                                         text_pool,
                                                         output_bytes,
-                                                        write_pos_3.next_pos,
+                                                        after_writing_obligation_detail.next_pos,
                                                         count,
                                                         obligation_index + 1u64
                                                     ),
-                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                                             }
                                         }
                                     }
@@ -1138,10 +1202,10 @@ public machine encode_component_description_slices(
         let outcome: |codec_bytes|::WriteResult = match assumption_count <= assumptions.length && assumption_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             true -> {
-                let write_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, assumption_count as u32);
-                match write_len_pos.ok && write_len_pos.next_pos <= output_bytes.length {
-                    true -> encode_assumption_loop(assumptions, output_bytes, write_len_pos.next_pos, assumption_count, 0u64),
-                    false -> write_len_pos
+                let write_length_position: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, assumption_count as u32);
+                match write_length_position.ok && write_length_position.next_pos <= output_bytes.length {
+                    true -> encode_assumption_loop(assumptions, output_bytes, write_length_position.next_pos, assumption_count, 0u64),
+                    false -> write_length_position
                 }
             }
         };
@@ -1150,20 +1214,20 @@ public machine encode_component_description_slices(
         machine encode_assumption_loop(
             assumptions: @[[u8; 32]],
             output_bytes: @mutable [u8],
-            write_pos: u64,
+            write_position: u64,
             count: u64,
             assumption_index: u64
         ) -> |codec_bytes|::WriteResult
-            requires write_pos <= output_bytes.length && count <= assumptions.length && assumption_index <= count
+            requires write_position <= output_bytes.length && count <= assumptions.length && assumption_index <= count
             terminates by count - assumption_index
         {
             let outcome: |codec_bytes|::WriteResult = match assumption_index < count {
-                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_position },
                 true -> {
-                    let write_pos_1: |codec_bytes|::WriteResult = write_raw32(output_bytes, write_pos, @assumptions[assumption_index][..]);
+                    let write_pos_1: |codec_bytes|::WriteResult = write_raw32(output_bytes, write_position, @assumptions[assumption_index][..]);
                     match write_pos_1.ok && write_pos_1.next_pos <= output_bytes.length {
                         true -> encode_assumption_loop(assumptions, output_bytes, write_pos_1.next_pos, count, assumption_index + 1u64),
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos }
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_position }
                     }
                 }
             };
@@ -1173,10 +1237,10 @@ public machine encode_component_description_slices(
 }
 
 machine read_digest32(
-    cursor_pos: @mutable |wire_cursor|::Cursor,
+    cursor_position: @mutable |wire_cursor|::Cursor,
     bytes: @[u8]
 ) -> DecodeDigestResult {
-    let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_pos, 32u64);
+    let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_position, 32u64);
     mutable depth: [u8; 32];
     let outcome: DecodeDigestResult = match target_read.ok && target_read.start <= target_read.end && target_read.end <= bytes.length {
         false -> DecodeDigestResult { error: |records_mod|::DEC_ERR_CORRUPT, digest: depth },
@@ -1212,33 +1276,33 @@ machine read_digest32(
 }
 
 machine read_identity_span_slice(
-    cursor_pos: @mutable |wire_cursor|::Cursor,
+    cursor_position: @mutable |wire_cursor|::Cursor,
     bytes: @[u8],
     text_pool: @mutable [u8],
-    text_len: @mutable u64
+    text_length: @mutable u64
 ) -> DecodeSpanResult {
-    let length_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_pos);
+    let length_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_position);
     let empty: |records_mod|::ByteSpan = |records_mod|::ByteSpan { start: 0u32, len: 0u32 };
     let outcome: DecodeSpanResult = match length_read.ok {
         false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CORRUPT, span: empty },
         true -> {
             let span_length: u64 = length_read.value as u64;
-            let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_pos, span_length);
+            let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_position, span_length);
             match target_read.ok && target_read.start <= target_read.end && target_read.end <= bytes.length {
                 false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CORRUPT, span: empty },
                 true -> {
-                    let take_len: u64 = target_read.end - target_read.start;
-                    match is_valid_utf8(bytes, target_read.start, take_len) {
+                    let take_length: u64 = target_read.end - target_read.start;
+                    match is_valid_utf8(bytes, target_read.start, take_length) {
                         false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_IDENTITY_INVALID, span: empty },
                         true -> {
-                            let intern_res: |records_mod|::InternBytesResult = |records_mod|::intern_bytes_slice_checked(
+                            let intern_result: |records_mod|::InternBytesResult = |records_mod|::intern_bytes_slice_checked(
                                 text_pool,
-                                text_len,
+                                text_length,
                                 @bytes[target_read.start..target_read.end]
                             );
-                            match intern_res.ok {
+                            match intern_result.ok {
                                 false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CAPACITY, span: empty },
-                                true -> DecodeSpanResult { error: |records_mod|::DEC_OK, span: intern_res.span }
+                                true -> DecodeSpanResult { error: |records_mod|::DEC_OK, span: intern_result.span }
                             }
                         }
                     }
@@ -1250,12 +1314,12 @@ machine read_identity_span_slice(
 }
 
 machine read_raw_span_slice(
-    cursor_pos: @mutable |wire_cursor|::Cursor,
+    cursor_position: @mutable |wire_cursor|::Cursor,
     bytes: @[u8],
     text_pool: @mutable [u8],
-    text_len: @mutable u64
+    text_length: @mutable u64
 ) -> DecodeSpanResult {
-    let length_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_pos);
+    let length_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_position);
     let empty: |records_mod|::ByteSpan = |records_mod|::ByteSpan { start: 0u32, len: 0u32 };
     let outcome: DecodeSpanResult = match length_read.ok {
         false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CORRUPT, span: empty },
@@ -1264,18 +1328,18 @@ machine read_raw_span_slice(
             match span_length > |records_mod|::MAX_COMPONENT_DESCRIPTION_BYTES {
                 true -> DecodeSpanResult { error: |records_mod|::DEC_ERR_ROSTER_BOUND, span: empty },
                 false -> {
-                    let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_pos, span_length);
+                    let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_position, span_length);
                     match target_read.ok && target_read.start <= target_read.end && target_read.end <= bytes.length {
                         false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CORRUPT, span: empty },
                         true -> {
-                            let intern_res: |records_mod|::InternBytesResult = |records_mod|::intern_bytes_slice_checked(
+                            let intern_result: |records_mod|::InternBytesResult = |records_mod|::intern_bytes_slice_checked(
                                 text_pool,
-                                text_len,
+                                text_length,
                                 @bytes[target_read.start..target_read.end]
                             );
-                            match intern_res.ok {
+                            match intern_result.ok {
                                 false -> DecodeSpanResult { error: |records_mod|::DEC_ERR_CAPACITY, span: empty },
-                                true -> DecodeSpanResult { error: |records_mod|::DEC_OK, span: intern_res.span }
+                                true -> DecodeSpanResult { error: |records_mod|::DEC_OK, span: intern_result.span }
                             }
                         }
                     }
@@ -1312,20 +1376,20 @@ machine compare_service_bound_slices(
     machine compare_service_id_loop(
         service_ids: @[u64],
         left_start: u64,
-        left_len: u64,
+        left_length: u64,
         right_start: u64,
-        right_len: u64,
+        right_length: u64,
         element_index: u64
     ) -> i8
         requires left_start <= service_ids.length
-            && left_len <= service_ids.length - left_start
+            && left_length <= service_ids.length - left_start
             && right_start <= service_ids.length
-            && right_len <= service_ids.length - right_start
-            && element_index <= left_len
-            && element_index <= right_len
-        terminates by left_len - element_index
+            && right_length <= service_ids.length - right_start
+            && element_index <= left_length
+            && element_index <= right_length
+        terminates by left_length - element_index
     {
-        let outcome: i8 = match element_index < left_len && element_index < right_len {
+        let outcome: i8 = match element_index < left_length && element_index < right_length {
             true -> {
                 let left_value: u64 = service_ids[left_start + element_index];
                 let right_value: u64 = service_ids[right_start + element_index];
@@ -1334,15 +1398,15 @@ machine compare_service_bound_slices(
                     false ->
                         match left_value > right_value {
                             true -> 1i8,
-                            false -> compare_service_id_loop(service_ids, left_start, left_len, right_start, right_len, element_index + 1u64)
+                            false -> compare_service_id_loop(service_ids, left_start, left_length, right_start, right_length, element_index + 1u64)
                         }
                 }
             },
             false ->
-                match left_len < right_len {
+                match left_length < right_length {
                     true -> -1i8,
                     false ->
-                        match left_len > right_len {
+                        match left_length > right_length {
                             true -> 1i8,
                             false -> 0i8
                         }
@@ -1413,24 +1477,24 @@ public machine decode_component_description_slices(
     outcome
 
     machine decode_header_and_body(
-        cursor_pos: @mutable |wire_cursor|::Cursor,
+        cursor_position: @mutable |wire_cursor|::Cursor,
         bytes: @[u8],
-        out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-        out_artifact_bytes: @mutable [u8],
-        out_text_pool: @mutable [u8],
-        out_service_ids: @mutable [u64],
-        out_requirement_spans: @mutable [|records_mod|::ByteSpan],
-        out_imports: @mutable [|records_mod|::ImportSlot],
-        out_exports: @mutable [|records_mod|::ExportSurface],
-        out_entries: @mutable [|records_mod|::ComponentEntry],
-        out_outgoing: @mutable [|records_mod|::OutgoingAuthority],
-        out_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
-        out_custody: @mutable [|records_mod|::CustodyConstraint],
-        out_providers: @mutable [|records_mod|::RetainedProvider],
-        out_obligations: @mutable [|records_mod|::InstallationObligation],
-        out_assumptions: @mutable [[u8; 32]]
+        output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+        output_artifact_bytes: @mutable [u8],
+        output_text_pool: @mutable [u8],
+        output_service_ids: @mutable [u64],
+        output_requirement_spans: @mutable [|records_mod|::ByteSpan],
+        output_imports: @mutable [|records_mod|::ImportSlot],
+        output_exports: @mutable [|records_mod|::ExportSurface],
+        output_entries: @mutable [|records_mod|::ComponentEntry],
+        output_outgoing: @mutable [|records_mod|::OutgoingAuthority],
+        output_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
+        output_custody: @mutable [|records_mod|::CustodyConstraint],
+        output_providers: @mutable [|records_mod|::RetainedProvider],
+        output_obligations: @mutable [|records_mod|::InstallationObligation],
+        output_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let magic_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_pos, 8u64);
+        let magic_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_position, 8u64);
         let outcome: u8 = match magic_read.ok && magic_read.start <= magic_read.end && magic_read.end <= bytes.length {
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
@@ -1441,39 +1505,39 @@ public machine decode_component_description_slices(
                         match check_magic(mslice) {
                             false -> |records_mod|::DEC_ERR_INVALID_MAGIC,
                             true -> {
-                                let span_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_pos);
+                                let span_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_position);
                                 match span_read.ok {
                                     false -> |records_mod|::DEC_ERR_CORRUPT,
                                     true ->
                                         match span_read.value == |records_mod|::COMPONENT_DESCRIPTION_SCHEMA {
                                             false -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG,
                                             true -> {
-                                                out_header.schema = span_read.value;
-                                                let format_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                                                output_header.schema = span_read.value;
+                                                let format_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                                                 match format_read.ok {
                                                     false -> |records_mod|::DEC_ERR_CORRUPT,
                                                     true ->
                                                         match |records_mod|::frontier_tag_valid(format_read.value) {
                                                             false -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG,
                                                             true -> {
-                                                                out_header.frontier = format_read.value;
+                                                                output_header.frontier = format_read.value;
                                                                 decode_artifact_and_rosters(
-                                                                    cursor_pos,
+                                                                    cursor_position,
                                                                     bytes,
-                                                                    out_header,
-                                                                    out_artifact_bytes,
-                                                                    out_text_pool,
-                                                                    out_service_ids,
-                                                                    out_requirement_spans,
-                                                                    out_imports,
-                                                                    out_exports,
-                                                                    out_entries,
-                                                                    out_outgoing,
-                                                                    out_service_bounds,
-                                                                    out_custody,
-                                                                    out_providers,
-                                                                    out_obligations,
-                                                                    out_assumptions
+                                                                    output_header,
+                                                                    output_artifact_bytes,
+                                                                    output_text_pool,
+                                                                    output_service_ids,
+                                                                    output_requirement_spans,
+                                                                    output_imports,
+                                                                    output_exports,
+                                                                    output_entries,
+                                                                    output_outgoing,
+                                                                    output_service_bounds,
+                                                                    output_custody,
+                                                                    output_providers,
+                                                                    output_obligations,
+                                                                    output_assumptions
                                                                 )
                                                             }
                                                         }
@@ -1509,54 +1573,54 @@ public machine decode_component_description_slices(
     }
 
     machine decode_artifact_and_rosters(
-        cursor_pos: @mutable |wire_cursor|::Cursor,
+        cursor_position: @mutable |wire_cursor|::Cursor,
         bytes: @[u8],
-        out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-        out_artifact_bytes: @mutable [u8],
-        out_text_pool: @mutable [u8],
-        out_service_ids: @mutable [u64],
-        out_requirement_spans: @mutable [|records_mod|::ByteSpan],
-        out_imports: @mutable [|records_mod|::ImportSlot],
-        out_exports: @mutable [|records_mod|::ExportSurface],
-        out_entries: @mutable [|records_mod|::ComponentEntry],
-        out_outgoing: @mutable [|records_mod|::OutgoingAuthority],
-        out_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
-        out_custody: @mutable [|records_mod|::CustodyConstraint],
-        out_providers: @mutable [|records_mod|::RetainedProvider],
-        out_obligations: @mutable [|records_mod|::InstallationObligation],
-        out_assumptions: @mutable [[u8; 32]]
+        output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+        output_artifact_bytes: @mutable [u8],
+        output_text_pool: @mutable [u8],
+        output_service_ids: @mutable [u64],
+        output_requirement_spans: @mutable [|records_mod|::ByteSpan],
+        output_imports: @mutable [|records_mod|::ImportSlot],
+        output_exports: @mutable [|records_mod|::ExportSurface],
+        output_entries: @mutable [|records_mod|::ComponentEntry],
+        output_outgoing: @mutable [|records_mod|::OutgoingAuthority],
+        output_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
+        output_custody: @mutable [|records_mod|::CustodyConstraint],
+        output_providers: @mutable [|records_mod|::RetainedProvider],
+        output_obligations: @mutable [|records_mod|::InstallationObligation],
+        output_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let artifact_len_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_pos);
-        let outcome: u8 = match artifact_len_read.ok {
+        let artifact_length_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_position);
+        let outcome: u8 = match artifact_length_read.ok {
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true -> {
-                let artifact_length: u64 = artifact_len_read.value as u64;
-                let artifact_tag_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_pos, artifact_length);
+                let artifact_length: u64 = artifact_length_read.value as u64;
+                let artifact_tag_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_position, artifact_length);
                 match artifact_tag_read.ok && artifact_tag_read.start <= artifact_tag_read.end && artifact_tag_read.end <= bytes.length {
                     false -> |records_mod|::DEC_ERR_CORRUPT,
                     true -> {
-                        let actual_len: u64 = artifact_tag_read.end - artifact_tag_read.start;
-                        match actual_len <= out_artifact_bytes.length {
+                        let actual_length: u64 = artifact_tag_read.end - artifact_tag_read.start;
+                        match actual_length <= output_artifact_bytes.length {
                             false -> |records_mod|::DEC_ERR_CAPACITY,
                             true -> {
-                                copy_artifact(out_artifact_bytes, bytes, artifact_tag_read.start, actual_len, 0u64);
-                                out_header.artifact_len = actual_len;
+                                copy_artifact(output_artifact_bytes, bytes, artifact_tag_read.start, actual_length, 0u64);
+                                output_header.artifact_len = actual_length;
                                 decode_import_export_entry_rosters(
-                                    cursor_pos,
+                                    cursor_position,
                                     bytes,
-                                    out_header,
-                                    out_text_pool,
-                                    out_service_ids,
-                                    out_requirement_spans,
-                                    out_imports,
-                                    out_exports,
-                                    out_entries,
-                                    out_outgoing,
-                                    out_service_bounds,
-                                    out_custody,
-                                    out_providers,
-                                    out_obligations,
-                                    out_assumptions
+                                    output_header,
+                                    output_text_pool,
+                                    output_service_ids,
+                                    output_requirement_spans,
+                                    output_imports,
+                                    output_exports,
+                                    output_entries,
+                                    output_outgoing,
+                                    output_service_bounds,
+                                    output_custody,
+                                    output_providers,
+                                    output_obligations,
+                                    output_assumptions
                                 )
                             }
                         }
@@ -1568,46 +1632,46 @@ public machine decode_component_description_slices(
     }
 
     machine decode_import_export_entry_rosters(
-        cursor_pos: @mutable |wire_cursor|::Cursor,
+        cursor_position: @mutable |wire_cursor|::Cursor,
         bytes: @[u8],
-        out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-        out_text_pool: @mutable [u8],
-        out_service_ids: @mutable [u64],
-        out_requirement_spans: @mutable [|records_mod|::ByteSpan],
-        out_imports: @mutable [|records_mod|::ImportSlot],
-        out_exports: @mutable [|records_mod|::ExportSurface],
-        out_entries: @mutable [|records_mod|::ComponentEntry],
-        out_outgoing: @mutable [|records_mod|::OutgoingAuthority],
-        out_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
-        out_custody: @mutable [|records_mod|::CustodyConstraint],
-        out_providers: @mutable [|records_mod|::RetainedProvider],
-        out_obligations: @mutable [|records_mod|::InstallationObligation],
-        out_assumptions: @mutable [[u8; 32]]
+        output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+        output_text_pool: @mutable [u8],
+        output_service_ids: @mutable [u64],
+        output_requirement_spans: @mutable [|records_mod|::ByteSpan],
+        output_imports: @mutable [|records_mod|::ImportSlot],
+        output_exports: @mutable [|records_mod|::ExportSurface],
+        output_entries: @mutable [|records_mod|::ComponentEntry],
+        output_outgoing: @mutable [|records_mod|::OutgoingAuthority],
+        output_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
+        output_custody: @mutable [|records_mod|::CustodyConstraint],
+        output_providers: @mutable [|records_mod|::RetainedProvider],
+        output_obligations: @mutable [|records_mod|::InstallationObligation],
+        output_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let decode_step_1: u8 = decode_imports(cursor_pos, bytes, out_header, out_text_pool, out_imports);
+        let decode_step_1: u8 = decode_imports(cursor_position, bytes, output_header, output_text_pool, output_imports);
         let outcome: u8 = match decode_step_1 == |records_mod|::DEC_OK {
             false -> decode_step_1,
             true -> {
-                let decode_step_2: u8 = decode_exports(cursor_pos, bytes, out_header, out_text_pool, out_exports);
+                let decode_step_2: u8 = decode_exports(cursor_position, bytes, output_header, output_text_pool, output_exports);
                 match decode_step_2 == |records_mod|::DEC_OK {
                     false -> decode_step_2,
                     true -> {
-                        let decode_step_3: u8 = decode_entries(cursor_pos, bytes, out_header, out_text_pool, out_entries);
+                        let decode_step_3: u8 = decode_entries(cursor_position, bytes, output_header, output_text_pool, output_entries);
                         match decode_step_3 == |records_mod|::DEC_OK {
                             true ->
                                 decode_outgoing_and_bound_rosters(
-                                    cursor_pos,
+                                    cursor_position,
                                     bytes,
-                                    out_header,
-                                    out_text_pool,
-                                    out_service_ids,
-                                    out_requirement_spans,
-                                    out_outgoing,
-                                    out_service_bounds,
-                                    out_custody,
-                                    out_providers,
-                                    out_obligations,
-                                    out_assumptions
+                                    output_header,
+                                    output_text_pool,
+                                    output_service_ids,
+                                    output_requirement_spans,
+                                    output_outgoing,
+                                    output_service_bounds,
+                                    output_custody,
+                                    output_providers,
+                                    output_obligations,
+                                    output_assumptions
                                 ),
                             false -> decode_step_3
                         }
@@ -1619,39 +1683,46 @@ public machine decode_component_description_slices(
     }
 
     machine decode_outgoing_and_bound_rosters(
-        cursor_pos: @mutable |wire_cursor|::Cursor,
+        cursor_position: @mutable |wire_cursor|::Cursor,
         bytes: @[u8],
-        out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-        out_text_pool: @mutable [u8],
-        out_service_ids: @mutable [u64],
-        out_requirement_spans: @mutable [|records_mod|::ByteSpan],
-        out_outgoing: @mutable [|records_mod|::OutgoingAuthority],
-        out_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
-        out_custody: @mutable [|records_mod|::CustodyConstraint],
-        out_providers: @mutable [|records_mod|::RetainedProvider],
-        out_obligations: @mutable [|records_mod|::InstallationObligation],
-        out_assumptions: @mutable [[u8; 32]]
+        output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+        output_text_pool: @mutable [u8],
+        output_service_ids: @mutable [u64],
+        output_requirement_spans: @mutable [|records_mod|::ByteSpan],
+        output_outgoing: @mutable [|records_mod|::OutgoingAuthority],
+        output_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
+        output_custody: @mutable [|records_mod|::CustodyConstraint],
+        output_providers: @mutable [|records_mod|::RetainedProvider],
+        output_obligations: @mutable [|records_mod|::InstallationObligation],
+        output_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let decode_step_4: u8 = decode_outgoing(cursor_pos, bytes, out_header, out_text_pool, out_outgoing);
+        let decode_step_4: u8 = decode_outgoing(cursor_position, bytes, output_header, output_text_pool, output_outgoing);
         let outcome: u8 = match decode_step_4 == |records_mod|::DEC_OK {
             false -> decode_step_4,
             true -> {
-                let decode_step_5: u8 = decode_service_bounds(cursor_pos, bytes, out_header, out_text_pool, out_service_ids, out_service_bounds);
+                let decode_step_5: u8 = decode_service_bounds(
+                    cursor_position,
+                    bytes,
+                    output_header,
+                    output_text_pool,
+                    output_service_ids,
+                    output_service_bounds
+                );
                 match decode_step_5 == |records_mod|::DEC_OK {
                     false -> decode_step_5,
                     true -> {
-                        let decode_step_6: u8 = decode_custody(cursor_pos, bytes, out_header, out_text_pool, out_custody);
+                        let decode_step_6: u8 = decode_custody(cursor_position, bytes, output_header, output_text_pool, output_custody);
                         match decode_step_6 == |records_mod|::DEC_OK {
                             true ->
                                 decode_custody_and_provider_rosters(
-                                    cursor_pos,
+                                    cursor_position,
                                     bytes,
-                                    out_header,
-                                    out_text_pool,
-                                    out_requirement_spans,
-                                    out_providers,
-                                    out_obligations,
-                                    out_assumptions
+                                    output_header,
+                                    output_text_pool,
+                                    output_requirement_spans,
+                                    output_providers,
+                                    output_obligations,
+                                    output_assumptions
                                 ),
                             false -> decode_step_6
                         }
@@ -1663,31 +1734,31 @@ public machine decode_component_description_slices(
     }
 
     machine decode_custody_and_provider_rosters(
-        cursor_pos: @mutable |wire_cursor|::Cursor,
+        cursor_position: @mutable |wire_cursor|::Cursor,
         bytes: @[u8],
-        out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-        out_text_pool: @mutable [u8],
-        out_requirement_spans: @mutable [|records_mod|::ByteSpan],
-        out_providers: @mutable [|records_mod|::RetainedProvider],
-        out_obligations: @mutable [|records_mod|::InstallationObligation],
-        out_assumptions: @mutable [[u8; 32]]
+        output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+        output_text_pool: @mutable [u8],
+        output_requirement_spans: @mutable [|records_mod|::ByteSpan],
+        output_providers: @mutable [|records_mod|::RetainedProvider],
+        output_obligations: @mutable [|records_mod|::InstallationObligation],
+        output_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let decode_step_7: u8 = decode_providers(cursor_pos, bytes, out_header, out_text_pool, out_requirement_spans, out_providers);
+        let decode_step_7: u8 = decode_providers(cursor_position, bytes, output_header, output_text_pool, output_requirement_spans, output_providers);
         let outcome: u8 = match decode_step_7 == |records_mod|::DEC_OK {
             false -> decode_step_7,
             true -> {
-                let package_digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                let package_digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                 match package_digest_read.error == |records_mod|::DEC_OK {
                     false -> package_digest_read.error,
                     true -> {
-                        out_header.provider_closure_digest = package_digest_read.digest;
-                        let decode_step_8: u8 = decode_obligations(cursor_pos, bytes, out_header, out_text_pool, out_obligations);
+                        output_header.provider_closure_digest = package_digest_read.digest;
+                        let decode_step_8: u8 = decode_obligations(cursor_position, bytes, output_header, output_text_pool, output_obligations);
                         match decode_step_8 == |records_mod|::DEC_OK {
                             false -> decode_step_8,
                             true -> {
-                                let decode_step_9: u8 = decode_assumptions(cursor_pos, bytes, out_header, out_assumptions);
+                                let decode_step_9: u8 = decode_assumptions(cursor_position, bytes, output_header, output_assumptions);
                                 match decode_step_9 == |records_mod|::DEC_OK {
-                                    true -> decode_tail(cursor_pos, bytes, out_header),
+                                    true -> decode_tail(cursor_position, bytes, output_header),
                                     false -> decode_step_9
                                 }
                             }
@@ -1700,17 +1771,17 @@ public machine decode_component_description_slices(
     }
 
     machine decode_tail(
-        cursor_pos: @mutable |wire_cursor|::Cursor,
+        cursor_position: @mutable |wire_cursor|::Cursor,
         bytes: @[u8],
-        out_header: @mutable |records_mod|::ComponentDescriptionHeader
+        output_header: @mutable |records_mod|::ComponentDescriptionHeader
     ) -> u8 {
-        let realization_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+        let realization_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
         let outcome: u8 = match realization_read.ok {
             false -> |records_mod|::DEC_ERR_CORRUPT,
             true ->
                 match realization_read.value == 0u8 {
                     true ->
-                        match |wire_cursor|::cursor_remaining(bytes, cursor_pos) == 0u64 {
+                        match |wire_cursor|::cursor_remaining(bytes, cursor_position) == 0u64 {
                             true -> |records_mod|::DEC_OK,
                             false -> |records_mod|::DEC_ERR_CORRUPT
                         },
@@ -1718,13 +1789,13 @@ public machine decode_component_description_slices(
                         match realization_read.value == 1u8 {
                             false -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG,
                             true -> {
-                                let realization_digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                                let realization_digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                                 match realization_digest_read.error == |records_mod|::DEC_OK {
                                     false -> realization_digest_read.error,
                                     true -> {
-                                        out_header.has_realization_identity = true;
-                                        out_header.realization_identity = realization_digest_read.digest;
-                                        match |wire_cursor|::cursor_remaining(bytes, cursor_pos) == 0u64 {
+                                        output_header.has_realization_identity = true;
+                                        output_header.realization_identity = realization_digest_read.digest;
+                                        match |wire_cursor|::cursor_remaining(bytes, cursor_position) == 0u64 {
                                             true -> |records_mod|::DEC_OK,
                                             false -> |records_mod|::DEC_ERR_CORRUPT
                                         }
@@ -1762,39 +1833,39 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_import_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_imports: @mutable [|records_mod|::ImportSlot],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_imports: @mutable [|records_mod|::ImportSlot],
             count: u64,
             import_index: u64
         ) -> u8
-            requires count <= out_imports.length && import_index <= count
+            requires count <= output_imports.length && import_index <= count
             terminates by count - import_index
         {
             let outcome: u8 = match import_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    let span_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_pos);
+                    let span_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_position);
                     match span_read.ok {
                         false -> |records_mod|::DEC_ERR_CORRUPT,
                         true -> {
-                            mutable next_text_len: u64 = out_header.text_len;
-                            let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                            out_header.text_len = next_text_len;
+                            mutable next_text_length: u64 = output_header.text_len;
+                            let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_position, bytes, output_text_pool, @mutable next_text_length);
+                            output_header.text_len = next_text_length;
                             match identity_read.error != |records_mod|::DEC_OK {
                                 true -> identity_read.error,
                                 false -> {
-                                    let digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                                    let digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                                     match digest_read.error != |records_mod|::DEC_OK {
                                         true -> digest_read.error,
                                         false -> {
                                             let order_ok: bool8 = match import_index > 0u64 {
                                                 true -> {
-                                                    let previous_item: |records_mod|::ImportSlot = out_imports[import_index - 1u64];
+                                                    let previous_item: |records_mod|::ImportSlot = output_imports[import_index - 1u64];
                                                     previous_item.slot < span_read.value || (previous_item.slot == span_read.value && |records_mod|::span_cmp_slice(
-                                                        @out_text_pool[..],
+                                                        @output_text_pool[..],
                                                         previous_item.requirement_identity,
                                                         identity_read.span
                                                     ) < 0i8)
@@ -1804,13 +1875,21 @@ public machine decode_component_description_slices(
                                             match order_ok {
                                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                                 true -> {
-                                                    out_imports[import_index] = |records_mod|::ImportSlot {
+                                                    output_imports[import_index] = |records_mod|::ImportSlot {
                                                         slot: span_read.value,
                                                         requirement_identity: identity_read.span,
                                                         contract_identity: digest_read.digest
                                                     };
-                                                    out_header.import_count = import_index + 1u64;
-                                                    decode_import_loop(cursor_pos, bytes, out_header, out_text_pool, out_imports, count, import_index + 1u64)
+                                                    output_header.import_count = import_index + 1u64;
+                                                    decode_import_loop(
+                                                        cursor_position,
+                                                        bytes,
+                                                        output_header,
+                                                        output_text_pool,
+                                                        output_imports,
+                                                        count,
+                                                        import_index + 1u64
+                                                    )
                                                 }
                                             }
                                         }
@@ -1850,36 +1929,37 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_export_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_exports: @mutable [|records_mod|::ExportSurface],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_exports: @mutable [|records_mod|::ExportSurface],
             count: u64,
             export_index: u64
         ) -> u8
-            requires count <= out_exports.length && export_index <= count
+            requires count <= output_exports.length && export_index <= count
             terminates by count - export_index
         {
             let outcome: u8 = match export_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    mutable next_text_len: u64 = out_header.text_len;
-                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                    out_header.text_len = next_text_len;
+                    mutable next_text_length: u64 = output_header.text_len;
+                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_position, bytes, output_text_pool, @mutable next_text_length);
+                    output_header.text_len = next_text_length;
                     match identity_read.error != |records_mod|::DEC_OK {
                         true -> identity_read.error,
                         false -> {
                             let order_ok: bool8 = match export_index > 0u64 {
-                                true -> |records_mod|::span_cmp_slice(@out_text_pool[..], out_exports[export_index - 1u64].identity, identity_read.span) < 0i8,
+                                true ->
+                                    |records_mod|::span_cmp_slice(@output_text_pool[..], output_exports[export_index - 1u64].identity, identity_read.span) < 0i8,
                                 false -> true
                             };
                             match order_ok {
                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                 true -> {
-                                    out_exports[export_index] = |records_mod|::ExportSurface { identity: identity_read.span };
-                                    out_header.export_count = export_index + 1u64;
-                                    decode_export_loop(cursor_pos, bytes, out_header, out_text_pool, out_exports, count, export_index + 1u64)
+                                    output_exports[export_index] = |records_mod|::ExportSurface { identity: identity_read.span };
+                                    output_header.export_count = export_index + 1u64;
+                                    decode_export_loop(cursor_position, bytes, output_header, output_text_pool, output_exports, count, export_index + 1u64)
                                 }
                             }
                         }
@@ -1915,59 +1995,64 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_entry_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_entries: @mutable [|records_mod|::ComponentEntry],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_entries: @mutable [|records_mod|::ComponentEntry],
             count: u64,
             entry_index: u64
         ) -> u8
-            requires count <= out_entries.length && entry_index <= count
+            requires count <= output_entries.length && entry_index <= count
             terminates by count - entry_index
         {
             let outcome: u8 = match entry_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                     match !kind_read.ok {
                         true -> |records_mod|::DEC_ERR_CORRUPT,
                         false ->
                             match !|records_mod|::entry_kind_tag_valid(kind_read.value) {
                                 true -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG,
                                 false -> {
-                                    mutable next_text_len: u64 = out_header.text_len;
-                                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                                    out_header.text_len = next_text_len;
+                                    mutable next_text_length: u64 = output_header.text_len;
+                                    let identity_read: DecodeSpanResult = read_identity_span_slice(
+                                        cursor_position,
+                                        bytes,
+                                        output_text_pool,
+                                        @mutable next_text_length
+                                    );
+                                    output_header.text_len = next_text_length;
                                     match identity_read.error != |records_mod|::DEC_OK {
                                         true -> identity_read.error,
                                         false -> {
-                                            let evidence_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                                            let evidence_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                                             match !evidence_read.ok {
                                                 true -> |records_mod|::DEC_ERR_CORRUPT,
                                                 false -> {
                                                     mutable ev_d: [u8; 32];
-                                                    let ev_err: u8 = match evidence_read.value == |records_mod|::EV_MODULE_DERIVED {
+                                                    let ev_error: u8 = match evidence_read.value == |records_mod|::EV_MODULE_DERIVED {
                                                         true -> |records_mod|::DEC_OK,
                                                         false ->
                                                             match evidence_read.value == |records_mod|::EV_ASSUMPTION_BOUND {
                                                                 true -> {
-                                                                    let digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                                                                    let digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                                                                     ev_d = digest_read.digest;
                                                                     digest_read.error
                                                                 },
                                                                 false -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG
                                                             }
                                                     };
-                                                    match ev_err != |records_mod|::DEC_OK {
-                                                        true -> ev_err,
+                                                    match ev_error != |records_mod|::DEC_OK {
+                                                        true -> ev_error,
                                                         false -> {
                                                             let order_ok: bool8 = match entry_index > 0u64 {
                                                                 true -> {
-                                                                    let previous_item: |records_mod|::ComponentEntry = out_entries[entry_index - 1u64];
+                                                                    let previous_item: |records_mod|::ComponentEntry = output_entries[entry_index - 1u64];
                                                                     previous_item.kind < kind_read.value || (previous_item.kind == kind_read.value
                                                                         && |records_mod|::span_cmp_slice(
-                                                                        @out_text_pool[..],
+                                                                        @output_text_pool[..],
                                                                         previous_item.identity,
                                                                         identity_read.span
                                                                     ) < 0i8)
@@ -1977,19 +2062,19 @@ public machine decode_component_description_slices(
                                                             match order_ok {
                                                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 true -> {
-                                                                    out_entries[entry_index] = |records_mod|::ComponentEntry {
+                                                                    output_entries[entry_index] = |records_mod|::ComponentEntry {
                                                                         kind: kind_read.value,
                                                                         identity: identity_read.span,
                                                                         evidence_kind: evidence_read.value,
                                                                         evidence_digest: ev_d
                                                                     };
-                                                                    out_header.entry_count = entry_index + 1u64;
+                                                                    output_header.entry_count = entry_index + 1u64;
                                                                     decode_entry_loop(
-                                                                        cursor_pos,
+                                                                        cursor_position,
                                                                         bytes,
-                                                                        out_header,
-                                                                        out_text_pool,
-                                                                        out_entries,
+                                                                        output_header,
+                                                                        output_text_pool,
+                                                                        output_entries,
                                                                         count,
                                                                         entry_index + 1u64
                                                                     )
@@ -2035,59 +2120,64 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_outgoing_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_outgoing: @mutable [|records_mod|::OutgoingAuthority],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_outgoing: @mutable [|records_mod|::OutgoingAuthority],
             count: u64,
             outgoing_index: u64
         ) -> u8
-            requires count <= out_outgoing.length && outgoing_index <= count
+            requires count <= output_outgoing.length && outgoing_index <= count
             terminates by count - outgoing_index
         {
             let outcome: u8 = match outgoing_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                     match !kind_read.ok {
                         true -> |records_mod|::DEC_ERR_CORRUPT,
                         false ->
                             match !|records_mod|::outgoing_class_tag_valid(kind_read.value) {
                                 true -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG,
                                 false -> {
-                                    mutable next_text_len: u64 = out_header.text_len;
-                                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                                    out_header.text_len = next_text_len;
+                                    mutable next_text_length: u64 = output_header.text_len;
+                                    let identity_read: DecodeSpanResult = read_identity_span_slice(
+                                        cursor_position,
+                                        bytes,
+                                        output_text_pool,
+                                        @mutable next_text_length
+                                    );
+                                    output_header.text_len = next_text_length;
                                     match identity_read.error != |records_mod|::DEC_OK {
                                         true -> identity_read.error,
                                         false -> {
-                                            let evidence_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                                            let evidence_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                                             match !evidence_read.ok {
                                                 true -> |records_mod|::DEC_ERR_CORRUPT,
                                                 false -> {
                                                     mutable ev_d: [u8; 32];
-                                                    let ev_err: u8 = match evidence_read.value == |records_mod|::OUT_EV_MODULE_DERIVED {
+                                                    let ev_error: u8 = match evidence_read.value == |records_mod|::OUT_EV_MODULE_DERIVED {
                                                         true -> |records_mod|::DEC_OK,
                                                         false ->
                                                             match evidence_read.value >= 1u8 && evidence_read.value <= 3u8 {
                                                                 true -> {
-                                                                    let digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                                                                    let digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                                                                     ev_d = digest_read.digest;
                                                                     digest_read.error
                                                                 },
                                                                 false -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG
                                                             }
                                                     };
-                                                    match ev_err != |records_mod|::DEC_OK {
-                                                        true -> ev_err,
+                                                    match ev_error != |records_mod|::DEC_OK {
+                                                        true -> ev_error,
                                                         false -> {
                                                             let order_ok: bool8 = match outgoing_index > 0u64 {
                                                                 true -> {
-                                                                    let previous_item: |records_mod|::OutgoingAuthority = out_outgoing[outgoing_index - 1u64];
+                                                                    let previous_item: |records_mod|::OutgoingAuthority = output_outgoing[outgoing_index - 1u64];
                                                                     previous_item.class_tag < kind_read.value || (previous_item.class_tag == kind_read.value
                                                                         && |records_mod|::span_cmp_slice(
-                                                                        @out_text_pool[..],
+                                                                        @output_text_pool[..],
                                                                         previous_item.identity,
                                                                         identity_read.span
                                                                     ) < 0i8)
@@ -2097,19 +2187,19 @@ public machine decode_component_description_slices(
                                                             match order_ok {
                                                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 true -> {
-                                                                    out_outgoing[outgoing_index] = |records_mod|::OutgoingAuthority {
+                                                                    output_outgoing[outgoing_index] = |records_mod|::OutgoingAuthority {
                                                                         class_tag: kind_read.value,
                                                                         identity: identity_read.span,
                                                                         evidence_kind: evidence_read.value,
                                                                         evidence_digest: ev_d
                                                                     };
-                                                                    out_header.outgoing_count = outgoing_index + 1u64;
+                                                                    output_header.outgoing_count = outgoing_index + 1u64;
                                                                     decode_outgoing_loop(
-                                                                        cursor_pos,
+                                                                        cursor_position,
                                                                         bytes,
-                                                                        out_header,
-                                                                        out_text_pool,
-                                                                        out_outgoing,
+                                                                        output_header,
+                                                                        output_text_pool,
+                                                                        output_outgoing,
                                                                         count,
                                                                         outgoing_index + 1u64
                                                                     )
@@ -2156,37 +2246,37 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_service_id_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_service_ids: @mutable [u64],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_service_ids: @mutable [u64],
             start: u64,
             bcount: u64,
             service_index: u64
         ) -> u8
-            requires start <= out_service_ids.length && bcount <= out_service_ids.length - start && service_index <= bcount
+            requires start <= output_service_ids.length && bcount <= output_service_ids.length - start && service_index <= bcount
             terminates by bcount - service_index
         {
             let outcome: u8 = match service_index < bcount {
                 false -> {
-                    out_header.service_id_count = start + bcount;
+                    output_header.service_id_count = start + bcount;
                     |records_mod|::DEC_OK
                 },
                 true -> {
-                    let span_read: |wire_cursor|::ReadU64Result = |wire_cursor|::cursor_u64(bytes, cursor_pos);
+                    let span_read: |wire_cursor|::ReadU64Result = |wire_cursor|::cursor_u64(bytes, cursor_position);
                     match !span_read.ok || span_read.value == 0u64 {
                         true -> |records_mod|::DEC_ERR_CORRUPT,
                         false -> {
                             let item_index: u64 = start + service_index;
                             let order_ok: bool8 = match service_index > 0u64 {
-                                true -> out_service_ids[item_index - 1u64] < span_read.value,
+                                true -> output_service_ids[item_index - 1u64] < span_read.value,
                                 false -> true
                             };
                             match order_ok {
                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                 true -> {
-                                    out_service_ids[item_index] = span_read.value;
-                                    decode_service_id_loop(cursor_pos, bytes, out_header, out_service_ids, start, bcount, service_index + 1u64)
+                                    output_service_ids[item_index] = span_read.value;
+                                    decode_service_id_loop(cursor_position, bytes, output_header, output_service_ids, start, bcount, service_index + 1u64)
                                 }
                             }
                         }
@@ -2197,28 +2287,28 @@ public machine decode_component_description_slices(
         }
 
         machine decode_service_bound_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_service_ids: @mutable [u64],
-            out_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_service_ids: @mutable [u64],
+            output_service_bounds: @mutable [|records_mod|::InstallationServiceBound],
             count: u64,
             bound_index: u64
         ) -> u8
-            requires count <= out_service_bounds.length && bound_index <= count
+            requires count <= output_service_bounds.length && bound_index <= count
             terminates by count - bound_index
         {
             let outcome: u8 = match bound_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    mutable next_text_len: u64 = out_header.text_len;
-                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                    out_header.text_len = next_text_len;
+                    mutable next_text_length: u64 = output_header.text_len;
+                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_position, bytes, output_text_pool, @mutable next_text_length);
+                    output_header.text_len = next_text_length;
                     match identity_read.error != |records_mod|::DEC_OK {
                         true -> identity_read.error,
                         false -> {
-                            let bound_count_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_pos);
+                            let bound_count_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_position);
                             match !bound_count_read.ok {
                                 true -> |records_mod|::DEC_ERR_CORRUPT,
                                 false -> {
@@ -2226,35 +2316,35 @@ public machine decode_component_description_slices(
                                     match bcount > |records_mod|::MAX_DESCRIPTION_ROSTER {
                                         true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
                                         false -> {
-                                            let start: u64 = out_header.service_id_count;
-                                            match start <= out_service_ids.length && bcount <= out_service_ids.length - start && start <= U32_MAX_U64 {
+                                            let start: u64 = output_header.service_id_count;
+                                            match start <= output_service_ids.length && bcount <= output_service_ids.length - start && start <= U32_MAX_U64 {
                                                 false -> |records_mod|::DEC_ERR_CAPACITY,
                                                 true -> {
-                                                    let service_end_pos: u8 = decode_service_id_loop(
-                                                        cursor_pos,
+                                                    let service_end_position: u8 = decode_service_id_loop(
+                                                        cursor_position,
                                                         bytes,
-                                                        out_header,
-                                                        out_service_ids,
+                                                        output_header,
+                                                        output_service_ids,
                                                         start,
                                                         bcount,
                                                         0u64
                                                     );
-                                                    match service_end_pos != |records_mod|::DEC_OK {
-                                                        true -> service_end_pos,
+                                                    match service_end_position != |records_mod|::DEC_OK {
+                                                        true -> service_end_position,
                                                         false -> {
                                                             let order_ok: bool8 = match bound_index > 0u64 {
                                                                 true -> {
-                                                                    let previous_item: |records_mod|::InstallationServiceBound = out_service_bounds[bound_index - 1u64];
+                                                                    let previous_item: |records_mod|::InstallationServiceBound = output_service_bounds[bound_index - 1u64];
                                                                     let service_count: i8 = |records_mod|::span_cmp_slice(
-                                                                        @out_text_pool[..],
+                                                                        @output_text_pool[..],
                                                                         previous_item.requirement_identity,
                                                                         identity_read.span
                                                                     );
                                                                     let provider_start: u64 = previous_item.bound_start as u64;
                                                                     let provider_length: u64 = previous_item.bound_len as u64;
-                                                                    service_count < 0i8 || (service_count == 0i8 && provider_start <= out_service_ids.length
-                                                                        && provider_length <= out_service_ids.length - provider_start && compare_service_bound_slices(
-                                                                        @out_service_ids[..],
+                                                                    service_count < 0i8 || (service_count == 0i8 && provider_start <= output_service_ids.length
+                                                                        && provider_length <= output_service_ids.length - provider_start && compare_service_bound_slices(
+                                                                        @output_service_ids[..],
                                                                         provider_start,
                                                                         provider_length,
                                                                         start,
@@ -2266,19 +2356,19 @@ public machine decode_component_description_slices(
                                                             match order_ok {
                                                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 true -> {
-                                                                    out_service_bounds[bound_index] = |records_mod|::InstallationServiceBound {
+                                                                    output_service_bounds[bound_index] = |records_mod|::InstallationServiceBound {
                                                                         requirement_identity: identity_read.span,
                                                                         bound_start: start as u32,
                                                                         bound_len: bcount as u32
                                                                     };
-                                                                    out_header.service_bound_count = bound_index + 1u64;
+                                                                    output_header.service_bound_count = bound_index + 1u64;
                                                                     decode_service_bound_loop(
-                                                                        cursor_pos,
+                                                                        cursor_position,
                                                                         bytes,
-                                                                        out_header,
-                                                                        out_text_pool,
-                                                                        out_service_ids,
-                                                                        out_service_bounds,
+                                                                        output_header,
+                                                                        output_text_pool,
+                                                                        output_service_ids,
+                                                                        output_service_bounds,
                                                                         count,
                                                                         bound_index + 1u64
                                                                     )
@@ -2325,59 +2415,64 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_custody_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_custody: @mutable [|records_mod|::CustodyConstraint],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_custody: @mutable [|records_mod|::CustodyConstraint],
             count: u64,
             custody_index: u64
         ) -> u8
-            requires count <= out_custody.length && custody_index <= count
+            requires count <= output_custody.length && custody_index <= count
             terminates by count - custody_index
         {
             let outcome: u8 = match custody_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                     match !kind_read.ok {
                         true -> |records_mod|::DEC_ERR_CORRUPT,
                         false ->
                             match !|records_mod|::custody_kind_tag_valid(kind_read.value) {
                                 true -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG,
                                 false -> {
-                                    mutable next_text_len: u64 = out_header.text_len;
-                                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                                    out_header.text_len = next_text_len;
+                                    mutable next_text_length: u64 = output_header.text_len;
+                                    let identity_read: DecodeSpanResult = read_identity_span_slice(
+                                        cursor_position,
+                                        bytes,
+                                        output_text_pool,
+                                        @mutable next_text_length
+                                    );
+                                    output_header.text_len = next_text_length;
                                     match identity_read.error != |records_mod|::DEC_OK {
                                         true -> identity_read.error,
                                         false -> {
-                                            let evidence_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                                            let evidence_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                                             match !evidence_read.ok {
                                                 true -> |records_mod|::DEC_ERR_CORRUPT,
                                                 false -> {
                                                     mutable ev_d: [u8; 32];
-                                                    let ev_err: u8 = match evidence_read.value == |records_mod|::EV_MODULE_DERIVED {
+                                                    let ev_error: u8 = match evidence_read.value == |records_mod|::EV_MODULE_DERIVED {
                                                         true -> |records_mod|::DEC_OK,
                                                         false ->
                                                             match evidence_read.value == |records_mod|::EV_ASSUMPTION_BOUND {
                                                                 true -> {
-                                                                    let digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                                                                    let digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                                                                     ev_d = digest_read.digest;
                                                                     digest_read.error
                                                                 },
                                                                 false -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG
                                                             }
                                                     };
-                                                    match ev_err != |records_mod|::DEC_OK {
-                                                        true -> ev_err,
+                                                    match ev_error != |records_mod|::DEC_OK {
+                                                        true -> ev_error,
                                                         false -> {
                                                             let order_ok: bool8 = match custody_index > 0u64 {
                                                                 true -> {
-                                                                    let previous_item: |records_mod|::CustodyConstraint = out_custody[custody_index - 1u64];
+                                                                    let previous_item: |records_mod|::CustodyConstraint = output_custody[custody_index - 1u64];
                                                                     previous_item.kind < kind_read.value || (previous_item.kind == kind_read.value
                                                                         && |records_mod|::span_cmp_slice(
-                                                                        @out_text_pool[..],
+                                                                        @output_text_pool[..],
                                                                         previous_item.identity,
                                                                         identity_read.span
                                                                     ) < 0i8)
@@ -2387,19 +2482,19 @@ public machine decode_component_description_slices(
                                                             match order_ok {
                                                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 true -> {
-                                                                    out_custody[custody_index] = |records_mod|::CustodyConstraint {
+                                                                    output_custody[custody_index] = |records_mod|::CustodyConstraint {
                                                                         kind: kind_read.value,
                                                                         identity: identity_read.span,
                                                                         evidence_kind: evidence_read.value,
                                                                         evidence_digest: ev_d
                                                                     };
-                                                                    out_header.custody_count = custody_index + 1u64;
+                                                                    output_header.custody_count = custody_index + 1u64;
                                                                     decode_custody_loop(
-                                                                        cursor_pos,
+                                                                        cursor_position,
                                                                         bytes,
-                                                                        out_header,
-                                                                        out_text_pool,
-                                                                        out_custody,
+                                                                        output_header,
+                                                                        output_text_pool,
+                                                                        output_custody,
                                                                         count,
                                                                         custody_index + 1u64
                                                                     )
@@ -2446,46 +2541,50 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_requirement_span_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_requirement_spans: @mutable [|records_mod|::ByteSpan],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_requirement_spans: @mutable [|records_mod|::ByteSpan],
             start: u64,
             rcount: u64,
             req_index: u64
         ) -> u8
-            requires start <= out_requirement_spans.length && rcount <= out_requirement_spans.length - start && req_index <= rcount
+            requires start <= output_requirement_spans.length && rcount <= output_requirement_spans.length - start && req_index <= rcount
             terminates by rcount - req_index
         {
             let outcome: u8 = match req_index < rcount {
                 false -> {
-                    out_header.req_span_count = start + rcount;
+                    output_header.req_span_count = start + rcount;
                     |records_mod|::DEC_OK
                 },
                 true -> {
-                    mutable next_text_len: u64 = out_header.text_len;
-                    let realization_kind_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                    out_header.text_len = next_text_len;
+                    mutable next_text_length: u64 = output_header.text_len;
+                    let realization_kind_read: DecodeSpanResult = read_identity_span_slice(cursor_position, bytes, output_text_pool, @mutable next_text_length);
+                    output_header.text_len = next_text_length;
                     match realization_kind_read.error != |records_mod|::DEC_OK {
                         true -> realization_kind_read.error,
                         false -> {
                             let item_index: u64 = start + req_index;
                             let order_ok: bool8 = match req_index > 0u64 {
                                 true ->
-                                    |records_mod|::span_cmp_slice(@out_text_pool[..], out_requirement_spans[item_index - 1u64], realization_kind_read.span) < 0i8,
+                                    |records_mod|::span_cmp_slice(
+                                        @output_text_pool[..],
+                                        output_requirement_spans[item_index - 1u64],
+                                        realization_kind_read.span
+                                    ) < 0i8,
                                 false -> true
                             };
                             match order_ok {
                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                 true -> {
-                                    out_requirement_spans[item_index] = realization_kind_read.span;
+                                    output_requirement_spans[item_index] = realization_kind_read.span;
                                     decode_requirement_span_loop(
-                                        cursor_pos,
+                                        cursor_position,
                                         bytes,
-                                        out_header,
-                                        out_text_pool,
-                                        out_requirement_spans,
+                                        output_header,
+                                        output_text_pool,
+                                        output_requirement_spans,
                                         start,
                                         rcount,
                                         req_index + 1u64
@@ -2500,36 +2599,41 @@ public machine decode_component_description_slices(
         }
 
         machine decode_provider_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_requirement_spans: @mutable [|records_mod|::ByteSpan],
-            out_providers: @mutable [|records_mod|::RetainedProvider],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_requirement_spans: @mutable [|records_mod|::ByteSpan],
+            output_providers: @mutable [|records_mod|::RetainedProvider],
             count: u64,
             provider_index: u64
         ) -> u8
-            requires count <= out_providers.length && provider_index <= count
+            requires count <= output_providers.length && provider_index <= count
             terminates by count - provider_index
         {
             let outcome: u8 = match provider_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    let representation_read: |wire_cursor|::ReadU64Result = |wire_cursor|::cursor_u64(bytes, cursor_pos);
+                    let representation_read: |wire_cursor|::ReadU64Result = |wire_cursor|::cursor_u64(bytes, cursor_position);
                     match representation_read.ok {
                         false -> |records_mod|::DEC_ERR_CORRUPT,
                         true -> {
-                            let provider_digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                            let provider_digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                             match provider_digest_read.error != |records_mod|::DEC_OK {
                                 true -> provider_digest_read.error,
                                 false -> {
-                                    mutable next_text_len: u64 = out_header.text_len;
-                                    let provider_identity_read: DecodeSpanResult = read_raw_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                                    out_header.text_len = next_text_len;
+                                    mutable next_text_length: u64 = output_header.text_len;
+                                    let provider_identity_read: DecodeSpanResult = read_raw_span_slice(
+                                        cursor_position,
+                                        bytes,
+                                        output_text_pool,
+                                        @mutable next_text_length
+                                    );
+                                    output_header.text_len = next_text_length;
                                     match provider_identity_read.error != |records_mod|::DEC_OK {
                                         true -> provider_identity_read.error,
                                         false -> {
-                                            let requirement_count_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_pos);
+                                            let requirement_count_read: |wire_cursor|::ReadU32Result = |wire_cursor|::cursor_u32(bytes, cursor_position);
                                             match requirement_count_read.ok {
                                                 false -> |records_mod|::DEC_ERR_CORRUPT,
                                                 true -> {
@@ -2537,47 +2641,47 @@ public machine decode_component_description_slices(
                                                     match rcount > |records_mod|::MAX_DESCRIPTION_ROSTER {
                                                         true -> |records_mod|::DEC_ERR_ROSTER_BOUND,
                                                         false -> {
-                                                            let start: u64 = out_header.req_span_count;
-                                                            match start <= out_requirement_spans.length && rcount <= out_requirement_spans.length - start
+                                                            let start: u64 = output_header.req_span_count;
+                                                            match start <= output_requirement_spans.length && rcount <= output_requirement_spans.length - start
                                                                     && start <= U32_MAX_U64 {
                                                                 false -> |records_mod|::DEC_ERR_CAPACITY,
                                                                 true -> {
-                                                                    let read_end_pos: u8 = decode_requirement_span_loop(
-                                                                        cursor_pos,
+                                                                    let read_end_position: u8 = decode_requirement_span_loop(
+                                                                        cursor_position,
                                                                         bytes,
-                                                                        out_header,
-                                                                        out_text_pool,
-                                                                        out_requirement_spans,
+                                                                        output_header,
+                                                                        output_text_pool,
+                                                                        output_requirement_spans,
                                                                         start,
                                                                         rcount,
                                                                         0u64
                                                                     );
-                                                                    match read_end_pos != |records_mod|::DEC_OK {
-                                                                        true -> read_end_pos,
+                                                                    match read_end_position != |records_mod|::DEC_OK {
+                                                                        true -> read_end_position,
                                                                         false -> {
                                                                             let order_ok: bool8 = match provider_index > 0u64 {
                                                                                 true ->
-                                                                                    out_providers[provider_index - 1u64].report_identity < representation_read.value,
+                                                                                    output_providers[provider_index - 1u64].report_identity < representation_read.value,
                                                                                 false -> true
                                                                             };
                                                                             match order_ok {
                                                                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                                 true -> {
-                                                                                    out_providers[provider_index] = |records_mod|::RetainedProvider {
+                                                                                    output_providers[provider_index] = |records_mod|::RetainedProvider {
                                                                                         report_identity: representation_read.value,
                                                                                         plan_digest: provider_digest_read.digest,
                                                                                         plan_input: provider_identity_read.span,
                                                                                         req_start: start as u32,
                                                                                         req_len: rcount as u32
                                                                                     };
-                                                                                    out_header.provider_count = provider_index + 1u64;
+                                                                                    output_header.provider_count = provider_index + 1u64;
                                                                                     decode_provider_loop(
-                                                                                        cursor_pos,
+                                                                                        cursor_position,
                                                                                         bytes,
-                                                                                        out_header,
-                                                                                        out_text_pool,
-                                                                                        out_requirement_spans,
-                                                                                        out_providers,
+                                                                                        output_header,
+                                                                                        output_text_pool,
+                                                                                        output_requirement_spans,
+                                                                                        output_providers,
                                                                                         count,
                                                                                         provider_index + 1u64
                                                                                     )
@@ -2628,49 +2732,54 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_obligation_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_text_pool: @mutable [u8],
-            out_obligations: @mutable [|records_mod|::InstallationObligation],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_text_pool: @mutable [u8],
+            output_obligations: @mutable [|records_mod|::InstallationObligation],
             count: u64,
             obligation_index: u64
         ) -> u8
-            requires count <= out_obligations.length && obligation_index <= count
+            requires count <= output_obligations.length && obligation_index <= count
             terminates by count - obligation_index
         {
             let outcome: u8 = match obligation_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_pos);
+                    let kind_read: |wire_cursor|::ReadU8Result = |wire_cursor|::cursor_byte(bytes, cursor_position);
                     match !kind_read.ok {
                         true -> |records_mod|::DEC_ERR_CORRUPT,
                         false ->
                             match !|records_mod|::obligation_kind_tag_valid(kind_read.value) {
                                 true -> |records_mod|::DEC_ERR_UNSUPPORTED_TAG,
                                 false -> {
-                                    mutable next_text_len: u64 = out_header.text_len;
-                                    let identity_read: DecodeSpanResult = read_identity_span_slice(cursor_pos, bytes, out_text_pool, @mutable next_text_len);
-                                    out_header.text_len = next_text_len;
+                                    mutable next_text_length: u64 = output_header.text_len;
+                                    let identity_read: DecodeSpanResult = read_identity_span_slice(
+                                        cursor_position,
+                                        bytes,
+                                        output_text_pool,
+                                        @mutable next_text_length
+                                    );
+                                    output_header.text_len = next_text_length;
                                     match identity_read.error != |records_mod|::DEC_OK {
                                         true -> identity_read.error,
                                         false -> {
-                                            mutable next_detail_text_len: u64 = out_header.text_len;
+                                            mutable next_detail_text_length: u64 = output_header.text_len;
                                             let detail_read: DecodeSpanResult = read_identity_span_slice(
-                                                cursor_pos,
+                                                cursor_position,
                                                 bytes,
-                                                out_text_pool,
-                                                @mutable next_detail_text_len
+                                                output_text_pool,
+                                                @mutable next_detail_text_length
                                             );
-                                            out_header.text_len = next_detail_text_len;
+                                            output_header.text_len = next_detail_text_length;
                                             match detail_read.error != |records_mod|::DEC_OK {
                                                 true -> detail_read.error,
                                                 false -> {
                                                     let order_ok: bool8 = match obligation_index > 0u64 {
                                                         true -> {
-                                                            let previous_item: |records_mod|::InstallationObligation = out_obligations[obligation_index - 1u64];
+                                                            let previous_item: |records_mod|::InstallationObligation = output_obligations[obligation_index - 1u64];
                                                             previous_item.kind < kind_read.value || (previous_item.kind == kind_read.value && |records_mod|::span_cmp_slice(
-                                                                @out_text_pool[..],
+                                                                @output_text_pool[..],
                                                                 previous_item.identity,
                                                                 identity_read.span
                                                             ) < 0i8)
@@ -2680,18 +2789,18 @@ public machine decode_component_description_slices(
                                                     match order_ok {
                                                         false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                                         true -> {
-                                                            out_obligations[obligation_index] = |records_mod|::InstallationObligation {
+                                                            output_obligations[obligation_index] = |records_mod|::InstallationObligation {
                                                                 kind: kind_read.value,
                                                                 identity: identity_read.span,
                                                                 detail: detail_read.span
                                                             };
-                                                            out_header.obligation_count = obligation_index + 1u64;
+                                                            output_header.obligation_count = obligation_index + 1u64;
                                                             decode_obligation_loop(
-                                                                cursor_pos,
+                                                                cursor_position,
                                                                 bytes,
-                                                                out_header,
-                                                                out_text_pool,
-                                                                out_obligations,
+                                                                output_header,
+                                                                output_text_pool,
+                                                                output_obligations,
                                                                 count,
                                                                 obligation_index + 1u64
                                                             )
@@ -2734,33 +2843,33 @@ public machine decode_component_description_slices(
         outcome
 
         machine decode_assumption_loop(
-            cursor_pos: @mutable |wire_cursor|::Cursor,
+            cursor_position: @mutable |wire_cursor|::Cursor,
             bytes: @[u8],
-            out_header: @mutable |records_mod|::ComponentDescriptionHeader,
-            out_assumptions: @mutable [[u8; 32]],
+            output_header: @mutable |records_mod|::ComponentDescriptionHeader,
+            output_assumptions: @mutable [[u8; 32]],
             count: u64,
             assumption_index: u64
         ) -> u8
-            requires count <= out_assumptions.length && assumption_index <= count
+            requires count <= output_assumptions.length && assumption_index <= count
             terminates by count - assumption_index
         {
             let outcome: u8 = match assumption_index < count {
                 false -> |records_mod|::DEC_OK,
                 true -> {
-                    let digest_read: DecodeDigestResult = read_digest32(cursor_pos, bytes);
+                    let digest_read: DecodeDigestResult = read_digest32(cursor_position, bytes);
                     match digest_read.error != |records_mod|::DEC_OK {
                         true -> digest_read.error,
                         false -> {
                             let order_ok: bool8 = match assumption_index > 0u64 {
-                                true -> |records_mod|::digest32_cmp(@out_assumptions[assumption_index - 1u64][..], @digest_read.digest[..]) < 0i8,
+                                true -> |records_mod|::digest32_cmp(@output_assumptions[assumption_index - 1u64][..], @digest_read.digest[..]) < 0i8,
                                 false -> true
                             };
                             match order_ok {
                                 false -> |records_mod|::DEC_ERR_NON_CANONICAL_ORDER,
                                 true -> {
-                                    out_assumptions[assumption_index] = digest_read.digest;
-                                    out_header.assumption_count = assumption_index + 1u64;
-                                    decode_assumption_loop(cursor_pos, bytes, out_header, out_assumptions, count, assumption_index + 1u64)
+                                    output_assumptions[assumption_index] = digest_read.digest;
+                                    output_header.assumption_count = assumption_index + 1u64;
+                                    decode_assumption_loop(cursor_position, bytes, output_header, output_assumptions, count, assumption_index + 1u64)
                                 }
                             }
                         }

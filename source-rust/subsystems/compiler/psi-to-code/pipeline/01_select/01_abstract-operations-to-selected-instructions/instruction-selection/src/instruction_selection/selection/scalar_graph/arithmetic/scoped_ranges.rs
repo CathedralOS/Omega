@@ -129,9 +129,9 @@ impl ScopedValueRanges {
         let mut cond_defs: Vec<(ValueId, ConditionDef)> = Vec::new();
         let value_entries = &mut scratch.value_entries;
         value_entries.clear();
-        for param in &source.parameters {
-            if let Some(carrier) = carrier_range(param.scalar_type) {
-                value_entries.push(ValueSlotEntry::new(param.value, carrier));
+        for parameter in &source.parameters {
+            if let Some(carrier) = carrier_range(parameter.scalar_type) {
+                value_entries.push(ValueSlotEntry::new(parameter.value, carrier));
             }
         }
         if let Some(ranges) = machine_ranges {
@@ -142,9 +142,9 @@ impl ScopedValueRanges {
         for &b_u32 in rpo.iter() {
             let b_idx = b_u32 as usize;
             let block = &source.blocks[b_idx];
-            for param in &block.parameters {
-                if let Some(carrier) = carrier_range(param.scalar_type) {
-                    value_entries.push(ValueSlotEntry::new(param.value, carrier));
+            for parameter in &block.parameters {
+                if let Some(carrier) = carrier_range(parameter.scalar_type) {
+                    value_entries.push(ValueSlotEntry::new(parameter.value, carrier));
                 }
             }
             let mut access = relations::CheckedAccess::default();
@@ -239,11 +239,11 @@ impl ScopedValueRanges {
         let value_slots = ValueSlotTable::new(value_entries);
 
         // Seed entry parameters from Stage 03 `MachineValueRanges` intersected with carrier.
-        for param in &source.parameters {
-            if let Some(slot) = value_slots.slot_of(value_entries, param.value) {
+        for parameter in &source.parameters {
+            if let Some(slot) = value_slots.slot_of(value_entries, parameter.value) {
                 let carrier = value_entries[slot].carrier;
                 let seeded = machine_ranges
-                    .and_then(|ranges| ranges.parameter(param.value))
+                    .and_then(|ranges| ranges.parameter(parameter.value))
                     .and_then(|proved| carrier.intersect(proved))
                     .unwrap_or(carrier);
                 value_entries[slot].def = Some(seeded);
@@ -259,8 +259,8 @@ impl ScopedValueRanges {
             }
         }
         // Entry block parameters (if any) and StructuralCase payloads start at carrier.
-        for param in &source.blocks[entry_idx].parameters {
-            if let Some(slot) = value_slots.slot_of(value_entries, param.value) {
+        for parameter in &source.blocks[entry_idx].parameters {
+            if let Some(slot) = value_slots.slot_of(value_entries, parameter.value) {
                 value_entries[slot].def = Some(value_entries[slot].carrier);
             }
         }
@@ -445,10 +445,10 @@ impl ScopedValueRanges {
             let edge_end = outgoing_offsets[b_idx + 1] as usize;
             for (offset, edge) in outgoing_edges[edge_start..edge_end].iter().enumerate() {
                 let flat_edge = (edge_start + offset) as u32;
-                let target_idx = edge.target as usize;
-                let slot = incoming_offsets[target_idx];
+                let target_index = edge.target as usize;
+                let slot = incoming_offsets[target_index];
                 incoming_edges[slot as usize] = (b_u32, flat_edge);
-                incoming_offsets[target_idx] = slot + 1;
+                incoming_offsets[target_index] = slot + 1;
             }
         }
         incoming_offsets.copy_within(0..num_blocks, 1);
@@ -800,8 +800,8 @@ impl ScopedValueRanges {
                     if any_edge_guard {
                         block_refinements[b_idx].clear();
                     }
-                    for param in &source.blocks[b_idx].parameters {
-                        if let Some(slot) = value_slots.slot_of(value_entries, param.value) {
+                    for parameter in &source.blocks[b_idx].parameters {
+                        if let Some(slot) = value_slots.slot_of(value_entries, parameter.value) {
                             value_entries[slot].def = Some(value_entries[slot].carrier);
                         }
                     }
@@ -1016,11 +1016,11 @@ impl ScopedValueRanges {
                 let mut refinement_entries = Vec::with_capacity(total_refinement_entries);
                 let mut op_blocks: Vec<(OperationId, u32)> = Vec::with_capacity(refined_op_count);
                 refinement_offsets.push(0);
-                for (block_idx, block) in source.blocks.iter().enumerate() {
-                    let entries = block_refinements[block_idx].as_slice();
+                for (block_index, block) in source.blocks.iter().enumerate() {
+                    let entries = block_refinements[block_index].as_slice();
                     if !entries.is_empty() {
                         refinement_entries.extend_from_slice(entries);
-                        let block_u32 = block_idx as u32;
+                        let block_u32 = block_index as u32;
                         for inst in &block.instructions {
                             op_blocks.push((inst.operation, block_u32));
                         }
@@ -1052,10 +1052,10 @@ impl ScopedValueRanges {
         }
     }
 
-    fn range_at_block(&self, block_idx: usize, value: ValueId) -> Option<ValueRange> {
-        if block_idx + 1 < self.block_refinement_offsets.len() {
-            let start = self.block_refinement_offsets[block_idx] as usize;
-            let end = self.block_refinement_offsets[block_idx + 1] as usize;
+    fn range_at_block(&self, block_index: usize, value: ValueId) -> Option<ValueRange> {
+        if block_index + 1 < self.block_refinement_offsets.len() {
+            let start = self.block_refinement_offsets[block_index] as usize;
+            let end = self.block_refinement_offsets[block_index + 1] as usize;
             let refined = &self.block_refinement_entries[start..end];
             if !refined.is_empty()
                 && let Ok(entry_index) = refined.binary_search_by_key(&value, |(id, _)| *id)
@@ -1099,15 +1099,15 @@ impl ScopedValueRanges {
     }
 }
 
-fn is_ranged_scalar(ty: ClosedScalarType) -> bool {
-    ty == ClosedScalarType::Boolean || fixed_integer_word(ty).is_some()
+fn is_ranged_scalar(value_type: ClosedScalarType) -> bool {
+    value_type == ClosedScalarType::Boolean || fixed_integer_word(value_type).is_some()
 }
 
-fn carrier_range(ty: ClosedScalarType) -> Option<ValueRange> {
-    if !is_ranged_scalar(ty) {
+fn carrier_range(value_type: ClosedScalarType) -> Option<ValueRange> {
+    if !is_ranged_scalar(value_type) {
         return None;
     }
-    ValueRange::from_scalar_type(ty.as_checking())
+    ValueRange::from_scalar_type(value_type.as_checking())
 }
 
 #[derive(Clone, Copy)]
@@ -1364,15 +1364,15 @@ fn visit_block_value_reads(
     guards: &GuardComparisons,
     on_value: &mut impl FnMut(ValueId),
 ) {
-    for inst in &source.blocks[block_index].instructions {
-        if inst.result.is_none() {
+    for instruction in &source.blocks[block_index].instructions {
+        if instruction.result.is_none() {
             continue;
         }
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        match &inst.kind {
+        match &instruction.kind {
             LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. }
             | LegalizedScalarInstructionKind::BooleanNot { operand } => on_value(*operand),
@@ -1526,8 +1526,8 @@ fn update_outgoing_edges(
     } = inputs;
     let mut changed = false;
     let track_refinements = !edge_refinements.is_empty();
-    let track_params = !edge_binding_ranges.is_empty();
-    for (edge_idx, edge) in outgoing.iter().enumerate() {
+    let track_parameters = !edge_binding_ranges.is_empty();
+    for (edge_index, edge) in outgoing.iter().enumerate() {
         let mut edge_changed = false;
         let active_refinements: &[(ValueId, ValueRange)] = if track_refinements {
             refined_scratch.clear();
@@ -1546,18 +1546,18 @@ fn update_outgoing_edges(
                         .is_none_or(|base| range.min > base.min || range.max < base.max)
                 });
             }
-            if edge_refinements[edge_idx].replace_from_slice(refined_scratch) {
+            if edge_refinements[edge_index].replace_from_slice(refined_scratch) {
                 edge_changed = true;
             }
-            edge_refinements[edge_idx].as_slice()
+            edge_refinements[edge_index].as_slice()
         } else {
             &[]
         };
-        if track_params {
+        if track_parameters {
             for binding_slot in edge.binding_start as usize..edge.binding_end as usize {
-                let (_, arg) = edge_bindings[binding_slot];
+                let (_, argument) = edge_bindings[binding_slot];
                 let next_range =
-                    lookup_effective(arg, active_refinements, value_slots, value_entries);
+                    lookup_effective(argument, active_refinements, value_slots, value_entries);
                 if edge_binding_ranges[binding_slot] != next_range {
                     edge_binding_ranges[binding_slot] = next_range;
                     edge_changed = true;
@@ -1635,18 +1635,18 @@ pub(crate) struct ScopedRangesScratch {
 
 fn compute_cfg_order_into(
     source: &LegalizedScalarFunction,
-    entry_idx: usize,
+    entry_index: usize,
     scratch: &mut ScopedRangesScratch,
 ) -> Vec<u8> {
     let block_count = source.blocks.len();
-    let entry_u32 = entry_idx as u32;
+    let entry_u32 = entry_index as u32;
     scratch.rpo.clear();
     scratch.is_loop_header.clear();
     if block_count == 1 {
         let mut cursor = 0u32;
         let mut self_loop = false;
-        while let Some(target_index) = next_successor_block(source, entry_idx, &mut cursor) {
-            if target_index == entry_idx {
+        while let Some(target_index) = next_successor_block(source, entry_index, &mut cursor) {
+            if target_index == entry_index {
                 self_loop = true;
                 break;
             }
@@ -1659,7 +1659,7 @@ fn compute_cfg_order_into(
     scratch.is_loop_header.resize(block_count, false);
     let mut dfs_stack: Vec<(u32, u32)> = Vec::with_capacity(block_count.min(64));
 
-    dfs_state[entry_idx] = 1;
+    dfs_state[entry_index] = 1;
     dfs_stack.push((entry_u32, 0));
     while let Some((node, edge_cursor)) = dfs_stack.last_mut() {
         let current_u32 = *node;
@@ -1728,13 +1728,13 @@ fn join_block_entry(
 
     // 1. Join block parameters (SSA phis) across all visited incoming edges
     //    using sound convex hull (`ValueRange::union`).
-    for (param_index, param) in block.parameters.iter().enumerate() {
-        let Some(slot) = value_slots.slot_of(value_entries, param.value) else {
+    for (parameter_index, parameter) in block.parameters.iter().enumerate() {
+        let Some(slot) = value_slots.slot_of(value_entries, parameter.value) else {
             continue;
         };
         let carrier = value_entries[slot].carrier;
         let mut joined: Option<ValueRange> = None;
-        let mut missing_edge_arg = false;
+        let mut missing_edge_argument = false;
         let mut saw_visited_edge = false;
         for &(pred_u32, flat_edge_u32) in incoming {
             if !visited_block[pred_u32 as usize] {
@@ -1746,14 +1746,14 @@ fn join_block_entry(
             let binding_end = edge.binding_end as usize;
             let bindings = &edge_bindings[binding_start..binding_end];
             let binding_pos = if bindings
-                .get(param_index)
-                .is_some_and(|&(bound_param, _)| bound_param == param.value)
+                .get(parameter_index)
+                .is_some_and(|&(bound_param, _)| bound_param == parameter.value)
             {
-                Some(param_index)
+                Some(parameter_index)
             } else {
                 bindings
                     .iter()
-                    .position(|&(bound_param, _)| bound_param == param.value)
+                    .position(|&(bound_param, _)| bound_param == parameter.value)
             };
             if let Some(position) = binding_pos
                 && let Some(arg_range) = edge_binding_ranges[binding_start + position]
@@ -1763,13 +1763,13 @@ fn join_block_entry(
                     None => arg_range,
                 });
             } else {
-                missing_edge_arg = true;
+                missing_edge_argument = true;
             }
         }
         if !saw_visited_edge {
             continue;
         }
-        let next = if missing_edge_arg {
+        let next = if missing_edge_argument {
             carrier
         } else {
             joined
@@ -1875,14 +1875,14 @@ fn join_block_entry(
 }
 
 fn transfer_instruction(
-    inst: &LegalizedScalarInstruction,
+    instruction: &LegalizedScalarInstruction,
     refinements: &[(ValueId, ValueRange)],
     value_slots: &ValueSlotTable,
     value_entries: &mut [ValueSlotEntry],
     all_proved_ranges: Option<&ProvedValueRanges>,
     order_decisions: &[(ValueId, bool)],
 ) -> Option<usize> {
-    let result = inst.result?;
+    let result = instruction.result?;
     let slot = value_slots.slot_of(value_entries, result.value)?;
     let carrier = value_entries[slot].carrier;
     let get =
@@ -1892,7 +1892,7 @@ fn transfer_instruction(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let computed = match &inst.kind {
+    let computed = match &instruction.kind {
         LegalizedScalarInstructionKind::Constant(constant) => ValueRange::from_constant(*constant)
             .and_then(|range| range.intersect(carrier))
             .unwrap_or(carrier),

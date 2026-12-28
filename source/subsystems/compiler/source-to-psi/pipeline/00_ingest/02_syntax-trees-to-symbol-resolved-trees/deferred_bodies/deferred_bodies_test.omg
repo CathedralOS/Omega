@@ -1,5 +1,5 @@
-use deferred_bodies.omg as db;
-use demand_closure_and_partition.omg as dcp;
+use deferred_bodies.omg;
+use demand_closure_and_partition.omg;
 use {compiler_foundation}/dense/epoch_table.omg as epoch;
 
 public trait Stage02DeferredBodiesTests {
@@ -11,7 +11,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,7 +25,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -36,50 +38,52 @@ machine assert_equal_bool(
 // 1. PendingPositions binary search resolves full (arena_index, generation) keys accurately.
 public machine test_pending_positions_binary_search()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap {
-    mutable entries: [|db|::PendingSlotEntry; 4];
-    entries[0u64] = |db|::PendingSlotEntry { sym_idx: 2u32, sym_gen: 1u32, position: 3u32 };
-    entries[1u64] = |db|::PendingSlotEntry { sym_idx: 5u32, sym_gen: 0u32, position: 1u32 };
-    entries[2u64] = |db|::PendingSlotEntry { sym_idx: 5u32, sym_gen: 2u32, position: 0u32 };
-    entries[3u64] = |db|::PendingSlotEntry { sym_idx: 9u32, sym_gen: 1u32, position: 2u32 };
+    crashes? Trap
+{
+    mutable entries: [|deferred_bodies|::PendingSlotEntry; 4];
+    entries[0u64] = |deferred_bodies|::PendingSlotEntry { sym_idx: 2u32, sym_gen: 1u32, position: 3u32 };
+    entries[1u64] = |deferred_bodies|::PendingSlotEntry { sym_idx: 5u32, sym_gen: 0u32, position: 1u32 };
+    entries[2u64] = |deferred_bodies|::PendingSlotEntry { sym_idx: 5u32, sym_gen: 2u32, position: 0u32 };
+    entries[3u64] = |deferred_bodies|::PendingSlotEntry { sym_idx: 9u32, sym_gen: 1u32, position: 2u32 };
 
-    assert_equal_u32(|db|::find_pending_position(@entries[..], 2u32, 1u32), 3u32);
-    assert_equal_u32(|db|::find_pending_position(@entries[..], 5u32, 0u32), 1u32);
-    assert_equal_u32(|db|::find_pending_position(@entries[..], 5u32, 2u32), 0u32);
-    assert_equal_u32(|db|::find_pending_position(@entries[..], 9u32, 1u32), 2u32);
+    assert_equal_u32(|deferred_bodies|::find_pending_position(@entries[..], 2u32, 1u32), 3u32);
+    assert_equal_u32(|deferred_bodies|::find_pending_position(@entries[..], 5u32, 0u32), 1u32);
+    assert_equal_u32(|deferred_bodies|::find_pending_position(@entries[..], 5u32, 2u32), 0u32);
+    assert_equal_u32(|deferred_bodies|::find_pending_position(@entries[..], 9u32, 1u32), 2u32);
     // Stale generation or missing index fails closed with PENDING_NOT_FOUND.
-    assert_equal_u32(|db|::find_pending_position(@entries[..], 5u32, 1u32), |db|::PENDING_NOT_FOUND);
-    assert_equal_u32(|db|::find_pending_position(@entries[..], 7u32, 0u32), |db|::PENDING_NOT_FOUND);
+    assert_equal_u32(|deferred_bodies|::find_pending_position(@entries[..], 5u32, 1u32), |deferred_bodies|::PENDING_NOT_FOUND);
+    assert_equal_u32(|deferred_bodies|::find_pending_position(@entries[..], 7u32, 0u32), |deferred_bodies|::PENDING_NOT_FOUND);
 }
 
 // 2. Callable-type demand propagates transitively from lexical parents to nested children.
 public machine test_lexical_callable_type_demand_propagation()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0 (sym 1): top-level, pending param -> demanded
     // 1 (sym 2): child of sym 1, no own param -> demanded via parent
     // 2 (sym 3): child of sym 2, no own param -> demanded transitively
     // 3 (sym 4): unrelated top-level, no param -> not demanded
-    mutable machines: [|db|::MachineCallableNode; 4];
-    machines[0u64] = |db|::MachineCallableNode {
+    mutable machines: [|deferred_bodies|::MachineCallableNode; 4];
+    machines[0u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 1u32,
         has_parent: false,
         parent_symbol_id: 0u32,
         has_pending_param: true
     };
-    machines[1u64] = |db|::MachineCallableNode {
+    machines[1u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 2u32,
         has_parent: true,
         parent_symbol_id: 1u32,
         has_pending_param: false
     };
-    machines[2u64] = |db|::MachineCallableNode {
+    machines[2u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 3u32,
         has_parent: true,
         parent_symbol_id: 2u32,
         has_pending_param: false
     };
-    machines[3u64] = |db|::MachineCallableNode {
+    machines[3u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 4u32,
         has_parent: false,
         parent_symbol_id: 0u32,
@@ -88,7 +92,7 @@ public machine test_lexical_callable_type_demand_propagation()
 
     mutable by_symbol: [u8; 8];
     mutable out_demanded: [u8; 4];
-    let count: u32 = |db|::propagate_callable_type_demand(@machines[..], @mutable by_symbol[..], @mutable out_demanded[..]);
+    let count: u32 = |deferred_bodies|::propagate_callable_type_demand(@machines[..], @mutable by_symbol[..], @mutable out_demanded[..]);
     assert_equal_u32(count, 3u32);
     assert_equal_u32(out_demanded[0u64] as u32, 1u32);
     assert_equal_u32(out_demanded[1u64] as u32, 1u32);
@@ -99,16 +103,17 @@ public machine test_lexical_callable_type_demand_propagation()
 // 3. Deferred body scope filtering and conformance inclusion rules match Stage 02 demand closure.
 public machine test_deferred_scope_and_conformance_inclusion()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap {
-    assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_ALL, false, false, false), true);
-    assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_BUILD_AND_TOOLCHAIN, true, false, false), true);
-    assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_BUILD_ONLY, true, false, false), false);
-    assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_BUILD_ONLY, false, true, false), true);
-    assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_SELECTED_FILES, false, false, true), true);
-    assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_SELECTED_FILES, true, true, false), false);
+    crashes? Trap
+{
+    assert_equal_bool(|deferred_bodies|::machine_matches_deferred_scope(|deferred_bodies|::SCOPE_ALL, false, false, false), true);
+    assert_equal_bool(|deferred_bodies|::machine_matches_deferred_scope(|deferred_bodies|::SCOPE_BUILD_AND_TOOLCHAIN, true, false, false), true);
+    assert_equal_bool(|deferred_bodies|::machine_matches_deferred_scope(|deferred_bodies|::SCOPE_BUILD_ONLY, true, false, false), false);
+    assert_equal_bool(|deferred_bodies|::machine_matches_deferred_scope(|deferred_bodies|::SCOPE_BUILD_ONLY, false, true, false), true);
+    assert_equal_bool(|deferred_bodies|::machine_matches_deferred_scope(|deferred_bodies|::SCOPE_SELECTED_FILES, false, false, true), true);
+    assert_equal_bool(|deferred_bodies|::machine_matches_deferred_scope(|deferred_bodies|::SCOPE_SELECTED_FILES, true, true, false), false);
 
     // Demanded trait without selected provider and without type params is included.
-    let included_default: bool8 = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
+    let included_default: bool8 = |deferred_bodies|::should_include_conformance_in_demand(|deferred_bodies|::ConformanceInclusionInput {
         in_subject: false,
         is_selected_provider: false,
         is_demanded_type: false,
@@ -121,7 +126,7 @@ public machine test_deferred_scope_and_conformance_inclusion()
     assert_equal_bool(included_default, true);
 
     // Same trait once a selected provider exists is excluded unless explicitly selected.
-    let excluded_shadowed: bool8 = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
+    let excluded_shadowed: bool8 = |deferred_bodies|::should_include_conformance_in_demand(|deferred_bodies|::ConformanceInclusionInput {
         in_subject: false,
         is_selected_provider: false,
         is_demanded_type: false,
@@ -134,7 +139,7 @@ public machine test_deferred_scope_and_conformance_inclusion()
     assert_equal_bool(excluded_shadowed, false);
 
     // CallingPolicy is always included.
-    let calling_policy: bool8 = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
+    let calling_policy: bool8 = |deferred_bodies|::should_include_conformance_in_demand(|deferred_bodies|::ConformanceInclusionInput {
         in_subject: false,
         is_selected_provider: false,
         is_demanded_type: false,
@@ -150,7 +155,8 @@ public machine test_deferred_scope_and_conformance_inclusion()
 // 4. Transactional batch partitioning deduplicates selected bodies in order and rejects missing symbols.
 public machine test_transactional_pending_batch_partitioning()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pending: [u32; 4];
     pending[0u64] = 10u32;
     pending[1u64] = 20u32;
@@ -166,14 +172,14 @@ public machine test_transactional_pending_batch_partitioning()
     mutable out_taken: [u32; 4];
     mutable out_remaining: [u32; 4];
 
-    let summary: |db|::PartitionSummary = |db|::partition_pending_batch(
+    let summary: |deferred_bodies|::PartitionSummary = |deferred_bodies|::partition_pending_batch(
         @pending[..],
         @selected[..],
         @mutable taken_flags[..],
         @mutable out_taken[..],
         @mutable out_remaining[..]
     );
-    assert_equal_u32(summary.status as u32, |db|::PARTITION_OK as u32);
+    assert_equal_u32(summary.status as u32, |deferred_bodies|::PARTITION_OK as u32);
     assert_equal_u32(summary.taken_count, 2u32);
     assert_equal_u32(summary.remaining_count, 2u32);
     assert_equal_u32(out_taken[0u64], 30u32);
@@ -183,14 +189,14 @@ public machine test_transactional_pending_batch_partitioning()
 
     // Selecting a symbol absent from pending fails closed cleanly.
     selected[2u64] = 99u32;
-    let failed: |db|::PartitionSummary = |db|::partition_pending_batch(
+    let failed: |deferred_bodies|::PartitionSummary = |deferred_bodies|::partition_pending_batch(
         @pending[..],
         @selected[..],
         @mutable taken_flags[..],
         @mutable out_taken[..],
         @mutable out_remaining[..]
     );
-    assert_equal_u32(failed.status as u32, |db|::PARTITION_MISSING_PENDING as u32);
+    assert_equal_u32(failed.status as u32, |deferred_bodies|::PARTITION_MISSING_PENDING as u32);
 
     // Unsorted/duplicate pending symbols preserve first-occurrence semantics via linear fallback.
     mutable unsorted_pending: [u32; 4];
@@ -203,14 +209,14 @@ public machine test_transactional_pending_batch_partitioning()
     unsorted_selected[1u64] = 20u32;
     mutable oversized_flags: [u8; 8];
     oversized_flags[5u64] = 7u8;
-    let fallback_summary: |db|::PartitionSummary = |db|::partition_pending_batch(
+    let fallback_summary: |deferred_bodies|::PartitionSummary = |deferred_bodies|::partition_pending_batch(
         @unsorted_pending[..],
         @unsorted_selected[..],
         @mutable oversized_flags[..],
         @mutable out_taken[..],
         @mutable out_remaining[..]
     );
-    assert_equal_u32(fallback_summary.status as u32, |db|::PARTITION_OK as u32);
+    assert_equal_u32(fallback_summary.status as u32, |deferred_bodies|::PARTITION_OK as u32);
     assert_equal_u32(fallback_summary.taken_count, 2u32);
     assert_equal_u32(fallback_summary.remaining_count, 2u32);
     assert_equal_u32(out_taken[0u64], 30u32);
@@ -224,13 +230,14 @@ public machine test_transactional_pending_batch_partitioning()
 // fallback scans when no duplicate pending symbols exist.
 public machine test_zero_clone_pending_partition_and_dup_fast_path()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sorted_unique: [u32; 4];
     sorted_unique[0u64] = 10u32;
     sorted_unique[1u64] = 20u32;
     sorted_unique[2u64] = 30u32;
     sorted_unique[3u64] = 40u32;
-    let unique_run: |dcp|::PendingKeyRun = |dcp|::inspect_pending_key_order(@sorted_unique[..]);
+    let unique_run: |demand_closure_and_partition|::PendingKeyRun = |demand_closure_and_partition|::inspect_pending_key_order(@sorted_unique[..]);
     assert_equal_bool(unique_run.is_sorted, true);
     assert_equal_bool(unique_run.has_duplicates, false);
 
@@ -239,7 +246,7 @@ public machine test_zero_clone_pending_partition_and_dup_fast_path()
     with_dup[1u64] = 20u32;
     with_dup[2u64] = 20u32;
     with_dup[3u64] = 40u32;
-    let dup_run: |dcp|::PendingKeyRun = |dcp|::inspect_pending_key_order(@with_dup[..]);
+    let dup_run: |demand_closure_and_partition|::PendingKeyRun = |demand_closure_and_partition|::inspect_pending_key_order(@with_dup[..]);
     assert_equal_bool(dup_run.is_sorted, true);
     assert_equal_bool(dup_run.has_duplicates, true);
 
@@ -256,7 +263,12 @@ public machine test_zero_clone_pending_partition_and_dup_fast_path()
     mask[3u64] = 1u8;
     mutable out_taken: [u32; 4];
     mutable out_remaining: [u32; 4];
-    let masked: |dcp|::PartitionCounts = |dcp|::partition_pending_by_demanded_mask(@ordinals[..], @mask[..], @mutable out_taken[..], @mutable out_remaining[..]);
+    let masked: |demand_closure_and_partition|::PartitionCounts = |demand_closure_and_partition|::partition_pending_by_demanded_mask(
+        @ordinals[..],
+        @mask[..],
+        @mutable out_taken[..],
+        @mutable out_remaining[..]
+    );
     assert_equal_u32(masked.taken_count, 2u32);
     assert_equal_u32(masked.remaining_count, 2u32);
     assert_equal_u32(out_taken[0u64], 1u32);
@@ -266,17 +278,17 @@ public machine test_zero_clone_pending_partition_and_dup_fast_path()
 
     // Slot-order partition skips taken-set fallback when has_duplicates == false.
     mutable slot_order: [u32; 4];
-    slot_order[0u64] = |dcp|::PENDING_SLOT_NONE;
+    slot_order[0u64] = |demand_closure_and_partition|::PENDING_SLOT_NONE;
     slot_order[1u64] = 0u32;
-    slot_order[2u64] = |dcp|::PENDING_SLOT_NONE;
-    slot_order[3u64] = |dcp|::PENDING_SLOT_NONE;
-    mutable taken_syms: [u32; 2];
-    taken_syms[0u64] = 20u32;
-    taken_syms[1u64] = 35u32;
-    let fast_part: |dcp|::PartitionCounts = |dcp|::partition_pending_by_slot_order(
+    slot_order[2u64] = |demand_closure_and_partition|::PENDING_SLOT_NONE;
+    slot_order[3u64] = |demand_closure_and_partition|::PENDING_SLOT_NONE;
+    mutable taken_symbols: [u32; 2];
+    taken_symbols[0u64] = 20u32;
+    taken_symbols[1u64] = 35u32;
+    let fast_part: |demand_closure_and_partition|::PartitionCounts = |demand_closure_and_partition|::partition_pending_by_slot_order(
         @sorted_unique[..],
         @slot_order[..],
-        @taken_syms[..],
+        @taken_symbols[..],
         false,
         @mutable out_taken[..],
         @mutable out_remaining[..]
@@ -286,10 +298,10 @@ public machine test_zero_clone_pending_partition_and_dup_fast_path()
     assert_equal_u32(fast_part.fallback_checks, 0u32);
 
     // When has_duplicates == true, unselected duplicate slot is dropped (sorted taken_syms path).
-    let dup_part: |dcp|::PartitionCounts = |dcp|::partition_pending_by_slot_order(
+    let dup_part: |demand_closure_and_partition|::PartitionCounts = |demand_closure_and_partition|::partition_pending_by_slot_order(
         @with_dup[..],
         @slot_order[..],
-        @taken_syms[..],
+        @taken_symbols[..],
         true,
         @mutable out_taken[..],
         @mutable out_remaining[..]
@@ -304,7 +316,7 @@ public machine test_zero_clone_pending_partition_and_dup_fast_path()
     mutable unsorted_taken: [u32; 2];
     unsorted_taken[0u64] = 35u32;
     unsorted_taken[1u64] = 20u32;
-    let unsorted_dup_part: |dcp|::PartitionCounts = |dcp|::partition_pending_by_slot_order(
+    let unsorted_dup_part: |demand_closure_and_partition|::PartitionCounts = |demand_closure_and_partition|::partition_pending_by_slot_order(
         @with_dup[..],
         @slot_order[..],
         @unsorted_taken[..],
@@ -322,26 +334,39 @@ public machine test_zero_clone_pending_partition_and_dup_fast_path()
 // 6. Incremental demand-closure cursors skip redundant machine scans across iterations.
 public machine test_incremental_demand_closure_cursor_planning()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap {
-    mutable state: |dcp|::ClosureCursorState = |dcp|::new_closure_cursor_state();
+    crashes? Trap
+{
+    mutable state: |demand_closure_and_partition|::ClosureCursorState = |demand_closure_and_partition|::new_closure_cursor_state();
 
     // Iteration 1: 1 visited non-float machine, 1 trait, 1 non-natural type -> scan provider defaults only.
     mutable visited_1: [u8; 1];
     visited_1[0u64] = 0u8;
     mutable naturals_1: [u8; 1];
     naturals_1[0u64] = 0u8;
-    let step1: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_1[..], 1u32, @naturals_1[..], false);
-    assert_equal_bool(step1.scan_provider_defaults, true);
-    assert_equal_bool(step1.scan_naturals, false);
-    assert_equal_bool(step1.scan_float_sources, false);
-    assert_equal_bool(step1.scan_machines, true);
+    let first_closure_step_plan: |demand_closure_and_partition|::ClosureStepPlan = |demand_closure_and_partition|::plan_closure_machine_scan(
+        @mutable state,
+        @visited_1[..],
+        1u32,
+        @naturals_1[..],
+        false
+    );
+    assert_equal_bool(first_closure_step_plan.scan_provider_defaults, true);
+    assert_equal_bool(first_closure_step_plan.scan_naturals, false);
+    assert_equal_bool(first_closure_step_plan.scan_float_sources, false);
+    assert_equal_bool(first_closure_step_plan.scan_machines, true);
 
     // Iteration 2: nothing new discovered -> entire machine scan skipped.
-    let step2: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_1[..], 1u32, @naturals_1[..], false);
-    assert_equal_bool(step2.scan_provider_defaults, false);
-    assert_equal_bool(step2.scan_naturals, false);
-    assert_equal_bool(step2.scan_float_sources, false);
-    assert_equal_bool(step2.scan_machines, false);
+    let second_closure_step_plan: |demand_closure_and_partition|::ClosureStepPlan = |demand_closure_and_partition|::plan_closure_machine_scan(
+        @mutable state,
+        @visited_1[..],
+        1u32,
+        @naturals_1[..],
+        false
+    );
+    assert_equal_bool(second_closure_step_plan.scan_provider_defaults, false);
+    assert_equal_bool(second_closure_step_plan.scan_naturals, false);
+    assert_equal_bool(second_closure_step_plan.scan_float_sources, false);
+    assert_equal_bool(second_closure_step_plan.scan_machines, false);
 
     // Iteration 3: newly visited float op + ProofNatural type -> scans both once.
     mutable visited_3: [u8; 2];
@@ -350,51 +375,64 @@ public machine test_incremental_demand_closure_cursor_planning()
     mutable naturals_3: [u8; 2];
     naturals_3[0u64] = 0u8;
     naturals_3[1u64] = 1u8;
-    let step3: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_3[..], 1u32, @naturals_3[..], false);
-    assert_equal_bool(step3.scan_provider_defaults, false);
-    assert_equal_bool(step3.scan_naturals, true);
-    assert_equal_bool(step3.scan_float_sources, true);
-    assert_equal_bool(step3.scan_machines, true);
-    assert_equal_u32(step3.new_float_source_count, 1u32);
+    let third_closure_step_plan: |demand_closure_and_partition|::ClosureStepPlan = |demand_closure_and_partition|::plan_closure_machine_scan(
+        @mutable state,
+        @visited_3[..],
+        1u32,
+        @naturals_3[..],
+        false
+    );
+    assert_equal_bool(third_closure_step_plan.scan_provider_defaults, false);
+    assert_equal_bool(third_closure_step_plan.scan_naturals, true);
+    assert_equal_bool(third_closure_step_plan.scan_float_sources, true);
+    assert_equal_bool(third_closure_step_plan.scan_machines, true);
+    assert_equal_u32(third_closure_step_plan.new_float_source_count, 1u32);
 
     // Iteration 4: no further changes -> naturals already scanned, floats cursor caught up -> skip scan.
-    let step4: |dcp|::ClosureStepPlan = |dcp|::plan_closure_machine_scan(@mutable state, @visited_3[..], 1u32, @naturals_3[..], false);
-    assert_equal_bool(step4.scan_provider_defaults, false);
-    assert_equal_bool(step4.scan_naturals, false);
-    assert_equal_bool(step4.scan_float_sources, false);
-    assert_equal_bool(step4.scan_machines, false);
+    let fourth_closure_step_plan: |demand_closure_and_partition|::ClosureStepPlan = |demand_closure_and_partition|::plan_closure_machine_scan(
+        @mutable state,
+        @visited_3[..],
+        1u32,
+        @naturals_3[..],
+        false
+    );
+    assert_equal_bool(fourth_closure_step_plan.scan_provider_defaults, false);
+    assert_equal_bool(fourth_closure_step_plan.scan_naturals, false);
+    assert_equal_bool(fourth_closure_step_plan.scan_float_sources, false);
+    assert_equal_bool(fourth_closure_step_plan.scan_machines, false);
 }
 
 public machine test_wired_all_deferred_bodies_entrypoints()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap {
-    assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_ALL, false, false, false), true);
-    let empty_entries: [|db|::PendingSlotEntry; 0] = [];
-    assert_equal_u32(|db|::find_pending_position(@empty_entries[..], 1u32, 1u32), |db|::PENDING_NOT_FOUND);
+    crashes? Trap
+{
+    assert_equal_bool(|deferred_bodies|::machine_matches_deferred_scope(|deferred_bodies|::SCOPE_ALL, false, false, false), true);
+    let empty_entries: [|deferred_bodies|::PendingSlotEntry; 0] = [];
+    assert_equal_u32(|deferred_bodies|::find_pending_position(@empty_entries[..], 1u32, 1u32), |deferred_bodies|::PENDING_NOT_FOUND);
 
-    let st: |dcp|::ClosureCursorState = |dcp|::new_closure_cursor_state();
-    assert_equal_bool(st.first_iteration, true);
+    let closure_cursor_state: |demand_closure_and_partition|::ClosureCursorState = |demand_closure_and_partition|::new_closure_cursor_state();
+    assert_equal_bool(closure_cursor_state.first_iteration, true);
 
     let keys: [u32; 2] = [1u32, 2u32];
-    let run: |dcp|::PendingKeyRun = |dcp|::inspect_pending_key_order(@keys[..]);
+    let run: |demand_closure_and_partition|::PendingKeyRun = |demand_closure_and_partition|::inspect_pending_key_order(@keys[..]);
     assert_equal_bool(run.is_sorted, true);
     assert_equal_bool(run.has_duplicates, false);
 
     // Epoch-backed callable-type demand propagation matches dense pass across repeated resets.
-    mutable nodes: [|db|::MachineCallableNode; 3];
-    nodes[0u64] = |db|::MachineCallableNode {
+    mutable nodes: [|deferred_bodies|::MachineCallableNode; 3];
+    nodes[0u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 1u32,
         parent_symbol_id: 0u32,
         has_parent: false,
         has_pending_param: true
     };
-    nodes[1u64] = |db|::MachineCallableNode {
+    nodes[1u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 2u32,
         parent_symbol_id: 1u32,
         has_parent: true,
         has_pending_param: false
     };
-    nodes[2u64] = |db|::MachineCallableNode {
+    nodes[2u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 3u32,
         parent_symbol_id: 0u32,
         has_parent: false,
@@ -404,17 +442,27 @@ public machine test_wired_all_deferred_bodies_entrypoints()
     mutable ep_slots: [|epoch|::EpochSlot; 8];
     mutable ep_out: [u8; 4];
     ep_out[3u64] = 9u8;
-    let first_count: u32 = |db|::propagate_callable_type_demand_with_epoch(@nodes[..], @mutable ep_table, @mutable ep_slots[..], @mutable ep_out[..]);
+    let first_count: u32 = |deferred_bodies|::propagate_callable_type_demand_with_epoch(
+        @nodes[..],
+        @mutable ep_table,
+        @mutable ep_slots[..],
+        @mutable ep_out[..]
+    );
     assert_equal_u32(first_count, 2u32);
     assert_equal_bool(ep_out[0u64] == 1u8 && ep_out[1u64] == 1u8 && ep_out[2u64] == 0u8 && ep_out[3u64] == 0u8, true);
     // Second run with no pending params must see zero stale demand via O(1) epoch reset.
-    nodes[0u64] = |db|::MachineCallableNode {
+    nodes[0u64] = |deferred_bodies|::MachineCallableNode {
         symbol_id: 1u32,
         parent_symbol_id: 0u32,
         has_parent: false,
         has_pending_param: false
     };
-    let second_count: u32 = |db|::propagate_callable_type_demand_with_epoch(@nodes[..], @mutable ep_table, @mutable ep_slots[..], @mutable ep_out[..]);
+    let second_count: u32 = |deferred_bodies|::propagate_callable_type_demand_with_epoch(
+        @nodes[..],
+        @mutable ep_table,
+        @mutable ep_slots[..],
+        @mutable ep_out[..]
+    );
     assert_equal_u32(second_count, 0u32);
     assert_equal_bool(ep_out[0u64] == 0u8 && ep_out[1u64] == 0u8 && ep_out[2u64] == 0u8, true);
 }

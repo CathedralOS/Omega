@@ -3,7 +3,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/bindings.rs`.
 
-use file_imports.omg as fi;
+use file_imports.omg;
 
 public const RESOLVE_OK_SINGLE: u8 = 0u8;
 public const RESOLVE_OK_UNBOUND_BUILD: u8 = 1u8;
@@ -85,7 +85,7 @@ public data RetainBindingsResult [copy] {
 public machine scope_order(
     scope: u8
 ) -> u8 {
-    transition scope == |fi|::SCOPE_PRODUCT {
+    transition scope == |file_imports|::SCOPE_PRODUCT {
         true -> 0u8,
         false -> 1u8
     }
@@ -125,11 +125,11 @@ public machine lookup_sorted_source_ordinal(
     let outcome: SortedSearchHit = match sorted.length == 0u64 {
         true -> SortedSearchHit { found: false, index: 0u64 },
         false -> {
-            let c0: i8 = cmp_source_ordinal(sorted[0u64], target);
-            match c0 == 0i8 {
+            let comparison_source_ordinal_result: i8 = cmp_source_ordinal(sorted[0u64], target);
+            match comparison_source_ordinal_result == 0i8 {
                 true -> SortedSearchHit { found: true, index: 0u64 },
                 false -> {
-                    match c0 > 0i8 {
+                    match comparison_source_ordinal_result > 0i8 {
                         true -> SortedSearchHit { found: false, index: 0u64 },
                         false -> {
                             let last: u64 = sorted.length - 1u64;
@@ -277,7 +277,7 @@ public machine first_sorted_index_for_file(
 machine is_valid_scope(
     scope: u8
 ) -> bool8 {
-    scope == |fi|::SCOPE_PRODUCT || scope == |fi|::SCOPE_BUILD
+    scope == |file_imports|::SCOPE_PRODUCT || scope == |file_imports|::SCOPE_BUILD
 }
 
 machine is_sorted_source_ordinals(
@@ -421,7 +421,7 @@ public machine resolve_pending_package_import(
             true -> {
                 match count == 0u64 {
                     true -> {
-                        match scope == |fi|::SCOPE_BUILD {
+                        match scope == |file_imports|::SCOPE_BUILD {
                             true -> PendingResolveResult { status: RESOLVE_OK_UNBOUND_BUILD, selected_file_id: 0u64 },
                             false -> PendingResolveResult { status: RESOLVE_ERR_MISSING, selected_file_id: 0u64 }
                         }
@@ -520,9 +520,16 @@ public machine collect_pending_build_imports(
         let outcome: bool8 = match index == limit {
             true -> false,
             false -> {
-                let prev: BuildImportCandidate = candidates[index];
-                let same_pair: bool8 = prev.source_is_selected && prev.requires_build_binding && prev.source_id == source_id && prev.target_id == target_id;
-                match same_pair && !lookup_sorted_source_ordinal(resolved_sorted, SourceOrdinalKey { source_id: prev.source_id, ordinal: prev.ordinal }).found {
+                let previous_build_import_candidate: BuildImportCandidate = candidates[index];
+                let same_pair: bool8 = previous_build_import_candidate.source_is_selected && previous_build_import_candidate.requires_build_binding
+                    && previous_build_import_candidate.source_id == source_id && previous_build_import_candidate.target_id == target_id;
+                match same_pair && !lookup_sorted_source_ordinal(
+                        resolved_sorted,
+                        SourceOrdinalKey {
+                            source_id: previous_build_import_candidate.source_id,
+                            ordinal: previous_build_import_candidate.ordinal
+                        }
+                    ).found {
                     true -> true,
                     false -> earlier_pending_duplicate(resolved_sorted, candidates, limit, source_id, target_id, index + 1u64)
                 }

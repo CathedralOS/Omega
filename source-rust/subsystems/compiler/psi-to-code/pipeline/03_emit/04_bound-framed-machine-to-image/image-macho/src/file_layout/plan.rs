@@ -19,13 +19,19 @@ fn layout_error(detail: &str) -> Diagnostic {
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
-fn checked_add_usize(lhs: usize, rhs: usize, label: &str) -> Result<usize, Diagnostic> {
-    lhs.checked_add(rhs)
+fn checked_add_usize(
+    left_operand: usize,
+    right_operand: usize,
+    label: &str,
+) -> Result<usize, Diagnostic> {
+    left_operand
+        .checked_add(right_operand)
         .ok_or_else(|| layout_error(&format!("{label} overflows usize")))
 }
 
-fn checked_add_u64(lhs: u64, rhs: u64, label: &str) -> Result<u64, Diagnostic> {
-    lhs.checked_add(rhs)
+fn checked_add_u64(left_operand: u64, right_operand: u64, label: &str) -> Result<u64, Diagnostic> {
+    left_operand
+        .checked_add(right_operand)
         .ok_or_else(|| layout_error(&format!("{label} overflows u64")))
 }
 

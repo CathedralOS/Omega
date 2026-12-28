@@ -12,17 +12,18 @@
 use call_observations_and_adapters.omg as iap_coa;
 use component_binding.omg as iap_cb;
 use declarations_and_instance.omg as iap_dai;
-use instance_errors.omg as iap_err;
-use program_execution.omg as iap_exec;
+use instance_errors.omg;
+use program_execution.omg;
 use program_facade.omg as iap_fac;
-use storage_observation.omg as iap_obs;
+use storage_observation.omg;
 
 public machine iap_count_prior_parameters_of_kind(
     parameter_order: @[u8],
     argument_position: u64,
     target_kind: u8
 ) -> u64
-    requires argument_position <= parameter_order.length {
+    requires argument_position <= parameter_order.length
+{
     |iap_coa|::count_prior_parameters_of_kind(parameter_order, argument_position, target_kind)
 }
 
@@ -41,21 +42,22 @@ public machine iap_lookup_program_declaration(
     target_id: u64
 ) -> |iap_dai|::DeclarationLookupResult
     requires base_count <= base_declarations.length
-    requires replacement_count <= replacement_declarations.length {
+    requires replacement_count <= replacement_declarations.length
+{
     |iap_dai|::lookup_program_declaration(base_declarations, base_count, replacement_declarations, replacement_count, target_id)
 }
 
 public machine iap_binding_rejection_for_boundary(
     kind: u8,
     boundary_id: u64
-) -> |iap_err|::BindingRejectionRecord {
-    |iap_err|::binding_rejection_for_boundary(kind, boundary_id)
+) -> |instance_errors|::BindingRejectionRecord {
+    |instance_errors|::binding_rejection_for_boundary(kind, boundary_id)
 }
 
 public machine iap_admit_runtime_supply_request(
-    check: |iap_exec|::RuntimeSupplyRequestCheck
+    check: |program_execution|::RuntimeSupplyRequestCheck
 ) -> u32 {
-    |iap_exec|::admit_runtime_supply_request(check)
+    |program_execution|::admit_runtime_supply_request(check)
 }
 
 public machine iap_program_has_provider(
@@ -73,23 +75,23 @@ public machine iap_admit_observation_root(
     has_unparked_host_call: bool8,
     borrowed_indices: @[u32],
     argument_index: u32
-) -> |iap_obs|::ObservationRootAdmitResult {
-    |iap_obs|::admit_observation_root(instance_closed, root_kind, execution_result_kind, has_unparked_host_call, borrowed_indices, argument_index)
+) -> |storage_observation|::ObservationRootAdmitResult {
+    |storage_observation|::admit_observation_root(instance_closed, root_kind, execution_result_kind, has_unparked_host_call, borrowed_indices, argument_index)
 }
 
 public machine iap_merge_entry_scalar_fields(
-    scalar_fields: @[|iap_exec|::EntryScalarFieldSpec],
-    boolean_fields: @[|iap_exec|::EntryBooleanFieldSpec],
-    out: @mutable [|iap_exec|::EntryScalarFieldSpec]
-) -> |iap_exec|::MergeEntryFieldsResult {
-    |iap_exec|::merge_entry_scalar_fields(scalar_fields, boolean_fields, out)
+    scalar_fields: @[|program_execution|::EntryScalarFieldSpec],
+    boolean_fields: @[|program_execution|::EntryBooleanFieldSpec],
+    out: @mutable [|program_execution|::EntryScalarFieldSpec]
+) -> |program_execution|::MergeEntryFieldsResult {
+    |program_execution|::merge_entry_scalar_fields(scalar_fields, boolean_fields, out)
 }
 
 public machine iap_classify_scalar_field_argument_error(
     field_error_kind: u32,
     argument_index: u64,
     field_id: u64,
-    boolean_fields: @[|iap_exec|::EntryBooleanFieldSpec]
+    boolean_fields: @[|program_execution|::EntryBooleanFieldSpec]
 ) -> u32 {
-    |iap_exec|::classify_scalar_field_argument_error(field_error_kind, argument_index, field_id, boolean_fields)
+    |program_execution|::classify_scalar_field_argument_error(field_error_kind, argument_index, field_id, boolean_fields)
 }

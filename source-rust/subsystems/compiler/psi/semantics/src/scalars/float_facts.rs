@@ -374,14 +374,14 @@ mod tests {
     #[test]
     fn proposition_extraction_promotes_two_sided_finite_bounds_and_fails_closed_on_one_sided() {
         let id = ValueId::new(1).expect("v1");
-        let x = f64_var(1);
+        let float_variable = f64_var(1);
 
         // One-sided lower bound `0.0 < x`: proves non_nan, non_zero, non_negative, NOT finite (+Inf fits).
         let gt_zero = Proposition::ScalarIeeeFloatComparison {
             kind: IeeeFloatComparisonKind::LessThan,
             format: IeeeFloatFormat::Binary64,
             left: f64_lit(0.0),
-            right: x.clone(),
+            right: float_variable.clone(),
         };
         let mut acc = FloatFactAccumulator::new();
         collect_proposition_float_facts(&gt_zero, &mut |found, bits| {
@@ -398,7 +398,7 @@ mod tests {
         let le_ten = Proposition::ScalarIeeeFloatComparison {
             kind: IeeeFloatComparisonKind::LessOrEqual,
             format: IeeeFloatFormat::Binary64,
-            left: x.clone(),
+            left: float_variable.clone(),
             right: f64_lit(10.0),
         };
         collect_proposition_float_facts(&le_ten, &mut |found, bits| {
@@ -413,7 +413,7 @@ mod tests {
         let ne_zero = Proposition::ScalarIeeeFloatComparison {
             kind: IeeeFloatComparisonKind::NotEqual,
             format: IeeeFloatFormat::Binary64,
-            left: x,
+            left: float_variable,
             right: f64_lit(0.0),
         };
         let mut ne_acc = FloatFactAccumulator::new();

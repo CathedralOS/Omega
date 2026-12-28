@@ -60,28 +60,40 @@ fn euler_tour_matches_idom_climb_including_unreachable_blocks() {
 #[test]
 fn scoped_pure_expr_map_inline_spill_restore_and_call_clear() {
     let mut map = super::ScopedPureExprMap::default();
-    let r = |id: u32| super::VirtualRegisterId(id);
+    let register_id = |id: u32| super::VirtualRegisterId(id);
 
     // Push 24 entries to trigger inline -> open-addressed promotion.
-    for i in 0u32..24 {
-        map.push(super::PureExpr::MaterializeI64(u64::from(i)), r(i + 100));
+    for register_index in 0u32..24 {
+        map.push(
+            super::PureExpr::MaterializeI64(u64::from(register_index)),
+            register_id(register_index + 100),
+        );
     }
-    for i in 0u32..24 {
+    for register_index in 0u32..24 {
         assert_eq!(
-            map.find(super::PureExpr::MaterializeI64(u64::from(i))),
-            Some(r(i + 100))
+            map.find(super::PureExpr::MaterializeI64(u64::from(register_index))),
+            Some(register_id(register_index + 100))
         );
     }
 
     // Duplicate key in a child scope keeps first-match semantics and leaves
     // outer binding intact after restore.
     let child_cp = map.checkpoint();
-    map.push(super::PureExpr::MaterializeI64(5), r(999));
-    map.push(super::PureExpr::MaterializeI64(50), r(500));
-    assert_eq!(map.find(super::PureExpr::MaterializeI64(5)), Some(r(105)));
-    assert_eq!(map.find(super::PureExpr::MaterializeI64(50)), Some(r(500)));
+    map.push(super::PureExpr::MaterializeI64(5), register_id(999));
+    map.push(super::PureExpr::MaterializeI64(50), register_id(500));
+    assert_eq!(
+        map.find(super::PureExpr::MaterializeI64(5)),
+        Some(register_id(105))
+    );
+    assert_eq!(
+        map.find(super::PureExpr::MaterializeI64(50)),
+        Some(register_id(500))
+    );
     map.restore_scope(child_cp);
-    assert_eq!(map.find(super::PureExpr::MaterializeI64(5)), Some(r(105)));
+    assert_eq!(
+        map.find(super::PureExpr::MaterializeI64(5)),
+        Some(register_id(105))
+    );
     assert_eq!(map.find(super::PureExpr::MaterializeI64(50)), None);
 
     // Call-barrier clear hides outer entries without cloning, then restore
@@ -90,13 +102,16 @@ fn scoped_pure_expr_map_inline_spill_restore_and_call_clear() {
     map.clear_scope();
     assert!(map.is_empty());
     assert_eq!(map.find(super::PureExpr::MaterializeI64(0)), None);
-    map.push(super::PureExpr::MaterializeI64(0), r(777));
-    assert_eq!(map.find(super::PureExpr::MaterializeI64(0)), Some(r(777)));
+    map.push(super::PureExpr::MaterializeI64(0), register_id(777));
+    assert_eq!(
+        map.find(super::PureExpr::MaterializeI64(0)),
+        Some(register_id(777))
+    );
     map.restore_scope(call_cp);
-    for i in 0u32..24 {
+    for register_index in 0u32..24 {
         assert_eq!(
-            map.find(super::PureExpr::MaterializeI64(u64::from(i))),
-            Some(r(i + 100))
+            map.find(super::PureExpr::MaterializeI64(u64::from(register_index))),
+            Some(register_id(register_index + 100))
         );
     }
 }
@@ -143,17 +158,32 @@ fn structural_type_declaration_index_handles_sorted_unsorted_and_duplicate_ids()
     let id7 = semantic_vocabulary::StructuralTypeId::new(7).unwrap();
     let id5 = semantic_vocabulary::StructuralTypeId::new(5).unwrap();
     assert!(dup_lookup.unique(id7).is_none());
-    assert_eq!(dup_lookup.find_declaration(id7).map(|r| r.id), Some(id7));
-    assert_eq!(dup_lookup.unique(id5).map(|r| r.id), Some(id5));
+    assert_eq!(
+        dup_lookup
+            .find_declaration(id7)
+            .map(|declaration| declaration.id),
+        Some(id7)
+    );
+    assert_eq!(
+        dup_lookup.unique(id5).map(|declaration| declaration.id),
+        Some(id5)
+    );
 }
 
 #[test]
 fn expand_aliased_written_places_propagates_sibling_chains_to_fixpoint() {
-    let p = |raw: u64| semantic_vocabulary::PlaceId::new(raw).unwrap();
+    let place_id = |raw: u64| semantic_vocabulary::PlaceId::new(raw).unwrap();
     // Reverse-ordered sibling alias chain: (203, 202), (202, 200), (201, 200).
     // Writing 201 must transitively mark 200, 202, and 203.
-    let aliases = [(p(203), p(202)), (p(202), p(200)), (p(201), p(200))];
-    let mut written = vec![p(201)];
+    let aliases = [
+        (place_id(203), place_id(202)),
+        (place_id(202), place_id(200)),
+        (place_id(201), place_id(200)),
+    ];
+    let mut written = vec![place_id(201)];
     super::expand_aliased_written_places(&aliases, &mut written);
-    assert_eq!(written, vec![p(200), p(201), p(202), p(203)]);
+    assert_eq!(
+        written,
+        vec![place_id(200), place_id(201), place_id(202), place_id(203)]
+    );
 }

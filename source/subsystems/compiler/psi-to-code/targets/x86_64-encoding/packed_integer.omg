@@ -1,31 +1,31 @@
 // Public entry for x86-64 SSE/VEX/EVEX packed-integer/float instruction encoding and decoding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer.rs` 1:1.
 
-use packed_types.omg as pt;
-use crypto.omg as cr;
+use packed_types.omg;
+use crypto.omg;
 use packed_integer/evex.omg;
 use packed_integer/sse.omg;
-use packed_integer/vex_encode.omg as ve;
-use packed_integer/vex_decode.omg as vd;
+use packed_integer/vex_encode.omg;
+use packed_integer/vex_decode.omg;
 
 public machine encode_instruction(
-    insn: |pt|::PackedInstruction
-) -> |pt|::EncodedInsn {
-    let outcome: |pt|::EncodedInsn = match |evex|::should_encode_evex(insn) {
+    insn: |packed_types|::PackedInstruction
+) -> |packed_types|::EncodedInsn {
+    let outcome: |packed_types|::EncodedInsn = match |evex|::should_encode_evex(insn) {
         true -> |evex|::encode_evex_instruction(insn),
         _ -> {
-            match insn.op == |pt|::OP_CRYPTO {
-                true -> |cr|::encode_crypto_instruction(|cr|::CryptoInstruction { operation: insn.imm8, destination_xmm: insn.r0, source_xmm: insn.r1 }),
+            match insn.op == |packed_types|::OP_CRYPTO {
+                true -> |crypto|::encode_crypto_instruction(|crypto|::CryptoInstruction { operation: insn.imm8, destination_xmm: insn.r0, source_xmm: insn.r1 }),
                 _ -> {
-                    match insn.op == |pt|::OP_VPGATHERDD_YMM {
-                        true -> |ve|::encode_gather(144u8, insn.r0, insn.r1, insn.r2, insn.imm8),
+                    match insn.op == |packed_types|::OP_VPGATHERDD_YMM {
+                        true -> |vex_encode|::encode_gather(144u8, insn.r0, insn.r1, insn.r2, insn.imm8),
                         _ -> {
-                            match insn.op == |pt|::OP_VGATHERDPS_YMM {
-                                true -> |ve|::encode_gather(146u8, insn.r0, insn.r1, insn.r2, insn.imm8),
+                            match insn.op == |packed_types|::OP_VGATHERDPS_YMM {
+                                true -> |vex_encode|::encode_gather(146u8, insn.r0, insn.r1, insn.r2, insn.imm8),
                                 _ -> {
-                                    let spec: |pt|::VexSpec = |ve|::vex_spec_of(insn);
+                                    let spec: |packed_types|::VexSpec = |vex_encode|::vex_spec_of(insn);
                                     match spec.ok {
-                                        true -> |ve|::encode_vex_spec(spec),
+                                        true -> |vex_encode|::encode_vex_spec(spec),
                                         _ -> |sse|::encode_sse_or_special(insn)
                                     }
                                 }
@@ -41,25 +41,25 @@ public machine encode_instruction(
 
 public machine decode_instruction(
     bytes: @[u8]
-) -> |pt|::DecodedInsn {
-    let crypto_res: |cr|::DecodedCryptoInsn = |cr|::decode_crypto_instruction(bytes);
-    let outcome: |pt|::DecodedInsn = match crypto_res.ok {
+) -> |packed_types|::DecodedInsn {
+    let crypto_res: |crypto|::DecodedCryptoInsn = |crypto|::decode_crypto_instruction(bytes);
+    let outcome: |packed_types|::DecodedInsn = match crypto_res.ok {
         true ->
-            |pt|::DecodedInsn {
+            |packed_types|::DecodedInsn {
                 ok: true,
-                insn: |pt|::insn_crypto(crypto_res.insn.operation, crypto_res.insn.destination_xmm, crypto_res.insn.source_xmm),
+                insn: |packed_types|::insn_crypto(crypto_res.insn.operation, crypto_res.insn.destination_xmm, crypto_res.insn.source_xmm),
                 consumed: crypto_res.consumed
             },
         _ -> {
             match bytes.length == 0u64 {
-                true -> |pt|::decoded_fail(),
+                true -> |packed_types|::decoded_fail(),
                 _ -> {
                     let lead: u8 = bytes[0u64];
                     match lead == 98u8 {
                         true -> |evex|::decode_evex_instruction(bytes),
                         _ -> {
                             match lead == 196u8 || lead == 197u8 {
-                                true -> |vd|::decode_vex(bytes),
+                                true -> |vex_decode|::decode_vex(bytes),
                                 _ -> |sse|::decode_sse_or_special(bytes)
                             }
                         }

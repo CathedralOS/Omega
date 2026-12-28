@@ -213,17 +213,17 @@ public machine select_prepared_target(
     let needs_closed: bool8 = input.header_has_binders || !input.keeps_declared_signatures;
     let outcome: TargetSelectionResult = match {
         input.has_closed -> {
-            let sel: u32 = input.closed_target;
-            match input.has_prepared && input.prev_target != sel {
+            let selection: u32 = input.closed_target;
+            match input.has_prepared && input.prev_target != selection {
                 true -> TargetSelectionResult { status: IRQ_ERR_CHANGED_TARGET, selected_target: 0u32 },
-                false -> TargetSelectionResult { status: IRQ_STATUS_OK, selected_target: sel }
+                false -> TargetSelectionResult { status: IRQ_STATUS_OK, selected_target: selection }
             }
         },
         !needs_closed && input.method_arg_count == 0u64 -> {
-            let sel: u32 = input.target_sym;
-            match input.has_prepared && input.prev_target != sel {
+            let selection: u32 = input.target_sym;
+            match input.has_prepared && input.prev_target != selection {
                 true -> TargetSelectionResult { status: IRQ_ERR_CHANGED_TARGET, selected_target: 0u32 },
-                false -> TargetSelectionResult { status: IRQ_STATUS_OK, selected_target: sel }
+                false -> TargetSelectionResult { status: IRQ_STATUS_OK, selected_target: selection }
             }
         },
         !input.has_prepared && input.caller_is_open -> TargetSelectionResult { status: IRQ_STATUS_DEFER_OPEN_CALLER, selected_target: 0u32 },
@@ -334,7 +334,7 @@ public machine collect_late_static_selections_with_scratch(
     let outcome: LateSelectionCollectResult = match work_stack.length < 2u64 || visited.length < nodes.length {
         true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: 0u64 },
         false -> {
-            let init_res: LateSelectionCollectResult = match has_registrar_selection {
+            let initializer_result: LateSelectionCollectResult = match has_registrar_selection {
                 true ->
                     match out_pairs.length > 0u64 {
                         true -> {
@@ -345,14 +345,14 @@ public machine collect_late_static_selections_with_scratch(
                     },
                 false -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: 0u64 }
             };
-            match init_res.status != IRQ_STATUS_OK {
-                true -> init_res,
+            match initializer_result.status != IRQ_STATUS_OK {
+                true -> initializer_result,
                 false -> {
                     clear_visited_bools(visited, nodes.length, 0u64);
                     // Push timer_slot_root first, then registrar_root so registrar_root pops first (matching Rust order).
                     work_stack[0u64] = timer_slot_root;
                     work_stack[1u64] = registrar_root;
-                    drain_indexed(nodes, arg_children, work_stack, 2u64, out_pairs, init_res.count, visited, nodes.length)
+                    drain_indexed(nodes, arg_children, work_stack, 2u64, out_pairs, initializer_result.count, visited, nodes.length)
                 }
             }
         }
@@ -417,15 +417,15 @@ public machine collect_late_static_selections_with_scratch(
                                         match st > arg_children.length || ln > arg_children.length - st {
                                             true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count },
                                             false -> {
-                                                let push_res: IrqPushResult = push_children_rev(arg_children, st, ln, work_stack, sp1);
-                                                match !push_res.overflow && push_res.sp <= work_stack.length && next_count <= out_pairs.length
-                                                        && 1048577u64 * next_unvisited + push_res.sp < 1048577u64 * unvisited + sp {
+                                                let push_result: IrqPushResult = push_children_rev(arg_children, st, ln, work_stack, sp1);
+                                                match !push_result.overflow && push_result.sp <= work_stack.length && next_count <= out_pairs.length
+                                                        && 1048577u64 * next_unvisited + push_result.sp < 1048577u64 * unvisited + sp {
                                                     true ->
                                                         drain_indexed(
                                                             nodes,
                                                             arg_children,
                                                             work_stack,
-                                                            push_res.sp,
+                                                            push_result.sp,
                                                             out_pairs,
                                                             next_count,
                                                             visited,

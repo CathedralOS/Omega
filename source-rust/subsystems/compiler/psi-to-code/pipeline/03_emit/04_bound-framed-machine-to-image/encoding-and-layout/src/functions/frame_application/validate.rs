@@ -371,9 +371,9 @@ impl FunctionValidationContext<'_> {
             if offsets.len() > 1 {
                 offsets.sort_by_key(|&(block, _)| block);
                 let mut write = 0usize;
-                let len = offsets.len();
-                for read in 0..len {
-                    if read + 1 < len && offsets[read].0 == offsets[read + 1].0 {
+                let offset_count = offsets.len();
+                for read in 0..offset_count {
+                    if read + 1 < offset_count && offsets[read].0 == offsets[read + 1].0 {
                         continue;
                     }
                     offsets[write] = offsets[read];

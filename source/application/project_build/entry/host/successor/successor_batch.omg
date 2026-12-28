@@ -145,7 +145,7 @@ machine collect(
     terminates by imports.package_count - index
 {
     let used: u64 = next.prepared.import_count;
-    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     let outcome: Result = match {
         index >= imports.package_count -> Result::Bound { count: index },
         used >= next.prepared.imports.length -> Result::Capacity,
@@ -154,7 +154,7 @@ machine collect(
                 |aliases|::Selection::Direct { dependency, request } -> {
                     let id: u64 = request.source_id;
                     match {
-                        !(catalog in |libraries|::Catalog::Request) && dependency < plan.dependency_count && dependency < plan_deps.length && plan_deps[dependency].source_kind == |planner|::DEP_SOURCE_PATH && index < deferred.length && deferred[index] ->
+                        !(catalog in |libraries|::Catalog::Request) && dependency < plan.dependency_count && dependency < plan_dependencies.length && plan_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH && index < deferred.length && deferred[index] ->
                             collect(
                                 plan,
                                 plan_buffers,

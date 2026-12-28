@@ -1,14 +1,14 @@
 // Unit tests for `source/subsystems/compiler/psi-to-code/targets/intrinsics/`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as bf;
-use {compiler_foundation}/language-core/machine/register_operations.omg as ro;
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
-use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg;
+use {compiler_foundation}/language-core/machine/register_operations.omg;
+use {compiler_foundation}/numerics/intrinsics.omg;
+use {compiler_foundation}/numerics/integer_carrier.omg;
 use intrinsics.omg as ti;
 
 public data IntrinsicsTestBufs {
-    dde: |dde|::DomainDigestEncoder;
+    dde: |digest_encoder|::DomainDigestEncoder;
 }
 
 public trait NativeIntrinsicsTests {
@@ -23,8 +23,8 @@ public data IntrinsicsTestFn = machine(bufs: @mutable IntrinsicsTestBufs) crashe
 public machine with_intrinsics_bufs<const Test: IntrinsicsTestFn>()
     crashes? Trap
 {
-    mutable bufs: IntrinsicsTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: IntrinsicsTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -72,39 +72,47 @@ public machine test_retired_tag_and_identity_encodings(
     satisfies NativeIntrinsicsTests::run
     crashes? Trap
 {
-    mutable out: [u8; 80];
+    mutable output_bytes: [u8; 80];
     // Tags 6, 10, 16, 18, 20, 21, 22, 23 are retired; StaticInterrupt uses 17.
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_6, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(10u8, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_16, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(18u8, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(20u8, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(21u8, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(22u8, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(23u8, 0u8, @mutable out[..]).ok);
-    let r_int: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 2u8, @mutable out[..]);
-    require_true(r_int.ok && r_int.len == 8u64 && out[0u64] == 17u8 && out[1u64] == 2u8 && out[7u64] == 0u8);
-    let r_suf: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, 0u8, @mutable out[..]);
-    require_true(r_suf.ok && r_suf.len == 8u64 && out[0u64] == 9u8 && out[1u64] == 0u8);
-    let r_view: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, |ti|::ACCESS_LIFECYCLE_VIEW, @mutable out[..]);
-    require_true(r_view.ok && r_view.len == 8u64 && out[0u64] == 11u8 && out[1u64] == 2u8);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_6, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(10u8, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_16, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(18u8, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(20u8, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(21u8, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(22u8, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(23u8, 0u8, @mutable output_bytes[..]).ok);
+    let r_int: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 2u8, @mutable output_bytes[..]);
+    require_true(r_int.ok && r_int.len == 8u64 && output_bytes[0u64] == 17u8 && output_bytes[1u64] == 2u8 && output_bytes[7u64] == 0u8);
+    let r_suf: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, 0u8, @mutable output_bytes[..]);
+    require_true(r_suf.ok && r_suf.len == 8u64 && output_bytes[0u64] == 9u8 && output_bytes[1u64] == 0u8);
+    let r_view: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, |ti|::ACCESS_LIFECYCLE_VIEW, @mutable output_bytes[..]);
+    require_true(r_view.ok && r_view.len == 8u64 && output_bytes[0u64] == 11u8 && output_bytes[1u64] == 2u8);
 
     // Builtin function big-endian ordinal at bytes 1..5.
-    let r_bf: |ti|::IdentityBytesResult = |ti|::encode_builtin_function_identity(258u32, @mutable out[..]);
-    require_true(r_bf.ok && r_bf.len == 8u64 && out[0u64] == 1u8 && out[3u64] == 1u8 && out[4u64] == 2u8);
+    let r_bf: |ti|::IdentityBytesResult = |ti|::encode_builtin_function_identity(258u32, @mutable output_bytes[..]);
+    require_true(r_bf.ok && r_bf.len == 8u64 && output_bytes[0u64] == 1u8 && output_bytes[3u64] == 1u8 && output_bytes[4u64] == 2u8);
 
     // Named float negation uses tag 3 with format code at byte 1.
-    let r_neg: |ti|::IdentityBytesResult = |ti|::encode_named_float_negation_identity(1u8, @mutable out[..]);
-    require_true(r_neg.ok && r_neg.len == 8u64 && out[0u64] == |ti|::TAG_NAMED_FLOAT_NEGATION && out[1u64] == 1u8 && out[7u64] == 0u8);
+    let r_neg: |ti|::IdentityBytesResult = |ti|::encode_named_float_negation_identity(1u8, @mutable output_bytes[..]);
+    require_true(r_neg.ok && r_neg.len == 8u64 && output_bytes[0u64] == |ti|::TAG_NAMED_FLOAT_NEGATION && output_bytes[1u64] == 1u8 && output_bytes[7u64] == 0u8);
 
     // Primitive integer comparison (18 bytes) and float conversion (28 bytes) reuse compiler_foundation NumericType encoding.
-    let u32_ty: |ni|::NumericType = |ni|::numeric_type_integer(|ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 32u64 });
-    let f64_ty: |ni|::NumericType = |ni|::numeric_type_f64();
-    let r_cmp: |ti|::IdentityBytesResult = |ti|::encode_primitive_int_cmp_identity(|ni|::PINT_CMP_LESS, u32_ty, @mutable out[..]);
-    require_true(r_cmp.ok && r_cmp.len == 18u64 && out[0u64] == 7u8 && out[1u64] == |ni|::PINT_CMP_LESS);
+    let u32_type: |intrinsics|::NumericType = |intrinsics|::numeric_type_integer(|integer_carrier|::FixedInteger {
+        sign: |integer_carrier|::SIGN_UNSIGNED,
+        width: 32u64
+    });
+    let f64_type: |intrinsics|::NumericType = |intrinsics|::numeric_type_f64();
+    let r_cmp: |ti|::IdentityBytesResult = |ti|::encode_primitive_int_cmp_identity(|intrinsics|::PINT_CMP_LESS, u32_type, @mutable output_bytes[..]);
+    require_true(r_cmp.ok && r_cmp.len == 18u64 && output_bytes[0u64] == 7u8 && output_bytes[1u64] == |intrinsics|::PINT_CMP_LESS);
 
-    let r_conv: |ti|::IdentityBytesResult = |ti|::encode_named_float_conversion_identity(u32_ty, f64_ty, |ti|::ARITH_DOMAIN_EXACT, @mutable out[..]);
-    require_true(r_conv.ok && r_conv.len == 28u64 && out[0u64] == 4u8 && out[3u64] == 0u8 && out[18u64] == 2u8);
+    let r_conv: |ti|::IdentityBytesResult = |ti|::encode_named_float_conversion_identity(
+        u32_type,
+        f64_type,
+        |ti|::ARITH_DOMAIN_EXACT,
+        @mutable output_bytes[..]
+    );
+    require_true(r_conv.ok && r_conv.len == 28u64 && output_bytes[0u64] == 4u8 && output_bytes[3u64] == 0u8 && output_bytes[18u64] == 2u8);
 
     // Accessor scalar contract single-chunk BLAKE3 identity matches streaming DomainDigestEncoder bit-for-bit.
     let schema: [u8; 32] = "ssssssssssssssssssssssssssssssss";
@@ -113,17 +121,23 @@ public machine test_retired_tag_and_identity_encodings(
     let c_swap: [u8; 32] = |ti|::compiler_accessor_scalar_contract_identity(schema, placement, 3u32, |ti|::ACCESSOR_OP_SWAP);
 
     let domain: [u8; 38] = "omega.sealed-placed-scalar-catalog.v1\0";
-    |dde|::dde_init(@mutable bufs.dde, @domain[..]);
-    |dde|::dde_raw(@mutable bufs.dde, @schema[..]);
-    |dde|::dde_raw(@mutable bufs.dde, @placement[..]);
+    |digest_encoder|::dde_init(@mutable bufs.dde, @domain[..]);
+    |digest_encoder|::dde_raw(@mutable bufs.dde, @schema[..]);
+    |digest_encoder|::dde_raw(@mutable bufs.dde, @placement[..]);
     let slot_be: [u8; 4] = [0u8, 0u8, 0u8, 3u8];
-    |dde|::dde_raw(@mutable bufs.dde, @slot_be[..]);
-    |dde|::dde_byte(@mutable bufs.dde, |ti|::ACCESSOR_OP_READ);
-    let c_read_stream: [u8; 32] = |dde|::dde_finish(@bufs.dde);
+    |digest_encoder|::dde_raw(@mutable bufs.dde, @slot_be[..]);
+    |digest_encoder|::dde_byte(@mutable bufs.dde, |ti|::ACCESSOR_OP_READ);
+    let c_read_stream: [u8; 32] = |digest_encoder|::dde_finish(@bufs.dde);
     require_true(digest_eq(c_read, c_read_stream) && !digest_eq(c_read, c_swap));
 
-    let r_acc: |ti|::IdentityBytesResult = |ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, |ti|::ACCESSOR_OP_READ, @mutable out[..]);
-    require_true(r_acc.ok && r_acc.len == 76u64 && out[0u64] == 8u8 && out[75u64] == 3u8);
+    let r_acc: |ti|::IdentityBytesResult = |ti|::encode_accessor_scalar_access_identity(
+        c_read,
+        placement,
+        3u32,
+        |ti|::ACCESSOR_OP_READ,
+        @mutable output_bytes[..]
+    );
+    require_true(r_acc.ok && r_acc.len == 76u64 && output_bytes[0u64] == 8u8 && output_bytes[75u64] == 3u8);
     require_true(|ti|::is_numeric_tag(|ti|::TAG_NAMED_FLOAT_CONVERSION, false));
     require_true(!|ti|::is_numeric_tag(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, false));
 
@@ -137,47 +151,47 @@ public machine test_retired_tag_and_identity_encodings(
     require_true(|ti|::is_valid_core_resident_op(15u8) && !|ti|::is_valid_core_resident_op(16u8));
     require_true(|ti|::is_valid_core_each_op(24u8) && !|ti|::is_valid_core_each_op(25u8));
 
-    let r_ac_r: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_READ_BYTE, 0u8, @mutable out[..]);
-    require_true(r_ac_r.ok && r_ac_r.len == 8u64 && out[0u64] == 28u8 && out[1u64] == 0u8);
-    let r_ac_w: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_WRITE_BYTE, 0u8, @mutable out[..]);
-    require_true(r_ac_w.ok && r_ac_w.len == 8u64 && out[0u64] == 29u8 && out[1u64] == 0u8);
-    let r_cr: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT, 15u8, @mutable out[..]);
-    require_true(r_cr.ok && r_cr.len == 8u64 && out[0u64] == 30u8 && out[1u64] == 15u8);
-    let r_crp: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, @mutable out[..]);
-    require_true(r_crp.ok && r_crp.len == 8u64 && out[0u64] == 31u8 && out[1u64] == 0u8);
-    let r_ce: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_CORE_EACH, 24u8, @mutable out[..]);
-    require_true(r_ce.ok && r_ce.len == 8u64 && out[0u64] == 32u8 && out[1u64] == 24u8);
+    let r_ac_r: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_READ_BYTE, 0u8, @mutable output_bytes[..]);
+    require_true(r_ac_r.ok && r_ac_r.len == 8u64 && output_bytes[0u64] == 28u8 && output_bytes[1u64] == 0u8);
+    let r_ac_w: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_WRITE_BYTE, 0u8, @mutable output_bytes[..]);
+    require_true(r_ac_w.ok && r_ac_w.len == 8u64 && output_bytes[0u64] == 29u8 && output_bytes[1u64] == 0u8);
+    let r_cr: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT, 15u8, @mutable output_bytes[..]);
+    require_true(r_cr.ok && r_cr.len == 8u64 && output_bytes[0u64] == 30u8 && output_bytes[1u64] == 15u8);
+    let r_crp: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, @mutable output_bytes[..]);
+    require_true(r_crp.ok && r_crp.len == 8u64 && output_bytes[0u64] == 31u8 && output_bytes[1u64] == 0u8);
+    let r_ce: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_CORE_EACH, 24u8, @mutable output_bytes[..]);
+    require_true(r_ce.ok && r_ce.len == 8u64 && output_bytes[0u64] == 32u8 && output_bytes[1u64] == 24u8);
 
     // Simple identity encoding rejects unknown tags, complex multi-byte tags, non-zero unit subcodes,
     // retired lifecycle subcodes, and out-of-range subcode enums.
-    require_true(!|ti|::encode_simple_identity(33u8, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_READ_BYTE, 1u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_WRITE_BYTE, 1u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT, 16u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT_PINNED_FIELD_MUT, 1u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_CORE_EACH, 25u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_BUILTIN_FUNCTION, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESSOR_SCALAR_ACCESS, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, 1u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 1u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 3u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 5u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_RELOAD, 2u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_READ, 6u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_FIXED_ACTIVATION, 13u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_named_float_negation_identity(2u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(33u8, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_READ_BYTE, 1u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ALPHA_CONSOLE_WRITE_BYTE, 1u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT, 16u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_CORE_RESIDENT_PINNED_FIELD_MUT, 1u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_CORE_EACH, 25u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_BUILTIN_FUNCTION, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESSOR_SCALAR_ACCESS, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, 1u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 0u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 1u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 3u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 5u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_RELOAD, 2u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_READ, 6u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_FIXED_ACTIVATION, 13u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_named_float_negation_identity(2u8, @mutable output_bytes[..]).ok);
 
     // Typed encoders reject out-of-range operation, format, domain, and numeric-type discriminants.
-    require_true(|ti|::encode_primitive_float_binary_identity(|ni|::PFLOAT_ADD, |ni|::FLOAT_FORMAT_F64, @mutable out[..]).ok);
-    require_true(!|ti|::encode_primitive_float_binary_identity(|ni|::PFLOAT_COUNT, |ni|::FLOAT_FORMAT_F32, @mutable out[..]).ok);
-    require_true(!|ti|::encode_primitive_float_binary_identity(|ni|::PFLOAT_ADD, 2u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_primitive_int_cmp_identity(|ni|::PINT_CMP_COUNT, u32_ty, @mutable out[..]).ok);
-    require_true(!|ti|::encode_primitive_int_cmp_identity(|ni|::PINT_CMP_LESS, f64_ty, @mutable out[..]).ok);
-    require_true(!|ti|::encode_named_float_conversion_identity(u32_ty, f64_ty, 4u8, @mutable out[..]).ok);
-    let bad_ty: |ni|::NumericType = |ni|::NumericType { kind: 9u8, carrier: u32_ty.carrier };
-    require_true(!|ti|::encode_named_float_conversion_identity(bad_ty, f64_ty, |ti|::ARITH_DOMAIN_EXACT, @mutable out[..]).ok);
-    require_true(!|ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, 4u8, @mutable out[..]).ok);
+    require_true(|ti|::encode_primitive_float_binary_identity(|intrinsics|::PFLOAT_ADD, |intrinsics|::FLOAT_FORMAT_F64, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_primitive_float_binary_identity(|intrinsics|::PFLOAT_COUNT, |intrinsics|::FLOAT_FORMAT_F32, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_primitive_float_binary_identity(|intrinsics|::PFLOAT_ADD, 2u8, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_primitive_int_cmp_identity(|intrinsics|::PINT_CMP_COUNT, u32_type, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_primitive_int_cmp_identity(|intrinsics|::PINT_CMP_LESS, f64_type, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_named_float_conversion_identity(u32_type, f64_type, 4u8, @mutable output_bytes[..]).ok);
+    let bad_type: |intrinsics|::NumericType = |intrinsics|::NumericType { kind: 9u8, carrier: u32_type.carrier };
+    require_true(!|ti|::encode_named_float_conversion_identity(bad_type, f64_type, |ti|::ARITH_DOMAIN_EXACT, @mutable output_bytes[..]).ok);
+    require_true(!|ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, 4u8, @mutable output_bytes[..]).ok);
 }
 
 public machine test_checked_register_identity_and_encoding(
@@ -192,59 +206,68 @@ public machine test_checked_register_identity_and_encoding(
     let r_nta: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_PREFETCH_READ, 1u8);
     let r_prefetch_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_PREFETCH_READ, 2u8);
     let r_probe: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_CPU_FEATURE_PROBE, 0u8);
-    require_true(r_pause.found && r_pause.tag == |ti|::TAG_BUILTIN_FUNCTION && r_pause.builtin_ordinal == |bf|::BF_CPU_PAUSE as u32 && r_t0.found
-        && r_t0.builtin_ordinal == |bf|::BF_PREFETCH_READ_T0 as u32 && r_nta.found && r_nta.builtin_ordinal == |bf|::BF_PREFETCH_READ_NTA as u32
+    require_true(r_pause.found && r_pause.tag == |ti|::TAG_BUILTIN_FUNCTION && r_pause.builtin_ordinal == |builtin_function|::BF_CPU_PAUSE as u32
+        && r_t0.found && r_t0.builtin_ordinal == |builtin_function|::BF_PREFETCH_READ_T0 as u32 && r_nta.found && r_nta.builtin_ordinal == |builtin_function|::BF_PREFETCH_READ_NTA as u32
         && !r_prefetch_bad.found && !r_probe.found);
 
     // Task and segment register ops retain dedicated non-builtin identity tags and subcodes;
     // out-of-range segment subcodes fail closed.
-    let r_tr_act: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_TASK_REG_ACTIVATE, 0u8);
-    let r_tr_rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_TASK_REG_READ, 0u8);
-    let r_seg_rel: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_RELOAD, 1u8);
-    let r_seg_rel_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_RELOAD, 2u8);
-    let r_seg_rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_READ, 5u8);
-    let r_seg_rd_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_READ, 6u8);
+    let r_tr_act: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_TASK_REG_ACTIVATE, 0u8);
+    let r_tr_rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_TASK_REG_READ, 0u8);
+    let r_segment_rel: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_SEGMENT_RELOAD, 1u8);
+    let r_segment_rel_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_SEGMENT_RELOAD, 2u8);
+    let r_segment_rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_SEGMENT_READ, 5u8);
+    let r_segment_rd_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_SEGMENT_READ, 6u8);
     require_true(r_tr_act.found && r_tr_act.tag == |ti|::TAG_TASK_REGISTER_ACTIVATE && r_tr_rd.found && r_tr_rd.tag == |ti|::TAG_TASK_REGISTER_READ
-        && r_seg_rel.found && r_seg_rel.tag == |ti|::TAG_SEGMENT_RELOAD && r_seg_rel.subcode == 1u8 && !r_seg_rel_bad.found && r_seg_rd.found
-        && r_seg_rd.tag == |ti|::TAG_SEGMENT_READ && r_seg_rd.subcode == 5u8 && !r_seg_rd_bad.found);
+        && r_segment_rel.found && r_segment_rel.tag == |ti|::TAG_SEGMENT_RELOAD && r_segment_rel.subcode == 1u8 && !r_segment_rel_bad.found && r_segment_rd.found
+        && r_segment_rd.tag == |ti|::TAG_SEGMENT_READ && r_segment_rd.subcode == 5u8 && !r_segment_rd_bad.found);
 
     // Hardware control/fence/privilege/port/MSR/TSC ops resolve to their exact builtin ordinals.
-    let r_hlt: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_PROCESSOR_HALT, 0u8);
-    let r_dmb: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_MEMORY_FENCE, |ro|::FENCE_AARCH64_FULL);
-    let r_iret_full: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_PRIVILEGE_EXIT, |ro|::PRIV_EXIT_IRETQ_FULL);
-    let r_sysret: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_PRIVILEGE_EXIT, |ro|::PRIV_EXIT_SYSRETQ);
-    let r_fxrstor: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_FX_STATE, |ro|::FX_RESTORE);
-    let r_msr_entry: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_MSR_ENTRY_WRITE, 0u8);
-    let r_tsc: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_TSC_READ, 0u8);
-    require_true(r_hlt.found && r_hlt.builtin_ordinal == |bf|::BF_ASM_HLT as u32 && r_dmb.found && r_dmb.builtin_ordinal == |bf|::BF_ASM_AARCH64_FULL_FENCE as u32
-        && r_iret_full.found && r_iret_full.builtin_ordinal == |bf|::BF_ASM_INTERRUPT_RETURN as u32 && r_sysret.found && r_sysret.builtin_ordinal == |bf|::BF_ASM_SYSTEM_RETURN as u32
-        && r_fxrstor.found && r_fxrstor.builtin_ordinal == |bf|::BF_ASM_FX_RSTOR_64 as u32 && r_msr_entry.found && r_msr_entry.builtin_ordinal == |bf|::BF_ASM_WRITE_MSR as u32
-        && r_tsc.found && r_tsc.builtin_ordinal == |bf|::BF_ASM_READ_TSC as u32);
+    let r_hlt: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_PROCESSOR_HALT, 0u8);
+    let r_dmb: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(
+        |register_operations|::REGOP_MEMORY_FENCE,
+        |register_operations|::FENCE_AARCH64_FULL
+    );
+    let r_iret_full: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(
+        |register_operations|::REGOP_PRIVILEGE_EXIT,
+        |register_operations|::PRIV_EXIT_IRETQ_FULL
+    );
+    let r_sysret: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(
+        |register_operations|::REGOP_PRIVILEGE_EXIT,
+        |register_operations|::PRIV_EXIT_SYSRETQ
+    );
+    let r_fxrstor: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_FX_STATE, |register_operations|::FX_RESTORE);
+    let r_msr_entry: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_MSR_ENTRY_WRITE, 0u8);
+    let r_tsc: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_TSC_READ, 0u8);
+    require_true(r_hlt.found && r_hlt.builtin_ordinal == |builtin_function|::BF_ASM_HLT as u32 && r_dmb.found && r_dmb.builtin_ordinal == |builtin_function|::BF_ASM_AARCH64_FULL_FENCE as u32
+        && r_iret_full.found && r_iret_full.builtin_ordinal == |builtin_function|::BF_ASM_INTERRUPT_RETURN as u32 && r_sysret.found && r_sysret.builtin_ordinal == |builtin_function|::BF_ASM_SYSTEM_RETURN as u32
+        && r_fxrstor.found && r_fxrstor.builtin_ordinal == |builtin_function|::BF_ASM_FX_RSTOR_64 as u32 && r_msr_entry.found && r_msr_entry.builtin_ordinal == |builtin_function|::BF_ASM_WRITE_MSR as u32
+        && r_tsc.found && r_tsc.builtin_ordinal == |builtin_function|::BF_ASM_READ_TSC as u32);
 
     // All 14 system registers resolve on read; read-only registers (CR2, ESR_EL1, FAR_EL1) fail closed on write.
     walk_sysreg_identities(0u64);
 
     // Encoded checked-register identities match builtin (big-endian ordinal) and segment encodings.
-    mutable out: [u8; 16];
-    let enc_pause: |ti|::IdentityBytesResult = |ti|::encode_checked_register_identity(r_pause, @mutable out[..]);
-    require_true(enc_pause.ok && enc_pause.len == 8u64 && out[0u64] == |ti|::TAG_BUILTIN_FUNCTION && out[4u64] == 123u8);
-    let enc_seg: |ti|::IdentityBytesResult = |ti|::encode_checked_register_identity(r_seg_rd, @mutable out[..]);
-    require_true(enc_seg.ok && enc_seg.len == 8u64 && out[0u64] == |ti|::TAG_SEGMENT_READ && out[1u64] == 5u8);
-    require_true(!|ti|::encode_checked_register_identity(r_probe, @mutable out[..]).ok);
+    mutable output_bytes: [u8; 16];
+    let enc_pause: |ti|::IdentityBytesResult = |ti|::encode_checked_register_identity(r_pause, @mutable output_bytes[..]);
+    require_true(enc_pause.ok && enc_pause.len == 8u64 && output_bytes[0u64] == |ti|::TAG_BUILTIN_FUNCTION && output_bytes[4u64] == 123u8);
+    let enc_segment: |ti|::IdentityBytesResult = |ti|::encode_checked_register_identity(r_segment_rd, @mutable output_bytes[..]);
+    require_true(enc_segment.ok && enc_segment.len == 8u64 && output_bytes[0u64] == |ti|::TAG_SEGMENT_READ && output_bytes[1u64] == 5u8);
+    require_true(!|ti|::encode_checked_register_identity(r_probe, @mutable output_bytes[..]).ok);
 
     machine walk_sysreg_identities(
         register_index: u64
     )
-        requires register_index <= |ro|::SYSREG_COUNT
+        requires register_index <= |register_operations|::SYSREG_COUNT
         crashes? Trap
-        terminates by |ro|::SYSREG_COUNT - register_index
+        terminates by |register_operations|::SYSREG_COUNT - register_index
     {
-        match register_index < |ro|::SYSREG_COUNT {
+        match register_index < |register_operations|::SYSREG_COUNT {
             true -> {
                 let id8: u8 = register_index as u8;
-                let rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SYSTEM_READ, id8);
-                let wr: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SYSTEM_WRITE, id8);
-                let writable: bool8 = |ro|::sysreg_is_writable(id8) == true;
+                let rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_SYSTEM_READ, id8);
+                let wr: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|register_operations|::REGOP_SYSTEM_WRITE, id8);
+                let writable: bool8 = |register_operations|::sysreg_is_writable(id8) == true;
                 require_true(rd.found && rd.tag == |ti|::TAG_BUILTIN_FUNCTION && wr.found == writable);
                 walk_sysreg_identities(register_index + 1u64)
             },

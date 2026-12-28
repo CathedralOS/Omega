@@ -1,37 +1,37 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use statements/assembly.omg;
 use expressions/values.omg;
-use names/identifiers.omg as ids;
+use names/identifiers.omg;
 use storage/page_growth.omg;
-use storage/relocation.omg as rel;
+use storage/relocation.omg;
 
 public data DispatchPattern [copy] {
     pattern: |values|::MatchPattern;
     // Destructuring bindings in a transition guard or target use this capture.
-    capture: |rel|::PageHandle;
+    capture: |relocation|::PageHandle;
 }
 
 public data TransitionGuardNode [copy] {
     case Always;
-    case When(condition: |rel|::PageHandle);
+    case When(condition: |relocation|::PageHandle);
 }
 
 public data DispatchArm [copy] {
-    patterns: |rel|::PageHandleSpan;
+    patterns: |relocation|::PageHandleSpan;
     guard: TransitionGuardNode;
-    target: |rel|::PageHandle;
-    source_span: |rel|::SyntaxSourceSpan;
+    target: |relocation|::PageHandle;
+    source_span: |relocation|::SyntaxSourceSpan;
 }
 
 // DispatchPattern::proof_selectors. Tuple parsing also checks each component
 // before the arm has a published pattern span.
 public machine dispatch_pattern_proof_selectors(
     component: DispatchPattern
-) -> |rel|::PageHandleSpan {
+) -> |relocation|::PageHandleSpan {
     transition component.pattern {
         |values|::MatchPattern::Destructure { pattern } -> pattern.proof_selectors,
-        _ -> |rel|::PageHandleSpan { .. }
+        _ -> |relocation|::PageHandleSpan { .. }
     }
 }
 
@@ -41,12 +41,12 @@ public machine dispatch_arm_proof_selectors(
     arm: DispatchArm,
     patterns: @[DispatchPattern],
     generation: u32
-) -> |rel|::PageHandleSpan {
-    let start: |rel|::PageHandle = arm.patterns.start;
+) -> |relocation|::PageHandleSpan {
+    let start: |relocation|::PageHandle = arm.patterns.start;
     let index: u64 = start.arena_index as u64;
     transition {
-        arm.patterns.count != 1 || start.generation != generation -> |rel|::PageHandleSpan { .. },
-        index == 0 || index > patterns.length -> |rel|::PageHandleSpan { .. },
+        arm.patterns.count != 1 || start.generation != generation -> |relocation|::PageHandleSpan { .. },
+        index == 0 || index > patterns.length -> |relocation|::PageHandleSpan { .. },
         _ -> dispatch_pattern_proof_selectors(patterns[index - 1])
     }
 }
@@ -55,17 +55,17 @@ public machine dispatch_arm_proof_selectors(
 // Keep target and statement ranges independent for continued dispatches.
 public data TransitionTargetNode [copy] {
     case Terminal;
-    case Named(expression: |rel|::PageHandle);
-    case Value(expression: |rel|::PageHandle);
+    case Named(expression: |relocation|::PageHandle);
+    case Value(expression: |relocation|::PageHandle);
 }
 
 // A named successor keeps the call expression, including its arguments.
 // Its result completes the current machine just like any other value.
 public machine target_expression(
     target: TransitionTargetNode
-) -> |rel|::PageHandle {
+) -> |relocation|::PageHandle {
     transition target {
-        TransitionTargetNode::Terminal -> |rel|::PageHandle { .. },
+        TransitionTargetNode::Terminal -> |relocation|::PageHandle { .. },
         TransitionTargetNode::Named { expression } -> expression,
         TransitionTargetNode::Value { expression } -> expression
     }
@@ -79,10 +79,10 @@ public data TransitionExit [copy] {
 // statements/control_flow.rs::TableDispatch. Capture subjects once in
 // source order. Each row refers to its own pattern range and one target.
 public data TableDispatch [copy] {
-    subjects_span: |rel|::SyntaxSourceSpan;
-    subjects: |rel|::PageHandleSpan;
-    arms: |rel|::PageHandleSpan;
-    source_span: |rel|::SyntaxSourceSpan;
+    subjects_span: |relocation|::SyntaxSourceSpan;
+    subjects: |relocation|::PageHandleSpan;
+    arms: |relocation|::PageHandleSpan;
+    source_span: |relocation|::SyntaxSourceSpan;
 }
 
 public data DispatchCheckpoint [copy] {
@@ -95,8 +95,8 @@ public data DispatchCheckpoint [copy] {
 }
 
 public data TableOutcomeProofSelector [copy] {
-    output_field: |ids|::Identifier;
-    binding: |ids|::Identifier;
+    output_field: |identifiers|::Identifier;
+    binding: |identifiers|::Identifier;
 }
 
 // Dispatches from every machine share these pages. Count rows separately
@@ -108,64 +108,64 @@ public const TRANSITION_TARGET_CAPACITY: u64 = 2560u64;
 public data DispatchPage [linear]
     requires self.items.length <= 4294967294u64, self.subjects.length <= 4294967294u64, self.arms.length <= 4294967294u64, self.patterns.length <= 4294967294u64, self.outcome_proof_selectors.length <= 4294967294u64
 {
-    items: |dyn|::DynamicBuffer<TableDispatch>;
-    subjects: |dyn|::DynamicBuffer<|rel|::PageHandle>;
+    items: |dynamic_buffer|::DynamicBuffer<TableDispatch>;
+    subjects: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>;
     // Each arm needs a target. A tuple can spend several pattern slots
     // on one arm, so its pattern budget is checked independently.
-    arms: |dyn|::DynamicBuffer<DispatchArm>;
-    patterns: |dyn|::DynamicBuffer<DispatchPattern>;
-    outcome_proof_selectors: |dyn|::DynamicBuffer<TableOutcomeProofSelector>;
+    arms: |dynamic_buffer|::DynamicBuffer<DispatchArm>;
+    patterns: |dynamic_buffer|::DynamicBuffer<DispatchPattern>;
+    outcome_proof_selectors: |dynamic_buffer|::DynamicBuffer<TableOutcomeProofSelector>;
     used: DispatchCheckpoint;
 }
 
 public data TransitionPattern [copy] {
     is_structural: bool8;
-    subject: |rel|::PageHandle;
-    capture: |rel|::PageHandle;
+    subject: |relocation|::PageHandle;
+    capture: |relocation|::PageHandle;
     pattern: |values|::TableDestructurePattern;
 }
 
 public data TableTransition [copy] {
-    patterns: |rel|::PageHandleSpan;
-    target: |rel|::PageHandle;
-    continuation: |rel|::PageHandle;
+    patterns: |relocation|::PageHandleSpan;
+    target: |relocation|::PageHandle;
+    continuation: |relocation|::PageHandle;
     guard: TransitionGuardNode;
-    proof_selectors: |rel|::PageHandleSpan;
+    proof_selectors: |relocation|::PageHandleSpan;
     exit: TransitionExit;
     subject_count: u32;
     ends_dispatch: bool8;
-    source_span: |rel|::SyntaxSourceSpan;
+    source_span: |relocation|::SyntaxSourceSpan;
 }
 
 public data TableLocalData [copy] {
     role: u8;
-    name: |ids|::Identifier;
-    type_reference: |rel|::PageHandle;
-    initial_value: |rel|::PageHandle;
+    name: |identifiers|::Identifier;
+    type_reference: |relocation|::PageHandle;
+    initial_value: |relocation|::PageHandle;
     is_mutable: bool8;
     relevance: u8;
-    pattern_fields: |rel|::PageHandleSpan;
+    pattern_fields: |relocation|::PageHandleSpan;
 }
 
 public data TableProofOutputSelector [copy] {
-    output_field: |ids|::Identifier;
-    binding: |ids|::Identifier;
+    output_field: |identifiers|::Identifier;
+    binding: |identifiers|::Identifier;
 }
 
 public data TableProofOutputBindingStatement [copy] {
-    bindings: |rel|::PageHandleSpan;
-    call: |rel|::PageHandle;
+    bindings: |relocation|::PageHandleSpan;
+    call: |relocation|::PageHandle;
 }
 
 public data StatementNode [copy] {
-    case AuthoredAssembly(handle: |rel|::PageHandle);
+    case AuthoredAssembly(handle: |relocation|::PageHandle);
     case LocalData(slot: u32);
     case ProofOutputBindingStatement(slot: u32);
-    case Dispatch(handle: |rel|::PageHandle);
+    case Dispatch(handle: |relocation|::PageHandle);
     case Transition(slot: u32);
     case Assignment(slot: u32);
     case Call(value: TableCall);
-    case Expression(expression: |rel|::PageHandle);
+    case Expression(expression: |relocation|::PageHandle);
 }
 
 // The Alpha instruction selector has nearly 4,000 statements on one page.
@@ -183,27 +183,27 @@ public data StatementTable [linear]
     assembly: |assembly|::Page;
     // items/statement handles are contiguous per body. A nested block
     // drains only its own suffix into the separate block statement page.
-    handles: |dyn|::DynamicBuffer<|rel|::PageHandle>;
+    handles: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>;
     handle_count: u32;
-    block_statements: |dyn|::DynamicBuffer<|rel|::PageHandle>;
+    block_statements: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>;
     block_count: u32;
     dispatches: DispatchPage;
-    statements: |dyn|::DynamicBuffer<StatementNode>;
-    local_data: |dyn|::DynamicBuffer<TableLocalData>;
+    statements: |dynamic_buffer|::DynamicBuffer<StatementNode>;
+    local_data: |dynamic_buffer|::DynamicBuffer<TableLocalData>;
     local_data_count: u32;
-    transitions: |dyn|::DynamicBuffer<TableTransition>;
+    transitions: |dynamic_buffer|::DynamicBuffer<TableTransition>;
     transition_count: u32;
-    proof_output_bindings: |dyn|::DynamicBuffer<TableProofOutputBindingStatement>;
+    proof_output_bindings: |dynamic_buffer|::DynamicBuffer<TableProofOutputBindingStatement>;
     proof_output_binding_count: u32;
-    assignments: |dyn|::DynamicBuffer<TableAssignment>;
+    assignments: |dynamic_buffer|::DynamicBuffer<TableAssignment>;
     assignment_count: u32;
     // Standalone transitions and dispatch arms both allocate targets.
-    targets: |dyn|::DynamicBuffer<TransitionTargetNode>;
+    targets: |dynamic_buffer|::DynamicBuffer<TransitionTargetNode>;
     count: u32;
     target_count: u32;
-    selectors: |dyn|::DynamicBuffer<TableProofOutputSelector>;
+    selectors: |dynamic_buffer|::DynamicBuffer<TableProofOutputSelector>;
     selector_count: u32;
-    generated_names: |ids|::IdentifierTextArena;
+    generated_names: |identifiers|::IdentifierTextArena;
 }
 
 public machine ensure_statement_slot(
@@ -212,7 +212,7 @@ public machine ensure_statement_slot(
 ) -> bool8
     ensures table.count == old(table.count), table.target_count == old(table.target_count), table.targets.length == old(table.targets.length), table.dispatches.items.length == old(table.dispatches.items.length), table.assembly.graphs.length == old(table.assembly.graphs.length)
     ensures !result || ((slot as u64) < table.statements.length && slot < 4294967294u32)
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot < 4294967294u32 {
         false -> false,
@@ -227,11 +227,11 @@ public machine ensure_handle_slot(
 ) -> bool8
     ensures table.count == old(table.count), table.handle_count == old(table.handle_count), table.statements.length == old(table.statements.length)
     ensures !result || ((slot as u64) < table.handles.length && slot < 4294967294u32)
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot < 4294967294u32 {
         false -> false,
-        true -> |page_growth|::ensure_slot::<|rel|::PageHandle>(@mutable table.handles, slot) && (slot as u64) < table.handles.length
+        true -> |page_growth|::ensure_slot::<|relocation|::PageHandle>(@mutable table.handles, slot) && (slot as u64) < table.handles.length
     };
     outcome
 }
@@ -242,11 +242,11 @@ public machine ensure_block_statement_slot(
 ) -> bool8
     ensures table.handle_count == old(table.handle_count), table.block_count == old(table.block_count), table.handles.length == old(table.handles.length)
     ensures !result || (slot < table.block_statements.length && slot < 4294967294u64)
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot < 4294967294u64 {
         false -> false,
-        true -> |page_growth|::ensure_slot::<|rel|::PageHandle>(@mutable table.block_statements, slot as u32) && slot < table.block_statements.length
+        true -> |page_growth|::ensure_slot::<|relocation|::PageHandle>(@mutable table.block_statements, slot as u32) && slot < table.block_statements.length
     };
     outcome
 }
@@ -257,7 +257,7 @@ public machine ensure_target_slot(
 ) -> bool8
     ensures table.count == old(table.count), table.target_count == old(table.target_count), table.statements.length == old(table.statements.length)
     ensures !result || ((slot as u64) < table.targets.length && slot < 4294967294u32)
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot < 4294967294u32 {
         false -> false,
@@ -272,7 +272,7 @@ public machine ensure_dispatch_slot(
 ) -> bool8
     ensures page.used.count == old(page.used.count)
     ensures !result || ((slot as u64) < page.items.length && slot < 4294967294u32)
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot < 4294967294u32 {
         false -> false,
@@ -285,7 +285,7 @@ public machine store_local_data(
     table: @mutable StatementTable,
     value: TableLocalData
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u32 = table.local_data_count;
     let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableLocalData>(@mutable table.local_data, slot) {
@@ -303,7 +303,7 @@ public machine store_transition(
     table: @mutable StatementTable,
     value: TableTransition
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u32 = table.transition_count;
     let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableTransition>(@mutable table.transitions, slot) {
@@ -321,7 +321,7 @@ public machine store_proof_output_binding(
     table: @mutable StatementTable,
     value: TableProofOutputBindingStatement
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u32 = table.proof_output_binding_count;
     let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableProofOutputBindingStatement>(@mutable table.proof_output_bindings, slot) {
@@ -339,7 +339,7 @@ public machine store_assignment(
     table: @mutable StatementTable,
     value: TableAssignment
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u32 = table.assignment_count;
     let outcome: u32 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableAssignment>(@mutable table.assignments, slot) {
@@ -368,18 +368,18 @@ public machine ends_in_dispatch(
     table: @StatementTable,
     block: |values|::TableBlockExpression
 ) -> bool8 {
-    let id: u64 = final_statement(table, block).arena_index as u64;
-    id > 0 && id <= table.count as u64 && id <= table.statements.length && stmt_statements_get(table, id - 1) in StatementNode::Dispatch
+    let arena_index: u64 = final_statement(table, block).arena_index as u64;
+    arena_index > 0 && arena_index <= table.count as u64 && arena_index <= table.statements.length && stmt_statements_get(table, arena_index - 1) in StatementNode::Dispatch
 }
 
 public machine final_statement(
     table: @StatementTable,
     block: |values|::TableBlockExpression
-) -> |rel|::PageHandle {
-    let none: |rel|::PageHandle = |rel|::PageHandle { .. };
+) -> |relocation|::PageHandle {
+    let none: |relocation|::PageHandle = |relocation|::PageHandle { .. };
     let first: u64 = block.statements.start.arena_index as u64;
     let count: u64 = block.statements.count as u64;
-    let outcome: |rel|::PageHandle = match {
+    let outcome: |relocation|::PageHandle = match {
         block.tail.arena_index != 0 || first == 0 || count == 0 -> none,
         _ -> {
             let last: u64 = (first - 1) + (count - 1);
@@ -394,13 +394,13 @@ public machine final_statement(
 
 machine unconditional_crash(
     table: @StatementTable,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> bool8 {
-    let id: u64 = handle.arena_index as u64;
-    let outcome: bool8 = match id > 0 && id <= table.count as u64 {
+    let handle_index: u64 = handle.arena_index as u64;
+    let outcome: bool8 = match handle_index > 0 && handle_index <= table.count as u64 {
         false -> false,
         true -> {
-            let slot: u64 = id - 1;
+            let slot: u64 = handle_index - 1;
             match slot < table.statements.length {
                 false -> false,
                 true -> {
@@ -426,7 +426,7 @@ public machine insert_proof_output_selector(
     table: @mutable StatementTable,
     selector: TableProofOutputSelector
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u32 = table.selector_count;
     let outcome: bool8 = match slot < 4294967294u32 && |page_growth|::ensure_slot::<TableProofOutputSelector>(@mutable table.selectors, slot) {
@@ -441,12 +441,12 @@ public machine insert_proof_output_selector(
 }
 
 public data TableAssignment [copy] {
-    target: |rel|::PageHandle;
-    value: |rel|::PageHandle;
+    target: |relocation|::PageHandle;
+    value: |relocation|::PageHandle;
 }
 
 public data TableCall [copy] {
-    expression: |rel|::PageHandle;
+    expression: |relocation|::PageHandle;
     discards_result: bool8;
 }
 
@@ -458,43 +458,43 @@ public data DispatchPageCreateOutcome {
 
 public machine dispatch_page_create(
 ) -> DispatchPageCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DispatchPageCreateOutcome = match |dyn|::allocate_zeroed::<TableDispatch>(DISPATCH_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: DispatchPageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<TableDispatch>(DISPATCH_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             DispatchPageCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as items } -> {
-            match |dyn|::allocate_zeroed::<|rel|::PageHandle>(|values|::SUBJECT_CAPTURE_CAPACITY) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<TableDispatch>(move items);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as items } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(|values|::SUBJECT_CAPTURE_CAPACITY) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<TableDispatch>(move items);
                     DispatchPageCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as subjects } -> {
-                    match |dyn|::allocate_zeroed::<DispatchArm>(TRANSITION_TARGET_CAPACITY) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|rel|::PageHandle>(move subjects);
-                            |dyn|::release::<TableDispatch>(move items);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as subjects } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<DispatchArm>(TRANSITION_TARGET_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move subjects);
+                            |dynamic_buffer|::release::<TableDispatch>(move items);
                             DispatchPageCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as arms } -> {
-                            match |dyn|::allocate_zeroed::<DispatchPattern>(TRANSITION_TARGET_CAPACITY) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<DispatchArm>(move arms);
-                                    |dyn|::release::<|rel|::PageHandle>(move subjects);
-                                    |dyn|::release::<TableDispatch>(move items);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as arms } -> {
+                            match |dynamic_buffer|::allocate_zeroed::<DispatchPattern>(TRANSITION_TARGET_CAPACITY) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<DispatchArm>(move arms);
+                                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move subjects);
+                                    |dynamic_buffer|::release::<TableDispatch>(move items);
                                     DispatchPageCreateOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as patterns } -> {
-                                    match |dyn|::allocate_zeroed::<TableOutcomeProofSelector>(DISPATCH_CAPACITY) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<DispatchPattern>(move patterns);
-                                            |dyn|::release::<DispatchArm>(move arms);
-                                            |dyn|::release::<|rel|::PageHandle>(move subjects);
-                                            |dyn|::release::<TableDispatch>(move items);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as patterns } -> {
+                                    match |dynamic_buffer|::allocate_zeroed::<TableOutcomeProofSelector>(DISPATCH_CAPACITY) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<DispatchPattern>(move patterns);
+                                            |dynamic_buffer|::release::<DispatchArm>(move arms);
+                                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move subjects);
+                                            |dynamic_buffer|::release::<TableDispatch>(move items);
                                             DispatchPageCreateOutcome::Failed
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as outcome_proof_selectors } -> {
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as outcome_proof_selectors } -> {
                                             DispatchPageCreateOutcome::Ok {
                                                 value: DispatchPage {
                                                     items: move items,
@@ -521,14 +521,14 @@ public machine dispatch_page_create(
 public machine dispatch_page_release(
     value: DispatchPage
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { items, subjects, arms, patterns, outcome_proof_selectors, .. } = move value;
-    |dyn|::release::<TableOutcomeProofSelector>(move outcome_proof_selectors);
-    |dyn|::release::<DispatchPattern>(move patterns);
-    |dyn|::release::<DispatchArm>(move arms);
-    |dyn|::release::<|rel|::PageHandle>(move subjects);
-    |dyn|::release::<TableDispatch>(move items);
+    |dynamic_buffer|::release::<TableOutcomeProofSelector>(move outcome_proof_selectors);
+    |dynamic_buffer|::release::<DispatchPattern>(move patterns);
+    |dynamic_buffer|::release::<DispatchArm>(move arms);
+    |dynamic_buffer|::release::<|relocation|::PageHandle>(move subjects);
+    |dynamic_buffer|::release::<TableDispatch>(move items);
 }
 
 public machine disp_items_slice(
@@ -537,7 +537,7 @@ public machine disp_items_slice(
     ensures result.length == page.items.length
     reaches none
 {
-    |dyn|::as_slice::<TableDispatch>(@page.items)
+    |dynamic_buffer|::as_slice::<TableDispatch>(@page.items)
 }
 
 public machine disp_items_mut_slice(
@@ -546,7 +546,7 @@ public machine disp_items_mut_slice(
     ensures result.length == page.items.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TableDispatch>(@mutable page.items)
+    |dynamic_buffer|::as_mut_slice::<TableDispatch>(@mutable page.items)
 }
 
 public machine disp_items_set(
@@ -557,7 +557,7 @@ public machine disp_items_set(
     ensures page.items.length == old(page.items.length)
     reaches none
 {
-    let rows: @mutable [TableDispatch] = |dyn|::as_mut_slice::<TableDispatch>(@mutable page.items);
+    let rows: @mutable [TableDispatch] = |dynamic_buffer|::as_mut_slice::<TableDispatch>(@mutable page.items);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -572,7 +572,7 @@ public machine disp_items_get(
 ) -> TableDispatch
     reaches none
 {
-    let rows: @[TableDispatch] = |dyn|::as_slice::<TableDispatch>(@page.items);
+    let rows: @[TableDispatch] = |dynamic_buffer|::as_slice::<TableDispatch>(@page.items);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableDispatch>()
@@ -581,31 +581,31 @@ public machine disp_items_get(
 
 public machine disp_subjects_slice(
     page: @DispatchPage
-) -> @[|rel|::PageHandle]
+) -> @[|relocation|::PageHandle]
     ensures result.length == page.subjects.length
     reaches none
 {
-    |dyn|::as_slice::<|rel|::PageHandle>(@page.subjects)
+    |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@page.subjects)
 }
 
 public machine disp_subjects_mut_slice(
     page: @mutable DispatchPage
-) -> @mutable [|rel|::PageHandle]
+) -> @mutable [|relocation|::PageHandle]
     ensures result.length == page.subjects.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable page.subjects)
+    |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable page.subjects)
 }
 
 public machine disp_subjects_set(
     page: @mutable DispatchPage,
     slot: u64,
-    value: |rel|::PageHandle
+    value: |relocation|::PageHandle
 )
     ensures page.subjects.length == old(page.subjects.length)
     reaches none
 {
-    let rows: @mutable [|rel|::PageHandle] = |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable page.subjects);
+    let rows: @mutable [|relocation|::PageHandle] = |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable page.subjects);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -617,13 +617,13 @@ public machine disp_subjects_set(
 public machine disp_subjects_get(
     page: @DispatchPage,
     slot: u64
-) -> |rel|::PageHandle
+) -> |relocation|::PageHandle
     reaches none
 {
-    let rows: @[|rel|::PageHandle] = |dyn|::as_slice::<|rel|::PageHandle>(@page.subjects);
+    let rows: @[|relocation|::PageHandle] = |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@page.subjects);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<|rel|::PageHandle>()
+        false -> zero_value::<|relocation|::PageHandle>()
     }
 }
 
@@ -633,7 +633,7 @@ public machine disp_arms_slice(
     ensures result.length == page.arms.length
     reaches none
 {
-    |dyn|::as_slice::<DispatchArm>(@page.arms)
+    |dynamic_buffer|::as_slice::<DispatchArm>(@page.arms)
 }
 
 public machine disp_arms_mut_slice(
@@ -642,7 +642,7 @@ public machine disp_arms_mut_slice(
     ensures result.length == page.arms.length
     reaches none
 {
-    |dyn|::as_mut_slice::<DispatchArm>(@mutable page.arms)
+    |dynamic_buffer|::as_mut_slice::<DispatchArm>(@mutable page.arms)
 }
 
 public machine disp_arms_set(
@@ -653,7 +653,7 @@ public machine disp_arms_set(
     ensures page.arms.length == old(page.arms.length)
     reaches none
 {
-    let rows: @mutable [DispatchArm] = |dyn|::as_mut_slice::<DispatchArm>(@mutable page.arms);
+    let rows: @mutable [DispatchArm] = |dynamic_buffer|::as_mut_slice::<DispatchArm>(@mutable page.arms);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -668,7 +668,7 @@ public machine disp_arms_get(
 ) -> DispatchArm
     reaches none
 {
-    let rows: @[DispatchArm] = |dyn|::as_slice::<DispatchArm>(@page.arms);
+    let rows: @[DispatchArm] = |dynamic_buffer|::as_slice::<DispatchArm>(@page.arms);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<DispatchArm>()
@@ -681,7 +681,7 @@ public machine disp_patterns_slice(
     ensures result.length == page.patterns.length
     reaches none
 {
-    |dyn|::as_slice::<DispatchPattern>(@page.patterns)
+    |dynamic_buffer|::as_slice::<DispatchPattern>(@page.patterns)
 }
 
 public machine disp_patterns_mut_slice(
@@ -690,7 +690,7 @@ public machine disp_patterns_mut_slice(
     ensures result.length == page.patterns.length
     reaches none
 {
-    |dyn|::as_mut_slice::<DispatchPattern>(@mutable page.patterns)
+    |dynamic_buffer|::as_mut_slice::<DispatchPattern>(@mutable page.patterns)
 }
 
 public machine disp_patterns_set(
@@ -701,7 +701,7 @@ public machine disp_patterns_set(
     ensures page.patterns.length == old(page.patterns.length)
     reaches none
 {
-    let rows: @mutable [DispatchPattern] = |dyn|::as_mut_slice::<DispatchPattern>(@mutable page.patterns);
+    let rows: @mutable [DispatchPattern] = |dynamic_buffer|::as_mut_slice::<DispatchPattern>(@mutable page.patterns);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -716,7 +716,7 @@ public machine disp_patterns_get(
 ) -> DispatchPattern
     reaches none
 {
-    let rows: @[DispatchPattern] = |dyn|::as_slice::<DispatchPattern>(@page.patterns);
+    let rows: @[DispatchPattern] = |dynamic_buffer|::as_slice::<DispatchPattern>(@page.patterns);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<DispatchPattern>()
@@ -729,7 +729,7 @@ public machine disp_outcome_proof_selectors_slice(
     ensures result.length == page.outcome_proof_selectors.length
     reaches none
 {
-    |dyn|::as_slice::<TableOutcomeProofSelector>(@page.outcome_proof_selectors)
+    |dynamic_buffer|::as_slice::<TableOutcomeProofSelector>(@page.outcome_proof_selectors)
 }
 
 public machine disp_outcome_proof_selectors_mut_slice(
@@ -738,7 +738,7 @@ public machine disp_outcome_proof_selectors_mut_slice(
     ensures result.length == page.outcome_proof_selectors.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TableOutcomeProofSelector>(@mutable page.outcome_proof_selectors)
+    |dynamic_buffer|::as_mut_slice::<TableOutcomeProofSelector>(@mutable page.outcome_proof_selectors)
 }
 
 public machine disp_outcome_proof_selectors_set(
@@ -749,7 +749,7 @@ public machine disp_outcome_proof_selectors_set(
     ensures page.outcome_proof_selectors.length == old(page.outcome_proof_selectors.length)
     reaches none
 {
-    let rows: @mutable [TableOutcomeProofSelector] = |dyn|::as_mut_slice::<TableOutcomeProofSelector>(@mutable page.outcome_proof_selectors);
+    let rows: @mutable [TableOutcomeProofSelector] = |dynamic_buffer|::as_mut_slice::<TableOutcomeProofSelector>(@mutable page.outcome_proof_selectors);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -764,7 +764,7 @@ public machine disp_outcome_proof_selectors_get(
 ) -> TableOutcomeProofSelector
     reaches none
 {
-    let rows: @[TableOutcomeProofSelector] = |dyn|::as_slice::<TableOutcomeProofSelector>(@page.outcome_proof_selectors);
+    let rows: @[TableOutcomeProofSelector] = |dynamic_buffer|::as_slice::<TableOutcomeProofSelector>(@page.outcome_proof_selectors);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableOutcomeProofSelector>()
@@ -774,12 +774,12 @@ public machine disp_outcome_proof_selectors_get(
 data StatementTableGrp0 [linear]
     requires self.handles.length <= 4294967294u64, self.block_statements.length <= 4294967294u64, self.statements.length <= 4294967294u64, self.local_data.length <= 4294967294u64, self.transitions.length <= 4294967294u64, self.proof_output_bindings.length <= 4294967294u64
 {
-    handles: |dyn|::DynamicBuffer<|rel|::PageHandle>;
-    block_statements: |dyn|::DynamicBuffer<|rel|::PageHandle>;
-    statements: |dyn|::DynamicBuffer<StatementNode>;
-    local_data: |dyn|::DynamicBuffer<TableLocalData>;
-    transitions: |dyn|::DynamicBuffer<TableTransition>;
-    proof_output_bindings: |dyn|::DynamicBuffer<TableProofOutputBindingStatement>;
+    handles: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>;
+    block_statements: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>;
+    statements: |dynamic_buffer|::DynamicBuffer<StatementNode>;
+    local_data: |dynamic_buffer|::DynamicBuffer<TableLocalData>;
+    transitions: |dynamic_buffer|::DynamicBuffer<TableTransition>;
+    proof_output_bindings: |dynamic_buffer|::DynamicBuffer<TableProofOutputBindingStatement>;
 }
 data StatementTableGrp0Outcome {
     case Ok(value: StatementTableGrp0);
@@ -788,53 +788,53 @@ data StatementTableGrp0Outcome {
 
 machine statementtablegrp0_create(
 ) -> StatementTableGrp0Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: StatementTableGrp0Outcome = match |dyn|::allocate_zeroed::<|rel|::PageHandle>(STATEMENT_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: StatementTableGrp0Outcome = match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(STATEMENT_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             StatementTableGrp0Outcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as handles } -> {
-            match |dyn|::allocate_zeroed::<|rel|::PageHandle>(STATEMENT_CAPACITY) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|rel|::PageHandle>(move handles);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as handles } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(STATEMENT_CAPACITY) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
                     StatementTableGrp0Outcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as block_statements } -> {
-                    match |dyn|::allocate_zeroed::<StatementNode>(STATEMENT_CAPACITY) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|rel|::PageHandle>(move block_statements);
-                            |dyn|::release::<|rel|::PageHandle>(move handles);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_statements } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<StatementNode>(STATEMENT_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
+                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
                             StatementTableGrp0Outcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as statements } -> {
-                            match |dyn|::allocate_zeroed::<TableLocalData>(LOCAL_DATA_CAPACITY) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<StatementNode>(move statements);
-                                    |dyn|::release::<|rel|::PageHandle>(move block_statements);
-                                    |dyn|::release::<|rel|::PageHandle>(move handles);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as statements } -> {
+                            match |dynamic_buffer|::allocate_zeroed::<TableLocalData>(LOCAL_DATA_CAPACITY) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<StatementNode>(move statements);
+                                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
+                                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
                                     StatementTableGrp0Outcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as local_data } -> {
-                                    match |dyn|::allocate_zeroed::<TableTransition>(TRANSITION_CAPACITY) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<TableLocalData>(move local_data);
-                                            |dyn|::release::<StatementNode>(move statements);
-                                            |dyn|::release::<|rel|::PageHandle>(move block_statements);
-                                            |dyn|::release::<|rel|::PageHandle>(move handles);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as local_data } -> {
+                                    match |dynamic_buffer|::allocate_zeroed::<TableTransition>(TRANSITION_CAPACITY) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<TableLocalData>(move local_data);
+                                            |dynamic_buffer|::release::<StatementNode>(move statements);
+                                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
+                                            |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
                                             StatementTableGrp0Outcome::Failed
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as transitions } -> {
-                                            match |dyn|::allocate_zeroed::<TableProofOutputBindingStatement>(PROOF_OUTPUT_BINDING_CAPACITY) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<TableTransition>(move transitions);
-                                                    |dyn|::release::<TableLocalData>(move local_data);
-                                                    |dyn|::release::<StatementNode>(move statements);
-                                                    |dyn|::release::<|rel|::PageHandle>(move block_statements);
-                                                    |dyn|::release::<|rel|::PageHandle>(move handles);
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as transitions } -> {
+                                            match |dynamic_buffer|::allocate_zeroed::<TableProofOutputBindingStatement>(PROOF_OUTPUT_BINDING_CAPACITY) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<TableTransition>(move transitions);
+                                                    |dynamic_buffer|::release::<TableLocalData>(move local_data);
+                                                    |dynamic_buffer|::release::<StatementNode>(move statements);
+                                                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
+                                                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
                                                     StatementTableGrp0Outcome::Failed
                                                 },
-                                                |dyn|::CreateOutcome::Ok { buffer as proof_output_bindings } -> {
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as proof_output_bindings } -> {
                                                     StatementTableGrp0Outcome::Ok {
                                                         value: StatementTableGrp0 {
                                                             handles: move handles,
@@ -863,7 +863,7 @@ machine statementtablegrp0_create(
 machine statementtablegrp0_release(
     value: StatementTableGrp0
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         handles,
@@ -873,20 +873,20 @@ machine statementtablegrp0_release(
         transitions,
         proof_output_bindings
     } = move value;
-    |dyn|::release::<TableProofOutputBindingStatement>(move proof_output_bindings);
-    |dyn|::release::<TableTransition>(move transitions);
-    |dyn|::release::<TableLocalData>(move local_data);
-    |dyn|::release::<StatementNode>(move statements);
-    |dyn|::release::<|rel|::PageHandle>(move block_statements);
-    |dyn|::release::<|rel|::PageHandle>(move handles);
+    |dynamic_buffer|::release::<TableProofOutputBindingStatement>(move proof_output_bindings);
+    |dynamic_buffer|::release::<TableTransition>(move transitions);
+    |dynamic_buffer|::release::<TableLocalData>(move local_data);
+    |dynamic_buffer|::release::<StatementNode>(move statements);
+    |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
+    |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
 }
 
 data StatementTableGrp1 [linear]
     requires self.assignments.length <= 4294967294u64, self.targets.length <= 4294967294u64, self.selectors.length <= 4294967294u64
 {
-    assignments: |dyn|::DynamicBuffer<TableAssignment>;
-    targets: |dyn|::DynamicBuffer<TransitionTargetNode>;
-    selectors: |dyn|::DynamicBuffer<TableProofOutputSelector>;
+    assignments: |dynamic_buffer|::DynamicBuffer<TableAssignment>;
+    targets: |dynamic_buffer|::DynamicBuffer<TransitionTargetNode>;
+    selectors: |dynamic_buffer|::DynamicBuffer<TableProofOutputSelector>;
 }
 data StatementTableGrp1Outcome {
     case Ok(value: StatementTableGrp1);
@@ -895,26 +895,26 @@ data StatementTableGrp1Outcome {
 
 machine statementtablegrp1_create(
 ) -> StatementTableGrp1Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: StatementTableGrp1Outcome = match |dyn|::allocate_zeroed::<TableAssignment>(ASSIGNMENT_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: StatementTableGrp1Outcome = match |dynamic_buffer|::allocate_zeroed::<TableAssignment>(ASSIGNMENT_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             StatementTableGrp1Outcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as assignments } -> {
-            match |dyn|::allocate_zeroed::<TransitionTargetNode>(TRANSITION_TARGET_CAPACITY) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<TableAssignment>(move assignments);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as assignments } -> {
+            match |dynamic_buffer|::allocate_zeroed::<TransitionTargetNode>(TRANSITION_TARGET_CAPACITY) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<TableAssignment>(move assignments);
                     StatementTableGrp1Outcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as targets } -> {
-                    match |dyn|::allocate_zeroed::<TableProofOutputSelector>(128u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<TransitionTargetNode>(move targets);
-                            |dyn|::release::<TableAssignment>(move assignments);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as targets } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<TableProofOutputSelector>(128u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<TransitionTargetNode>(move targets);
+                            |dynamic_buffer|::release::<TableAssignment>(move assignments);
                             StatementTableGrp1Outcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as selectors } -> {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as selectors } -> {
                             StatementTableGrp1Outcome::Ok {
                                 value: StatementTableGrp1 {
                                     assignments: move assignments,
@@ -938,7 +938,7 @@ public data StatementTableCreateOutcome {
 
 public machine statement_table_create(
 ) -> StatementTableCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: StatementTableCreateOutcome = match |assembly|::assembly_page_create() {
         |assembly|::PageCreateOutcome::Failed -> {
@@ -1005,7 +1005,7 @@ public machine statement_table_create(
 public machine statement_table_release(
     value: StatementTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         assembly,
@@ -1021,46 +1021,46 @@ public machine statement_table_release(
         selectors,
         ..
     } = move value;
-    |dyn|::release::<TableProofOutputSelector>(move selectors);
-    |dyn|::release::<TransitionTargetNode>(move targets);
-    |dyn|::release::<TableAssignment>(move assignments);
-    |dyn|::release::<TableProofOutputBindingStatement>(move proof_output_bindings);
-    |dyn|::release::<TableTransition>(move transitions);
-    |dyn|::release::<TableLocalData>(move local_data);
-    |dyn|::release::<StatementNode>(move statements);
-    |dyn|::release::<|rel|::PageHandle>(move block_statements);
-    |dyn|::release::<|rel|::PageHandle>(move handles);
+    |dynamic_buffer|::release::<TableProofOutputSelector>(move selectors);
+    |dynamic_buffer|::release::<TransitionTargetNode>(move targets);
+    |dynamic_buffer|::release::<TableAssignment>(move assignments);
+    |dynamic_buffer|::release::<TableProofOutputBindingStatement>(move proof_output_bindings);
+    |dynamic_buffer|::release::<TableTransition>(move transitions);
+    |dynamic_buffer|::release::<TableLocalData>(move local_data);
+    |dynamic_buffer|::release::<StatementNode>(move statements);
+    |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
+    |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
     dispatch_page_release(move dispatches);
     |assembly|::assembly_page_release(move assembly);
 }
 
 public machine stmt_handles_slice(
     table: @StatementTable
-) -> @[|rel|::PageHandle]
+) -> @[|relocation|::PageHandle]
     ensures result.length == table.handles.length
     reaches none
 {
-    |dyn|::as_slice::<|rel|::PageHandle>(@table.handles)
+    |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@table.handles)
 }
 
 public machine stmt_handles_mut_slice(
     table: @mutable StatementTable
-) -> @mutable [|rel|::PageHandle]
+) -> @mutable [|relocation|::PageHandle]
     ensures result.length == table.handles.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable table.handles)
+    |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable table.handles)
 }
 
 public machine stmt_handles_set(
     table: @mutable StatementTable,
     slot: u64,
-    value: |rel|::PageHandle
+    value: |relocation|::PageHandle
 )
     ensures table.handles.length == old(table.handles.length)
     reaches none
 {
-    let rows: @mutable [|rel|::PageHandle] = |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable table.handles);
+    let rows: @mutable [|relocation|::PageHandle] = |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable table.handles);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1072,43 +1072,43 @@ public machine stmt_handles_set(
 public machine stmt_handles_get(
     table: @StatementTable,
     slot: u64
-) -> |rel|::PageHandle
+) -> |relocation|::PageHandle
     reaches none
 {
-    let rows: @[|rel|::PageHandle] = |dyn|::as_slice::<|rel|::PageHandle>(@table.handles);
+    let rows: @[|relocation|::PageHandle] = |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@table.handles);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<|rel|::PageHandle>()
+        false -> zero_value::<|relocation|::PageHandle>()
     }
 }
 
 public machine stmt_block_statements_slice(
     table: @StatementTable
-) -> @[|rel|::PageHandle]
+) -> @[|relocation|::PageHandle]
     ensures result.length == table.block_statements.length
     reaches none
 {
-    |dyn|::as_slice::<|rel|::PageHandle>(@table.block_statements)
+    |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@table.block_statements)
 }
 
 public machine stmt_block_statements_mut_slice(
     table: @mutable StatementTable
-) -> @mutable [|rel|::PageHandle]
+) -> @mutable [|relocation|::PageHandle]
     ensures result.length == table.block_statements.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable table.block_statements)
+    |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable table.block_statements)
 }
 
 public machine stmt_block_statements_set(
     table: @mutable StatementTable,
     slot: u64,
-    value: |rel|::PageHandle
+    value: |relocation|::PageHandle
 )
     ensures table.block_statements.length == old(table.block_statements.length)
     reaches none
 {
-    let rows: @mutable [|rel|::PageHandle] = |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable table.block_statements);
+    let rows: @mutable [|relocation|::PageHandle] = |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable table.block_statements);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1120,13 +1120,13 @@ public machine stmt_block_statements_set(
 public machine stmt_block_statements_get(
     table: @StatementTable,
     slot: u64
-) -> |rel|::PageHandle
+) -> |relocation|::PageHandle
     reaches none
 {
-    let rows: @[|rel|::PageHandle] = |dyn|::as_slice::<|rel|::PageHandle>(@table.block_statements);
+    let rows: @[|relocation|::PageHandle] = |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@table.block_statements);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<|rel|::PageHandle>()
+        false -> zero_value::<|relocation|::PageHandle>()
     }
 }
 
@@ -1136,7 +1136,7 @@ public machine stmt_statements_slice(
     ensures result.length == table.statements.length
     reaches none
 {
-    |dyn|::as_slice::<StatementNode>(@table.statements)
+    |dynamic_buffer|::as_slice::<StatementNode>(@table.statements)
 }
 
 public machine stmt_statements_mut_slice(
@@ -1145,7 +1145,7 @@ public machine stmt_statements_mut_slice(
     ensures result.length == table.statements.length
     reaches none
 {
-    |dyn|::as_mut_slice::<StatementNode>(@mutable table.statements)
+    |dynamic_buffer|::as_mut_slice::<StatementNode>(@mutable table.statements)
 }
 
 public machine stmt_statements_set(
@@ -1156,7 +1156,7 @@ public machine stmt_statements_set(
     ensures table.statements.length == old(table.statements.length)
     reaches none
 {
-    let rows: @mutable [StatementNode] = |dyn|::as_mut_slice::<StatementNode>(@mutable table.statements);
+    let rows: @mutable [StatementNode] = |dynamic_buffer|::as_mut_slice::<StatementNode>(@mutable table.statements);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1171,7 +1171,7 @@ public machine stmt_statements_get(
 ) -> StatementNode
     reaches none
 {
-    let rows: @[StatementNode] = |dyn|::as_slice::<StatementNode>(@table.statements);
+    let rows: @[StatementNode] = |dynamic_buffer|::as_slice::<StatementNode>(@table.statements);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<StatementNode>()
@@ -1184,7 +1184,7 @@ public machine stmt_local_data_slice(
     ensures result.length == table.local_data.length
     reaches none
 {
-    |dyn|::as_slice::<TableLocalData>(@table.local_data)
+    |dynamic_buffer|::as_slice::<TableLocalData>(@table.local_data)
 }
 
 public machine stmt_local_data_mut_slice(
@@ -1193,7 +1193,7 @@ public machine stmt_local_data_mut_slice(
     ensures result.length == table.local_data.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TableLocalData>(@mutable table.local_data)
+    |dynamic_buffer|::as_mut_slice::<TableLocalData>(@mutable table.local_data)
 }
 
 public machine stmt_local_data_set(
@@ -1204,7 +1204,7 @@ public machine stmt_local_data_set(
     ensures table.local_data.length == old(table.local_data.length)
     reaches none
 {
-    let rows: @mutable [TableLocalData] = |dyn|::as_mut_slice::<TableLocalData>(@mutable table.local_data);
+    let rows: @mutable [TableLocalData] = |dynamic_buffer|::as_mut_slice::<TableLocalData>(@mutable table.local_data);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1219,7 +1219,7 @@ public machine stmt_local_data_get(
 ) -> TableLocalData
     reaches none
 {
-    let rows: @[TableLocalData] = |dyn|::as_slice::<TableLocalData>(@table.local_data);
+    let rows: @[TableLocalData] = |dynamic_buffer|::as_slice::<TableLocalData>(@table.local_data);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableLocalData>()
@@ -1232,7 +1232,7 @@ public machine stmt_transitions_slice(
     ensures result.length == table.transitions.length
     reaches none
 {
-    |dyn|::as_slice::<TableTransition>(@table.transitions)
+    |dynamic_buffer|::as_slice::<TableTransition>(@table.transitions)
 }
 
 public machine stmt_transitions_mut_slice(
@@ -1241,7 +1241,7 @@ public machine stmt_transitions_mut_slice(
     ensures result.length == table.transitions.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TableTransition>(@mutable table.transitions)
+    |dynamic_buffer|::as_mut_slice::<TableTransition>(@mutable table.transitions)
 }
 
 public machine stmt_transitions_set(
@@ -1252,7 +1252,7 @@ public machine stmt_transitions_set(
     ensures table.transitions.length == old(table.transitions.length)
     reaches none
 {
-    let rows: @mutable [TableTransition] = |dyn|::as_mut_slice::<TableTransition>(@mutable table.transitions);
+    let rows: @mutable [TableTransition] = |dynamic_buffer|::as_mut_slice::<TableTransition>(@mutable table.transitions);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1267,7 +1267,7 @@ public machine stmt_transitions_get(
 ) -> TableTransition
     reaches none
 {
-    let rows: @[TableTransition] = |dyn|::as_slice::<TableTransition>(@table.transitions);
+    let rows: @[TableTransition] = |dynamic_buffer|::as_slice::<TableTransition>(@table.transitions);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableTransition>()
@@ -1280,7 +1280,7 @@ public machine stmt_proof_output_bindings_slice(
     ensures result.length == table.proof_output_bindings.length
     reaches none
 {
-    |dyn|::as_slice::<TableProofOutputBindingStatement>(@table.proof_output_bindings)
+    |dynamic_buffer|::as_slice::<TableProofOutputBindingStatement>(@table.proof_output_bindings)
 }
 
 public machine stmt_proof_output_bindings_mut_slice(
@@ -1289,7 +1289,7 @@ public machine stmt_proof_output_bindings_mut_slice(
     ensures result.length == table.proof_output_bindings.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TableProofOutputBindingStatement>(@mutable table.proof_output_bindings)
+    |dynamic_buffer|::as_mut_slice::<TableProofOutputBindingStatement>(@mutable table.proof_output_bindings)
 }
 
 public machine stmt_proof_output_bindings_set(
@@ -1300,7 +1300,7 @@ public machine stmt_proof_output_bindings_set(
     ensures table.proof_output_bindings.length == old(table.proof_output_bindings.length)
     reaches none
 {
-    let rows: @mutable [TableProofOutputBindingStatement] = |dyn|::as_mut_slice::<TableProofOutputBindingStatement>(@mutable table.proof_output_bindings);
+    let rows: @mutable [TableProofOutputBindingStatement] = |dynamic_buffer|::as_mut_slice::<TableProofOutputBindingStatement>(@mutable table.proof_output_bindings);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1315,7 +1315,7 @@ public machine stmt_proof_output_bindings_get(
 ) -> TableProofOutputBindingStatement
     reaches none
 {
-    let rows: @[TableProofOutputBindingStatement] = |dyn|::as_slice::<TableProofOutputBindingStatement>(@table.proof_output_bindings);
+    let rows: @[TableProofOutputBindingStatement] = |dynamic_buffer|::as_slice::<TableProofOutputBindingStatement>(@table.proof_output_bindings);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableProofOutputBindingStatement>()
@@ -1328,7 +1328,7 @@ public machine stmt_assignments_slice(
     ensures result.length == table.assignments.length
     reaches none
 {
-    |dyn|::as_slice::<TableAssignment>(@table.assignments)
+    |dynamic_buffer|::as_slice::<TableAssignment>(@table.assignments)
 }
 
 public machine stmt_assignments_mut_slice(
@@ -1337,7 +1337,7 @@ public machine stmt_assignments_mut_slice(
     ensures result.length == table.assignments.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TableAssignment>(@mutable table.assignments)
+    |dynamic_buffer|::as_mut_slice::<TableAssignment>(@mutable table.assignments)
 }
 
 public machine stmt_assignments_set(
@@ -1348,7 +1348,7 @@ public machine stmt_assignments_set(
     ensures table.assignments.length == old(table.assignments.length)
     reaches none
 {
-    let rows: @mutable [TableAssignment] = |dyn|::as_mut_slice::<TableAssignment>(@mutable table.assignments);
+    let rows: @mutable [TableAssignment] = |dynamic_buffer|::as_mut_slice::<TableAssignment>(@mutable table.assignments);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1363,7 +1363,7 @@ public machine stmt_assignments_get(
 ) -> TableAssignment
     reaches none
 {
-    let rows: @[TableAssignment] = |dyn|::as_slice::<TableAssignment>(@table.assignments);
+    let rows: @[TableAssignment] = |dynamic_buffer|::as_slice::<TableAssignment>(@table.assignments);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableAssignment>()
@@ -1376,7 +1376,7 @@ public machine stmt_targets_slice(
     ensures result.length == table.targets.length
     reaches none
 {
-    |dyn|::as_slice::<TransitionTargetNode>(@table.targets)
+    |dynamic_buffer|::as_slice::<TransitionTargetNode>(@table.targets)
 }
 
 public machine stmt_targets_mut_slice(
@@ -1385,7 +1385,7 @@ public machine stmt_targets_mut_slice(
     ensures result.length == table.targets.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TransitionTargetNode>(@mutable table.targets)
+    |dynamic_buffer|::as_mut_slice::<TransitionTargetNode>(@mutable table.targets)
 }
 
 public machine stmt_targets_set(
@@ -1396,7 +1396,7 @@ public machine stmt_targets_set(
     ensures table.targets.length == old(table.targets.length)
     reaches none
 {
-    let rows: @mutable [TransitionTargetNode] = |dyn|::as_mut_slice::<TransitionTargetNode>(@mutable table.targets);
+    let rows: @mutable [TransitionTargetNode] = |dynamic_buffer|::as_mut_slice::<TransitionTargetNode>(@mutable table.targets);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1411,7 +1411,7 @@ public machine stmt_targets_get(
 ) -> TransitionTargetNode
     reaches none
 {
-    let rows: @[TransitionTargetNode] = |dyn|::as_slice::<TransitionTargetNode>(@table.targets);
+    let rows: @[TransitionTargetNode] = |dynamic_buffer|::as_slice::<TransitionTargetNode>(@table.targets);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TransitionTargetNode>()
@@ -1425,7 +1425,7 @@ public machine stmt_selectors_slice(
     selectors.length
     reaches none
 {
-    |dyn|::as_slice::<TableProofOutputSelector>(@table.selectors)
+    |dynamic_buffer|::as_slice::<TableProofOutputSelector>(@table.selectors)
 }
 
 public machine stmt_selectors_mut_slice(
@@ -1435,7 +1435,7 @@ public machine stmt_selectors_mut_slice(
     selectors.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TableProofOutputSelector>(@mutable table.selectors)
+    |dynamic_buffer|::as_mut_slice::<TableProofOutputSelector>(@mutable table.selectors)
 }
 
 public machine stmt_selectors_set(
@@ -1447,7 +1447,7 @@ public machine stmt_selectors_set(
     selectors.length == old(table.selectors.length)
     reaches none
 {
-    let rows: @mutable [TableProofOutputSelector] = |dyn|::as_mut_slice::<TableProofOutputSelector>(@mutable table.selectors);
+    let rows: @mutable [TableProofOutputSelector] = |dynamic_buffer|::as_mut_slice::<TableProofOutputSelector>(@mutable table.selectors);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1462,7 +1462,7 @@ public machine stmt_selectors_get(
 ) -> TableProofOutputSelector
     reaches none
 {
-    let rows: @[TableProofOutputSelector] = |dyn|::as_slice::<TableProofOutputSelector>(@table.selectors);
+    let rows: @[TableProofOutputSelector] = |dynamic_buffer|::as_slice::<TableProofOutputSelector>(@table.selectors);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableProofOutputSelector>()

@@ -137,8 +137,8 @@ public machine validate_resolved_call_destination(
                                     let imm26: u64 = (word & 0x03ffffffu32) as u64;
                                     match imm26 < 0x02000000u64 {
                                         true -> {
-                                            let disp: u64 = imm26 << 2u64;
-                                            callee >= opcode && callee - opcode == disp
+                                            let displacement: u64 = imm26 << 2u64;
+                                            callee >= opcode && callee - opcode == displacement
                                         },
                                         false -> {
                                             let neg: u64 = (0x04000000u64 - imm26) << 2u64;
@@ -485,23 +485,23 @@ public machine function_offsets_sorted_soa(
 machine lower_bound_u64_loop(
     values: @[u64],
     target: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires lo <= values.length && span <= values.length - lo
+    requires lower_bound <= values.length && span <= values.length - lower_bound
     terminates by span
 {
     let outcome: u64 = match span > 0u64 {
-        false -> lo,
+        false -> lower_bound,
         true -> {
             let half: u64 = span / 2u64;
-            match half < span && half <= values.length - lo {
-                false -> lo,
+            match half < span && half <= values.length - lower_bound {
+                false -> lower_bound,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match values[mid] < target {
-                        true -> lower_bound_u64_loop(values, target, mid + 1u64, span - half - 1u64),
-                        false -> lower_bound_u64_loop(values, target, lo, half)
+                    let midpoint: u64 = lower_bound + half;
+                    match values[midpoint] < target {
+                        true -> lower_bound_u64_loop(values, target, midpoint + 1u64, span - half - 1u64),
+                        false -> lower_bound_u64_loop(values, target, lower_bound, half)
                     }
                 }
             }
@@ -556,18 +556,18 @@ public machine find_function_by_text_offset_soa(
 machine advance_roster_loop(
     roster: @[u64],
     want: u64,
-    roster_idx: u64
+    roster_index: u64
 ) -> u64
-    requires roster_idx <= roster.length
+    requires roster_index <= roster.length
     ensures result <= roster.length
-    terminates by roster.length - roster_idx
+    terminates by roster.length - roster_index
 {
-    let outcome: u64 = match roster_idx < roster.length {
-        false -> roster_idx,
+    let outcome: u64 = match roster_index < roster.length {
+        false -> roster_index,
         true ->
-            match roster[roster_idx] < want {
-                true -> advance_roster_loop(roster, want, roster_idx + 1u64),
-                false -> roster_idx
+            match roster[roster_index] < want {
+                true -> advance_roster_loop(roster, want, roster_index + 1u64),
+                false -> roster_index
             }
     };
     outcome
@@ -576,22 +576,22 @@ machine advance_roster_loop(
 machine sorted_roster_merge_loop(
     originals: @[u64],
     roster: @[u64],
-    orig_idx: u64,
-    roster_idx: u64
+    original_index: u64,
+    roster_index: u64
 ) -> bool8
-    requires orig_idx <= originals.length && roster_idx <= roster.length
-    terminates by originals.length - orig_idx
+    requires original_index <= originals.length && roster_index <= roster.length
+    terminates by originals.length - original_index
 {
-    let outcome: bool8 = match orig_idx < originals.length {
+    let outcome: bool8 = match original_index < originals.length {
         false -> true,
         true -> {
-            let want: u64 = originals[orig_idx];
-            let next_roster_idx: u64 = advance_roster_loop(roster, want, roster_idx);
-            match next_roster_idx < roster.length {
+            let want: u64 = originals[original_index];
+            let next_roster_index: u64 = advance_roster_loop(roster, want, roster_index);
+            match next_roster_index < roster.length {
                 false -> false,
                 true ->
-                    match roster[next_roster_idx] == want {
-                        true -> sorted_roster_merge_loop(originals, roster, orig_idx + 1u64, next_roster_idx),
+                    match roster[next_roster_index] == want {
+                        true -> sorted_roster_merge_loop(originals, roster, original_index + 1u64, next_roster_index),
                         false -> false
                     }
             }

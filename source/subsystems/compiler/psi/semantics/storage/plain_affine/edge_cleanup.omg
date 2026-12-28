@@ -1,4 +1,4 @@
-use permissions.omg as pm;
+use permissions.omg;
 
 // Active homes are in declaration order. A moved home or an explicit
 // whole-place retirement (including InvokeOwned) has already consumed it.
@@ -50,9 +50,10 @@ public machine plan_edge_cleanup(
                     home.place == 0 || id == 0 || id > dispositions.length -> EdgeCleanup { .. },
                     home.consumed || home.explicitly_retired || home.needed || home.pinned ->
                         visit(homes, retained_prefix, dispositions, places, remaining - 1, count),
-                    dispositions[id - 1] == |pm|::DISP_NOMINAL && home.named && remaining <= retained_prefix ->
+                    dispositions[id - 1] == |permissions|::DISP_NOMINAL && home.named && remaining <= retained_prefix ->
                         visit(homes, retained_prefix, dispositions, places, remaining - 1, count),
-                    count >= places.length || (dispositions[id - 1] != |pm|::DISP_TRUE && dispositions[id - 1] != |pm|::DISP_NOMINAL) -> EdgeCleanup { .. },
+                    count >= places.length || (dispositions[id - 1] != |permissions|::DISP_TRUE && dispositions[id - 1] != |permissions|::DISP_NOMINAL) ->
+                        EdgeCleanup { .. },
                     _ -> {
                         places[count] = home.place;
                         visit(homes, retained_prefix, dispositions, places, remaining - 1, count + 1)

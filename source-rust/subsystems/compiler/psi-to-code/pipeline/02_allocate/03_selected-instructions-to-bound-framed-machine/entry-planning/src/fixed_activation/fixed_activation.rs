@@ -506,15 +506,15 @@ fn compute_may_suspend(
     use target_vocabulary::FixedActivationAction as Action;
     let mut may_suspend = arena::IdSet::<semantic_vocabulary::MachineId>::default();
     let mut suspending_worklist = Vec::<semantic_vocabulary::MachineId>::new();
-    for func in &frame.instructions.functions {
-        if func.normalized_foreign_calls.iter().any(|call| {
+    for function in &frame.instructions.functions {
+        if function.normalized_foreign_calls.iter().any(|call| {
             call.call.binding.fixed_activation().is_some_and(|fixed| {
                 matches!(fixed.action, Action::Park { .. } | Action::ParkLease { .. })
             })
-        }) && !may_suspend.contains(func.machine)
+        }) && !may_suspend.contains(function.machine)
         {
-            may_suspend.insert(func.machine);
-            suspending_worklist.push(func.machine);
+            may_suspend.insert(function.machine);
+            suspending_worklist.push(function.machine);
         }
     }
     if suspending_worklist.is_empty() {
@@ -524,12 +524,12 @@ fn compute_may_suspend(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::MachineId,
     )>::new();
-    for func in &program.functions {
-        if may_suspend.contains(func.machine) {
+    for function in &program.functions {
+        if may_suspend.contains(function.machine) {
             continue;
         }
-        for call in &func.calls {
-            reverse_callers_by_callee.push((call.target, func.machine));
+        for call in &function.calls {
+            reverse_callers_by_callee.push((call.target, function.machine));
         }
     }
     if !reverse_callers_by_callee.is_sorted_by_key(|&(callee, _)| callee) {

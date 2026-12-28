@@ -144,7 +144,7 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
         boundary: semantic_vocabulary::BoundaryMachineId,
         _scalar_arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
-        let args: &[usize] = if boundary != self.boundary {
+        let arguments: &[usize] = if boundary != self.boundary {
             &[]
         } else {
             match self.operation {
@@ -157,7 +157,7 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
             }
         };
         terminal_interpreter::TerminalCallStorageRequirements {
-            arguments: args,
+            arguments,
             original: false,
         }
     }
@@ -222,11 +222,11 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
                 }
                 let delta = exact_u64(arguments, 0)?;
                 let state = self.state.borrow();
-                let mut allocs = state.allocations.lock().map_err(|_| {
+                let mut allocations = state.allocations.lock().map_err(|_| {
                     TerminalEffectRejection::new("wasm allocation ledger lock poisoned")
                 })?;
                 let old_pages =
-                    allocs.wasm_grow_pages(delta, self.is_32bit, site.boundary.get())?;
+                    allocations.wasm_grow_pages(delta, self.is_32bit, site.boundary.get())?;
                 let i64_t = IntegerType::new(IntegerSign::Signed, 64)
                     .map_err(|_| TerminalEffectRejection::new("invalid i64 type"))?;
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
@@ -283,10 +283,10 @@ impl WasmIntrinsicImport<'_> {
 }
 
 fn exact_u32(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u32, TerminalEffectRejection> {
-    match args.get(argument_index) {
+    match arguments.get(argument_index) {
         Some(TerminalScalarValue::Integer {
             scalar_type,
             value: value @ IntegerValue::Unsigned(raw_value),
@@ -304,10 +304,10 @@ fn exact_u32(
 }
 
 fn exact_u64(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u64, TerminalEffectRejection> {
-    match args.get(argument_index) {
+    match arguments.get(argument_index) {
         Some(TerminalScalarValue::Integer {
             scalar_type,
             value: value @ IntegerValue::Unsigned(raw_value),
@@ -325,10 +325,10 @@ fn exact_u64(
 }
 
 fn exact_i64(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<i64, TerminalEffectRejection> {
-    match args.get(argument_index) {
+    match arguments.get(argument_index) {
         Some(TerminalScalarValue::Integer {
             scalar_type,
             value: value @ IntegerValue::Signed(raw_value),
@@ -694,7 +694,7 @@ mod tests {
         let u64_t = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let i64_t = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
-        let wrong_param = declaration(
+        let wrong_parameter = declaration(
             1,
             "WasmMemory::grow_pages",
             Vec::new(),
@@ -704,7 +704,7 @@ mod tests {
         assert!(
             WasmIntrinsicImport::admit_operation(
                 WasmOperation::MemoryGrow,
-                &wrong_param,
+                &wrong_parameter,
                 true,
                 test_state()
             )
@@ -929,7 +929,7 @@ mod tests {
         );
 
         // Grow pages rejects wrong scalar carrier (`i64` instead of `u64`).
-        let grow_decl = declaration(
+        let grow_declaration = declaration(
             10,
             "WasmMemory::grow_pages",
             Vec::new(),
@@ -938,7 +938,7 @@ mod tests {
         );
         let mut grow_import = WasmIntrinsicImport::admit_operation(
             WasmOperation::MemoryGrow,
-            &grow_decl,
+            &grow_declaration,
             true,
             test_state(),
         )

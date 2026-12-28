@@ -1,21 +1,21 @@
 // Functional tests for PSI TerminalIdentityTable and cross-table declaration identity equality.
 
-use table.omg as tbl;
-use declarations.omg as dec;
+use table.omg;
+use declarations.omg;
 
 public data TestBufs {
     buf: [u8; 16];
-    a_hdr: |tbl|::IdentityTableHeader;
+    a_hdr: |table|::IdentityTableHeader;
     a_text: [u8; 256];
     a_starts: [u64; 16];
     a_lens: [u64; 16];
     a_locals: [u32; 16];
-    b_hdr: |tbl|::IdentityTableHeader;
+    b_hdr: |table|::IdentityTableHeader;
     b_text: [u8; 256];
     b_starts: [u64; 16];
     b_lens: [u64; 16];
     b_locals: [u32; 16];
-    c_hdr: |tbl|::IdentityTableHeader;
+    c_hdr: |table|::IdentityTableHeader;
     c_text: [u8; 256];
     c_starts: [u64; 16];
     c_lens: [u64; 16];
@@ -53,340 +53,354 @@ machine require_true(
 
 // Test 1: Intern idempotency, absent entry 0, and invocation-local isolation/collision rules.
 public machine table_intern_and_invocation_local_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
 {
-    require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
-    require_true(|tbl|::index_is_absent(|tbl|::table_index_of_slice(bufs.a_hdr, @bufs.a_text[..], @bufs.a_starts[..], @bufs.a_lens[..], @bufs.buf[..], 0u64)));
+    require_true(|table|::table_init_portable_slice(@mutable buffers.a_hdr, @mutable buffers.a_starts[..], @mutable buffers.a_lens[..]) == |table|::INTERN_OK);
+    require_true(|table|::index_is_absent(|table|::table_index_of_slice(
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.buf[..],
+        0u64
+    )));
 
     // Intern "alpha" ([97, 108, 112]) and "beta" ([98, 101, 116]).
-    bufs.buf[0u64] = 97u8;
-    bufs.buf[1u64] = 108u8;
-    bufs.buf[2u64] = 112u8;
-    let r_a1: |tbl|::InternResult = |tbl|::table_intern_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    buffers.buf[0u64] = 97u8;
+    buffers.buf[1u64] = 108u8;
+    buffers.buf[2u64] = 112u8;
+    let r_a1: |table|::InternResult = |table|::table_intern_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         3u64
     );
-    let r_a2: |tbl|::InternResult = |tbl|::table_intern_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    let r_a2: |table|::InternResult = |table|::table_intern_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         3u64
     );
-    require_true(r_a1.status == |tbl|::INTERN_OK && r_a1.index == 1u32 && r_a2.index == 1u32);
+    require_true(r_a1.status == |table|::INTERN_OK && r_a1.index == 1u32 && r_a2.index == 1u32);
 
     // Portable table refuses invocation-local interning.
-    let r_fail: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
-        @mutable bufs.a_locals[..],
-        @bufs.buf[..],
+    let r_fail: |table|::InternResult = |table|::table_intern_invocation_local_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
+        @mutable buffers.a_locals[..],
+        @buffers.buf[..],
         3u64
     );
-    require_true(r_fail.status == |tbl|::INTERN_ERR_NOT_INVOCATION);
+    require_true(r_fail.status == |table|::INTERN_ERR_NOT_INVOCATION);
 
     // Invocation-scoped table: collision with portable entry rejected; fresh local accepted & idempotent.
-    require_true(|tbl|::table_init_for_invocation_slice(@mutable bufs.b_hdr, @mutable bufs.b_starts[..], @mutable bufs.b_lens[..], 42u64) == |tbl|::INTERN_OK);
-    let _p: |tbl|::InternResult = |tbl|::table_intern_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
+    require_true(|table|::table_init_for_invocation_slice(@mutable buffers.b_hdr, @mutable buffers.b_starts[..], @mutable buffers.b_lens[..], 42u64) == |table|::INTERN_OK);
+    let _p: |table|::InternResult = |table|::table_intern_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         3u64
     );
-    let col: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
-        @mutable bufs.b_locals[..],
-        @bufs.buf[..],
+    let col: |table|::InternResult = |table|::table_intern_invocation_local_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
+        @mutable buffers.b_locals[..],
+        @buffers.buf[..],
         3u64
     );
-    require_true(col.status == |tbl|::INTERN_ERR_COLLIDES_PORTABLE);
+    require_true(col.status == |table|::INTERN_ERR_COLLIDES_PORTABLE);
 
-    bufs.buf[0u64] = 108u8;
-    bufs.buf[1u64] = 111u8;
-    bufs.buf[2u64] = 99u8;
-    let loc1: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
-        @mutable bufs.b_locals[..],
-        @bufs.buf[..],
+    buffers.buf[0u64] = 108u8;
+    buffers.buf[1u64] = 111u8;
+    buffers.buf[2u64] = 99u8;
+    let intern_result: |table|::InternResult = |table|::table_intern_invocation_local_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
+        @mutable buffers.b_locals[..],
+        @buffers.buf[..],
         3u64
     );
-    let loc1_again: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
-        @mutable bufs.b_locals[..],
-        @bufs.buf[..],
+    let loc1_again: |table|::InternResult = |table|::table_intern_invocation_local_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
+        @mutable buffers.b_locals[..],
+        @buffers.buf[..],
         3u64
     );
-    require_true(loc1.status == |tbl|::INTERN_OK && loc1.index == loc1_again.index);
-    require_true(|tbl|::table_is_invocation_local_slice(bufs.b_hdr, @bufs.b_text[..], @bufs.b_starts[..], @bufs.b_lens[..], @bufs.b_locals[..], loc1.index));
+    require_true(intern_result.status == |table|::INTERN_OK && intern_result.index == loc1_again.index);
+    require_true(|table|::table_is_invocation_local_slice(
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..],
+        intern_result.index
+    ));
 
     // Different invocation scope does NOT match even with identical coordinate bytes.
-    require_true(|tbl|::table_init_for_invocation_slice(@mutable bufs.c_hdr, @mutable bufs.c_starts[..], @mutable bufs.c_lens[..], 99u64) == |tbl|::INTERN_OK);
-    let loc2: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(
-        @mutable bufs.c_hdr,
-        @mutable bufs.c_text[..],
-        @mutable bufs.c_starts[..],
-        @mutable bufs.c_lens[..],
-        @mutable bufs.c_locals[..],
-        @bufs.buf[..],
+    require_true(|table|::table_init_for_invocation_slice(@mutable buffers.c_hdr, @mutable buffers.c_starts[..], @mutable buffers.c_lens[..], 99u64) == |table|::INTERN_OK);
+    let intern_result_2: |table|::InternResult = |table|::table_intern_invocation_local_slice(
+        @mutable buffers.c_hdr,
+        @mutable buffers.c_text[..],
+        @mutable buffers.c_starts[..],
+        @mutable buffers.c_lens[..],
+        @mutable buffers.c_locals[..],
+        @buffers.buf[..],
         3u64
     );
-    require_true(|tbl|::table_same_invocation_declaration_slice(
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..],
-        loc1.index,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..],
-        loc1.index
+    require_true(|table|::table_same_invocation_declaration_slice(
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..],
+        intern_result.index,
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..],
+        intern_result.index
     ));
-    require_true(!|tbl|::table_same_invocation_declaration_slice(
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..],
-        loc1.index,
-        bufs.c_hdr,
-        @bufs.c_text[..],
-        @bufs.c_starts[..],
-        @bufs.c_lens[..],
-        @bufs.c_locals[..],
-        loc2.index
+    require_true(!|table|::table_same_invocation_declaration_slice(
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..],
+        intern_result.index,
+        buffers.c_hdr,
+        @buffers.c_text[..],
+        @buffers.c_starts[..],
+        @buffers.c_lens[..],
+        @buffers.c_locals[..],
+        intern_result_2.index
     ));
 }
 
 // Test 2: Mirrors declarations.rs unit test: nominal_identity_compares_content_in_each_owning_table.
 public machine nominal_identity_cross_table_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
 {
-    require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
-    require_true(|tbl|::table_init_portable_slice(@mutable bufs.b_hdr, @mutable bufs.b_starts[..], @mutable bufs.b_lens[..]) == |tbl|::INTERN_OK);
+    require_true(|table|::table_init_portable_slice(@mutable buffers.a_hdr, @mutable buffers.a_starts[..], @mutable buffers.a_lens[..]) == |table|::INTERN_OK);
+    require_true(|table|::table_init_portable_slice(@mutable buffers.b_hdr, @mutable buffers.b_starts[..], @mutable buffers.b_lens[..]) == |table|::INTERN_OK);
 
     // "first" = [102, 105], "second" = [115, 101].
-    bufs.buf[0u64] = 102u8;
-    bufs.buf[1u64] = 105u8;
-    let c_first: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    buffers.buf[0u64] = 102u8;
+    buffers.buf[1u64] = 105u8;
+    let c_first: u32 = |table|::table_intern_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
     ).index;
 
-    bufs.buf[0u64] = 115u8;
-    bufs.buf[1u64] = 101u8;
-    let c_second: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    buffers.buf[0u64] = 115u8;
+    buffers.buf[1u64] = 101u8;
+    let c_second: u32 = |table|::table_intern_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
     ).index;
-    let o_second: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
+    let o_second: u32 = |table|::table_intern_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
     ).index;
 
-    bufs.buf[0u64] = 102u8;
-    bufs.buf[1u64] = 105u8;
-    let o_first: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
+    buffers.buf[0u64] = 102u8;
+    buffers.buf[1u64] = 105u8;
+    let o_first: u32 = |table|::table_intern_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
     ).index;
 
     // c_first == o_second == 1 numerically, yet they name different strings!
     require_true(c_first == o_second);
-    require_true(!|dec|::nominal_same_identity_as_slice(
+    require_true(!|declarations|::nominal_same_identity_as_slice(
         c_first,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         o_second,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
-    require_true(|dec|::nominal_same_identity_as_slice(
+    require_true(|declarations|::nominal_same_identity_as_slice(
         c_first,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         o_first,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
-    require_true(|dec|::nominal_same_identity_as_slice(
+    require_true(|declarations|::nominal_same_identity_as_slice(
         c_second,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         o_second,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
 
     // ABSENT and out-of-range indices never match.
-    require_true(!|dec|::nominal_same_identity_as_slice(
-        |tbl|::INDEX_ABSENT,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
-        |tbl|::INDEX_ABSENT,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+    require_true(!|declarations|::nominal_same_identity_as_slice(
+        |table|::INDEX_ABSENT,
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
+        |table|::INDEX_ABSENT,
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
-    require_true(!|dec|::nominal_same_identity_as_slice(
+    require_true(!|declarations|::nominal_same_identity_as_slice(
         4294967295u32,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         4294967295u32,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
-    require_true(!|dec|::nominal_same_identity_as_slice(
+    require_true(!|declarations|::nominal_same_identity_as_slice(
         c_first,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         4294967295u32,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
 }
 
 // Test 3: CheckedMachineDeclaration selection matching and cross-table structural equality.
 public machine checked_machine_declaration_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
 {
-    require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
-    require_true(|tbl|::table_init_portable_slice(@mutable bufs.b_hdr, @mutable bufs.b_starts[..], @mutable bufs.b_lens[..]) == |tbl|::INTERN_OK);
+    require_true(|table|::table_init_portable_slice(@mutable buffers.a_hdr, @mutable buffers.a_starts[..], @mutable buffers.a_lens[..]) == |table|::INTERN_OK);
+    require_true(|table|::table_init_portable_slice(@mutable buffers.b_hdr, @mutable buffers.b_starts[..], @mutable buffers.b_lens[..]) == |table|::INTERN_OK);
 
     // Intern "m1" and "s1" in opposite orders across a and b.
-    bufs.buf[0u64] = 109u8;
-    bufs.buf[1u64] = 49u8;
-    let a_m: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    buffers.buf[0u64] = 109u8;
+    buffers.buf[1u64] = 49u8;
+    let a_m: u32 = |table|::table_intern_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
     ).index;
 
-    bufs.buf[0u64] = 115u8;
-    bufs.buf[1u64] = 49u8;
-    let a_s: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    buffers.buf[0u64] = 115u8;
+    buffers.buf[1u64] = 49u8;
+    let a_s: u32 = |table|::table_intern_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
     ).index;
-    let b_s: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
+    let b_s: u32 = |table|::table_intern_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
         16u64,
-        @bufs.buf[..],
-        2u64
-    ).index;
-
-    bufs.buf[0u64] = 109u8;
-    bufs.buf[1u64] = 49u8;
-    let b_m: u32 = |tbl|::table_intern_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
-        16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
     ).index;
 
-    mutable da: |dec|::CheckedMachineDeclaration;
+    buffers.buf[0u64] = 109u8;
+    buffers.buf[1u64] = 49u8;
+    let b_m: u32 = |table|::table_intern_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
+        16u64,
+        @buffers.buf[..],
+        2u64
+    ).index;
+
+    mutable da: |declarations|::CheckedMachineDeclaration;
     da.
 
     machine = a_m;
@@ -399,7 +413,7 @@ public machine checked_machine_declaration_test(
     da.result_type = a_s;
     da.contract = 777u64;
 
-    mutable db: |dec|::CheckedMachineDeclaration;
+    mutable db: |declarations|::CheckedMachineDeclaration;
     db.
 
     machine = b_m;
@@ -412,186 +426,193 @@ public machine checked_machine_declaration_test(
     db.result_type = b_s;
     db.contract = 777u64;
 
-    require_true(|dec|::checked_declaration_matches_selection(da, a_m, 777u64));
-    require_true(!|dec|::checked_declaration_matches_selection(da, a_m, 0u64));
-    require_true(|dec|::checked_declaration_same_identity_as_slice(
+    require_true(|declarations|::checked_declaration_matches_selection(da, a_m, 777u64));
+    require_true(!|declarations|::checked_declaration_matches_selection(da, a_m, 0u64));
+    require_true(|declarations|::checked_declaration_same_identity_as_slice(
         da,
         @da.parameter_types[0u64..1u64],
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         db,
         @db.parameter_types[0u64..1u64],
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
 
     // Changing contract or suspension flag immediately fails equality.
     db.published_may_suspend = true;
-    require_true(!|dec|::checked_declaration_same_identity_as_slice(
+    require_true(!|declarations|::checked_declaration_same_identity_as_slice(
         da,
         @da.parameter_types[0u64..1u64],
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         db,
         @db.parameter_types[0u64..1u64],
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
 
     // Different parameter counts fail closed.
     db.published_may_suspend = false;
-    require_true(!|dec|::checked_declaration_same_identity_as_slice(
+    require_true(!|declarations|::checked_declaration_same_identity_as_slice(
         da,
         @da.parameter_types[0u64..2u64],
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         db,
         @db.parameter_types[0u64..1u64],
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
 
     // Over-capacity IdentityTableHeader lengths fail closed instead of clamping to slice length.
-    mutable bad_entries_hdr: |tbl|::IdentityTableHeader = bufs.a_hdr;
-    bad_entries_hdr.entries_len = 17u64;
-    require_true(|tbl|::table_index_of_slice(bad_entries_hdr, @bufs.a_text[..], @bufs.a_starts[..], @bufs.a_lens[..], @bufs.buf[..], 2u64) == |tbl|::INDEX_NOT_FOUND);
-    require_true(!|tbl|::table_texts_equal_slice(
-        bad_entries_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
+    mutable bad_entries_header: |table|::IdentityTableHeader = buffers.a_hdr;
+    bad_entries_header.entries_len = 17u64;
+    require_true(|table|::table_index_of_slice(bad_entries_header, @buffers.a_text[..], @buffers.a_starts[..], @buffers.a_lens[..], @buffers.buf[..], 2u64) == |table|::INDEX_NOT_FOUND);
+    require_true(!|table|::table_texts_equal_slice(
+        bad_entries_header,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
         a_m,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
         b_m,
         true
     ));
-    require_true(|tbl|::table_intern_slice(
-        @mutable bad_entries_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    require_true(|table|::table_intern_slice(
+        @mutable bad_entries_header,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
-        @bufs.buf[..],
+        @buffers.buf[..],
         2u64
-    ).status == |tbl|::INTERN_ERR_CAPACITY);
+    ).status == |table|::INTERN_ERR_CAPACITY);
 
-    require_true(|tbl|::table_init_for_invocation_slice(@mutable bufs.c_hdr, @mutable bufs.c_starts[..], @mutable bufs.c_lens[..], 7u64) == |tbl|::INTERN_OK);
-    bufs.c_locals[0u64] = 1u32;
-    bufs.c_hdr.invocation_local_len = 17u64;
-    require_true(!|tbl|::table_is_invocation_local_slice(bufs.c_hdr, @bufs.c_text[..], @bufs.c_starts[..], @bufs.c_lens[..], @bufs.c_locals[..], 1u32));
+    require_true(|table|::table_init_for_invocation_slice(@mutable buffers.c_hdr, @mutable buffers.c_starts[..], @mutable buffers.c_lens[..], 7u64) == |table|::INTERN_OK);
+    buffers.c_locals[0u64] = 1u32;
+    buffers.c_hdr.invocation_local_len = 17u64;
+    require_true(!|table|::table_is_invocation_local_slice(
+        buffers.c_hdr,
+        @buffers.c_text[..],
+        @buffers.c_starts[..],
+        @buffers.c_lens[..],
+        @buffers.c_locals[..],
+        1u32
+    ));
 
-    mutable bad_text_hdr: |tbl|::IdentityTableHeader = bufs.a_hdr;
-    bad_text_hdr.text_len = 257u64;
-    require_true(!|tbl|::table_texts_equal_slice(
-        bad_text_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
+    mutable bad_text_header: |table|::IdentityTableHeader = buffers.a_hdr;
+    bad_text_header.text_len = 257u64;
+    require_true(!|table|::table_texts_equal_slice(
+        bad_text_header,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
         a_m,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
         b_m,
         true
     ));
 }
 
 public machine test_wired_identities_table_entrypoints(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
 {
-    require_true(|tbl|::table_init_portable_slice(@mutable bufs.a_hdr, @mutable bufs.a_starts[..], @mutable bufs.a_lens[..]) == |tbl|::INTERN_OK);
-    require_true(|tbl|::table_init_portable_slice(@mutable bufs.b_hdr, @mutable bufs.b_starts[..], @mutable bufs.b_lens[..]) == |tbl|::INTERN_OK);
-    let ra: |tbl|::InternResult = |tbl|::table_intern_slice(
-        @mutable bufs.a_hdr,
-        @mutable bufs.a_text[..],
-        @mutable bufs.a_starts[..],
-        @mutable bufs.a_lens[..],
+    require_true(|table|::table_init_portable_slice(@mutable buffers.a_hdr, @mutable buffers.a_starts[..], @mutable buffers.a_lens[..]) == |table|::INTERN_OK);
+    require_true(|table|::table_init_portable_slice(@mutable buffers.b_hdr, @mutable buffers.b_starts[..], @mutable buffers.b_lens[..]) == |table|::INTERN_OK);
+    let ra: |table|::InternResult = |table|::table_intern_slice(
+        @mutable buffers.a_hdr,
+        @mutable buffers.a_text[..],
+        @mutable buffers.a_starts[..],
+        @mutable buffers.a_lens[..],
         16u64,
         "alpha",
         5u64
     );
-    let rb: |tbl|::InternResult = |tbl|::table_intern_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
+    let rb: |table|::InternResult = |table|::table_intern_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
         16u64,
         "alpha",
         5u64
     );
-    let rc: |tbl|::InternResult = |tbl|::table_intern_slice(
-        @mutable bufs.b_hdr,
-        @mutable bufs.b_text[..],
-        @mutable bufs.b_starts[..],
-        @mutable bufs.b_lens[..],
+    let intern_result: |table|::InternResult = |table|::table_intern_slice(
+        @mutable buffers.b_hdr,
+        @mutable buffers.b_text[..],
+        @mutable buffers.b_starts[..],
+        @mutable buffers.b_lens[..],
         16u64,
         "beta",
         4u64
     );
-    require_true(!|tbl|::index_is_absent(ra.index));
-    require_true(|tbl|::index_is_absent(|tbl|::INDEX_ABSENT));
-    require_true(|dec|::nominal_same_identity_as_slice(
+    require_true(!|table|::index_is_absent(ra.index));
+    require_true(|table|::index_is_absent(|table|::INDEX_ABSENT));
+    require_true(|declarations|::nominal_same_identity_as_slice(
         ra.index,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
         rb.index,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
-    require_true(!|dec|::nominal_same_identity_as_slice(
+    require_true(!|declarations|::nominal_same_identity_as_slice(
         ra.index,
-        bufs.a_hdr,
-        @bufs.a_text[..],
-        @bufs.a_starts[..],
-        @bufs.a_lens[..],
-        @bufs.a_locals[..],
-        rc.index,
-        bufs.b_hdr,
-        @bufs.b_text[..],
-        @bufs.b_starts[..],
-        @bufs.b_lens[..],
-        @bufs.b_locals[..]
+        buffers.a_hdr,
+        @buffers.a_text[..],
+        @buffers.a_starts[..],
+        @buffers.a_lens[..],
+        @buffers.a_locals[..],
+        intern_result.index,
+        buffers.b_hdr,
+        @buffers.b_text[..],
+        @buffers.b_starts[..],
+        @buffers.b_lens[..],
+        @buffers.b_locals[..]
     ));
 }
 
 data SliceTableBufs {
-    hdr_a: |tbl|::IdentityTableHeader;
+    hdr_a: |table|::IdentityTableHeader;
     text_a: [u8; 512];
     starts_a: [u64; 48];
     lens_a: [u64; 48];
     locals_a: [u32; 24];
-    hdr_b: |tbl|::IdentityTableHeader;
+    hdr_b: |table|::IdentityTableHeader;
     text_b: [u8; 512];
     starts_b: [u64; 48];
     lens_b: [u64; 48];
@@ -622,7 +643,7 @@ machine fill_label_10(
 }
 
 machine intern_many_portable_loop(
-    hdr: @mutable |tbl|::IdentityTableHeader,
+    identity_table_header: @mutable |table|::IdentityTableHeader,
     text: @mutable [u8],
     starts: @mutable [u64],
     lens: @mutable [u64],
@@ -644,10 +665,10 @@ machine intern_many_portable_loop(
                 false -> index
             };
             fill_label_10(scratch, 80u8, logical);
-            let outcome: |tbl|::InternResult = |tbl|::table_intern_slice(hdr, text, starts, lens, 24u64, @scratch[..], 10u64);
-            match outcome.status == |tbl|::INTERN_OK {
+            let outcome: |table|::InternResult = |table|::table_intern_slice(identity_table_header, text, starts, lens, 24u64, @scratch[..], 10u64);
+            match outcome.status == |table|::INTERN_OK {
                 false -> false,
-                true -> intern_many_portable_loop(hdr, text, starts, lens, scratch, index + 1u64, count, reverse)
+                true -> intern_many_portable_loop(identity_table_header, text, starts, lens, scratch, index + 1u64, count, reverse)
             }
         }
     };
@@ -655,7 +676,7 @@ machine intern_many_portable_loop(
 }
 
 machine intern_many_local_loop(
-    hdr: @mutable |tbl|::IdentityTableHeader,
+    identity_table_header: @mutable |table|::IdentityTableHeader,
     text: @mutable [u8],
     starts: @mutable [u64],
     lens: @mutable [u64],
@@ -678,10 +699,18 @@ machine intern_many_local_loop(
                 false -> index
             };
             fill_label_10(scratch, 76u8, logical);
-            let outcome: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(hdr, text, starts, lens, locals, @scratch[..], 10u64);
-            match outcome.status == |tbl|::INTERN_OK {
+            let outcome: |table|::InternResult = |table|::table_intern_invocation_local_slice(
+                identity_table_header,
+                text,
+                starts,
+                lens,
+                locals,
+                @scratch[..],
+                10u64
+            );
+            match outcome.status == |table|::INTERN_OK {
                 false -> false,
-                true -> intern_many_local_loop(hdr, text, starts, lens, locals, scratch, index + 1u64, count, reverse)
+                true -> intern_many_local_loop(identity_table_header, text, starts, lens, locals, scratch, index + 1u64, count, reverse)
             }
         }
     };
@@ -689,11 +718,11 @@ machine intern_many_local_loop(
 }
 
 machine fill_params_pair_loop(
-    params_a: @mutable [u32],
-    params_b: @mutable [u32],
+    parameters_a: @mutable [u32],
+    parameters_b: @mutable [u32],
     index: u64
 )
-    requires index <= 8u64 && params_a.length >= 8u64 && params_b.length >= 8u64
+    requires index <= 8u64 && parameters_a.length >= 8u64 && parameters_b.length >= 8u64
     reaches none
     terminates by 8u64 - index
 {
@@ -701,26 +730,26 @@ machine fill_params_pair_loop(
         true -> {},
         false -> {
             // In table A portable logical k is at slot 1 + k; in table B (reversed) it is at slot 20 - k.
-            params_a[index] = (1u64 + index) as u32;
-            params_b[index] = (20u64 - index) as u32;
-            fill_params_pair_loop(params_a, params_b, index + 1u64)
+            parameters_a[index] = (1u64 + index) as u32;
+            parameters_b[index] = (20u64 - index) as u32;
+            fill_params_pair_loop(parameters_a, parameters_b, index + 1u64)
         }
     };
 }
 
 // Test 4: Unbounded slice APIs exceeding legacy 16-entry / 256-byte / 16-local / 4-param caps.
 public machine test_identities_table_unbounded_slices(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
 {
     mutable st: SliceTableBufs;
     // Empty slice capacity fails closed on init.
-    require_true(|tbl|::table_init_portable_slice(@mutable st.hdr_a, @mutable st.starts_a[0u64..0u64], @mutable st.lens_a[..]) == |tbl|::INTERN_ERR_CAPACITY);
+    require_true(|table|::table_init_portable_slice(@mutable st.hdr_a, @mutable st.starts_a[0u64..0u64], @mutable st.lens_a[..]) == |table|::INTERN_ERR_CAPACITY);
 
-    require_true(|tbl|::table_init_for_invocation_slice(@mutable st.hdr_a, @mutable st.starts_a[..], @mutable st.lens_a[..], 777u64) == |tbl|::INTERN_OK);
-    require_true(|tbl|::table_init_for_invocation_slice(@mutable st.hdr_b, @mutable st.starts_b[..], @mutable st.lens_b[..], 777u64) == |tbl|::INTERN_OK);
+    require_true(|table|::table_init_for_invocation_slice(@mutable st.hdr_a, @mutable st.starts_a[..], @mutable st.lens_a[..], 777u64) == |table|::INTERN_OK);
+    require_true(|table|::table_init_for_invocation_slice(@mutable st.hdr_b, @mutable st.starts_b[..], @mutable st.lens_b[..], 777u64) == |table|::INTERN_OK);
 
     // Intern 20 portable (200 bytes) + 20 invocation-local (200 bytes) = 41 entries & 400 bytes (> 16 / 256 / 16)!
     require_true(intern_many_portable_loop(
@@ -772,10 +801,10 @@ public machine test_identities_table_unbounded_slices(
 
     // Direct facade checks for index_of_slice, is_invocation_local_slice, texts_equal_slice, and same_invocation_declaration_slice.
     fill_label_10(@mutable st.scratch[..], 80u8, 19u64);
-    require_true(|tbl|::table_index_of_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.scratch[..], 10u64) == 20u32);
-    require_true(|tbl|::table_is_invocation_local_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.locals_a[..], 40u32));
-    require_true(!|tbl|::table_is_invocation_local_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.locals_a[..], 20u32));
-    require_true(|tbl|::table_texts_equal_slice(
+    require_true(|table|::table_index_of_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.scratch[..], 10u64) == 20u32);
+    require_true(|table|::table_is_invocation_local_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.locals_a[..], 40u32));
+    require_true(!|table|::table_is_invocation_local_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.locals_a[..], 20u32));
+    require_true(|table|::table_texts_equal_slice(
         st.hdr_a,
         @st.text_a[..],
         @st.starts_a[..],
@@ -788,7 +817,7 @@ public machine test_identities_table_unbounded_slices(
         1u32,
         true
     ));
-    require_true(|tbl|::table_same_invocation_declaration_slice(
+    require_true(|table|::table_same_invocation_declaration_slice(
         st.hdr_a,
         @st.text_a[..],
         @st.starts_a[..],
@@ -804,7 +833,7 @@ public machine test_identities_table_unbounded_slices(
     ));
 
     // Portable logical 19 -> slot 20 in A, slot 1 in B.
-    require_true(|dec|::nominal_same_identity_as_slice(
+    require_true(|declarations|::nominal_same_identity_as_slice(
         20u32,
         st.hdr_a,
         @st.text_a[..],
@@ -819,7 +848,7 @@ public machine test_identities_table_unbounded_slices(
         @st.locals_b[..]
     ));
     // Invocation-local logical 19 -> slot 40 in A, slot 21 in B (same scope 777 -> match!).
-    require_true(|dec|::nominal_same_identity_as_slice(
+    require_true(|declarations|::nominal_same_identity_as_slice(
         40u32,
         st.hdr_a,
         @st.text_a[..],
@@ -834,9 +863,9 @@ public machine test_identities_table_unbounded_slices(
         @st.locals_b[..]
     ));
     // Different invocation scope -> rejected.
-    mutable hdr_b_diff_scope: |tbl|::IdentityTableHeader = st.hdr_b;
-    hdr_b_diff_scope.invocation_scope = 888u64;
-    require_true(!|dec|::nominal_same_identity_as_slice(
+    mutable header_b_diff_scope: |table|::IdentityTableHeader = st.hdr_b;
+    header_b_diff_scope.invocation_scope = 888u64;
+    require_true(!|declarations|::nominal_same_identity_as_slice(
         40u32,
         st.hdr_a,
         @st.text_a[..],
@@ -844,7 +873,7 @@ public machine test_identities_table_unbounded_slices(
         @st.lens_a[..],
         @st.locals_a[..],
         21u32,
-        hdr_b_diff_scope,
+        header_b_diff_scope,
         @st.text_b[..],
         @st.starts_b[..],
         @st.lens_b[..],
@@ -853,7 +882,7 @@ public machine test_identities_table_unbounded_slices(
 
     // Cross-table checked declaration equality with 8 parameter types (> legacy 4-param cap).
     fill_params_pair_loop(@mutable st.params_a[..], @mutable st.params_b[..], 0u64);
-    mutable da: |dec|::CheckedMachineDeclaration;
+    mutable da: |declarations|::CheckedMachineDeclaration;
     da.
 
     machine = 40u32;
@@ -864,7 +893,7 @@ public machine test_identities_table_unbounded_slices(
     da.result_type = 15u32;
     da.contract = 9001u64;
 
-    mutable db: |dec|::CheckedMachineDeclaration;
+    mutable db: |declarations|::CheckedMachineDeclaration;
     db.
 
     machine = 21u32;
@@ -875,7 +904,7 @@ public machine test_identities_table_unbounded_slices(
     db.result_type = 6u32;
     db.contract = 9001u64;
 
-    require_true(|dec|::checked_declaration_same_identity_as_slice(
+    require_true(|declarations|::checked_declaration_same_identity_as_slice(
         da,
         @st.params_a[..],
         st.hdr_a,
@@ -893,7 +922,7 @@ public machine test_identities_table_unbounded_slices(
     ));
     // Mismatch on 8th parameter (index 7, beyond legacy 4) fails closed!
     st.params_b[7u64] = 1u32;
-    require_true(!|dec|::checked_declaration_same_identity_as_slice(
+    require_true(!|declarations|::checked_declaration_same_identity_as_slice(
         da,
         @st.params_a[..],
         st.hdr_a,
@@ -912,7 +941,7 @@ public machine test_identities_table_unbounded_slices(
 
     // Fail-closed capacity checks when text, entry, or local buffers are exhausted.
     fill_label_10(@mutable st.scratch[..], 88u8, 99u64);
-    require_true(|tbl|::table_intern_slice(
+    require_true(|table|::table_intern_slice(
         @mutable st.hdr_a,
         @mutable st.text_a[0u64..405u64],
         @mutable st.starts_a[..],
@@ -920,8 +949,8 @@ public machine test_identities_table_unbounded_slices(
         24u64,
         @st.scratch[..],
         10u64
-    ).status == |tbl|::INTERN_ERR_CAPACITY);
-    require_true(|tbl|::table_intern_slice(
+    ).status == |table|::INTERN_ERR_CAPACITY);
+    require_true(|table|::table_intern_slice(
         @mutable st.hdr_a,
         @mutable st.text_a[..],
         @mutable st.starts_a[0u64..41u64],
@@ -929,8 +958,8 @@ public machine test_identities_table_unbounded_slices(
         24u64,
         @st.scratch[..],
         10u64
-    ).status == |tbl|::INTERN_ERR_CAPACITY);
-    require_true(|tbl|::table_intern_invocation_local_slice(
+    ).status == |table|::INTERN_ERR_CAPACITY);
+    require_true(|table|::table_intern_invocation_local_slice(
         @mutable st.hdr_a,
         @mutable st.text_a[..],
         @mutable st.starts_a[..],
@@ -938,6 +967,6 @@ public machine test_identities_table_unbounded_slices(
         @mutable st.locals_a[0u64..20u64],
         @st.scratch[..],
         10u64
-    ).status == |tbl|::INTERN_ERR_CAPACITY);
-    let _used: u64 = bufs.buf.length;
+    ).status == |table|::INTERN_ERR_CAPACITY);
+    let _used: u64 = buffers.buf.length;
 }

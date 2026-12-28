@@ -3,11 +3,11 @@
 // exact arithmetic/cancellation/decimal/IEEE rounding, ExactFloat special
 // handling, and float_bits utilities matching `source-rust/foundation/bignum/tests.rs`.
 
-use bignum.omg as bn;
-use bignum_ops.omg as bo;
-use bignum_text.omg as bt;
-use float_bits.omg as fb;
-use bignum_spill.omg as bs;
+use bignum.omg;
+use bignum_ops.omg;
+use bignum_text.omg;
+use float_bits.omg;
+use bignum_spill.omg;
 use bignum.omg as be;
 
 public data BignumTestBufs {
@@ -26,8 +26,8 @@ public data BignumTestFn = machine(bufs: @mutable BignumTestBufs) crashes? Trap;
 public machine with_bignum_bufs<const Test: BignumTestFn>()
     crashes? Trap
 {
-    mutable bufs: BignumTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: BignumTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -52,11 +52,11 @@ machine require_true(
 
 machine bytes_equal(
     left_slice: @[u8],
-    a_len: u64,
+    a_length: u64,
     bytes: @[u8]
 ) -> bool8 {
-    transition a_len <= left_slice.length && a_len == bytes.length {
-        true -> loop_cmp(left_slice, bytes, a_len, 0),
+    transition a_length <= left_slice.length && a_length == bytes.length {
+        true -> loop_cmp(left_slice, bytes, a_length, 0),
         _ -> false
     }
 
@@ -99,77 +99,83 @@ public machine test_bigint_ring_shifts_bitwise_and_narrowing(
     crashes? Trap
 {
     // Zero is signless.
-    let third_value: |bn|::BigInt = |bn|::bi_zero();
-    let five: |bn|::BigInt = |bn|::bi_from_i64(5);
-    let diff: |bn|::BigInt = |bn|::bi_sub(five, five);
-    require_true(|bn|::bi_eq(third_value, diff));
-    require_true(!|bn|::bi_is_neg(diff));
-    require_true(|bn|::bi_is_one(|bn|::bi_one()));
-    require_true(!|bn|::bi_is_one(|bn|::bi_from_i64(-1)));
+    let third_value: |bignum|::BigInt = |bignum|::bi_zero();
+    let five: |bignum|::BigInt = |bignum|::bi_from_i64(5);
+    let diff: |bignum|::BigInt = |bignum|::bi_sub(five, five);
+    require_true(|bignum|::bi_eq(third_value, diff));
+    require_true(!|bignum|::bi_is_neg(diff));
+    require_true(|bignum|::bi_is_one(|bignum|::bi_one()));
+    require_true(!|bignum|::bi_is_one(|bignum|::bi_from_i64(-1)));
 
     // Narrowing conversions to u64 and i64.
-    mutable u_out: u64 = 0;
-    mutable i_out: i64 = 0;
-    require_true(|bn|::bi_to_u64(|bn|::bi_from_u64(18446744073709551615u64), @mutable u_out) && u_out == 18446744073709551615u64);
-    require_true(!|bn|::bi_to_u64(|bn|::bi_add(|bn|::bi_from_u64(18446744073709551615u64), |bn|::bi_one()), @mutable u_out));
-    require_true(!|bn|::bi_to_u64(|bn|::bi_from_i64(-1), @mutable u_out));
+    mutable unsigned_output: u64 = 0;
+    mutable signed_output: i64 = 0;
+    require_true(|bignum|::bi_to_u64(|bignum|::bi_from_u64(18446744073709551615u64), @mutable unsigned_output) && unsigned_output == 18446744073709551615u64);
+    require_true(!|bignum|::bi_to_u64(|bignum|::bi_add(|bignum|::bi_from_u64(18446744073709551615u64), |bignum|::bi_one()), @mutable unsigned_output));
+    require_true(!|bignum|::bi_to_u64(|bignum|::bi_from_i64(-1), @mutable unsigned_output));
 
-    require_true(|bn|::bi_to_i64(|bn|::bi_from_i64(9223372036854775807i64), @mutable i_out) && i_out == 9223372036854775807i64);
-    require_true(|bn|::bi_to_i64(|bn|::bi_from_i64(-9223372036854775808i64), @mutable i_out) && i_out == -9223372036854775808i64);
-    require_true(!|bn|::bi_to_i64(|bn|::bi_add(|bn|::bi_from_i64(9223372036854775807i64), |bn|::bi_one()), @mutable i_out));
-    require_true(!|bn|::bi_to_i64(|bn|::bi_sub(|bn|::bi_from_i64(-9223372036854775808i64), |bn|::bi_one()), @mutable i_out));
+    require_true(|bignum|::bi_to_i64(|bignum|::bi_from_i64(9223372036854775807i64), @mutable signed_output) && signed_output == 9223372036854775807i64);
+    require_true(|bignum|::bi_to_i64(|bignum|::bi_from_i64(-9223372036854775808i64), @mutable signed_output) && signed_output == -9223372036854775808i64);
+    require_true(!|bignum|::bi_to_i64(|bignum|::bi_add(|bignum|::bi_from_i64(9223372036854775807i64), |bignum|::bi_one()), @mutable signed_output));
+    require_true(!|bignum|::bi_to_i64(|bignum|::bi_sub(|bignum|::bi_from_i64(-9223372036854775808i64), |bignum|::bi_one()), @mutable signed_output));
 
     // Single-limb fast paths: zero identity, u64::MAX carry add, 1-limb sub, 1x1 -> 2-limb mul.
-    let umax: |bn|::BigInt = |bn|::bi_from_u64(18446744073709551615u64);
-    require_true(|bn|::bi_eq(|bn|::bi_add(third_value, five), five));
-    require_true(|bn|::bi_eq(|bn|::bi_add(five, third_value), five));
-    require_true(|bn|::bi_eq(|bn|::bi_add(umax, umax), |bn|::bi_from_u128_parts(18446744073709551614u64, 1u64)));
-    require_true(|bn|::bi_eq(|bn|::bi_sub(|bn|::bi_from_u64(100), |bn|::bi_from_u64(37)), |bn|::bi_from_u64(63)));
-    require_true(|bn|::bi_eq(|bn|::bi_mul(umax, umax), |bn|::bi_from_u128_parts(1u64, 18446744073709551614u64)));
-    require_true(|bn|::bi_eq(|bn|::bi_mul(|bn|::bi_from_i64(-7), |bn|::bi_from_i64(9)), |bn|::bi_from_i64(-63)));
-    require_true(|bn|::bi_eq(|bn|::bi_mul(|bn|::bi_from_i64(-7), |bn|::bi_from_i64(-9)), |bn|::bi_from_i64(63)));
+    let umax: |bignum|::BigInt = |bignum|::bi_from_u64(18446744073709551615u64);
+    require_true(|bignum|::bi_eq(|bignum|::bi_add(third_value, five), five));
+    require_true(|bignum|::bi_eq(|bignum|::bi_add(five, third_value), five));
+    require_true(|bignum|::bi_eq(|bignum|::bi_add(umax, umax), |bignum|::bi_from_u128_parts(18446744073709551614u64, 1u64)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_sub(|bignum|::bi_from_u64(100), |bignum|::bi_from_u64(37)), |bignum|::bi_from_u64(63)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_mul(umax, umax), |bignum|::bi_from_u128_parts(1u64, 18446744073709551614u64)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_mul(|bignum|::bi_from_i64(-7), |bignum|::bi_from_i64(9)), |bignum|::bi_from_i64(-63)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_mul(|bignum|::bi_from_i64(-7), |bignum|::bi_from_i64(-9)), |bignum|::bi_from_i64(63)));
 
     // Multi-limb mul/div/gcd round-trips.
-    let left: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 100), |bn|::bi_from_u64(7));
-    let right: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 90), |bn|::bi_from_u64(13));
-    let prod: |bn|::BigInt = |bn|::bi_mul(left, right);
-    let dr1: |bn|::BigDivRem = |bn|::bi_div_rem(prod, left);
-    require_true(dr1.ok && |bn|::bi_eq(dr1.q, right) && |bn|::bi_is_zero(dr1.r));
-    let dr2: |bn|::BigDivRem = |bn|::bi_div_rem(prod, right);
-    require_true(dr2.ok && |bn|::bi_eq(dr2.q, left) && |bn|::bi_is_zero(dr2.r));
-    require_true(!|bn|::bi_div_rem(|bn|::bi_from_i64(42), third_value).ok);
+    let left: |bignum|::BigInt = |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_one(), 100), |bignum|::bi_from_u64(7));
+    let right: |bignum|::BigInt = |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_one(), 90), |bignum|::bi_from_u64(13));
+    let prod: |bignum|::BigInt = |bignum|::bi_mul(left, right);
+    let dr1: |bignum|::BigDivRem = |bignum|::bi_div_rem(prod, left);
+    require_true(dr1.ok && |bignum|::bi_eq(dr1.q, right) && |bignum|::bi_is_zero(dr1.r));
+    let dr2: |bignum|::BigDivRem = |bignum|::bi_div_rem(prod, right);
+    require_true(dr2.ok && |bignum|::bi_eq(dr2.q, left) && |bignum|::bi_is_zero(dr2.r));
+    require_true(!|bignum|::bi_div_rem(|bignum|::bi_from_i64(42), third_value).ok);
 
     // GCD (single-limb fast path and multi-limb).
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_from_i64(12), |bn|::bi_from_i64(18)), |bn|::bi_from_u64(6)));
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_from_i64(-12), |bn|::bi_from_i64(18)), |bn|::bi_from_u64(6)));
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(third_value, |bn|::bi_from_u64(5)), |bn|::bi_from_u64(5)));
-    let p100: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 100);
-    let p60: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 60);
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(p100, p60), p60));
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(|bignum|::bi_from_i64(12), |bignum|::bi_from_i64(18)), |bignum|::bi_from_u64(6)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(|bignum|::bi_from_i64(-12), |bignum|::bi_from_i64(18)), |bignum|::bi_from_u64(6)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(third_value, |bignum|::bi_from_u64(5)), |bignum|::bi_from_u64(5)));
+    let p100: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_one(), 100);
+    let p60: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_one(), 60);
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(p100, p60), p60));
 
     // Exact signed arithmetic right shift & two's-complement bitwise ops.
-    let wide: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 257), |bn|::bi_from_u64(17));
-    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(wide, 257), |bn|::bi_one()));
-    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(|bn|::bi_negate(wide), 257), |bn|::bi_from_i64(-2)));
-    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(|bn|::bi_from_i64(-3), 1), |bn|::bi_from_i64(-2)));
-    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(|bn|::bi_from_i64(-4), 1), |bn|::bi_from_i64(-2)));
-    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(|bn|::bi_from_i64(-1), 100), |bn|::bi_from_i64(-1)));
+    let wide: |bignum|::BigInt = |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_one(), 257), |bignum|::bi_from_u64(17));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_shr_bits(wide, 257), |bignum|::bi_one()));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_shr_bits(|bignum|::bi_negate(wide), 257), |bignum|::bi_from_i64(-2)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_shr_bits(|bignum|::bi_from_i64(-3), 1), |bignum|::bi_from_i64(-2)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_shr_bits(|bignum|::bi_from_i64(-4), 1), |bignum|::bi_from_i64(-2)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_shr_bits(|bignum|::bi_from_i64(-1), 100), |bignum|::bi_from_i64(-1)));
 
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(wide, |bn|::bi_from_i64(-1), |bn|::BITWISE_AND), wide));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-3), |bn|::bi_from_i64(5), |bn|::BITWISE_AND), |bn|::bi_from_i64(5)));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-3), |bn|::bi_from_i64(5), |bn|::BITWISE_OR), |bn|::bi_from_i64(-3)));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-3), |bn|::bi_from_i64(5), |bn|::BITWISE_XOR), |bn|::bi_from_i64(-8)));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-5), |bn|::bi_from_i64(-3), |bn|::BITWISE_XOR), |bn|::bi_from_i64(6)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(wide, |bignum|::bi_from_i64(-1), |bignum|::BITWISE_AND), wide));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(|bignum|::bi_from_i64(-3), |bignum|::bi_from_i64(5), |bignum|::BITWISE_AND), |bignum|::bi_from_i64(5)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(|bignum|::bi_from_i64(-3), |bignum|::bi_from_i64(5), |bignum|::BITWISE_OR), |bignum|::bi_from_i64(-3)));
+    require_true(|bignum|::bi_eq(
+        |bignum_ops|::bi_bitwise(|bignum|::bi_from_i64(-3), |bignum|::bi_from_i64(5), |bignum|::BITWISE_XOR),
+        |bignum|::bi_from_i64(-8)
+    ));
+    require_true(|bignum|::bi_eq(
+        |bignum_ops|::bi_bitwise(|bignum|::bi_from_i64(-5), |bignum|::bi_from_i64(-3), |bignum|::BITWISE_XOR),
+        |bignum|::bi_from_i64(6)
+    ));
 
     // 16-limb positive value with bit 1023 set (2^1023) must stay positive under AND/OR,
     // (-2^1023) ^ (2^1023) = -2^1024 overflows 16 limbs, and unknown op >= 3 fails closed.
-    let bit1023: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(1u64), 1023u64);
+    let bit1023: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_from_u64(1u64), 1023u64);
     require_true(bit1023.overflow == 0 && bit1023.neg == 0 && bit1023.len == 16);
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(bit1023, bit1023, |bn|::BITWISE_AND), bit1023));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(bit1023, bit1023, |bn|::BITWISE_OR), bit1023));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_i64(-1), bit1023, |bn|::BITWISE_AND), bit1023));
-    require_true(|bo|::bi_bitwise(|bn|::bi_negate(bit1023), bit1023, |bn|::BITWISE_XOR).overflow != 0);
-    require_true(|bo|::bi_bitwise(|bn|::bi_from_u64(1u64), |bn|::bi_from_u64(2u64), 3u8).overflow != 0);
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(bit1023, bit1023, |bignum|::BITWISE_AND), bit1023));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(bit1023, bit1023, |bignum|::BITWISE_OR), bit1023));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(|bignum|::bi_from_i64(-1), bit1023, |bignum|::BITWISE_AND), bit1023));
+    require_true(|bignum_ops|::bi_bitwise(|bignum|::bi_negate(bit1023), bit1023, |bignum|::BITWISE_XOR).overflow != 0);
+    require_true(|bignum_ops|::bi_bitwise(|bignum|::bi_from_u64(1u64), |bignum|::bi_from_u64(2u64), 3u8).overflow != 0);
 }
 
 public machine test_bigint_decimal_and_radix_round_trips(
@@ -178,49 +184,53 @@ public machine test_bigint_decimal_and_radix_round_trips(
     satisfies BignumTests::run
     crashes? Trap
 {
-    let first_value: |bn|::BigInt = |bt|::bi_from_decimal("0");
-    let low_word: |bt|::BignumWriteResult = |bt|::bi_write_decimal(first_value, @mutable bufs.out[..], 0);
+    let first_value: |bignum|::BigInt = |bignum_text|::bi_from_decimal("0");
+    let low_word: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(first_value, @mutable bufs.out[..], 0);
     require_true(low_word.ok && bytes_equal(@bufs.out[..], low_word.out_len, "0"));
 
-    let v_neg: |bn|::BigInt = |bt|::bi_from_decimal("-340282366920938463463374607431768211456");
-    let r_neg: |bt|::BignumWriteResult = |bt|::bi_write_decimal(v_neg, @mutable bufs.out[..], 0);
+    let v_neg: |bignum|::BigInt = |bignum_text|::bi_from_decimal("-340282366920938463463374607431768211456");
+    let r_neg: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(v_neg, @mutable bufs.out[..], 0);
     require_true(r_neg.ok && bytes_equal(@bufs.out[..], r_neg.out_len, "-340282366920938463463374607431768211456"));
 
-    let v_big: |bn|::BigInt = |bt|::bi_from_decimal("10000000000000000000000000000000000000000000000000000000001");
-    let r_big: |bt|::BignumWriteResult = |bt|::bi_write_decimal(v_big, @mutable bufs.out[..], 0);
+    let v_big: |bignum|::BigInt = |bignum_text|::bi_from_decimal("10000000000000000000000000000000000000000000000000000000001");
+    let r_big: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(v_big, @mutable bufs.out[..], 0);
     require_true(r_big.ok && bytes_equal(@bufs.out[..], r_big.out_len, "10000000000000000000000000000000000000000000000000000000001"));
 
-    require_true(|bt|::bi_from_decimal("").overflow != 0);
-    require_true(|bt|::bi_from_decimal("-").overflow != 0);
-    require_true(|bt|::bi_from_decimal("12x3").overflow != 0);
+    require_true(|bignum_text|::bi_from_decimal("").overflow != 0);
+    require_true(|bignum_text|::bi_from_decimal("-").overflow != 0);
+    require_true(|bignum_text|::bi_from_decimal("12x3").overflow != 0);
 
-    require_true(|bn|::bi_eq(|bt|::bi_from_str_radix("ffffffffffffffff", 16u32), |bn|::bi_from_u64(18446744073709551615u64)));
-    require_true(|bn|::bi_eq(|bt|::bi_from_str_radix("-ff", 16u32), |bn|::bi_from_i64(-255)));
-    require_true(|bn|::bi_eq(|bt|::bi_from_str_radix("10000000000000000", 16u32), |bn|::bi_from_u128_parts(0, 1)));
-    require_true(|bn|::bi_eq(|bt|::bi_from_str_radix("777", 8u32), |bn|::bi_from_i64(511)));
-    require_true(|bn|::bi_eq(|bt|::bi_from_str_radix("1010", 2u32), |bn|::bi_from_i64(10)));
-    require_true(|bt|::bi_from_str_radix("f", 8u32).overflow != 0);
+    require_true(|bignum|::bi_eq(|bignum_text|::bi_from_str_radix("ffffffffffffffff", 16u32), |bignum|::bi_from_u64(18446744073709551615u64)));
+    require_true(|bignum|::bi_eq(|bignum_text|::bi_from_str_radix("-ff", 16u32), |bignum|::bi_from_i64(-255)));
+    require_true(|bignum|::bi_eq(|bignum_text|::bi_from_str_radix("10000000000000000", 16u32), |bignum|::bi_from_u128_parts(0, 1)));
+    require_true(|bignum|::bi_eq(|bignum_text|::bi_from_str_radix("777", 8u32), |bignum|::bi_from_i64(511)));
+    require_true(|bignum|::bi_eq(|bignum_text|::bi_from_str_radix("1010", 2u32), |bignum|::bi_from_i64(10)));
+    require_true(|bignum_text|::bi_from_str_radix("f", 8u32).overflow != 0);
 
     // Single-limb decimal formatting, mul-add, and div_rem_1e9 fast paths.
-    let r_single: |bt|::BignumWriteResult = |bt|::bi_write_decimal(|bn|::bi_from_i64(-7), @mutable bufs.out[..], 0);
+    let r_single: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(|bignum|::bi_from_i64(-7), @mutable bufs.out[..], 0);
     require_true(r_single.ok && bytes_equal(@bufs.out[..], r_single.out_len, "-7"));
-    let r_umax: |bt|::BignumWriteResult = |bt|::bi_write_decimal(|bn|::bi_from_u64(18446744073709551615u64), @mutable bufs.out[..], 0);
+    let r_umax: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(|bignum|::bi_from_u64(18446744073709551615u64), @mutable bufs.out[..], 0);
     require_true(r_umax.ok && bytes_equal(@bufs.out[..], r_umax.out_len, "18446744073709551615"));
-    let r_neg_umax: |bt|::BignumWriteResult = |bt|::bi_write_decimal(|bn|::bi_negate(|bn|::bi_from_u64(18446744073709551615u64)), @mutable bufs.out[..], 0);
+    let r_neg_umax: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(
+        |bignum|::bi_negate(|bignum|::bi_from_u64(18446744073709551615u64)),
+        @mutable bufs.out[..],
+        0
+    );
     require_true(r_neg_umax.ok && bytes_equal(@bufs.out[..], r_neg_umax.out_len, "-18446744073709551615"));
-    require_true(|bn|::bi_eq(|bo|::bi_mul_add_u64(|bn|::bi_zero(), 10u64, 42u64), |bn|::bi_from_u64(42u64)));
-    require_true(|bn|::bi_eq(
-        |bo|::bi_mul_add_u64(|bn|::bi_from_u64(18446744073709551615u64), 18446744073709551615u64, 18446744073709551615u64),
-        |bn|::bi_from_u128_parts(0u64, 18446744073709551615u64)
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_mul_add_u64(|bignum|::bi_zero(), 10u64, 42u64), |bignum|::bi_from_u64(42u64)));
+    require_true(|bignum|::bi_eq(
+        |bignum_ops|::bi_mul_add_u64(|bignum|::bi_from_u64(18446744073709551615u64), 18446744073709551615u64, 18446744073709551615u64),
+        |bignum|::bi_from_u128_parts(0u64, 18446744073709551615u64)
     ));
     mutable rem1e9: u64 = 0u64;
-    let q1e9: |bn|::BigInt = |bo|::bi_div_rem_1e9(|bn|::bi_from_u64(18446744073709551615u64), @mutable rem1e9);
-    require_true(|bn|::bi_eq(q1e9, |bn|::bi_from_u64(18446744073u64)) && rem1e9 == 709551615u64);
-    require_true(|bo|::bi_div_rem_1e9(|bn|::bi_overflow(), @mutable rem1e9).overflow != 0 && rem1e9 == 0u64);
-    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(|bn|::bi_from_u64(1024u64), 3u64), |bn|::bi_from_u64(128u64)));
-    require_true(|bn|::bi_eq(
-        |bo|::bi_shr_bits(|bn|::bi_negate(|bn|::bi_from_u64(18446744073709551615u64)), 1u64),
-        |bn|::bi_negate(|bn|::bi_from_u64(9223372036854775808u64))
+    let q1e9: |bignum|::BigInt = |bignum_ops|::bi_div_rem_1e9(|bignum|::bi_from_u64(18446744073709551615u64), @mutable rem1e9);
+    require_true(|bignum|::bi_eq(q1e9, |bignum|::bi_from_u64(18446744073u64)) && rem1e9 == 709551615u64);
+    require_true(|bignum_ops|::bi_div_rem_1e9(|bignum|::bi_overflow(), @mutable rem1e9).overflow != 0 && rem1e9 == 0u64);
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_shr_bits(|bignum|::bi_from_u64(1024u64), 3u64), |bignum|::bi_from_u64(128u64)));
+    require_true(|bignum|::bi_eq(
+        |bignum_ops|::bi_shr_bits(|bignum|::bi_negate(|bignum|::bi_from_u64(18446744073709551615u64)), 1u64),
+        |bignum|::bi_negate(|bignum|::bi_from_u64(9223372036854775808u64))
     ));
 }
 
@@ -230,38 +240,38 @@ public machine test_rational_exact_arithmetic_and_display(
     satisfies BignumTests::run
     crashes? Trap
 {
-    let seven: |bn|::BigRational = |bn|::br_from_i64(7);
-    let two: |bn|::BigRational = |bn|::br_from_i64(2);
-    let quotient: |bn|::BigRational = |bn|::br_div(seven, two);
-    mutable exact: |bn|::BigInt = |bn|::bi_zero();
-    require_true(!|bn|::br_to_integer_exact(quotient, @mutable exact));
-    require_true(|bn|::bi_eq(|bn|::br_truncate_to_integer(quotient), |bn|::bi_from_i64(3)));
+    let seven: |bignum|::BigRational = |bignum|::br_from_i64(7);
+    let two: |bignum|::BigRational = |bignum|::br_from_i64(2);
+    let quotient: |bignum|::BigRational = |bignum|::br_div(seven, two);
+    mutable exact: |bignum|::BigInt = |bignum|::bi_zero();
+    require_true(!|bignum|::br_to_integer_exact(quotient, @mutable exact));
+    require_true(|bignum|::bi_eq(|bignum|::br_truncate_to_integer(quotient), |bignum|::bi_from_i64(3)));
 
-    let r_q: |bt|::BignumWriteResult = |bt|::br_write_display(quotient, @mutable bufs.out[..], 0);
+    let r_q: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(quotient, @mutable bufs.out[..], 0);
     require_true(r_q.ok && bytes_equal(@bufs.out[..], r_q.out_len, "7/2"));
 
-    require_true(|bn|::br_to_integer_exact(|bn|::br_mul(quotient, two), @mutable exact) && |bn|::bi_eq(exact, |bn|::bi_from_i64(7)));
-    require_true(|bn|::br_to_integer_exact(|bn|::br_add(quotient, quotient), @mutable exact) && |bn|::bi_eq(exact, |bn|::bi_from_i64(7)));
-    require_true(|bn|::br_to_integer_exact(|bn|::br_sub(quotient, quotient), @mutable exact) && |bn|::bi_is_zero(exact));
-    require_true(|bn|::br_div(seven, |bn|::br_zero()).valid == 0);
+    require_true(|bignum|::br_to_integer_exact(|bignum|::br_mul(quotient, two), @mutable exact) && |bignum|::bi_eq(exact, |bignum|::bi_from_i64(7)));
+    require_true(|bignum|::br_to_integer_exact(|bignum|::br_add(quotient, quotient), @mutable exact) && |bignum|::bi_eq(exact, |bignum|::bi_from_i64(7)));
+    require_true(|bignum|::br_to_integer_exact(|bignum|::br_sub(quotient, quotient), @mutable exact) && |bignum|::bi_is_zero(exact));
+    require_true(|bignum|::br_div(seven, |bignum|::br_zero()).valid == 0);
 
     // Sign and fraction normalization.
-    let f1: |bn|::BigRational = |bn|::br_div(|bn|::br_from_i64(-6), |bn|::br_from_i64(8));
-    let rf1: |bt|::BignumWriteResult = |bt|::br_write_display(f1, @mutable bufs.out[..], 0);
+    let f1: |bignum|::BigRational = |bignum|::br_div(|bignum|::br_from_i64(-6), |bignum|::br_from_i64(8));
+    let rf1: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(f1, @mutable bufs.out[..], 0);
     require_true(rf1.ok && bytes_equal(@bufs.out[..], rf1.out_len, "-3/4"));
 
-    let f2: |bn|::BigRational = |bn|::br_div(|bn|::br_from_i64(-6), |bn|::br_from_i64(-8));
-    let rf2: |bt|::BignumWriteResult = |bt|::br_write_display(f2, @mutable bufs.out[..], 0);
+    let f2: |bignum|::BigRational = |bignum|::br_div(|bignum|::br_from_i64(-6), |bignum|::br_from_i64(-8));
+    let rf2: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(f2, @mutable bufs.out[..], 0);
     require_true(rf2.ok && bytes_equal(@bufs.out[..], rf2.out_len, "3/4"));
 
-    let neg_z: |bn|::BigRational = |bt|::br_from_decimal("-0.000");
-    let rnz: |bt|::BignumWriteResult = |bt|::br_write_display(neg_z, @mutable bufs.out[..], 0);
+    let neg_z: |bignum|::BigRational = |bignum_text|::br_from_decimal("-0.000");
+    let rnz: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(neg_z, @mutable bufs.out[..], 0);
     require_true(rnz.ok && bytes_equal(@bufs.out[..], rnz.out_len, "0"));
-    require_true(|bn|::br_is_neg(neg_z));
-    require_true(|bn|::br_to_integer_exact(neg_z, @mutable exact) && |bn|::bi_is_zero(exact));
+    require_true(|bignum|::br_is_neg(neg_z));
+    require_true(|bignum|::br_to_integer_exact(neg_z, @mutable exact) && |bignum|::bi_is_zero(exact));
 
-    let dec: |bn|::BigRational = |bt|::br_from_decimal("1.2500");
-    let rdec: |bt|::BignumWriteResult = |bt|::br_write_display(dec, @mutable bufs.out[..], 0);
+    let dec: |bignum|::BigRational = |bignum_text|::br_from_decimal("1.2500");
+    let rdec: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(dec, @mutable bufs.out[..], 0);
     require_true(rdec.ok && bytes_equal(@bufs.out[..], rdec.out_len, "5/4"));
 }
 
@@ -272,53 +282,57 @@ public machine test_rational_ieee_rounding_and_exact_float(
     crashes? Trap
 {
     // 0.1 + 0.2 == 0.3 exact in IEEE binary64 (0x3FD3_3333_3333_3333 = 4599075939470750515).
-    let tenth: |bn|::BigRational = |bt|::br_from_decimal("0.1");
-    let two_tenths: |bn|::BigRational = |bt|::br_from_decimal("0.2");
-    let sum: |bn|::BigRational = |bn|::br_add(tenth, two_tenths);
-    require_true(|bn|::br_to_f64_bits(sum, |bn|::IEEE_RNE) == 4599075939470750515u64);
+    let tenth: |bignum|::BigRational = |bignum_text|::br_from_decimal("0.1");
+    let two_tenths: |bignum|::BigRational = |bignum_text|::br_from_decimal("0.2");
+    let sum: |bignum|::BigRational = |bignum|::br_add(tenth, two_tenths);
+    require_true(|bignum|::br_to_f64_bits(sum, |bignum|::IEEE_RNE) == 4599075939470750515u64);
 
     // 1/3 -> binary32 0x3EAA_AAAB (1051372203).
-    let third: |bn|::BigRational = |bn|::br_div(|bn|::br_from_i64(1), |bn|::br_from_i64(3));
-    require_true(|bn|::br_to_f32_bits(third, |bn|::IEEE_RNE) == 1051372203u32);
+    let third: |bignum|::BigRational = |bignum|::br_div(|bignum|::br_from_i64(1), |bignum|::br_from_i64(3));
+    require_true(|bignum|::br_to_f32_bits(third, |bignum|::IEEE_RNE) == 1051372203u32);
 
     // Ties-to-even witnesses for binary32.
-    let witness: |bn|::BigRational = |bt|::br_from_decimal("8388609.499999999999999");
-    require_true(|bn|::br_to_f32_bits(witness, |bn|::IEEE_RNE) == 1258291201u32); // 0x4b00_0001
+    let witness: |bignum|::BigRational = |bignum_text|::br_from_decimal("8388609.499999999999999");
+    require_true(|bignum|::br_to_f32_bits(witness, |bignum|::IEEE_RNE) == 1258291201u32); // 0x4b00_0001
 
-    let halfway: |bn|::BigRational = |bt|::br_from_decimal("1.000000059604644775390625");
-    require_true(|bn|::br_to_f32_bits(halfway, |bn|::IEEE_RNE) == 1065353216u32); // 1.0f32
+    let halfway: |bignum|::BigRational = |bignum_text|::br_from_decimal("1.000000059604644775390625");
+    require_true(|bignum|::br_to_f32_bits(halfway, |bignum|::IEEE_RNE) == 1065353216u32); // 1.0f32
 
-    let above: |bn|::BigRational = |bt|::br_from_decimal("1.0000000596046447753906250000000000000000000000001");
-    require_true(|bn|::br_to_f32_bits(above, |bn|::IEEE_RNE) == 1065353217u32); // 1.0f32 + 1 ulp
+    let above: |bignum|::BigRational = |bignum_text|::br_from_decimal("1.0000000596046447753906250000000000000000000000001");
+    require_true(|bignum|::br_to_f32_bits(above, |bignum|::IEEE_RNE) == 1065353217u32); // 1.0f32 + 1 ulp
 
     // Signed zero, underflow, min subnormal, overflow to infinity.
-    let nz: |bn|::BigRational = |bt|::br_from_decimal("-0.0");
-    require_true(|bn|::br_to_f32_bits(nz, |bn|::IEEE_RNE) == 2147483648u32); // 1 << 31
-    let tiny: |bn|::BigRational = |bt|::br_from_decimal("1e-50");
-    require_true(|bn|::br_to_f32_bits(tiny, |bn|::IEEE_RNE) == 0u32);
-    let min_sub: |bn|::BigRational = |bt|::br_from_decimal("1.401298464324817070923729583289916131280261941876515771757068283e-45");
-    require_true(|bn|::br_to_f32_bits(min_sub, |bn|::IEEE_RNE) == 1u32);
-    let huge: |bn|::BigRational = |bt|::br_from_decimal("1e100");
-    require_true(|fb|::f32_is_inf_bits(|bn|::br_to_f32_bits(huge, |bn|::IEEE_RNE)));
+    let nz: |bignum|::BigRational = |bignum_text|::br_from_decimal("-0.0");
+    require_true(|bignum|::br_to_f32_bits(nz, |bignum|::IEEE_RNE) == 2147483648u32); // 1 << 31
+    let tiny: |bignum|::BigRational = |bignum_text|::br_from_decimal("1e-50");
+    require_true(|bignum|::br_to_f32_bits(tiny, |bignum|::IEEE_RNE) == 0u32);
+    let minimum_f32_subnormal: |bignum|::BigRational = |bignum_text|::br_from_decimal("1.401298464324817070923729583289916131280261941876515771757068283e-45");
+    require_true(|bignum|::br_to_f32_bits(minimum_f32_subnormal, |bignum|::IEEE_RNE) == 1u32);
+    let huge: |bignum|::BigRational = |bignum_text|::br_from_decimal("1e100");
+    require_true(|float_bits|::f32_is_inf_bits(|bignum|::br_to_f32_bits(huge, |bignum|::IEEE_RNE)));
 
     // ExactFloat special arithmetic and all 12 special spellings.
-    require_true(|bt|::ef_accepts_decimal("NaN") && |bt|::ef_accepts_decimal("+NaN") && |bt|::ef_accepts_decimal("-NaN"));
-    require_true(|bt|::ef_accepts_decimal("nan") && |bt|::ef_accepts_decimal("+nan") && |bt|::ef_accepts_decimal("-nan"));
-    require_true(|bt|::ef_accepts_decimal("inf") && |bt|::ef_accepts_decimal("+inf") && |bt|::ef_accepts_decimal("-inf"));
-    require_true(|bt|::ef_accepts_decimal("infinity") && |bt|::ef_accepts_decimal("+infinity") && |bt|::ef_accepts_decimal("-infinity"));
-    require_true(!|bt|::ef_accepts_decimal("not_a_float") && !|bt|::ef_accepts_decimal("NaX") && !|bt|::ef_accepts_decimal("+in") && !|bt|::ef_accepts_decimal("-infinitX"));
-    let ef_z: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal("0.0");
-    let ef_nz: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal("-0.0");
-    let ef_one: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal("1.0");
+    require_true(|bignum_text|::ef_accepts_decimal("NaN") && |bignum_text|::ef_accepts_decimal("+NaN") && |bignum_text|::ef_accepts_decimal("-NaN"));
+    require_true(|bignum_text|::ef_accepts_decimal("nan") && |bignum_text|::ef_accepts_decimal("+nan") && |bignum_text|::ef_accepts_decimal("-nan"));
+    require_true(|bignum_text|::ef_accepts_decimal("inf") && |bignum_text|::ef_accepts_decimal("+inf") && |bignum_text|::ef_accepts_decimal("-inf"));
+    require_true(|bignum_text|::ef_accepts_decimal("infinity") && |bignum_text|::ef_accepts_decimal("+infinity") && |bignum_text|::ef_accepts_decimal("-infinity"));
+    require_true(!|bignum_text|::ef_accepts_decimal("not_a_float") && !|bignum_text|::ef_accepts_decimal("NaX") && !|bignum_text|::ef_accepts_decimal("+in")
+        && !|bignum_text|::ef_accepts_decimal("-infinitX"));
+    let ef_z: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal("0.0");
+    let ef_nz: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal("-0.0");
+    let ef_one: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal("1.0");
     require_true(ef_z.ok && ef_nz.ok && ef_one.ok);
-    require_true(|fb|::f64_is_nan_bits(|bn|::ef_to_f64_bits(|bn|::ef_div(ef_z.value, ef_z.value), |bn|::IEEE_RNE)));
-    let pos_inf: |bn|::ExactFloat = |bn|::ef_div(ef_one.value, ef_z.value);
-    let neg_inf: |bn|::ExactFloat = |bn|::ef_div(ef_one.value, ef_nz.value);
-    require_true(|bn|::ef_to_f32_bits(pos_inf, |bn|::IEEE_RNE) == 2139095040u32); // +inf
-    require_true(|bn|::ef_to_f32_bits(neg_inf, |bn|::IEEE_RNE) == 4286578688u32); // -inf
-    require_true(|fb|::f64_is_nan_bits(|bn|::ef_to_f64_bits(|bn|::ef_add(pos_inf, neg_inf, |bn|::IEEE_RNE), |bn|::IEEE_RNE)));
-    require_true(|bn|::ef_to_f32_bits(|bn|::ef_div(ef_z.value, pos_inf), |bn|::IEEE_RNE) == 0u32);
-    require_true(|bn|::ef_equal_value(ef_z.value, ef_nz.value));
+    require_true(|float_bits|::f64_is_nan_bits(|bignum|::ef_to_f64_bits(|bignum|::ef_div(ef_z.value, ef_z.value), |bignum|::IEEE_RNE)));
+    let positive_infinity: |bignum|::ExactFloat = |bignum|::ef_div(ef_one.value, ef_z.value);
+    let negative_infinity: |bignum|::ExactFloat = |bignum|::ef_div(ef_one.value, ef_nz.value);
+    require_true(|bignum|::ef_to_f32_bits(positive_infinity, |bignum|::IEEE_RNE) == 2139095040u32); // +inf
+    require_true(|bignum|::ef_to_f32_bits(negative_infinity, |bignum|::IEEE_RNE) == 4286578688u32); // -inf
+    require_true(|float_bits|::f64_is_nan_bits(|bignum|::ef_to_f64_bits(
+        |bignum|::ef_add(positive_infinity, negative_infinity, |bignum|::IEEE_RNE),
+        |bignum|::IEEE_RNE
+    )));
+    require_true(|bignum|::ef_to_f32_bits(|bignum|::ef_div(ef_z.value, positive_infinity), |bignum|::IEEE_RNE) == 0u32);
+    require_true(|bignum|::ef_equal_value(ef_z.value, ef_nz.value));
 }
 
 public machine test_canonical_words_u128_parts_and_same_den_fast_paths(
@@ -329,122 +343,129 @@ public machine test_canonical_words_u128_parts_and_same_den_fast_paths(
 {
     // Canonical word decoding matches BigInt::from_canonical_words.
     let empty_words: [u64; 0] = [];
-    let zero_ok: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @empty_words[..]);
-    require_true(zero_ok.overflow == 0 && |bn|::bi_is_zero(zero_ok));
-    require_true(|bn|::bi_from_canonical_words(true, @empty_words[..]).overflow != 0);
+    let zero_ok: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @empty_words[..]);
+    require_true(zero_ok.overflow == 0 && |bignum|::bi_is_zero(zero_ok));
+    require_true(|bignum|::bi_from_canonical_words(true, @empty_words[..]).overflow != 0);
 
     let trailing_zero: [u64; 2] = [7u64, 0u64];
-    require_true(|bn|::bi_from_canonical_words(false, @trailing_zero[..]).overflow != 0);
+    require_true(|bignum|::bi_from_canonical_words(false, @trailing_zero[..]).overflow != 0);
     let single_zero: [u64; 1] = [0u64];
-    require_true(|bn|::bi_from_canonical_words(false, @single_zero[..]).overflow != 0);
-    require_true(|bn|::bi_from_canonical_words(true, @single_zero[..]).overflow != 0);
+    require_true(|bignum|::bi_from_canonical_words(false, @single_zero[..]).overflow != 0);
+    require_true(|bignum|::bi_from_canonical_words(true, @single_zero[..]).overflow != 0);
 
     let two_limbs: [u64; 2] = [19u64, 7u64];
-    let pos_wide: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @two_limbs[..]);
-    let neg_wide: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @two_limbs[..]);
-    require_true(pos_wide.overflow == 0 && |bn|::bi_eq(pos_wide, |bn|::bi_from_u128_parts(19u64, 7u64)));
-    require_true(neg_wide.overflow == 0 && |bn|::bi_eq(neg_wide, |bn|::bi_negate(pos_wide)));
+    let positive_wide: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @two_limbs[..]);
+    let negative_wide: |bignum|::BigInt = |bignum|::bi_from_canonical_words(true, @two_limbs[..]);
+    require_true(positive_wide.overflow == 0 && |bignum|::bi_eq(positive_wide, |bignum|::bi_from_u128_parts(19u64, 7u64)));
+    require_true(negative_wide.overflow == 0 && |bignum|::bi_eq(negative_wide, |bignum|::bi_negate(positive_wide)));
 
     // 128-bit unsigned and signed narrowing boundaries.
-    mutable u128_out: |bn|::U128Parts = |bn|::U128Parts { lo: 0, hi: 0 };
-    require_true(|bn|::bi_to_u128_parts(pos_wide, @mutable u128_out) && u128_out.lo == 19u64 && u128_out.hi == 7u64);
-    require_true(!|bn|::bi_to_u128_parts(neg_wide, @mutable u128_out));
-    let three_limb: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 128);
-    require_true(!|bn|::bi_to_u128_parts(three_limb, @mutable u128_out));
+    mutable u128_output: |bignum|::U128Parts = |bignum|::U128Parts { lo: 0, hi: 0 };
+    require_true(|bignum|::bi_to_u128_parts(positive_wide, @mutable u128_output) && u128_output.lo == 19u64 && u128_output.hi == 7u64);
+    require_true(!|bignum|::bi_to_u128_parts(negative_wide, @mutable u128_output));
+    let three_limb: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_one(), 128);
+    require_true(!|bignum|::bi_to_u128_parts(three_limb, @mutable u128_output));
 
-    mutable i128_out: |bn|::I128Parts = |bn|::I128Parts { lo: 0, hi: 0, neg: false };
-    let i128_max_bi: |bn|::BigInt = |bn|::bi_from_u128_parts(18446744073709551615u64, 9223372036854775807u64);
-    let i128_min_bi: |bn|::BigInt = |bn|::bi_negate(|bn|::bi_from_u128_parts(0u64, 9223372036854775808u64));
-    require_true(|bn|::bi_to_i128_parts(i128_max_bi, @mutable i128_out) && !i128_out.neg && i128_out.hi == 9223372036854775807u64);
-    require_true(|bn|::bi_to_i128_parts(i128_min_bi, @mutable i128_out) && i128_out.neg && i128_out.hi == 9223372036854775808u64 && i128_out.lo == 0u64);
-    require_true(!|bn|::bi_to_i128_parts(|bn|::bi_add(i128_max_bi, |bn|::bi_one()), @mutable i128_out));
-    require_true(!|bn|::bi_to_i128_parts(|bn|::bi_sub(i128_min_bi, |bn|::bi_one()), @mutable i128_out));
+    mutable i128_output: |bignum|::I128Parts = |bignum|::I128Parts { lo: 0, hi: 0, neg: false };
+    let maximum_i128_integer: |bignum|::BigInt = |bignum|::bi_from_u128_parts(18446744073709551615u64, 9223372036854775807u64);
+    let minimum_i128_integer: |bignum|::BigInt = |bignum|::bi_negate(|bignum|::bi_from_u128_parts(0u64, 9223372036854775808u64));
+    require_true(|bignum|::bi_to_i128_parts(maximum_i128_integer, @mutable i128_output) && !i128_output.neg && i128_output.hi == 9223372036854775807u64);
+    require_true(|bignum|::bi_to_i128_parts(minimum_i128_integer, @mutable i128_output) && i128_output.neg && i128_output.hi == 9223372036854775808u64
+        && i128_output.lo == 0u64);
+    require_true(!|bignum|::bi_to_i128_parts(|bignum|::bi_add(maximum_i128_integer, |bignum|::bi_one()), @mutable i128_output));
+    require_true(!|bignum|::bi_to_i128_parts(|bignum|::bi_sub(minimum_i128_integer, |bignum|::bi_one()), @mutable i128_output));
 
     // POW10 table fast path (0..=19) and binary exponentiation crossover (20).
-    require_true(|bn|::bi_eq(|bo|::bi_pow10(0), |bn|::bi_one()));
-    require_true(|bn|::bi_eq(|bo|::bi_pow10(9), |bn|::bi_from_u64(1000000000u64)));
-    require_true(|bn|::bi_eq(|bo|::bi_pow10(19), |bn|::bi_from_u64(10000000000000000000u64)));
-    require_true(|bn|::bi_eq(|bo|::bi_pow10(20), |bn|::bi_mul(|bn|::bi_from_u64(10000000000000000000u64), |bn|::bi_from_u64(10u64))));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_pow10(0), |bignum|::bi_one()));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_pow10(9), |bignum|::bi_from_u64(1000000000u64)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_pow10(19), |bignum|::bi_from_u64(10000000000000000000u64)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_pow10(20), |bignum|::bi_mul(|bignum|::bi_from_u64(10000000000000000000u64), |bignum|::bi_from_u64(10u64))));
 
     // BigRational same-denominator and zero fast paths.
-    let q1: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(3), |bn|::bi_from_i64(8));
-    let q2: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(8));
-    require_true(|bn|::br_cmp(q1, q2) == |bn|::CMP_LT);
-    require_true(|bn|::br_cmp(q2, q1) == |bn|::CMP_GT);
-    require_true(|bn|::br_eq(|bn|::br_add(q1, q2), |bn|::br_from_i64(1)));
-    require_true(|bn|::br_eq(|bn|::br_sub(q2, q1), |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(4))));
-    require_true(|bn|::br_eq(|bn|::br_add(|bn|::br_zero(), q1), q1));
-    require_true(|bn|::br_eq(|bn|::br_add(q1, |bn|::br_zero()), q1));
-    let nz_prod: |bn|::BigRational = |bn|::br_mul(|bn|::br_signed_zero(true), q1);
-    require_true(|bn|::br_is_zero(nz_prod) && |bn|::br_is_neg(nz_prod));
+    let q1: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(3), |bignum|::bi_from_i64(8));
+    let q2: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(5), |bignum|::bi_from_i64(8));
+    require_true(|bignum|::br_cmp(q1, q2) == |bignum|::CMP_LT);
+    require_true(|bignum|::br_cmp(q2, q1) == |bignum|::CMP_GT);
+    require_true(|bignum|::br_eq(|bignum|::br_add(q1, q2), |bignum|::br_from_i64(1)));
+    require_true(|bignum|::br_eq(|bignum|::br_sub(q2, q1), |bignum|::br_new(|bignum|::bi_from_i64(1), |bignum|::bi_from_i64(4))));
+    require_true(|bignum|::br_eq(|bignum|::br_add(|bignum|::br_zero(), q1), q1));
+    require_true(|bignum|::br_eq(|bignum|::br_add(q1, |bignum|::br_zero()), q1));
+    let nz_product: |bignum|::BigRational = |bignum|::br_mul(|bignum|::br_signed_zero(true), q1);
+    require_true(|bignum|::br_is_zero(nz_product) && |bignum|::br_is_neg(nz_product));
 
     // Unit-denominator add/sub and cross-cancelled mul/div fast paths.
-    let int_neg3: |bn|::BigRational = |bn|::br_from_i64(-3);
-    let frac_5_7: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(7));
-    require_true(|bn|::br_eq(|bn|::br_add(int_neg3, frac_5_7), |bn|::br_new(|bn|::bi_from_i64(-16), |bn|::bi_from_i64(7))));
-    require_true(|bn|::br_eq(|bn|::br_add(frac_5_7, int_neg3), |bn|::br_new(|bn|::bi_from_i64(-16), |bn|::bi_from_i64(7))));
-    require_true(|bn|::br_eq(|bn|::br_sub(int_neg3, frac_5_7), |bn|::br_new(|bn|::bi_from_i64(-26), |bn|::bi_from_i64(7))));
-    let r_a: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(-14), |bn|::bi_from_i64(15));
-    let r_b: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(25), |bn|::bi_from_i64(21));
-    require_true(|bn|::br_eq(|bn|::br_mul(r_a, r_b), |bn|::br_new(|bn|::bi_from_i64(-10), |bn|::bi_from_i64(9))));
-    require_true(|bn|::br_eq(|bn|::br_div(r_a, r_b), |bn|::br_new(|bn|::bi_from_i64(-98), |bn|::bi_from_i64(125))));
+    let negative_three: |bignum|::BigRational = |bignum|::br_from_i64(-3);
+    let frac_5_7: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(5), |bignum|::bi_from_i64(7));
+    require_true(|bignum|::br_eq(|bignum|::br_add(negative_three, frac_5_7), |bignum|::br_new(|bignum|::bi_from_i64(-16), |bignum|::bi_from_i64(7))));
+    require_true(|bignum|::br_eq(|bignum|::br_add(frac_5_7, negative_three), |bignum|::br_new(|bignum|::bi_from_i64(-16), |bignum|::bi_from_i64(7))));
+    require_true(|bignum|::br_eq(|bignum|::br_sub(negative_three, frac_5_7), |bignum|::br_new(|bignum|::bi_from_i64(-26), |bignum|::bi_from_i64(7))));
+    let r_a: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(-14), |bignum|::bi_from_i64(15));
+    let r_b: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(25), |bignum|::bi_from_i64(21));
+    require_true(|bignum|::br_eq(|bignum|::br_mul(r_a, r_b), |bignum|::br_new(|bignum|::bi_from_i64(-10), |bignum|::bi_from_i64(9))));
+    require_true(|bignum|::br_eq(|bignum|::br_div(r_a, r_b), |bignum|::br_new(|bignum|::bi_from_i64(-98), |bignum|::bi_from_i64(125))));
     let dec_trail: [u8; 10] = [49u8, 50u8, 46u8, 53u8, 48u8, 48u8, 48u8, 101u8, 45u8, 49u8]; // "12.5000e-1"
-    require_true(|bn|::br_eq(|bt|::br_from_decimal(@dec_trail[..]), |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(4))));
+    require_true(|bignum|::br_eq(|bignum_text|::br_from_decimal(@dec_trail[..]), |bignum|::br_new(|bignum|::bi_from_i64(5), |bignum|::bi_from_i64(4))));
     let dec_whole_z: [u8; 8] = [49u8, 50u8, 48u8, 48u8, 48u8, 101u8, 45u8, 53u8]; // "12000e-5"
-    require_true(|bn|::br_eq(|bt|::br_from_decimal(@dec_whole_z[..]), |bn|::br_new(|bn|::bi_from_i64(3), |bn|::bi_from_i64(25))));
+    require_true(|bignum|::br_eq(|bignum_text|::br_from_decimal(@dec_whole_z[..]), |bignum|::br_new(|bignum|::bi_from_i64(3), |bignum|::bi_from_i64(25))));
 
     // Knuth TAOCP rational add/sub (coprime g==1, shared g>1 with g2>1 and g2==1, and large shared 2^k).
-    let two_thirds: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(2), |bn|::bi_from_i64(3));
-    let three_fifths: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(3), |bn|::bi_from_i64(5));
-    require_true(|bn|::br_eq(|bn|::br_add(two_thirds, three_fifths), |bn|::br_new(|bn|::bi_from_i64(19), |bn|::bi_from_i64(15))));
-    require_true(|bn|::br_eq(|bn|::br_sub(two_thirds, three_fifths), |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(15))));
-    let one_sixth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(6));
-    let one_tenth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(10));
-    let one_fifteenth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(15));
-    require_true(|bn|::br_eq(|bn|::br_add(one_sixth, one_tenth), |bn|::br_new(|bn|::bi_from_i64(4), |bn|::bi_from_i64(15))));
-    require_true(|bn|::br_eq(|bn|::br_sub(one_sixth, one_fifteenth), one_tenth));
-    let one_twelfth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(12));
-    let five_eighteenths: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(18));
-    require_true(|bn|::br_eq(|bn|::br_add(one_twelfth, five_eighteenths), |bn|::br_new(|bn|::bi_from_i64(13), |bn|::bi_from_i64(36))));
+    let two_thirds: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(2), |bignum|::bi_from_i64(3));
+    let three_fifths: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(3), |bignum|::bi_from_i64(5));
+    require_true(|bignum|::br_eq(|bignum|::br_add(two_thirds, three_fifths), |bignum|::br_new(|bignum|::bi_from_i64(19), |bignum|::bi_from_i64(15))));
+    require_true(|bignum|::br_eq(|bignum|::br_sub(two_thirds, three_fifths), |bignum|::br_new(|bignum|::bi_from_i64(1), |bignum|::bi_from_i64(15))));
+    let one_sixth: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(1), |bignum|::bi_from_i64(6));
+    let one_tenth: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(1), |bignum|::bi_from_i64(10));
+    let one_fifteenth: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(1), |bignum|::bi_from_i64(15));
+    require_true(|bignum|::br_eq(|bignum|::br_add(one_sixth, one_tenth), |bignum|::br_new(|bignum|::bi_from_i64(4), |bignum|::bi_from_i64(15))));
+    require_true(|bignum|::br_eq(|bignum|::br_sub(one_sixth, one_fifteenth), one_tenth));
+    let one_twelfth: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(1), |bignum|::bi_from_i64(12));
+    let five_eighteenths: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(5), |bignum|::bi_from_i64(18));
+    require_true(|bignum|::br_eq(|bignum|::br_add(one_twelfth, five_eighteenths), |bignum|::br_new(|bignum|::bi_from_i64(13), |bignum|::bi_from_i64(36))));
     // 1/2^600 + 1/2^608 succeeds cleanly without overflowing the 1024-bit fixed limb ceiling!
-    let p600: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 600);
-    let p608: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 608);
-    let sum_p: |bn|::BigRational = |bn|::br_add(|bn|::br_new(|bn|::bi_one(), p600), |bn|::br_new(|bn|::bi_one(), p608));
-    require_true(sum_p.valid != 0 && |bn|::bi_eq(sum_p.num, |bn|::bi_from_u64(257u64)) && |bn|::bi_eq(sum_p.den, p608));
+    let p600: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_one(), 600);
+    let p608: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_one(), 608);
+    let sum_p: |bignum|::BigRational = |bignum|::br_add(|bignum|::br_new(|bignum|::bi_one(), p600), |bignum|::br_new(|bignum|::bi_one(), p608));
+    require_true(sum_p.valid != 0 && |bignum|::bi_eq(sum_p.num, |bignum|::bi_from_u64(257u64)) && |bignum|::bi_eq(sum_p.den, p608));
 
     // Zero, opposite-sign, single-limb wide-mul, and multi-limb bit-length br_cmp fast paths.
-    require_true(|bn|::br_cmp(|bn|::br_zero(), one_sixth) == |bn|::CMP_LT);
-    require_true(|bn|::br_cmp(|bn|::br_zero(), |bn|::br_negate(one_sixth)) == |bn|::CMP_GT);
-    require_true(|bn|::br_cmp(one_sixth, |bn|::br_negate(one_tenth)) == |bn|::CMP_GT);
-    require_true(|bn|::clz64(0u64) == 64u64 && |bn|::clz64(1u64) == 63u64 && |bn|::clz64(18446744073709551615u64) == 0u64);
-    let max_m1: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_u64(18446744073709551615u64), |bn|::bi_from_u64(18446744073709551614u64));
-    let m1_m2: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_u64(18446744073709551614u64), |bn|::bi_from_u64(18446744073709551613u64));
-    require_true(|bn|::br_cmp(max_m1, m1_m2) == |bn|::CMP_LT);
-    require_true(|bn|::br_cmp(|bn|::br_negate(max_m1), |bn|::br_negate(m1_m2)) == |bn|::CMP_GT);
-    let big_cmp_a: |bn|::BigRational = |bn|::br_new(
-        |bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 120u64),
-        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(5u64), 60u64), |bn|::bi_one())
+    require_true(|bignum|::br_cmp(|bignum|::br_zero(), one_sixth) == |bignum|::CMP_LT);
+    require_true(|bignum|::br_cmp(|bignum|::br_zero(), |bignum|::br_negate(one_sixth)) == |bignum|::CMP_GT);
+    require_true(|bignum|::br_cmp(one_sixth, |bignum|::br_negate(one_tenth)) == |bignum|::CMP_GT);
+    require_true(|bignum|::clz64(0u64) == 64u64 && |bignum|::clz64(1u64) == 63u64 && |bignum|::clz64(18446744073709551615u64) == 0u64);
+    let maximum_over_maximum_minus_one: |bignum|::BigRational = |bignum|::br_new(
+        |bignum|::bi_from_u64(18446744073709551615u64),
+        |bignum|::bi_from_u64(18446744073709551614u64)
     );
-    let big_cmp_b: |bn|::BigRational = |bn|::br_new(
-        |bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 125u64),
-        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(5u64), 60u64), |bn|::bi_from_u64(3u64))
+    let maximum_minus_one_over_maximum_minus_two: |bignum|::BigRational = |bignum|::br_new(
+        |bignum|::bi_from_u64(18446744073709551614u64),
+        |bignum|::bi_from_u64(18446744073709551613u64)
     );
-    require_true(|bn|::br_cmp(big_cmp_a, big_cmp_b) == |bn|::CMP_LT);
-    require_true(|bn|::br_cmp(|bn|::br_negate(big_cmp_a), |bn|::br_negate(big_cmp_b)) == |bn|::CMP_GT);
+    require_true(|bignum|::br_cmp(maximum_over_maximum_minus_one, maximum_minus_one_over_maximum_minus_two) == |bignum|::CMP_LT);
+    require_true(|bignum|::br_cmp(|bignum|::br_negate(maximum_over_maximum_minus_one), |bignum|::br_negate(maximum_minus_one_over_maximum_minus_two)) == |bignum|::CMP_GT);
+    let smaller_wide_rational: |bignum|::BigRational = |bignum|::br_new(
+        |bignum|::bi_shl_bits(|bignum|::bi_from_u64(3u64), 120u64),
+        |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_from_u64(5u64), 60u64), |bignum|::bi_one())
+    );
+    let larger_wide_rational: |bignum|::BigRational = |bignum|::br_new(
+        |bignum|::bi_shl_bits(|bignum|::bi_from_u64(3u64), 125u64),
+        |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_from_u64(5u64), 60u64), |bignum|::bi_from_u64(3u64))
+    );
+    require_true(|bignum|::br_cmp(smaller_wide_rational, larger_wide_rational) == |bignum|::CMP_LT);
+    require_true(|bignum|::br_cmp(|bignum|::br_negate(smaller_wide_rational), |bignum|::br_negate(larger_wide_rational)) == |bignum|::CMP_GT);
     // Adjacent bit-length boundary (left_bits + 1 == right_bits, yet left > right).
-    let near_l: |bn|::BigRational = |bn|::br_new(
-        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 70u64), |bn|::bi_one()),
-        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(2u64), 70u64), |bn|::bi_one())
+    let near_l: |bignum|::BigRational = |bignum|::br_new(
+        |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_from_u64(3u64), 70u64), |bignum|::bi_one()),
+        |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_from_u64(2u64), 70u64), |bignum|::bi_one())
     );
-    let near_r: |bn|::BigRational = |bn|::br_new(
-        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(4u64), 70u64), |bn|::bi_one()),
-        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 70u64), |bn|::bi_one())
+    let near_r: |bignum|::BigRational = |bignum|::br_new(
+        |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_from_u64(4u64), 70u64), |bignum|::bi_one()),
+        |bignum|::bi_add(|bignum|::bi_shl_bits(|bignum|::bi_from_u64(3u64), 70u64), |bignum|::bi_one())
     );
-    require_true(|bn|::br_cmp(near_l, near_r) == |bn|::CMP_GT);
-    require_true(|bn|::br_cmp(|bn|::br_negate(near_l), |bn|::br_negate(near_r)) == |bn|::CMP_LT);
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 0u8), |bn|::bi_from_u64(8u64)));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 1u8), |bn|::bi_from_u64(14u64)));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 2u8), |bn|::bi_from_u64(6u64)));
+    require_true(|bignum|::br_cmp(near_l, near_r) == |bignum|::CMP_GT);
+    require_true(|bignum|::br_cmp(|bignum|::br_negate(near_l), |bignum|::br_negate(near_r)) == |bignum|::CMP_LT);
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(|bignum|::bi_from_u64(12u64), |bignum|::bi_from_u64(10u64), 0u8), |bignum|::bi_from_u64(8u64)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(|bignum|::bi_from_u64(12u64), |bignum|::bi_from_u64(10u64), 1u8), |bignum|::bi_from_u64(14u64)));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(|bignum|::bi_from_u64(12u64), |bignum|::bi_from_u64(10u64), 2u8), |bignum|::bi_from_u64(6u64)));
 }
 
 public machine test_shifted_magnitude_comparison(
@@ -453,55 +474,55 @@ public machine test_shifted_magnitude_comparison(
     satisfies BignumTests::run
     crashes? Trap
 {
-    let third_value: |bn|::BigInt = |bn|::bi_zero();
-    let one: |bn|::BigInt = |bn|::bi_one();
-    require_true(|bo|::bi_cmp_shifted_mag(third_value, third_value, 0u64) == |bn|::CMP_EQ);
-    require_true(|bo|::bi_cmp_shifted_mag(one, third_value, 50u64) == |bn|::CMP_GT);
-    require_true(|bo|::bi_cmp_shifted_mag(third_value, one, 0u64) == |bn|::CMP_LT);
+    let third_value: |bignum|::BigInt = |bignum|::bi_zero();
+    let one: |bignum|::BigInt = |bignum|::bi_one();
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(third_value, third_value, 0u64) == |bignum|::CMP_EQ);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(one, third_value, 50u64) == |bignum|::CMP_GT);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(third_value, one, 0u64) == |bignum|::CMP_LT);
 
     // Exact multi-limb unaligned shift equality: (base << 73) == base shifted by 73
-    let base: |bn|::BigInt = |bn|::bi_from_u128_parts(1311768467294899695u64, 42u64);
-    let shifted: |bn|::BigInt = |bn|::bi_shl_bits(base, 73u64);
-    require_true(|bo|::bi_cmp_shifted_mag(shifted, base, 73u64) == |bn|::CMP_EQ);
-    require_true(|bo|::bi_cmp_shifted_mag(|bn|::bi_add(shifted, one), base, 73u64) == |bn|::CMP_GT);
-    require_true(|bo|::bi_cmp_shifted_mag(|bn|::bi_sub(shifted, one), base, 73u64) == |bn|::CMP_LT);
+    let base: |bignum|::BigInt = |bignum|::bi_from_u128_parts(1311768467294899695u64, 42u64);
+    let shifted: |bignum|::BigInt = |bignum|::bi_shl_bits(base, 73u64);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(shifted, base, 73u64) == |bignum|::CMP_EQ);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(|bignum|::bi_add(shifted, one), base, 73u64) == |bignum|::CMP_GT);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(|bignum|::bi_sub(shifted, one), base, 73u64) == |bignum|::CMP_LT);
 
     // Word-aligned shift (64 bits) and u64::MAX overflow-safe shift
-    let shifted64: |bn|::BigInt = |bn|::bi_shl_bits(base, 64u64);
-    require_true(|bo|::bi_cmp_shifted_mag(shifted64, base, 64u64) == |bn|::CMP_EQ);
-    require_true(|bo|::bi_cmp_shifted_mag(shifted64, base, 18446744073709551615u64) == |bn|::CMP_LT);
+    let shifted64: |bignum|::BigInt = |bignum|::bi_shl_bits(base, 64u64);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(shifted64, base, 64u64) == |bignum|::CMP_EQ);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(shifted64, base, 18446744073709551615u64) == |bignum|::CMP_LT);
 
     // Multi-limb +-1 mul/div, equal-magnitude div, and power-of-two limb division fast paths.
-    require_true(|bn|::bi_eq(|bn|::bi_mul(shifted64, one), shifted64));
-    require_true(|bn|::bi_eq(|bn|::bi_mul(|bn|::bi_negate(one), shifted64), |bn|::bi_negate(shifted64)));
-    let d1: |bn|::BigDivRem = |bn|::bi_div_rem(shifted64, |bn|::bi_negate(one));
-    require_true(d1.ok && |bn|::bi_eq(d1.q, |bn|::bi_negate(shifted64)) && |bn|::bi_is_zero(d1.r));
-    let deq: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_negate(shifted64), shifted64);
-    require_true(deq.ok && |bn|::bi_eq(deq.q, |bn|::bi_negate(one)) && |bn|::bi_is_zero(deq.r));
-    let pow2_d: |bn|::BigInt = |bn|::bi_from_u64(8192u64);
-    let with_rem: |bn|::BigInt = |bn|::bi_add(shifted64, |bn|::bi_from_u64(1234u64));
-    let dpow2: |bn|::BigDivRem = |bn|::bi_div_rem(with_rem, pow2_d);
-    require_true(dpow2.ok && |bn|::bi_eq(dpow2.r, |bn|::bi_from_u64(1234u64)));
-    require_true(|bn|::bi_eq(|bn|::bi_add(|bn|::bi_mul(dpow2.q, pow2_d), dpow2.r), with_rem));
-    let dpow2_neg: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_negate(with_rem), pow2_d);
-    require_true(dpow2_neg.ok && |bn|::bi_eq(dpow2_neg.r, |bn|::bi_from_i64(-1234i64)) && |bn|::bi_eq(dpow2_neg.q, |bn|::bi_negate(dpow2.q)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_mul(shifted64, one), shifted64));
+    require_true(|bignum|::bi_eq(|bignum|::bi_mul(|bignum|::bi_negate(one), shifted64), |bignum|::bi_negate(shifted64)));
+    let d1: |bignum|::BigDivRem = |bignum|::bi_div_rem(shifted64, |bignum|::bi_negate(one));
+    require_true(d1.ok && |bignum|::bi_eq(d1.q, |bignum|::bi_negate(shifted64)) && |bignum|::bi_is_zero(d1.r));
+    let deq: |bignum|::BigDivRem = |bignum|::bi_div_rem(|bignum|::bi_negate(shifted64), shifted64);
+    require_true(deq.ok && |bignum|::bi_eq(deq.q, |bignum|::bi_negate(one)) && |bignum|::bi_is_zero(deq.r));
+    let pow2_d: |bignum|::BigInt = |bignum|::bi_from_u64(8192u64);
+    let with_remainder: |bignum|::BigInt = |bignum|::bi_add(shifted64, |bignum|::bi_from_u64(1234u64));
+    let dpow2: |bignum|::BigDivRem = |bignum|::bi_div_rem(with_remainder, pow2_d);
+    require_true(dpow2.ok && |bignum|::bi_eq(dpow2.r, |bignum|::bi_from_u64(1234u64)));
+    require_true(|bignum|::bi_eq(|bignum|::bi_add(|bignum|::bi_mul(dpow2.q, pow2_d), dpow2.r), with_remainder));
+    let dpow2_neg: |bignum|::BigDivRem = |bignum|::bi_div_rem(|bignum|::bi_negate(with_remainder), pow2_d);
+    require_true(dpow2_neg.ok && |bignum|::bi_eq(dpow2_neg.r, |bignum|::bi_from_i64(-1234i64)) && |bignum|::bi_eq(dpow2_neg.q, |bignum|::bi_negate(dpow2.q)));
 
     // Direct O(N) base-16 limb packing & chunked general-radix parsing.
-    let hex_3limb: |bn|::BigInt = |bt|::bi_from_str_radix("0000123456789abcdef0FEDCBA9876543210a", 16u32);
+    let hex_3limb: |bignum|::BigInt = |bignum_text|::bi_from_str_radix("0000123456789abcdef0FEDCBA9876543210a", 16u32);
     let hex_words: [u64; 3] = [0xedcba9876543210au64, 0x23456789abcdef0fu64, 1u64];
-    require_true(hex_3limb.overflow == 0u8 && |bn|::bi_eq(hex_3limb, |bn|::bi_from_canonical_words(false, @hex_words[..])));
-    require_true(|bn|::bi_is_zero(|bt|::bi_from_str_radix("-0000", 16u32)));
-    require_true(|bt|::bi_from_str_radix("0000g", 16u32).overflow != 0u8);
+    require_true(hex_3limb.overflow == 0u8 && |bignum|::bi_eq(hex_3limb, |bignum|::bi_from_canonical_words(false, @hex_words[..])));
+    require_true(|bignum|::bi_is_zero(|bignum_text|::bi_from_str_radix("-0000", 16u32)));
+    require_true(|bignum_text|::bi_from_str_radix("0000g", 16u32).overflow != 0u8);
 
     // Chunked base-2 and base-36 multi-limb parsing.
-    let bin_neg: |bn|::BigInt = |bt|::bi_from_str_radix("-101010", 2u32);
-    require_true(bin_neg.overflow == 0u8 && |bn|::bi_eq(bin_neg, |bn|::bi_from_i64(-42i64)));
-    let b36_multi: |bn|::BigInt = |bt|::bi_from_str_radix("zzzzzzzzzzzzzzzzzzzzzzzz", 36u32);
-    let p36_3: |bn|::BigInt = |bn|::bi_from_u64(46656u64); // 36^3
-    let p36_6: |bn|::BigInt = |bn|::bi_mul(p36_3, p36_3);
-    let p36_12: |bn|::BigInt = |bn|::bi_mul(p36_6, p36_6);
-    let p36_24: |bn|::BigInt = |bn|::bi_mul(p36_12, p36_12);
-    require_true(b36_multi.overflow == 0u8 && |bn|::bi_eq(b36_multi, |bn|::bi_sub(p36_24, one)));
+    let bin_neg: |bignum|::BigInt = |bignum_text|::bi_from_str_radix("-101010", 2u32);
+    require_true(bin_neg.overflow == 0u8 && |bignum|::bi_eq(bin_neg, |bignum|::bi_from_i64(-42i64)));
+    let b36_multi: |bignum|::BigInt = |bignum_text|::bi_from_str_radix("zzzzzzzzzzzzzzzzzzzzzzzz", 36u32);
+    let p36_3: |bignum|::BigInt = |bignum|::bi_from_u64(46656u64); // 36^3
+    let p36_6: |bignum|::BigInt = |bignum|::bi_mul(p36_3, p36_3);
+    let p36_12: |bignum|::BigInt = |bignum|::bi_mul(p36_6, p36_6);
+    let p36_24: |bignum|::BigInt = |bignum|::bi_mul(p36_12, p36_12);
+    require_true(b36_multi.overflow == 0u8 && |bignum|::bi_eq(b36_multi, |bignum|::bi_sub(p36_24, one)));
 }
 
 public machine test_wired_all_bignum_entrypoints(
@@ -512,22 +533,22 @@ public machine test_wired_all_bignum_entrypoints(
 {
     // 1. bignum.omg
     require_true(|be|::bignum_clz64(0u64) == 64u64 && |be|::bignum_clz64(1u64) == 63u64);
-    let zero_bi: |bn|::BigInt = |be|::bignum_zero();
-    require_true(|bn|::bi_is_zero(zero_bi));
+    let zero_bi: |bignum|::BigInt = |be|::bignum_zero();
+    require_true(|bignum|::bi_is_zero(zero_bi));
 
     // 2. bignum_ops.omg
-    let shifted: |bn|::BigInt = |be|::bignum_shr_bits(|bn|::bi_from_u64(16u64), 2u64);
-    require_true(|bn|::bi_eq(shifted, |bn|::bi_from_u64(4u64)));
+    let shifted: |bignum|::BigInt = |be|::bignum_shr_bits(|bignum|::bi_from_u64(16u64), 2u64);
+    require_true(|bignum|::bi_eq(shifted, |bignum|::bi_from_u64(4u64)));
 
     // 3. bignum_spill.omg
-    mutable pool: |bs|::BigIntSpillPool = |bs|::BigIntSpillPool { used_limbs: 4u64, .. };
+    mutable pool: |bignum_spill|::BigIntSpillPool = |bignum_spill|::BigIntSpillPool { used_limbs: 4u64, .. };
     |be|::bignum_spill_pool_reset(@mutable pool);
     require_true(pool.used_limbs == 0u64 && !pool.capacity_exceeded);
 
     // 4. bignum_text.omg (positive + fail-closed invalid decimal)
-    let parsed_ok: |bn|::BigInt = |be|::bignum_from_decimal("123");
-    require_true(parsed_ok.overflow == 0u8 && |bn|::bi_eq(parsed_ok, |bn|::bi_from_u64(123u64)));
-    let parsed_bad: |bn|::BigInt = |be|::bignum_from_decimal("12x");
+    let parsed_ok: |bignum|::BigInt = |be|::bignum_from_decimal("123");
+    require_true(parsed_ok.overflow == 0u8 && |bignum|::bi_eq(parsed_ok, |bignum|::bi_from_u64(123u64)));
+    let parsed_bad: |bignum|::BigInt = |be|::bignum_from_decimal("12x");
     require_true(parsed_bad.overflow != 0u8);
 
     // 5. float_bits.omg (positive NaN + negative finite)
@@ -545,28 +566,28 @@ public machine test_full_width_power_division(
     satisfies BignumTests::run
     crashes? Trap
 {
-    let one: |bn|::BigInt = |bn|::bi_one();
-    let top: |bn|::BigInt = |bn|::bi_shl_bits(one, 1023);
-    let divisor: |bn|::BigInt = |bn|::bi_shl_bits(one, 511);
-    let low: |bn|::BigInt = |bn|::bi_sub(divisor, one);
-    let dividend: |bn|::BigInt = |bn|::bi_add(top, low);
-    let expected: |bn|::BigInt = |bn|::bi_shl_bits(one, 512);
-    let both_negative: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_negate(dividend), |bn|::bi_negate(divisor));
-    require_true(both_negative.ok && |bn|::bi_eq(both_negative.q, expected));
-    require_true(|bn|::bi_eq(both_negative.r, |bn|::bi_negate(low)));
-    let aligned: |bn|::BigDivRem = |bn|::bi_div_rem(top, |bn|::bi_negate(expected));
-    require_true(aligned.ok && |bn|::bi_eq(aligned.q, |bn|::bi_negate(divisor)) && |bn|::bi_is_zero(aligned.r));
-    let mixed: |bn|::BigInt = |bn|::bi_add(expected, one);
-    let ordinary: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_add(mixed, one), mixed);
-    require_true(ordinary.ok && |bn|::bi_is_one(ordinary.q) && |bn|::bi_is_one(ordinary.r));
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(top, |bn|::bi_zero()), top));
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_zero(), top), top));
-    require_true(|bn|::bi_is_one(|bn|::bi_gcd(dividend, divisor)));
-    let overflowed: |bn|::BigInt = |bn|::bi_add(top, top);
-    require_true(overflowed.overflow == |bn|::BI_STORAGE_OVERFLOW);
-    require_true(|bn|::bi_gcd(one, overflowed).overflow == |bn|::BI_STORAGE_OVERFLOW);
-    require_true(|bn|::bi_gcd(overflowed, one).overflow == |bn|::BI_STORAGE_OVERFLOW);
-    require_true(!|bn|::bi_div_rem(dividend, overflowed).ok && !|bn|::bi_div_rem(dividend, |bn|::bi_zero()).ok);
+    let one: |bignum|::BigInt = |bignum|::bi_one();
+    let top: |bignum|::BigInt = |bignum|::bi_shl_bits(one, 1023);
+    let divisor: |bignum|::BigInt = |bignum|::bi_shl_bits(one, 511);
+    let low: |bignum|::BigInt = |bignum|::bi_sub(divisor, one);
+    let dividend: |bignum|::BigInt = |bignum|::bi_add(top, low);
+    let expected: |bignum|::BigInt = |bignum|::bi_shl_bits(one, 512);
+    let both_negative: |bignum|::BigDivRem = |bignum|::bi_div_rem(|bignum|::bi_negate(dividend), |bignum|::bi_negate(divisor));
+    require_true(both_negative.ok && |bignum|::bi_eq(both_negative.q, expected));
+    require_true(|bignum|::bi_eq(both_negative.r, |bignum|::bi_negate(low)));
+    let aligned: |bignum|::BigDivRem = |bignum|::bi_div_rem(top, |bignum|::bi_negate(expected));
+    require_true(aligned.ok && |bignum|::bi_eq(aligned.q, |bignum|::bi_negate(divisor)) && |bignum|::bi_is_zero(aligned.r));
+    let mixed: |bignum|::BigInt = |bignum|::bi_add(expected, one);
+    let ordinary: |bignum|::BigDivRem = |bignum|::bi_div_rem(|bignum|::bi_add(mixed, one), mixed);
+    require_true(ordinary.ok && |bignum|::bi_is_one(ordinary.q) && |bignum|::bi_is_one(ordinary.r));
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(top, |bignum|::bi_zero()), top));
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(|bignum|::bi_zero(), top), top));
+    require_true(|bignum|::bi_is_one(|bignum|::bi_gcd(dividend, divisor)));
+    let overflowed: |bignum|::BigInt = |bignum|::bi_add(top, top);
+    require_true(overflowed.overflow == |bignum|::BI_STORAGE_OVERFLOW);
+    require_true(|bignum|::bi_gcd(one, overflowed).overflow == |bignum|::BI_STORAGE_OVERFLOW);
+    require_true(|bignum|::bi_gcd(overflowed, one).overflow == |bignum|::BI_STORAGE_OVERFLOW);
+    require_true(!|bignum|::bi_div_rem(dividend, overflowed).ok && !|bignum|::bi_div_rem(dividend, |bignum|::bi_zero()).ok);
 }
 
 public machine test_dyadic_reduction_and_full_width_rounding(
@@ -575,44 +596,44 @@ public machine test_dyadic_reduction_and_full_width_rounding(
     satisfies BignumTests::run
     crashes? Trap
 {
-    let one: |bn|::BigInt = |bn|::bi_one();
-    let top: |bn|::BigInt = |bn|::bi_shl_bits(one, 1023);
-    let numerator: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(3), 1019);
-    let reduced: |bn|::BigRational = |bn|::br_new(numerator, |bn|::bi_negate(top));
-    require_true(reduced.valid == 1 && |bn|::bi_eq(reduced.num, |bn|::bi_from_i64(-3)) && |bn|::bi_eq(reduced.den, |bn|::bi_from_u64(16)));
-    let integer: |bn|::BigRational = |bn|::br_new(|bn|::bi_negate(top), |bn|::bi_shl_bits(one, 1022));
-    require_true(|bn|::br_eq(integer, |bn|::br_from_i64(-2)));
-    let above: |bn|::BigRational = |bn|::br_new(|bn|::bi_add(top, one), top);
-    let below: |bn|::BigRational = |bn|::br_new(|bn|::bi_sub(top, one), top);
+    let one: |bignum|::BigInt = |bignum|::bi_one();
+    let top: |bignum|::BigInt = |bignum|::bi_shl_bits(one, 1023);
+    let numerator: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_from_u64(3), 1019);
+    let reduced: |bignum|::BigRational = |bignum|::br_new(numerator, |bignum|::bi_negate(top));
+    require_true(reduced.valid == 1 && |bignum|::bi_eq(reduced.num, |bignum|::bi_from_i64(-3)) && |bignum|::bi_eq(reduced.den, |bignum|::bi_from_u64(16)));
+    let integer: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_negate(top), |bignum|::bi_shl_bits(one, 1022));
+    require_true(|bignum|::br_eq(integer, |bignum|::br_from_i64(-2)));
+    let above: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_add(top, one), top);
+    let below: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_sub(top, one), top);
     let unity: u64 = 4607182418800017408u64;
-    require_true(|bn|::br_to_f64_bits(above, |bn|::IEEE_RNE) == unity);
-    require_true(|bn|::br_to_f64_bits(above, |bn|::IEEE_RTP) == unity + 1);
-    require_true(|bn|::br_to_f64_bits(below, |bn|::IEEE_RNE) == unity);
-    require_true(|bn|::br_to_f64_bits(below, |bn|::IEEE_RTZ) == unity - 1);
-    require_true(|bn|::br_to_f64_bits(|bn|::br_negate(above), |bn|::IEEE_RTN) == 13830554455654793217u64);
-    require_true(|bn|::br_to_f32_bits(above, |bn|::IEEE_RTP) == 1065353217u32);
-    require_true(|bn|::br_to_f32_bits(below, |bn|::IEEE_RTZ) == 1065353215u32);
+    require_true(|bignum|::br_to_f64_bits(above, |bignum|::IEEE_RNE) == unity);
+    require_true(|bignum|::br_to_f64_bits(above, |bignum|::IEEE_RTP) == unity + 1);
+    require_true(|bignum|::br_to_f64_bits(below, |bignum|::IEEE_RNE) == unity);
+    require_true(|bignum|::br_to_f64_bits(below, |bignum|::IEEE_RTZ) == unity - 1);
+    require_true(|bignum|::br_to_f64_bits(|bignum|::br_negate(above), |bignum|::IEEE_RTN) == 13830554455654793217u64);
+    require_true(|bignum|::br_to_f32_bits(above, |bignum|::IEEE_RTP) == 1065353217u32);
+    require_true(|bignum|::br_to_f32_bits(below, |bignum|::IEEE_RTZ) == 1065353215u32);
 
     // A non-dyadic denominator forces ordinary division. Twice the final
     // remainder exceeds 1024 bits, but the rounded value is still one.
-    let reciprocal: |bn|::BigRational = |bn|::br_new(top, |bn|::bi_add(top, one));
-    require_true(|bn|::br_to_f64_bits(reciprocal, |bn|::IEEE_RNE) == unity);
-    require_true(|bn|::br_to_f64_bits(reciprocal, |bn|::IEEE_RTN) == unity - 1);
+    let reciprocal: |bignum|::BigRational = |bignum|::br_new(top, |bignum|::bi_add(top, one));
+    require_true(|bignum|::br_to_f64_bits(reciprocal, |bignum|::IEEE_RNE) == unity);
+    require_true(|bignum|::br_to_f64_bits(reciprocal, |bignum|::IEEE_RTN) == unity - 1);
 }
 
 machine verify_div_identity(
-    dividend: |bn|::BigInt,
-    divisor: |bn|::BigInt
+    dividend: |bignum|::BigInt,
+    divisor: |bignum|::BigInt
 )
     crashes? Trap
 {
-    let outcome: |bn|::BigDivRem = |bn|::bi_div_rem(dividend, divisor);
+    let outcome: |bignum|::BigDivRem = |bignum|::bi_div_rem(dividend, divisor);
     require_true(outcome.ok);
-    let prod: |bn|::BigInt = |bn|::bi_mul(outcome.q, divisor);
-    let reconstructed: |bn|::BigInt = |bn|::bi_add(prod, outcome.r);
-    require_true(|bn|::bi_eq(reconstructed, dividend));
-    require_true(|bn|::bi_cmp_mag(outcome.r, divisor) == |bn|::CMP_LT);
-    match !|bn|::bi_is_zero(outcome.r) {
+    let prod: |bignum|::BigInt = |bignum|::bi_mul(outcome.q, divisor);
+    let reconstructed: |bignum|::BigInt = |bignum|::bi_add(prod, outcome.r);
+    require_true(|bignum|::bi_eq(reconstructed, dividend));
+    require_true(|bignum|::bi_cmp_mag(outcome.r, divisor) == |bignum|::CMP_LT);
+    match !|bignum|::bi_is_zero(outcome.r) {
         true -> {
             require_true(outcome.r.neg == dividend.neg);
         },
@@ -628,21 +649,21 @@ public machine test_knuth_multi_limb_division_and_shifted_gcd(
 {
     // 1. Single-32-bit-word divisor fast path (v_len == 1) across 4-limb and 16-limb dividends.
     let d1_words: [u64; 1] = [0xfffffffbu64];
-    let d1: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @d1_words[..]);
+    let d1: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @d1_words[..]);
     let u4_words: [u64; 4] = [
         0x1122334455667788u64, 0x99aabbccddeeff00u64, 0xfedcba9876543210u64, 0x8000000000000001u64
     ];
-    let u4: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @u4_words[..]);
+    let u4: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @u4_words[..]);
     verify_div_identity(u4, d1);
-    verify_div_identity(|bn|::bi_negate(u4), d1);
-    verify_div_identity(u4, |bn|::bi_negate(d1));
-    verify_div_identity(|bn|::bi_negate(u4), |bn|::bi_negate(d1));
+    verify_div_identity(|bignum|::bi_negate(u4), d1);
+    verify_div_identity(u4, |bignum|::bi_negate(d1));
+    verify_div_identity(|bignum|::bi_negate(u4), |bignum|::bi_negate(d1));
 
     // 2. Knuth D3 q_hat saturation (u_hi == v_hi, raw_q >= 2^32).
     let sat_v_words: [u64; 1] = [0x8000000000000001u64];
     let sat_u_words: [u64; 2] = [0xffffffff00000000u64, 0x0000000080000000u64];
-    let sat_v: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @sat_v_words[..]);
-    let sat_u: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @sat_u_words[..]);
+    let sat_v: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @sat_v_words[..]);
+    let sat_u: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @sat_u_words[..]);
     verify_div_identity(sat_u, sat_v);
 
     // 3. Exact base-2^32 Knuth D6 add-back trigger:
@@ -650,45 +671,45 @@ public machine test_knuth_multi_limb_division_and_shifted_gcd(
     //    -> q = 0xfffffffd, r = [0xfffffffd, 0x00000003, 0x7fffffff].
     let ab_v_words: [u64; 2] = [0x00000000ffffffffu64, 0x0000000080000000u64];
     let ab_u_words: [u64; 2] = [0x0000000000000000u64, 0x7fffffff00000000u64];
-    let ab_v: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @ab_v_words[..]);
-    let ab_u: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @ab_u_words[..]);
-    let ab_res: |bn|::BigDivRem = |bn|::bi_div_rem(ab_u, ab_v);
-    require_true(ab_res.ok && |bn|::bi_eq(ab_res.q, |bn|::bi_from_u64(0xfffffffdu64)));
-    let ab_rem_words: [u64; 2] = [0x00000003fffffffdu64, 0x000000007fffffffu64];
-    require_true(|bn|::bi_eq(ab_res.r, |bn|::bi_from_canonical_words(false, @ab_rem_words[..])));
+    let ab_v: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @ab_v_words[..]);
+    let ab_u: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @ab_u_words[..]);
+    let ab_res: |bignum|::BigDivRem = |bignum|::bi_div_rem(ab_u, ab_v);
+    require_true(ab_res.ok && |bignum|::bi_eq(ab_res.q, |bignum|::bi_from_u64(0xfffffffdu64)));
+    let ab_remainder_words: [u64; 2] = [0x00000003fffffffdu64, 0x000000007fffffffu64];
+    require_true(|bignum|::bi_eq(ab_res.r, |bignum|::bi_from_canonical_words(false, @ab_remainder_words[..])));
     verify_div_identity(ab_u, ab_v);
 
     // 4. Non-zero normalization shift (shift in 1..31) across multi-limb dividends/divisors up to 16 limbs.
     let v_shift_words: [u64; 3] = [
         0xffffffffffffffffu64, 0x0000000000000001u64, 0x0000000000000005u64
     ];
-    let v_shift: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @v_shift_words[..]);
+    let v_shift: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @v_shift_words[..]);
     let u_full_words: [u64; 16] = [
         0xffffffffffffffffu64, 0x123456789abcdef0u64, 0x0fedcba987654321u64, 0x8000000000000000u64, 0x7fffffffffffffffu64, 0x0000000000000001u64,
         0xaaaaaaaaaaaaaaaau64, 0x5555555555555555u64, 0x0000000100000000u64, 0xffffffff00000000u64, 0x00000000ffffffffu64, 0xdeadbeefcafebabeu64,
         0x0123456789abcdefu64, 0xfedcba9876543210u64, 0x0000000000000000u64, 0xffffffffffffffffu64
     ];
-    let u_full: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @u_full_words[..]);
+    let u_full: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @u_full_words[..]);
     verify_div_identity(u_full, v_shift);
-    verify_div_identity(|bn|::bi_negate(u_full), v_shift);
-    verify_div_identity(u_full, |bn|::bi_negate(v_shift));
-    verify_div_identity(|bn|::bi_negate(u_full), |bn|::bi_negate(v_shift));
+    verify_div_identity(|bignum|::bi_negate(u_full), v_shift);
+    verify_div_identity(u_full, |bignum|::bi_negate(v_shift));
+    verify_div_identity(|bignum|::bi_negate(u_full), |bignum|::bi_negate(v_shift));
 
     // Large 8-limb divisor (v_len == 16) dividing 16-limb dividend (u_len == 32).
     let v8_words: [u64; 8] = [
         0xffffffffffffffffu64, 0x0000000000000000u64, 0x123456789abcdef1u64, 0x8000000000000000u64, 0xfffffffffffffffeu64, 0x0000000000000001u64,
         0x7fffffffffffffffu64, 0x0000000000000003u64
     ];
-    let v8: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @v8_words[..]);
+    let v8: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @v8_words[..]);
     verify_div_identity(u_full, v8);
     verify_div_identity(u_full, u4);
 
     // 5. Shifted multi-limb GCD fast path (strips shared trailing zeros before Euclid).
-    let shifted_a: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(360u64), 300u64);
-    let shifted_b: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(480u64), 305u64);
-    let expected_gcd: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(120u64), 300u64);
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(shifted_a, shifted_b), expected_gcd));
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_negate(shifted_a), shifted_b), expected_gcd));
+    let shifted_a: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_from_u64(360u64), 300u64);
+    let shifted_b: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_from_u64(480u64), 305u64);
+    let expected_gcd: |bignum|::BigInt = |bignum|::bi_shl_bits(|bignum|::bi_from_u64(120u64), 300u64);
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(shifted_a, shifted_b), expected_gcd));
+    require_true(|bignum|::bi_eq(|bignum|::bi_gcd(|bignum|::bi_negate(shifted_a), shifted_b), expected_gcd));
     bufs.out[0u64] = 0u8;
 }
 
@@ -699,57 +720,57 @@ public machine test_symmetric_squaring_and_padded_decimals(
     crashes? Trap
 {
     // 1. Symmetric squaring agrees with `bi_mul(x, x)` across 0, 1, 2, 4, 8 limbs (pos/neg) and all-ones limbs.
-    require_true(|bn|::bi_eq(|bn|::bi_square(|bn|::bi_zero()), |bn|::bi_zero()));
-    let one: |bn|::BigInt = |bn|::bi_one();
-    require_true(|bn|::bi_eq(|bn|::bi_square(|bn|::bi_negate(one)), one));
+    require_true(|bignum|::bi_eq(|bignum|::bi_square(|bignum|::bi_zero()), |bignum|::bi_zero()));
+    let one: |bignum|::BigInt = |bignum|::bi_one();
+    require_true(|bignum|::bi_eq(|bignum|::bi_square(|bignum|::bi_negate(one)), one));
 
-    let umax: |bn|::BigInt = |bn|::bi_from_u64(0xffffffffffffffffu64);
-    require_true(|bn|::bi_eq(|bn|::bi_square(umax), |bn|::bi_mul(umax, umax)));
+    let umax: |bignum|::BigInt = |bignum|::bi_from_u64(0xffffffffffffffffu64);
+    require_true(|bignum|::bi_eq(|bignum|::bi_square(umax), |bignum|::bi_mul(umax, umax)));
 
     let w2: [u64; 2] = [0xffffffffffffffffu64, 0xffffffffffffffffu64];
-    let x2: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w2[..]);
-    require_true(|bn|::bi_eq(|bn|::bi_square(x2), |bn|::bi_mul(x2, x2)));
+    let x2: |bignum|::BigInt = |bignum|::bi_from_canonical_words(true, @w2[..]);
+    require_true(|bignum|::bi_eq(|bignum|::bi_square(x2), |bignum|::bi_mul(x2, x2)));
 
     let w4: [u64; 4] = [
         0xffffffffffffffffu64, 0x0000000000000000u64, 0xdeadbeefcafebabeu64, 0xffffffffffffffffu64
     ];
-    let x4: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @w4[..]);
-    require_true(|bn|::bi_eq(|bn|::bi_square(x4), |bn|::bi_mul(x4, x4)));
+    let x4: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @w4[..]);
+    require_true(|bignum|::bi_eq(|bignum|::bi_square(x4), |bignum|::bi_mul(x4, x4)));
 
     // Full 8-limb max (2^512 - 1): squaring hits maximum carry cascades and still fits in 16 limbs.
-    let w8_max: [u64; 8] = [
+    let maximal_eight_limbs: [u64; 8] = [
         0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64,
         0xffffffffffffffffu64, 0xffffffffffffffffu64
     ];
-    let x8_max: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w8_max[..]);
-    let sq8_max: |bn|::BigInt = |bn|::bi_square(x8_max);
-    require_true(sq8_max.overflow == 0 && sq8_max.neg == 0 && sq8_max.len == 16);
-    require_true(|bn|::bi_eq(sq8_max, |bn|::bi_mul(x8_max, x8_max)));
+    let negative_maximum_eight_limb_magnitude: |bignum|::BigInt = |bignum|::bi_from_canonical_words(true, @maximal_eight_limbs[..]);
+    let maximal_eight_limb_square: |bignum|::BigInt = |bignum|::bi_square(negative_maximum_eight_limb_magnitude);
+    require_true(maximal_eight_limb_square.overflow == 0 && maximal_eight_limb_square.neg == 0 && maximal_eight_limb_square.len == 16);
+    require_true(|bignum|::bi_eq(maximal_eight_limb_square, |bignum|::bi_mul(negative_maximum_eight_limb_magnitude, negative_maximum_eight_limb_magnitude)));
 
     let w8_mix: [u64; 8] = [
         0x123456789abcdef1u64, 0x0000000000000000u64, 0x8000000000000001u64, 0xfffffffffffffffeu64, 0x0fedcba987654321u64, 0x7fffffffffffffffu64,
         0xaaaaaaaaaaaaaaaau64, 0x9999999999999999u64
     ];
-    let x8_mix: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @w8_mix[..]);
-    require_true(|bn|::bi_eq(|bn|::bi_square(x8_mix), |bn|::bi_mul(x8_mix, x8_mix)));
+    let x8_mix: |bignum|::BigInt = |bignum|::bi_from_canonical_words(false, @w8_mix[..]);
+    require_true(|bignum|::bi_eq(|bignum|::bi_square(x8_mix), |bignum|::bi_mul(x8_mix, x8_mix)));
 
     // Negative twin: 9-limb value (2^512) overflows 16-limb square cleanly.
-    let x9: |bn|::BigInt = |bn|::bi_shl_bits(one, 512u64);
-    require_true(|bn|::bi_square(x9).overflow != 0);
-    require_true(|bn|::bi_square(|bn|::bi_overflow()).overflow != 0);
+    let x9: |bignum|::BigInt = |bignum|::bi_shl_bits(one, 512u64);
+    require_true(|bignum|::bi_square(x9).overflow != 0);
+    require_true(|bignum|::bi_square(|bignum|::bi_overflow()).overflow != 0);
 
     // 2. #21502 padded decimal leading-zero trimming (310 leading zeros) for BigInt & BigRational.
-    mutable padded_int: [u8; 313];
-    padded_int[0u64] = 45u8; // '-'
-    fill_zeros(@mutable padded_int[..], 1u64, 311u64);
-    padded_int[311u64] = 52u8; // '4'
-    padded_int[312u64] = 50u8; // '2'
-    require_true(|bn|::bi_eq(|bt|::bi_from_decimal(@padded_int[..]), |bn|::bi_from_i64(-42)));
+    mutable padded_integer: [u8; 313];
+    padded_integer[0u64] = 45u8; // '-'
+    fill_zeros(@mutable padded_integer[..], 1u64, 311u64);
+    padded_integer[311u64] = 52u8; // '4'
+    padded_integer[312u64] = 50u8; // '2'
+    require_true(|bignum|::bi_eq(|bignum_text|::bi_from_decimal(@padded_integer[..]), |bignum|::bi_from_i64(-42)));
 
     // All-zero padded integer parses cleanly as 0.
     mutable padded_zero: [u8; 64];
     fill_zeros(@mutable padded_zero[..], 0u64, 64u64);
-    require_true(|bn|::bi_eq(|bt|::bi_from_decimal(@padded_zero[..]), |bn|::bi_zero()));
+    require_true(|bignum|::bi_eq(|bignum_text|::bi_from_decimal(@padded_zero[..]), |bignum|::bi_zero()));
 
     // Padded decimal rational "-000...000.005" retains fractional scale (-1/200).
     mutable padded_rat: [u8; 70];
@@ -759,48 +780,48 @@ public machine test_symmetric_squaring_and_padded_decimals(
     padded_rat[67u64] = 48u8; // '0'
     padded_rat[68u64] = 48u8; // '0'
     padded_rat[69u64] = 53u8; // '5'
-    let rat: |bn|::BigRational = |bt|::br_from_decimal(@padded_rat[..]);
-    require_true(rat.valid != 0 && |bn|::bi_eq(rat.num, |bn|::bi_from_i64(-1)) && |bn|::bi_eq(rat.den, |bn|::bi_from_u64(200u64)));
+    let rat: |bignum|::BigRational = |bignum_text|::br_from_decimal(@padded_rat[..]);
+    require_true(rat.valid != 0 && |bignum|::bi_eq(rat.num, |bignum|::bi_from_i64(-1)) && |bignum|::bi_eq(rat.den, |bignum|::bi_from_u64(200u64)));
 
     // 3. Inline IEEE f32 extreme overflow / underflow short-circuits across rounding modes.
-    let huge_f32: |bn|::BigRational = |bn|::br_new(|bn|::bi_shl_bits(one, 500u64), one);
-    let neg_huge_f32: |bn|::BigRational = |bn|::br_negate(huge_f32);
-    let tiny_f32: |bn|::BigRational = |bn|::br_new(one, |bn|::bi_shl_bits(one, 500u64));
-    let neg_tiny_f32: |bn|::BigRational = |bn|::br_negate(tiny_f32);
-    require_true(|bn|::br_to_f32_bits(huge_f32, |bn|::IEEE_RNE) == 0x7f800000u32);
-    require_true(|bn|::br_to_f32_bits(huge_f32, |bn|::IEEE_RTZ) == 0x7f7fffffu32);
-    require_true(|bn|::br_to_f32_bits(neg_huge_f32, |bn|::IEEE_RTP) == 0xff7fffffu32);
-    require_true(|bn|::br_to_f32_bits(neg_huge_f32, |bn|::IEEE_RTN) == 0xff800000u32);
-    require_true(|bn|::br_to_f32_bits(tiny_f32, |bn|::IEEE_RNE) == 0x00000000u32);
-    require_true(|bn|::br_to_f32_bits(tiny_f32, |bn|::IEEE_RTP) == 0x00000001u32);
-    require_true(|bn|::br_to_f32_bits(neg_tiny_f32, |bn|::IEEE_RNE) == 0x80000000u32);
-    require_true(|bn|::br_to_f32_bits(neg_tiny_f32, |bn|::IEEE_RTN) == 0x80000001u32);
+    let huge_f32: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_shl_bits(one, 500u64), one);
+    let neg_huge_f32: |bignum|::BigRational = |bignum|::br_negate(huge_f32);
+    let tiny_f32: |bignum|::BigRational = |bignum|::br_new(one, |bignum|::bi_shl_bits(one, 500u64));
+    let neg_tiny_f32: |bignum|::BigRational = |bignum|::br_negate(tiny_f32);
+    require_true(|bignum|::br_to_f32_bits(huge_f32, |bignum|::IEEE_RNE) == 0x7f800000u32);
+    require_true(|bignum|::br_to_f32_bits(huge_f32, |bignum|::IEEE_RTZ) == 0x7f7fffffu32);
+    require_true(|bignum|::br_to_f32_bits(neg_huge_f32, |bignum|::IEEE_RTP) == 0xff7fffffu32);
+    require_true(|bignum|::br_to_f32_bits(neg_huge_f32, |bignum|::IEEE_RTN) == 0xff800000u32);
+    require_true(|bignum|::br_to_f32_bits(tiny_f32, |bignum|::IEEE_RNE) == 0x00000000u32);
+    require_true(|bignum|::br_to_f32_bits(tiny_f32, |bignum|::IEEE_RTP) == 0x00000001u32);
+    require_true(|bignum|::br_to_f32_bits(neg_tiny_f32, |bignum|::IEEE_RNE) == 0x80000000u32);
+    require_true(|bignum|::br_to_f32_bits(neg_tiny_f32, |bignum|::IEEE_RTN) == 0x80000001u32);
     bufs.out[0u64] = 0u8;
 
     machine fill_zeros(
         destination: @mutable [u8],
         position: u64,
-        end_pos: u64
+        end_position: u64
     )
-        requires position <= end_pos && end_pos <= destination.length
-        terminates by end_pos - position
+        requires position <= end_position && end_position <= destination.length
+        terminates by end_position - position
     {
-        transition position < end_pos {
+        transition position < end_position {
             false -> {},
-            true -> fill_zeros_advance(destination, position, end_pos)
+            true -> fill_zeros_advance(destination, position, end_position)
         }
 
         machine fill_zeros_advance(
             destination: @mutable [u8],
             position: u64,
-            end_pos: u64
+            end_position: u64
         )
-            requires position <= end_pos && end_pos <= destination.length
-            terminates by end_pos - position
-            requires position < end_pos
+            requires position <= end_position && end_position <= destination.length
+            terminates by end_position - position
+            requires position < end_position
         {
             destination[position] = 48u8;
-            fill_zeros(destination, position + 1u64, end_pos)
+            fill_zeros(destination, position + 1u64, end_position)
         }
     }
 }
@@ -812,184 +833,185 @@ public machine test_fail_closed_corrupt_limbs_rounding_modes_and_atomic_display(
     crashes? Trap
 {
     // 1. Corrupt inline BigInt (`overflow == 0`, `len == 17`) and overflowed BigInt fail closed everywhere.
-    mutable corrupt_17: |bn|::BigInt = |bn|::bi_from_u64(5u64);
+    mutable corrupt_17: |bignum|::BigInt = |bignum|::bi_from_u64(5u64);
     corrupt_17.len = 17u16;
-    require_true(|bn|::bi_cmp_mag(corrupt_17, corrupt_17) == |bn|::CMP_UNORDERED);
-    require_true(|bn|::bi_cmp_mag(|bn|::bi_overflow(), |bn|::bi_zero()) == |bn|::CMP_UNORDERED);
-    require_true(|bn|::bi_cmp(corrupt_17, corrupt_17) == |bn|::CMP_UNORDERED);
-    require_true(!|bn|::bi_eq(corrupt_17, corrupt_17));
-    require_true(|bo|::bi_cmp_shifted_mag(|bn|::bi_overflow(), |bn|::bi_zero(), 0u64) == |bn|::CMP_UNORDERED);
-    require_true(|bo|::bi_cmp_shifted_mag(corrupt_17, |bn|::bi_one(), 0u64) == |bn|::CMP_UNORDERED);
-    require_true(|bn|::bi_add(corrupt_17, |bn|::bi_one()).overflow != 0u8);
-    require_true(|bn|::bi_mul(corrupt_17, |bn|::bi_from_u64(2u64)).overflow != 0u8);
-    require_true(|bn|::bi_negate(corrupt_17).overflow != 0u8);
-    require_true(|bn|::bi_abs(corrupt_17).overflow != 0u8);
-    require_true(|bn|::bi_shl_bits(corrupt_17, 1u64).overflow != 0u8);
-    require_true(|bn|::bi_shr_bits_mag(corrupt_17, 1u64).overflow != 0u8);
-    require_true(|bn|::bi_gcd(corrupt_17, |bn|::bi_from_u64(3u64)).overflow != 0u8);
-    require_true(|bo|::bi_shr_bits(corrupt_17, 1u64).overflow != 0u8);
-    require_true(|bo|::bi_bitwise(corrupt_17, |bn|::bi_one(), |bn|::BITWISE_AND).overflow != 0u8);
-    require_true(|bo|::bi_mul_add_u64(corrupt_17, 10u64, 1u64).overflow != 0u8);
-    require_true(|bo|::bi_mul_add_u64(|bn|::bi_from_i64(-3i64), 10u64, 1u64).overflow != 0u8);
-    mutable rem_bad: u64 = 99u64;
-    require_true(|bo|::bi_div_rem_1e9(corrupt_17, @mutable rem_bad).overflow != 0u8 && rem_bad == 0u64);
-    rem_bad = 99u64;
-    require_true(|bo|::bi_div_rem_1e9(|bn|::bi_from_i64(-7i64), @mutable rem_bad).overflow != 0u8 && rem_bad == 0u64);
-    mutable norm_copy: |bn|::BigInt = corrupt_17;
-    |bn|::bi_normalize(@mutable norm_copy);
+    require_true(|bignum|::bi_cmp_mag(corrupt_17, corrupt_17) == |bignum|::CMP_UNORDERED);
+    require_true(|bignum|::bi_cmp_mag(|bignum|::bi_overflow(), |bignum|::bi_zero()) == |bignum|::CMP_UNORDERED);
+    require_true(|bignum|::bi_cmp(corrupt_17, corrupt_17) == |bignum|::CMP_UNORDERED);
+    require_true(!|bignum|::bi_eq(corrupt_17, corrupt_17));
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(|bignum|::bi_overflow(), |bignum|::bi_zero(), 0u64) == |bignum|::CMP_UNORDERED);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(corrupt_17, |bignum|::bi_one(), 0u64) == |bignum|::CMP_UNORDERED);
+    require_true(|bignum|::bi_add(corrupt_17, |bignum|::bi_one()).overflow != 0u8);
+    require_true(|bignum|::bi_mul(corrupt_17, |bignum|::bi_from_u64(2u64)).overflow != 0u8);
+    require_true(|bignum|::bi_negate(corrupt_17).overflow != 0u8);
+    require_true(|bignum|::bi_abs(corrupt_17).overflow != 0u8);
+    require_true(|bignum|::bi_shl_bits(corrupt_17, 1u64).overflow != 0u8);
+    require_true(|bignum|::bi_shr_bits_mag(corrupt_17, 1u64).overflow != 0u8);
+    require_true(|bignum|::bi_gcd(corrupt_17, |bignum|::bi_from_u64(3u64)).overflow != 0u8);
+    require_true(|bignum_ops|::bi_shr_bits(corrupt_17, 1u64).overflow != 0u8);
+    require_true(|bignum_ops|::bi_bitwise(corrupt_17, |bignum|::bi_one(), |bignum|::BITWISE_AND).overflow != 0u8);
+    require_true(|bignum_ops|::bi_mul_add_u64(corrupt_17, 10u64, 1u64).overflow != 0u8);
+    require_true(|bignum_ops|::bi_mul_add_u64(|bignum|::bi_from_i64(-3i64), 10u64, 1u64).overflow != 0u8);
+    mutable remainder_bad: u64 = 99u64;
+    require_true(|bignum_ops|::bi_div_rem_1e9(corrupt_17, @mutable remainder_bad).overflow != 0u8 && remainder_bad == 0u64);
+    remainder_bad = 99u64;
+    require_true(|bignum_ops|::bi_div_rem_1e9(|bignum|::bi_from_i64(-7i64), @mutable remainder_bad).overflow != 0u8 && remainder_bad == 0u64);
+    mutable norm_copy: |bignum|::BigInt = corrupt_17;
+    |bignum|::bi_normalize(@mutable norm_copy);
     require_true(norm_copy.overflow != 0u8);
 
     // 2. Malformed BigRational (`valid == 1` with overflowed numerator or non-positive denominator).
-    let bad_rat_num: |bn|::BigRational = |bn|::BigRational {
-        num: |bn|::bi_overflow(),
-        den: |bn|::bi_one(),
+    let bad_rat_num: |bignum|::BigRational = |bignum|::BigRational {
+        num: |bignum|::bi_overflow(),
+        den: |bignum|::bi_one(),
         neg_zero: 0u8,
         valid: 1u8,
         _pad: 0u16
     };
-    let bad_rat_den: |bn|::BigRational = |bn|::BigRational {
-        num: |bn|::bi_from_i64(3i64),
-        den: |bn|::bi_from_i64(-2i64),
+    let bad_rat_den: |bignum|::BigRational = |bignum|::BigRational {
+        num: |bignum|::bi_from_i64(3i64),
+        den: |bignum|::bi_from_i64(-2i64),
         neg_zero: 0u8,
         valid: 1u8,
         _pad: 0u16
     };
-    require_true(!|bn|::br_is_zero(bad_rat_num) && !|bn|::br_is_neg(bad_rat_num));
-    require_true(|bn|::br_cmp(bad_rat_num, |bn|::br_zero()) == |bn|::CMP_UNORDERED);
-    require_true(|bn|::br_add(bad_rat_num, |bn|::br_from_i64(1i64)).valid == 0u8);
-    require_true(|bn|::br_mul(bad_rat_num, |bn|::br_from_i64(2i64)).valid == 0u8);
-    require_true(|bn|::br_div(bad_rat_num, |bn|::br_from_i64(2i64)).valid == 0u8);
-    require_true(|fb|::f64_is_nan_bits(|bn|::br_to_f64_bits(bad_rat_num, |bn|::IEEE_RNE)));
-    require_true(|fb|::f64_is_nan_bits(|bn|::br_to_f64_bits(bad_rat_den, |bn|::IEEE_RNE)));
+    require_true(!|bignum|::br_is_zero(bad_rat_num) && !|bignum|::br_is_neg(bad_rat_num));
+    require_true(|bignum|::br_cmp(bad_rat_num, |bignum|::br_zero()) == |bignum|::CMP_UNORDERED);
+    require_true(|bignum|::br_add(bad_rat_num, |bignum|::br_from_i64(1i64)).valid == 0u8);
+    require_true(|bignum|::br_mul(bad_rat_num, |bignum|::br_from_i64(2i64)).valid == 0u8);
+    require_true(|bignum|::br_div(bad_rat_num, |bignum|::br_from_i64(2i64)).valid == 0u8);
+    require_true(|float_bits|::f64_is_nan_bits(|bignum|::br_to_f64_bits(bad_rat_num, |bignum|::IEEE_RNE)));
+    require_true(|float_bits|::f64_is_nan_bits(|bignum|::br_to_f64_bits(bad_rat_den, |bignum|::IEEE_RNE)));
 
     // 3. Invalid rounding modes (`>= 4`) and corrupt ExactFloat (`kind > 2` or invalid finite payload) fail closed.
-    let rat_one: |bn|::BigRational = |bn|::br_from_i64(1i64);
-    require_true(|fb|::f32_is_nan_bits(|bn|::br_to_f32_bits(rat_one, 4u8)));
-    require_true(|fb|::f64_is_nan_bits(|bn|::br_to_f64_bits(rat_one, 4u8)));
-    let pos_inf: |bn|::ExactFloat = |bn|::ef_inf(false);
-    let neg_inf: |bn|::ExactFloat = |bn|::ef_inf(true);
-    require_true(|fb|::f32_is_nan_bits(|bn|::ef_to_f32_bits(pos_inf, 4u8)));
-    require_true(|fb|::f64_is_nan_bits(|bn|::ef_to_f64_bits(pos_inf, 4u8)));
-    require_true(|bn|::ef_add(|bn|::ef_finite(rat_one), |bn|::ef_finite(|bn|::br_from_i64(-1i64)), 4u8).kind == |bn|::EF_NAN);
+    let rat_one: |bignum|::BigRational = |bignum|::br_from_i64(1i64);
+    require_true(|float_bits|::f32_is_nan_bits(|bignum|::br_to_f32_bits(rat_one, 4u8)));
+    require_true(|float_bits|::f64_is_nan_bits(|bignum|::br_to_f64_bits(rat_one, 4u8)));
+    let positive_infinity: |bignum|::ExactFloat = |bignum|::ef_inf(false);
+    let negative_infinity: |bignum|::ExactFloat = |bignum|::ef_inf(true);
+    require_true(|float_bits|::f32_is_nan_bits(|bignum|::ef_to_f32_bits(positive_infinity, 4u8)));
+    require_true(|float_bits|::f64_is_nan_bits(|bignum|::ef_to_f64_bits(positive_infinity, 4u8)));
+    require_true(|bignum|::ef_add(|bignum|::ef_finite(rat_one), |bignum|::ef_finite(|bignum|::br_from_i64(-1i64)), 4u8).kind == |bignum|::EF_NAN);
 
-    let bad_ef_finite: |bn|::ExactFloat = |bn|::ExactFloat {
-        val: |bn|::br_invalid(),
-        kind: |bn|::EF_FINITE,
+    let bad_ef_finite: |bignum|::ExactFloat = |bignum|::ExactFloat {
+        val: |bignum|::br_invalid(),
+        kind: |bignum|::EF_FINITE,
         neg: 0u8,
         _pad: 0u16
     };
-    let bad_ef_kind: |bn|::ExactFloat = |bn|::ExactFloat { val: rat_one, kind: 9u8, neg: 0u8, _pad: 0u16 };
-    require_true(|bn|::ef_negate(bad_ef_finite).kind == |bn|::EF_NAN);
-    require_true(|bn|::ef_negate(bad_ef_kind).kind == |bn|::EF_NAN);
-    require_true(|bn|::ef_add(pos_inf, bad_ef_finite, |bn|::IEEE_RNE).kind == |bn|::EF_NAN);
-    require_true(|bn|::ef_mul(pos_inf, bad_ef_finite).kind == |bn|::EF_NAN);
-    require_true(|bn|::ef_div(pos_inf, bad_ef_finite).kind == |bn|::EF_NAN);
-    require_true(|bn|::ef_div(bad_ef_finite, pos_inf).kind == |bn|::EF_NAN);
-    require_true(|bn|::ef_div(bad_ef_finite, |bn|::ef_finite(|bn|::br_zero())).kind == |bn|::EF_NAN);
-    require_true(|bn|::ef_cmp_value(neg_inf, bad_ef_finite) == |bn|::CMP_UNORDERED);
-    require_true(|bn|::ef_cmp_value(neg_inf, bad_ef_kind) == |bn|::CMP_UNORDERED);
-    require_true(|fb|::f64_is_nan_bits(|bn|::ef_to_f64_bits(bad_ef_kind, |bn|::IEEE_RNE)));
+    let bad_ef_kind: |bignum|::ExactFloat = |bignum|::ExactFloat { val: rat_one, kind: 9u8, neg: 0u8, _pad: 0u16 };
+    require_true(|bignum|::ef_negate(bad_ef_finite).kind == |bignum|::EF_NAN);
+    require_true(|bignum|::ef_negate(bad_ef_kind).kind == |bignum|::EF_NAN);
+    require_true(|bignum|::ef_add(positive_infinity, bad_ef_finite, |bignum|::IEEE_RNE).kind == |bignum|::EF_NAN);
+    require_true(|bignum|::ef_mul(positive_infinity, bad_ef_finite).kind == |bignum|::EF_NAN);
+    require_true(|bignum|::ef_div(positive_infinity, bad_ef_finite).kind == |bignum|::EF_NAN);
+    require_true(|bignum|::ef_div(bad_ef_finite, positive_infinity).kind == |bignum|::EF_NAN);
+    require_true(|bignum|::ef_div(bad_ef_finite, |bignum|::ef_finite(|bignum|::br_zero())).kind == |bignum|::EF_NAN);
+    require_true(|bignum|::ef_cmp_value(negative_infinity, bad_ef_finite) == |bignum|::CMP_UNORDERED);
+    require_true(|bignum|::ef_cmp_value(negative_infinity, bad_ef_kind) == |bignum|::CMP_UNORDERED);
+    require_true(|float_bits|::f64_is_nan_bits(|bignum|::ef_to_f64_bits(bad_ef_kind, |bignum|::IEEE_RNE)));
 
     // 4. Atomic decimal and rational formatting: failing writes leave sentinel untouched and `out_len == write_pos`.
     mutable sentinel: [u8; 24] = "ABCDEFGHIJKLMNOPQRSTUVWX";
-    let neg_single: |bn|::BigInt = |bn|::bi_from_i64(-12345i64);
-    let r_neg_fail: |bt|::BignumWriteResult = |bt|::bi_write_decimal(neg_single, @mutable sentinel[..5], 2u64);
+    let neg_single: |bignum|::BigInt = |bignum|::bi_from_i64(-12345i64);
+    let r_neg_fail: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(neg_single, @mutable sentinel[..5], 2u64);
     require_true(!r_neg_fail.ok && r_neg_fail.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
 
-    let wide_neg: |bn|::BigInt = |bt|::bi_from_decimal("-1000000000000000000000000000001");
-    let r_wide_fail: |bt|::BignumWriteResult = |bt|::bi_write_decimal(wide_neg, @mutable sentinel[..16], 2u64);
+    let wide_neg: |bignum|::BigInt = |bignum_text|::bi_from_decimal("-1000000000000000000000000000001");
+    let r_wide_fail: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(wide_neg, @mutable sentinel[..16], 2u64);
     require_true(!r_wide_fail.ok && r_wide_fail.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
 
-    let r_corrupt: |bt|::BignumWriteResult = |bt|::bi_write_decimal(corrupt_17, @mutable sentinel[..], 2u64);
+    let r_corrupt: |bignum_text|::BignumWriteResult = |bignum_text|::bi_write_decimal(corrupt_17, @mutable sentinel[..], 2u64);
     require_true(!r_corrupt.ok && r_corrupt.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
 
     // br_write_display: room for "-12345/" (7 bytes) at offset 2, not full "-12345/67891" (12 bytes).
-    let frac: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(-12345i64), |bn|::bi_from_i64(67891i64));
-    let r_br_fail: |bt|::BignumWriteResult = |bt|::br_write_display(frac, @mutable sentinel[..12], 2u64);
+    let frac: |bignum|::BigRational = |bignum|::br_new(|bignum|::bi_from_i64(-12345i64), |bignum|::bi_from_i64(67891i64));
+    let r_br_fail: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(frac, @mutable sentinel[..12], 2u64);
     require_true(!r_br_fail.ok && r_br_fail.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
-    let r_br_bad: |bt|::BignumWriteResult = |bt|::br_write_display(bad_rat_den, @mutable sentinel[..], 2u64);
+    let r_br_bad: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(bad_rat_den, @mutable sentinel[..], 2u64);
     require_true(!r_br_bad.ok && r_br_bad.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
 
     // Exact-fit positive writes succeed cleanly.
-    let r_br_exact: |bt|::BignumWriteResult = |bt|::br_write_display(frac, @mutable bufs.out[..12], 0u64);
+    let r_br_exact: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(frac, @mutable bufs.out[..12], 0u64);
     require_true(r_br_exact.ok && r_br_exact.out_len == 12u64 && bytes_equal(@bufs.out[..], 12u64, "-12345/67891"));
 
     // 5. Unnormalized inline limbs (trailing zeros / negative zero) normalize cleanly and fail closed on /0.
-    mutable unnorm_zero_neg: |bn|::BigInt = |bn|::bi_zero();
-    unnorm_zero_neg.len = 1u16;
-    unnorm_zero_neg.neg = 1u8;
-    mutable unnorm_zero_pos: |bn|::BigInt = |bn|::bi_zero();
-    unnorm_zero_pos.len = 2u16;
-    mutable unnorm_five: |bn|::BigInt = |bn|::bi_from_u64(5u64);
-    unnorm_five.len = 3u16;
-    mutable unnorm_one: |bn|::BigInt = |bn|::bi_one();
-    unnorm_one.len = 2u16;
+    mutable unnormalized_negative_zero: |bignum|::BigInt = |bignum|::bi_zero();
+    unnormalized_negative_zero.len = 1u16;
+    unnormalized_negative_zero.neg = 1u8;
+    mutable unnormalized_positive_zero: |bignum|::BigInt = |bignum|::bi_zero();
+    unnormalized_positive_zero.len = 2u16;
+    mutable unnormalized_five: |bignum|::BigInt = |bignum|::bi_from_u64(5u64);
+    unnormalized_five.len = 3u16;
+    mutable unnormalized_one: |bignum|::BigInt = |bignum|::bi_one();
+    unnormalized_one.len = 2u16;
 
     // br_write_display rejects unnormalized zero denominator instead of emitting "5/0",
     // and canonicalizes unnormalized zero numerator ("0") and unit denominator ("5").
-    let rat_zero_den: |bn|::BigRational = |bn|::BigRational {
-        num: |bn|::bi_from_u64(5u64),
-        den: unnorm_zero_pos,
+    let rat_zero_den: |bignum|::BigRational = |bignum|::BigRational {
+        num: |bignum|::bi_from_u64(5u64),
+        den: unnormalized_positive_zero,
         neg_zero: 0u8,
         valid: 1u8,
         _pad: 0u16
     };
-    let r_zero_den: |bt|::BignumWriteResult = |bt|::br_write_display(rat_zero_den, @mutable sentinel[..], 2u64);
+    let r_zero_den: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(rat_zero_den, @mutable sentinel[..], 2u64);
     require_true(!r_zero_den.ok && r_zero_den.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
-    let rat_unnorm_zero: |bn|::BigRational = |bn|::BigRational {
-        num: unnorm_zero_neg,
-        den: |bn|::bi_from_u64(3u64),
+    let rat_unnorm_zero: |bignum|::BigRational = |bignum|::BigRational {
+        num: unnormalized_negative_zero,
+        den: |bignum|::bi_from_u64(3u64),
         neg_zero: 0u8,
         valid: 1u8,
         _pad: 0u16
     };
-    let r_unnorm_zero: |bt|::BignumWriteResult = |bt|::br_write_display(rat_unnorm_zero, @mutable bufs.out[..], 0u64);
+    let r_unnorm_zero: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(rat_unnorm_zero, @mutable bufs.out[..], 0u64);
     require_true(r_unnorm_zero.ok && r_unnorm_zero.out_len == 1u64 && bytes_equal(@bufs.out[..], 1u64, "0"));
-    let rat_unnorm_one: |bn|::BigRational = |bn|::BigRational {
-        num: unnorm_five,
-        den: unnorm_one,
+    let rat_unnorm_one: |bignum|::BigRational = |bignum|::BigRational {
+        num: unnormalized_five,
+        den: unnormalized_one,
         neg_zero: 0u8,
         valid: 1u8,
         _pad: 0u16
     };
-    let r_unnorm_one: |bt|::BignumWriteResult = |bt|::br_write_display(rat_unnorm_one, @mutable bufs.out[..], 0u64);
+    let r_unnorm_one: |bignum_text|::BignumWriteResult = |bignum_text|::br_write_display(rat_unnorm_one, @mutable bufs.out[..], 0u64);
     require_true(r_unnorm_one.ok && r_unnorm_one.out_len == 1u64 && bytes_equal(@bufs.out[..], 1u64, "5"));
 
     // bi_to_u128_parts and bi_to_i128_parts normalize trailing zero limbs and never emit negative zero.
-    mutable u128_out: |bn|::U128Parts = |bn|::U128Parts { lo: 0u64, hi: 0u64 };
-    require_true(|bn|::bi_to_u128_parts(unnorm_five, @mutable u128_out) && u128_out.lo == 5u64 && u128_out.hi == 0u64);
-    require_true(|bn|::bi_to_u128_parts(unnorm_zero_neg, @mutable u128_out) && u128_out.lo == 0u64 && u128_out.hi == 0u64);
-    mutable i128_out: |bn|::I128Parts = |bn|::I128Parts { lo: 0u64, hi: 0u64, neg: true };
-    require_true(|bn|::bi_to_i128_parts(unnorm_zero_neg, @mutable i128_out) && i128_out.lo == 0u64 && i128_out.hi == 0u64 && !i128_out.neg);
+    mutable u128_output: |bignum|::U128Parts = |bignum|::U128Parts { lo: 0u64, hi: 0u64 };
+    require_true(|bignum|::bi_to_u128_parts(unnormalized_five, @mutable u128_output) && u128_output.lo == 5u64 && u128_output.hi == 0u64);
+    require_true(|bignum|::bi_to_u128_parts(unnormalized_negative_zero, @mutable u128_output) && u128_output.lo == 0u64 && u128_output.hi == 0u64);
+    mutable i128_output: |bignum|::I128Parts = |bignum|::I128Parts { lo: 0u64, hi: 0u64, neg: true };
+    require_true(|bignum|::bi_to_i128_parts(unnormalized_negative_zero, @mutable i128_output) && i128_output.lo == 0u64 && i128_output.hi == 0u64
+        && !i128_output.neg);
 
     // bi_shr_bits, bi_bitwise, and bi_cmp_shifted_mag normalize unnormalized zero / trailing-zero operands.
-    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(unnorm_zero_neg, 64u64), |bn|::bi_zero()));
-    require_true(|bn|::bi_eq(|bo|::bi_bitwise(unnorm_zero_neg, |bn|::bi_zero(), |bn|::BITWISE_OR), |bn|::bi_zero()));
-    require_true(|bo|::bi_cmp_shifted_mag(unnorm_five, |bn|::bi_from_u64(5u64), 0u64) == |bn|::CMP_EQ);
-    require_true(|bo|::bi_cmp_shifted_mag(unnorm_zero_pos, |bn|::bi_zero(), 0u64) == |bn|::CMP_EQ);
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_shr_bits(unnormalized_negative_zero, 64u64), |bignum|::bi_zero()));
+    require_true(|bignum|::bi_eq(|bignum_ops|::bi_bitwise(unnormalized_negative_zero, |bignum|::bi_zero(), |bignum|::BITWISE_OR), |bignum|::bi_zero()));
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(unnormalized_five, |bignum|::bi_from_u64(5u64), 0u64) == |bignum|::CMP_EQ);
+    require_true(|bignum_ops|::bi_cmp_shifted_mag(unnormalized_positive_zero, |bignum|::bi_zero(), 0u64) == |bignum|::CMP_EQ);
 
     // 6. Full i64 exponent range and checked_sub underflow parity with Rust `DecimalParts::parse`.
-    require_true(|bt|::ef_accepts_decimal("0e10000000000000"));
-    require_true(|bt|::ef_accepts_decimal("0e9223372036854775807"));
-    require_true(|bt|::ef_accepts_decimal("0e+9223372036854775807"));
-    require_true(|bt|::ef_accepts_decimal("-0e-9223372036854775808"));
-    require_true(|bt|::ef_accepts_decimal("1.5e+9223372036854775807"));
-    require_true(|bt|::ef_accepts_decimal("0.0e-9223372036854775807"));
-    require_true(|bt|::ef_accepts_decimal("0e-0"));
-    let zero_max_exp: |bn|::BigRational = |bt|::br_from_decimal("0e9223372036854775807");
-    let neg_zero_min_exp: |bn|::BigRational = |bt|::br_from_decimal("-0e-9223372036854775808");
-    require_true(zero_max_exp.valid != 0u8 && |bn|::br_is_zero(zero_max_exp) && !|bn|::br_is_neg(zero_max_exp));
-    require_true(neg_zero_min_exp.valid != 0u8 && |bn|::br_is_zero(neg_zero_min_exp) && |bn|::br_is_neg(neg_zero_min_exp));
+    require_true(|bignum_text|::ef_accepts_decimal("0e10000000000000"));
+    require_true(|bignum_text|::ef_accepts_decimal("0e9223372036854775807"));
+    require_true(|bignum_text|::ef_accepts_decimal("0e+9223372036854775807"));
+    require_true(|bignum_text|::ef_accepts_decimal("-0e-9223372036854775808"));
+    require_true(|bignum_text|::ef_accepts_decimal("1.5e+9223372036854775807"));
+    require_true(|bignum_text|::ef_accepts_decimal("0.0e-9223372036854775807"));
+    require_true(|bignum_text|::ef_accepts_decimal("0e-0"));
+    let zero_maximum_exponent: |bignum|::BigRational = |bignum_text|::br_from_decimal("0e9223372036854775807");
+    let negative_zero_minimum_exponent: |bignum|::BigRational = |bignum_text|::br_from_decimal("-0e-9223372036854775808");
+    require_true(zero_maximum_exponent.valid != 0u8 && |bignum|::br_is_zero(zero_maximum_exponent) && !|bignum|::br_is_neg(zero_maximum_exponent));
+    require_true(negative_zero_minimum_exponent.valid != 0u8 && |bignum|::br_is_zero(negative_zero_minimum_exponent) && |bignum|::br_is_neg(negative_zero_minimum_exponent));
 
     // Negative twins: i64 exponent overflow and i64::MIN - frac_len underflow fail closed.
-    require_true(!|bt|::ef_accepts_decimal("0e9223372036854775808"));
-    require_true(!|bt|::ef_accepts_decimal("0e-9223372036854775809"));
-    require_true(!|bt|::ef_accepts_decimal("0.0e-9223372036854775808"));
-    require_true(!|bt|::ef_accepts_decimal("0.00e-9223372036854775807"));
-    require_true(|bt|::br_from_decimal("0e9223372036854775808").valid == 0u8);
-    require_true(|bt|::br_from_decimal("0e-9223372036854775809").valid == 0u8);
-    require_true(|bt|::br_from_decimal("0.0e-9223372036854775808").valid == 0u8);
-    require_true(|bt|::br_from_decimal("0.00e-9223372036854775807").valid == 0u8);
+    require_true(!|bignum_text|::ef_accepts_decimal("0e9223372036854775808"));
+    require_true(!|bignum_text|::ef_accepts_decimal("0e-9223372036854775809"));
+    require_true(!|bignum_text|::ef_accepts_decimal("0.0e-9223372036854775808"));
+    require_true(!|bignum_text|::ef_accepts_decimal("0.00e-9223372036854775807"));
+    require_true(|bignum_text|::br_from_decimal("0e9223372036854775808").valid == 0u8);
+    require_true(|bignum_text|::br_from_decimal("0e-9223372036854775809").valid == 0u8);
+    require_true(|bignum_text|::br_from_decimal("0.0e-9223372036854775808").valid == 0u8);
+    require_true(|bignum_text|::br_from_decimal("0.00e-9223372036854775807").valid == 0u8);
 }
 
 public machine test_ef_from_decimal_for_ieee_rounding_extreme_exponents(
@@ -998,75 +1020,75 @@ public machine test_ef_from_decimal_for_ieee_rounding_extreme_exponents(
     satisfies BignumTests::run
     crashes? Trap
 {
-    let inf64_pos: u64 = 9218868437227405312u64;
-    let inf64_neg: u64 = 18442240474082181120u64;
-    let max64_pos: u64 = 9218868437227405311u64;
-    let max64_neg: u64 = 18442240474082181119u64;
-    let neg_zero64: u64 = 9223372036854775808u64;
-    let inf32_pos: u32 = 2139095040u32;
-    let inf32_neg: u32 = 4286578688u32;
-    let max32_pos: u32 = 2139095039u32;
-    let max32_neg: u32 = 4286578687u32;
-    let neg_zero32: u32 = 2147483648u32;
-    let min_sub32_neg: u32 = 2147483649u32;
+    let positive_infinity_f64_bits: u64 = 9218868437227405312u64;
+    let negative_infinity_f64_bits: u64 = 18442240474082181120u64;
+    let largest_finite_f64_bits: u64 = 9218868437227405311u64;
+    let most_negative_finite_f64_bits: u64 = 18442240474082181119u64;
+    let negative_zero_f64_bits: u64 = 9223372036854775808u64;
+    let positive_infinity_f32_bits: u32 = 2139095040u32;
+    let negative_infinity_f32_bits: u32 = 4286578688u32;
+    let largest_finite_f32_bits: u32 = 2139095039u32;
+    let most_negative_finite_f32_bits: u32 = 4286578687u32;
+    let negative_zero_f32_bits: u32 = 2147483648u32;
+    let negative_minimum_f32_subnormal_bits: u32 = 2147483649u32;
 
     // 1. Extreme binary64 overflow/underflow short-circuit without limb overflow (matches Rust tests.rs).
-    let huge_pos_309: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e309", 309i128, -325i128);
-    let huge_neg_309: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e309", 309i128, -325i128);
-    let huge_pos_1m: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e1000000", 310i128, -326i128);
-    let huge_neg_1m: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e1000000", 310i128, -326i128);
-    require_true(huge_pos_309.ok && huge_neg_309.ok && huge_pos_1m.ok && huge_neg_1m.ok);
-    require_true(huge_pos_309.value.kind == |bn|::EF_FINITE && huge_neg_309.value.kind == |bn|::EF_FINITE);
-    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RNE) == inf64_pos);
-    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RTZ) == max64_pos);
-    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RTP) == inf64_pos);
-    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RTN) == max64_pos);
-    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RNE) == inf64_neg);
-    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RTZ) == max64_neg);
-    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RTP) == max64_neg);
-    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RTN) == inf64_neg);
+    let positive_overflow_309: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("1e309", 309i128, -325i128);
+    let negative_overflow_309: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("-1e309", 309i128, -325i128);
+    let positive_overflow_million: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("1e1000000", 310i128, -326i128);
+    let negative_overflow_million: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("-1e1000000", 310i128, -326i128);
+    require_true(positive_overflow_309.ok && negative_overflow_309.ok && positive_overflow_million.ok && negative_overflow_million.ok);
+    require_true(positive_overflow_309.value.kind == |bignum|::EF_FINITE && negative_overflow_309.value.kind == |bignum|::EF_FINITE);
+    require_true(|bignum|::ef_to_f64_bits(positive_overflow_309.value, |bignum|::IEEE_RNE) == positive_infinity_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(positive_overflow_309.value, |bignum|::IEEE_RTZ) == largest_finite_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(positive_overflow_309.value, |bignum|::IEEE_RTP) == positive_infinity_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(positive_overflow_309.value, |bignum|::IEEE_RTN) == largest_finite_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(negative_overflow_million.value, |bignum|::IEEE_RNE) == negative_infinity_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(negative_overflow_million.value, |bignum|::IEEE_RTZ) == most_negative_finite_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(negative_overflow_million.value, |bignum|::IEEE_RTP) == most_negative_finite_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(negative_overflow_million.value, |bignum|::IEEE_RTN) == negative_infinity_f64_bits);
 
-    let tiny_pos_325: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e-325", 309i128, -325i128);
-    let tiny_neg_1m: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e-1000000", 310i128, -326i128);
-    let zero_pos: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("0e-1000000", 310i128, -326i128);
-    let zero_neg: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-0.0e1000000", 310i128, -326i128);
-    require_true(tiny_pos_325.ok && tiny_neg_1m.ok && zero_pos.ok && zero_neg.ok);
-    require_true(|bn|::ef_to_f64_bits(tiny_pos_325.value, |bn|::IEEE_RNE) == 0u64);
-    require_true(|bn|::ef_to_f64_bits(tiny_neg_1m.value, |bn|::IEEE_RTZ) == neg_zero64);
-    require_true(|bn|::ef_to_f64_bits(zero_pos.value, |bn|::IEEE_RNE) == 0u64);
-    require_true(|bn|::ef_to_f64_bits(zero_neg.value, |bn|::IEEE_RNE) == neg_zero64);
+    let positive_underflow_325: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("1e-325", 309i128, -325i128);
+    let negative_underflow_million: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("-1e-1000000", 310i128, -326i128);
+    let positive_zero: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("0e-1000000", 310i128, -326i128);
+    let negative_zero: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("-0.0e1000000", 310i128, -326i128);
+    require_true(positive_underflow_325.ok && negative_underflow_million.ok && positive_zero.ok && negative_zero.ok);
+    require_true(|bignum|::ef_to_f64_bits(positive_underflow_325.value, |bignum|::IEEE_RNE) == 0u64);
+    require_true(|bignum|::ef_to_f64_bits(negative_underflow_million.value, |bignum|::IEEE_RTZ) == negative_zero_f64_bits);
+    require_true(|bignum|::ef_to_f64_bits(positive_zero.value, |bignum|::IEEE_RNE) == 0u64);
+    require_true(|bignum|::ef_to_f64_bits(negative_zero.value, |bignum|::IEEE_RNE) == negative_zero_f64_bits);
 
     // 2. Binary32 exact inline power-of-two sentinels preserve all 4 directed rounding modes.
-    let huge_pos_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e1000000", 40i128, -48i128);
-    let huge_neg_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e1000000", 40i128, -48i128);
-    let tiny_pos_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e-1000000", 40i128, -48i128);
-    let tiny_neg_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e-1000000", 40i128, -48i128);
-    require_true(huge_pos_f32.ok && huge_neg_f32.ok && tiny_pos_f32.ok && tiny_neg_f32.ok);
-    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RNE) == inf32_pos);
-    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RTZ) == max32_pos);
-    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RTP) == inf32_pos);
-    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RTN) == max32_pos);
-    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RNE) == inf32_neg);
-    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RTZ) == max32_neg);
-    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RTP) == max32_neg);
-    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RTN) == inf32_neg);
-    require_true(|bn|::ef_to_f32_bits(tiny_pos_f32.value, |bn|::IEEE_RNE) == 0u32);
-    require_true(|bn|::ef_to_f32_bits(tiny_pos_f32.value, |bn|::IEEE_RTP) == 1u32);
-    require_true(|bn|::ef_to_f32_bits(tiny_neg_f32.value, |bn|::IEEE_RTZ) == neg_zero32);
-    require_true(|bn|::ef_to_f32_bits(tiny_neg_f32.value, |bn|::IEEE_RTN) == min_sub32_neg);
+    let positive_f32_overflow: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("1e1000000", 40i128, -48i128);
+    let negative_f32_overflow: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("-1e1000000", 40i128, -48i128);
+    let positive_f32_underflow: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("1e-1000000", 40i128, -48i128);
+    let negative_f32_underflow: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("-1e-1000000", 40i128, -48i128);
+    require_true(positive_f32_overflow.ok && negative_f32_overflow.ok && positive_f32_underflow.ok && negative_f32_underflow.ok);
+    require_true(|bignum|::ef_to_f32_bits(positive_f32_overflow.value, |bignum|::IEEE_RNE) == positive_infinity_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(positive_f32_overflow.value, |bignum|::IEEE_RTZ) == largest_finite_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(positive_f32_overflow.value, |bignum|::IEEE_RTP) == positive_infinity_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(positive_f32_overflow.value, |bignum|::IEEE_RTN) == largest_finite_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(negative_f32_overflow.value, |bignum|::IEEE_RNE) == negative_infinity_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(negative_f32_overflow.value, |bignum|::IEEE_RTZ) == most_negative_finite_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(negative_f32_overflow.value, |bignum|::IEEE_RTP) == most_negative_finite_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(negative_f32_overflow.value, |bignum|::IEEE_RTN) == negative_infinity_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(positive_f32_underflow.value, |bignum|::IEEE_RNE) == 0u32);
+    require_true(|bignum|::ef_to_f32_bits(positive_f32_underflow.value, |bignum|::IEEE_RTP) == 1u32);
+    require_true(|bignum|::ef_to_f32_bits(negative_f32_underflow.value, |bignum|::IEEE_RTZ) == negative_zero_f32_bits);
+    require_true(|bignum|::ef_to_f32_bits(negative_f32_underflow.value, |bignum|::IEEE_RTN) == negative_minimum_f32_subnormal_bits);
 
     // 3. In-range value parses exactly, explicit infinities stay infinite, unbounded sentinel returns inf.
-    let one_half: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1.5", 40i128, -48i128);
-    require_true(one_half.ok && |bn|::ef_to_f32_bits(one_half.value, |bn|::IEEE_RNE) == 1069547520u32);
-    let pos_inf: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("+inf", 310i128, -326i128);
-    let neg_inf: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-infinity", 310i128, -326i128);
-    require_true(pos_inf.ok && |bn|::ef_to_f64_bits(pos_inf.value, |bn|::IEEE_RTZ) == inf64_pos);
-    require_true(neg_inf.ok && |bn|::ef_to_f64_bits(neg_inf.value, |bn|::IEEE_RTP) == inf64_neg);
-    let unbounded_inf: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e20000", 10001i128, -10001i128);
-    require_true(unbounded_inf.ok && unbounded_inf.value.kind == |bn|::EF_INF && unbounded_inf.value.neg == 0u8);
+    let one_half: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("1.5", 40i128, -48i128);
+    require_true(one_half.ok && |bignum|::ef_to_f32_bits(one_half.value, |bignum|::IEEE_RNE) == 1069547520u32);
+    let positive_infinity: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("+inf", 310i128, -326i128);
+    let negative_infinity: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("-infinity", 310i128, -326i128);
+    require_true(positive_infinity.ok && |bignum|::ef_to_f64_bits(positive_infinity.value, |bignum|::IEEE_RTZ) == positive_infinity_f64_bits);
+    require_true(negative_infinity.ok && |bignum|::ef_to_f64_bits(negative_infinity.value, |bignum|::IEEE_RTP) == negative_infinity_f64_bits);
+    let unbounded_inf: |bignum_text|::ExactFloatParseResult = |bignum_text|::ef_from_decimal_for_ieee_rounding("1e20000", 10001i128, -10001i128);
+    require_true(unbounded_inf.ok && unbounded_inf.value.kind == |bignum|::EF_INF && unbounded_inf.value.neg == 0u8);
 
     // 4. Negative controls: invalid syntax and overflowing i64 exponents fail closed.
-    require_true(!|bt|::ef_from_decimal_for_ieee_rounding("", 310i128, -326i128).ok);
-    require_true(!|bt|::ef_from_decimal_for_ieee_rounding("1e", 310i128, -326i128).ok);
-    require_true(!|bt|::ef_from_decimal_for_ieee_rounding("1e9223372036854775808", 310i128, -326i128).ok);
+    require_true(!|bignum_text|::ef_from_decimal_for_ieee_rounding("", 310i128, -326i128).ok);
+    require_true(!|bignum_text|::ef_from_decimal_for_ieee_rounding("1e", 310i128, -326i128).ok);
+    require_true(!|bignum_text|::ef_from_decimal_for_ieee_rounding("1e9223372036854775808", 310i128, -326i128).ok);
 }

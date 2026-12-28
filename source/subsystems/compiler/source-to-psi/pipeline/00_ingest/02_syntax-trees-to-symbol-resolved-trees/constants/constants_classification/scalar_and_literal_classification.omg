@@ -202,34 +202,34 @@ public machine is_scalar_literal_expression_tree_with_visited(
                 let popped_depth: u64 = stack_depth - 1u64;
                 let expression_index: u32 = work_stack[popped_depth];
                 let expression_slot: u64 = expression_index as u64;
-                let word_idx: u64 = expression_slot >> 6u64;
-                match expression_slot >= expressions.length || expression_slot >= visited_cap || word_idx >= visited.length {
+                let word_index: u64 = expression_slot >> 6u64;
+                match expression_slot >= expressions.length || expression_slot >= visited_cap || word_index >= visited.length {
                     true -> false,
                     false -> {
                         let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
-                        let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
+                        let already_seen: bool8 = (visited[word_index] & bit_mask) != 0u64;
                         match already_seen {
                             true -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                             false -> {
-                                visited[word_idx] = visited[word_idx] | bit_mask;
+                                visited[word_index] = visited[word_index] | bit_mask;
                                 let node: LiteralExpressionNode = expressions[expression_slot];
                                 match node.node_kind {
                                     0u32 -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                                     1u32 -> {
-                                        let push_res: PushChildrenResult = push_children(
+                                        let push_result: PushChildrenResult = push_children(
                                             child_indices,
                                             node.child_start as u64,
                                             node.child_count as u64,
                                             work_stack,
                                             popped_depth
                                         );
-                                        match !push_res.overflow && rem_unvisited > 0u64 && push_res.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_res.depth < 1048577u64 * rem_unvisited + stack_depth {
+                                        match !push_result.overflow && rem_unvisited > 0u64 && push_result.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_result.depth < 1048577u64 * rem_unvisited + stack_depth {
                                             true ->
                                                 drain_literal_stack(
                                                     expressions,
                                                     child_indices,
                                                     work_stack,
-                                                    push_res.depth,
+                                                    push_result.depth,
                                                     visited,
                                                     visited_cap,
                                                     rem_unvisited - 1u64

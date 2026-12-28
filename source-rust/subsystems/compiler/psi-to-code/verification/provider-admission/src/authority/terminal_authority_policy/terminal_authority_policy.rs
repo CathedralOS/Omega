@@ -460,20 +460,20 @@ fn classify_parameterized_intrinsic(
     }
 }
 
-fn append_parameterized_commitment(out: &mut Vec<u8>) {
-    out.extend_from_slice(&(ACCESS_CALLER_RAM_POLICY_V2.len() as u32).to_be_bytes());
-    out.extend_from_slice(ACCESS_CALLER_RAM_POLICY_V2);
-    out.extend_from_slice(&[32, 32, 4, 4, 0, 1, 2, 3]);
-    out.extend_from_slice(&0_u32.to_be_bytes());
+fn append_parameterized_commitment(output_bytes: &mut Vec<u8>) {
+    output_bytes.extend_from_slice(&(ACCESS_CALLER_RAM_POLICY_V2.len() as u32).to_be_bytes());
+    output_bytes.extend_from_slice(ACCESS_CALLER_RAM_POLICY_V2);
+    output_bytes.extend_from_slice(&[32, 32, 4, 4, 0, 1, 2, 3]);
+    output_bytes.extend_from_slice(&0_u32.to_be_bytes());
     // Numeric families classify exact checked signatures; arbitrary widths do not
     // imply that a target can execute them or supply any object authority.
     for family in [INTEGER_COMPARISON_POLICY_V1, FLOAT_CONVERSION_POLICY_V1] {
-        out.extend_from_slice(&(family.len() as u32).to_be_bytes());
-        out.extend_from_slice(family);
-        out.extend_from_slice(
+        output_bytes.extend_from_slice(&(family.len() as u32).to_be_bytes());
+        output_bytes.extend_from_slice(family);
+        output_bytes.extend_from_slice(
             &(numerics::intrinsics::NumericType::ENCODED_SIZE as u32).to_be_bytes(),
         );
-        out.extend_from_slice(&0_u32.to_be_bytes());
+        output_bytes.extend_from_slice(&0_u32.to_be_bytes());
     }
 }
 

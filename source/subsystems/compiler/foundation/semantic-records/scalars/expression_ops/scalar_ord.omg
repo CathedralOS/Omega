@@ -157,9 +157,9 @@ public machine scalar_term_cmp_into(
     {
         let left_kind: u8 = left_nodes[left_idx].kind;
         let right_kind: u8 = right_nodes[right_idx].kind;
-        let rank_ord: u8 = |eops|::cmp_u64(|eops|::scalar_term_rank(left_kind) as u64, |eops|::scalar_term_rank(right_kind) as u64);
-        transition rank_ord != |eops|::EXPR_CMP_EQ {
-            true -> rank_ord,
+        let rank_comparison: u8 = |eops|::cmp_u64(|eops|::scalar_term_rank(left_kind) as u64, |eops|::scalar_term_rank(right_kind) as u64);
+        transition rank_comparison != |eops|::EXPR_CMP_EQ {
+            true -> rank_comparison,
             false ->
                 dispatch_same_kind(
                     left_nodes,
@@ -206,7 +206,7 @@ public machine scalar_term_cmp_into(
     {
         let outcome: u8 = match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
             true -> {
-                let leaf_ord: u8 = cmp_leaf_nodes(
+                let leaf_comparison: u8 = cmp_leaf_nodes(
                     left_nodes,
                     left_path_segments,
                     left_limbs,
@@ -217,8 +217,8 @@ public machine scalar_term_cmp_into(
                     right_idx,
                     kind
                 );
-                match leaf_ord != |eops|::EXPR_CMP_EQ {
-                    true -> leaf_ord,
+                match leaf_comparison != |eops|::EXPR_CMP_EQ {
+                    true -> leaf_comparison,
                     false ->
                         loop_cmp(
                             left_nodes,
@@ -371,9 +371,9 @@ public machine scalar_term_cmp_into(
                 }
             },
             3u8 -> {
-                let fmt_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].float_format as u64, right_nodes[right_idx].float_format as u64);
-                match fmt_ord != |eops|::EXPR_CMP_EQ {
-                    true -> fmt_ord,
+                let format_comparison: u8 = |eops|::cmp_u64(left_nodes[left_idx].float_format as u64, right_nodes[right_idx].float_format as u64);
+                match format_comparison != |eops|::EXPR_CMP_EQ {
+                    true -> format_comparison,
                     false -> |eops|::cmp_u64(left_nodes[left_idx].float_bits, right_nodes[right_idx].float_bits)
                 }
             },
@@ -404,7 +404,7 @@ public machine scalar_term_cmp_into(
                 match root_ord != |eops|::EXPR_CMP_EQ {
                     true -> root_ord,
                     false -> {
-                        let path_ord: u8 = |eops|::cmp_path_slice_ranges_slice(
+                        let path_comparison: u8 = |eops|::cmp_path_slice_ranges_slice(
                             left_path_segments,
                             left_nodes[left_idx].child_start as u64,
                             left_nodes[left_idx].child_len as u64,
@@ -412,8 +412,8 @@ public machine scalar_term_cmp_into(
                             right_nodes[right_idx].child_start as u64,
                             right_nodes[right_idx].child_len as u64
                         );
-                        match path_ord != |eops|::EXPR_CMP_EQ {
-                            true -> path_ord,
+                        match path_comparison != |eops|::EXPR_CMP_EQ {
+                            true -> path_comparison,
                             false -> |eops|::cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type)
                         }
                     }
@@ -428,9 +428,9 @@ public machine scalar_term_cmp_into(
                 }
             },
             41u8 -> {
-                let pred_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].byte_predicate as u64, right_nodes[right_idx].byte_predicate as u64);
-                match pred_ord != |eops|::EXPR_CMP_EQ {
-                    true -> pred_ord,
+                let predicate_comparison: u8 = |eops|::cmp_u64(left_nodes[left_idx].byte_predicate as u64, right_nodes[right_idx].byte_predicate as u64);
+                match predicate_comparison != |eops|::EXPR_CMP_EQ {
+                    true -> predicate_comparison,
                     false -> {
                         let root_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
                         match root_ord != |eops|::EXPR_CMP_EQ {
@@ -464,9 +464,9 @@ public machine scalar_term_cmp_into(
     ) -> u8
         requires left_idx < left_nodes.length && right_idx < right_nodes.length
     {
-        let ver_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].field_version as u64, right_nodes[right_idx].field_version as u64);
-        let outcome: u8 = match ver_ord != |eops|::EXPR_CMP_EQ {
-            true -> ver_ord,
+        let version_comparison: u8 = |eops|::cmp_u64(left_nodes[left_idx].field_version as u64, right_nodes[right_idx].field_version as u64);
+        let outcome: u8 = match version_comparison != |eops|::EXPR_CMP_EQ {
+            true -> version_comparison,
             false -> {
                 let root_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
                 match root_ord != |eops|::EXPR_CMP_EQ {
@@ -557,9 +557,9 @@ public machine scalar_term_cmp_into(
     ) -> u8
         requires left_idx < left_nodes.length && right_idx < right_nodes.length
     {
-        let first_ord: u8 = |eops|::cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
-        transition first_ord != |eops|::EXPR_CMP_EQ {
-            true -> first_ord,
+        let first_comparison: u8 = |eops|::cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
+        transition first_comparison != |eops|::EXPR_CMP_EQ {
+            true -> first_comparison,
             false -> |eops|::cmp_integer_type(left_nodes[left_idx].secondary_int_type, right_nodes[right_idx].secondary_int_type)
         }
     }
@@ -591,10 +591,10 @@ public machine scalar_term_cmp_into(
             false -> {
                 let ty_ord: u8 = |eops|::cmp_scalar_type(left_nodes[left_idx].scalar_type, right_nodes[right_idx].scalar_type);
                 let left_start: u64 = left_nodes[left_idx].child_start as u64;
-                let left_len: u64 = left_nodes[left_idx].child_len as u64;
+                let left_length: u64 = left_nodes[left_idx].child_len as u64;
                 let right_start: u64 = right_nodes[right_idx].child_start as u64;
-                let right_len: u64 = right_nodes[right_idx].child_len as u64;
-                let after_ty: u64 = |eops|::push_step_slice(
+                let right_length: u64 = right_nodes[right_idx].child_len as u64;
+                let after_type: u64 = |eops|::push_step_slice(
                     steps,
                     overflowed,
                     stack_len,
@@ -605,24 +605,24 @@ public machine scalar_term_cmp_into(
                         right_index: 0u16
                     }
                 );
-                let after_len: u64 = |eops|::push_step_slice(
+                let after_length: u64 = |eops|::push_step_slice(
                     steps,
                     overflowed,
-                    after_ty,
+                    after_type,
                     |eops|::ExprPairStep {
                         kind: |eops|::CMP_STEP_ORDER,
-                        order: |eops|::cmp_u64(left_len, right_len),
+                        order: |eops|::cmp_u64(left_length, right_length),
                         left_index: 0u16,
                         right_index: 0u16
                     }
                 );
-                let shared: u64 = match left_len <= right_len {
-                    true -> left_len,
-                    false -> right_len
+                let shared: u64 = match left_length <= right_length {
+                    true -> left_length,
+                    false -> right_length
                 };
-                let pushed_len: u64 = match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
-                    true -> push_arg_pairs_rev(left_arguments, left_start, right_arguments, right_start, shared, steps, overflowed, after_len),
-                    false -> push_proj_pairs_rev(left_projections, left_start, right_projections, right_start, shared, steps, overflowed, after_len)
+                let pushed_length: u64 = match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
+                    true -> push_arg_pairs_rev(left_arguments, left_start, right_arguments, right_start, shared, steps, overflowed, after_length),
+                    false -> push_proj_pairs_rev(left_projections, left_start, right_projections, right_start, shared, steps, overflowed, after_length)
                 };
                 loop_cmp(
                     left_nodes,
@@ -637,7 +637,7 @@ public machine scalar_term_cmp_into(
                     right_limbs,
                     steps,
                     overflowed,
-                    pushed_len,
+                    pushed_length,
                     next_steps
                 )
             }

@@ -119,8 +119,8 @@ impl TermArena {
             Self::stale_prefix_handle(handle);
         }
         if self.all_valid_and_interned && entry_index > base_len && handle.generation() == 1 {
-            let local_idx = (entry_index - base_len - 1) as usize;
-            if let Some(term) = self.terms.storage_slice().get(local_idx) {
+            let local_index = (entry_index - base_len - 1) as usize;
+            if let Some(term) = self.terms.storage_slice().get(local_index) {
                 return term;
             }
         }

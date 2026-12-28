@@ -3,9 +3,9 @@ use plain_data.omg as plain;
 use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 use {psi_mathematical_term_arena}/core/prefix.omg;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
+use {psi_mathematical_term_arena}/core/levels.omg;
 
 public const ARITH_STATUS_OK: u8 = 0u8;
 public const ARITH_STATUS_ARENA_FULL: u8 = 1u8;
@@ -26,11 +26,11 @@ public const TYPE_ONE: u32 = 1;
 public const MOTIVE_LEVEL: u32 = 2;
 
 public machine universe_levels(
-) -> [|lv|::LevelNode; 3] {
+) -> [|levels|::LevelNode; 3] {
     [
-        |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 0, .. },
-        |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 1, .. },
-        |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. }
+        |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 0, .. },
+        |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 1, .. },
+        |levels|::LevelNode { tag: |levels|::LEVEL_PARAMETER, payload: 0, .. }
     ]
 }
 
@@ -719,8 +719,8 @@ public machine integer_theory_reset(
 
 public machine arena_push_term(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    node: |tw|::TermNode
+    terms: @mutable [|term_reduction|::TermNode],
+    node: |term_reduction|::TermNode
 ) -> u32 {
     let current_count: u64 = arena.term_count;
     let outcome: u32 = match {
@@ -740,14 +740,14 @@ public machine arena_push_term(
 
 public machine arena_push_declaration(
     arena: @mutable IntegerProofState,
-    decls: @mutable [|tw|::Declaration],
-    declaration: |tw|::Declaration
+    declarations: @mutable [|term_reduction|::Declaration],
+    declaration: |term_reduction|::Declaration
 ) -> u32 {
     let current_count: u64 = arena.declaration_count;
     let outcome: u32 = match {
         arena.status != ARITH_STATUS_OK -> U32_MAXIMUM,
-        current_count < decls.length && current_count < (U32_MAXIMUM as u64) -> {
-            decls[current_count] = declaration;
+        current_count < declarations.length && current_count < (U32_MAXIMUM as u64) -> {
+            declarations[current_count] = declaration;
             arena.declaration_count = current_count + 1u64;
             current_count as u32
         },
@@ -761,14 +761,14 @@ public machine arena_push_declaration(
 
 public machine arena_get_term(
     arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
+    terms: @[|term_reduction|::TermNode],
     term_handle: u32
-) -> |tw|::TermNode {
+) -> |term_reduction|::TermNode {
     let handle_index: u64 = term_handle as u64;
     transition handle_index < arena.term_count && handle_index < terms.length {
         true -> terms[handle_index],
-        false -> |tw|::TermNode {
-                tag: |tw|::TERM_DUMMY,
+        false -> |term_reduction|::TermNode {
+                tag: |term_reduction|::TERM_DUMMY,
                 payload: 0u32,
                 c0: 0u32,
                 c1: 0u32,
@@ -782,67 +782,144 @@ public machine arena_get_term(
 
 public machine term_variable(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     variable_index: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: variable_index, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_VARIABLE,
+            payload: variable_index,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_sort_type(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     universe_level: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_SORT, payload: |lv|::SORT_TYPE as u32, c0: universe_level, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_SORT,
+            payload: |levels|::SORT_TYPE as u32,
+            c0: universe_level,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_constant_zero(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     declaration_index: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: declaration_index, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_CONSTANT,
+            payload: declaration_index,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_constant_level(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     declaration_index: u32,
     universe_level: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: declaration_index, c0: universe_level, c1: 1u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_CONSTANT,
+            payload: declaration_index,
+            c0: universe_level,
+            c1: 1u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_pi(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     domain_term: u32,
     codomain_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_PI, payload: 0u32, c0: domain_term, c1: codomain_term, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PI,
+            payload: 0u32,
+            c0: domain_term,
+            c1: codomain_term,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_lambda(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     domain_term: u32,
     body_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_LAMBDA, payload: 0u32, c0: domain_term, c1: body_term, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_LAMBDA,
+            payload: 0u32,
+            c0: domain_term,
+            c1: body_term,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_apply(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     function_term: u32,
     argument_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_APPLY, payload: 0u32, c0: function_term, c1: argument_term, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_APPLY,
+            payload: 0u32,
+            c0: function_term,
+            c1: argument_term,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_apply_many(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     head: u32,
     arguments: @[u32]
 ) -> u32
@@ -860,7 +937,7 @@ public machine term_apply_many(
 
 public machine term_apply_four(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     head_term: u32,
     first_argument: u32,
     second_argument: u32,
@@ -875,7 +952,7 @@ public machine term_apply_four(
 
 public machine term_apply1(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     declaration_index: u32,
     first_argument: u32
 ) -> u32 {
@@ -885,7 +962,7 @@ public machine term_apply1(
 
 public machine term_apply2(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     declaration_index: u32,
     first_argument: u32,
     second_argument: u32
@@ -896,7 +973,7 @@ public machine term_apply2(
 
 public machine term_apply3(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     declaration_index: u32,
     first_argument: u32,
     second_argument: u32,
@@ -908,7 +985,7 @@ public machine term_apply3(
 
 public machine term_apply4(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     declaration_index: u32,
     first_argument: u32,
     second_argument: u32,
@@ -921,62 +998,84 @@ public machine term_apply4(
 
 public machine term_sigma(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     domain_term: u32,
     codomain_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_SIGMA, payload: 0u32, c0: domain_term, c1: codomain_term, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_SIGMA,
+            payload: 0u32,
+            c0: domain_term,
+            c1: codomain_term,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_pair(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     first_term: u32,
     second_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_PAIR, payload: 0u32, c0: first_term, c1: second_term, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_PAIR,
+            payload: 0u32,
+            c0: first_term,
+            c1: second_term,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_fst(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     pair_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_FST, payload: 0u32, c0: pair_term, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_FST, payload: 0u32, c0: pair_term, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_snd(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     pair_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_SND, payload: 0u32, c0: pair_term, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_SND, payload: 0u32, c0: pair_term, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_two(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode]
+    terms: @mutable [|term_reduction|::TermNode]
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_two_zero(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode]
+    terms: @mutable [|term_reduction|::TermNode]
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_two_one(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode]
+    terms: @mutable [|term_reduction|::TermNode]
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ONE, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_case_two(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     motive_term: u32,
     zero_branch: u32,
     one_branch: u32,
@@ -985,8 +1084,8 @@ public machine term_case_two(
     arena_push_term(
         arena,
         terms,
-        |tw|::TermNode {
-            tag: |tw|::TERM_CASE_TWO,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_CASE_TWO,
             payload: 0u32,
             c0: motive_term,
             c1: zero_branch,
@@ -998,86 +1097,141 @@ public machine term_case_two(
 
 public machine term_id(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     carrier_type: u32,
     left_term: u32,
     right_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_ID, payload: 0u32, c0: carrier_type, c1: left_term, c2: right_term, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_ID,
+            payload: 0u32,
+            c0: carrier_type,
+            c1: left_term,
+            c2: right_term,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_refl(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     carrier_type: u32,
     value_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_REFL, payload: 0u32, c0: carrier_type, c1: value_term, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_REFL,
+            payload: 0u32,
+            c0: carrier_type,
+            c1: value_term,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_id_elim(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     motive_term: u32,
     base_term: u32,
     endpoint_term: u32,
     proof_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_ID_ELIM, payload: 0u32, c0: motive_term, c1: base_term, c2: endpoint_term, c3: proof_term })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_ID_ELIM,
+            payload: 0u32,
+            c0: motive_term,
+            c1: base_term,
+            c2: endpoint_term,
+            c3: proof_term
+        }
+    )
 }
 
 public machine term_empty(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode]
+    terms: @mutable [|term_reduction|::TermNode]
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_EMPTY, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_EMPTY, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_empty_elim(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     target_type: u32,
     scrutinee_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_EMPTY_ELIM, payload: 0u32, c0: target_type, c1: scrutinee_term, c2: 0u32, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_EMPTY_ELIM,
+            payload: 0u32,
+            c0: target_type,
+            c1: scrutinee_term,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 public machine term_box(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     inner_type: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_BOX, payload: 0u32, c0: inner_type, c1: 0u32, c2: 0u32, c3: 0u32 })
+    arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_BOX, payload: 0u32, c0: inner_type, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
 public machine term_box_elim(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     motive_term: u32,
     body_term: u32,
     scrutinee_term: u32
 ) -> u32 {
-    arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_BOX_ELIM, payload: 0u32, c0: motive_term, c1: body_term, c2: scrutinee_term, c3: 0u32 })
+    arena_push_term(
+        arena,
+        terms,
+        |term_reduction|::TermNode {
+            tag: |term_reduction|::TERM_BOX_ELIM,
+            payload: 0u32,
+            c0: motive_term,
+            c1: body_term,
+            c2: scrutinee_term,
+            c3: 0u32
+        }
+    )
 }
 
 public machine arithmetic_status(
     status: u8
 ) -> u8 {
     transition status {
-        |tw|::KERNEL_ERR_ARENA_FULL -> ARITH_STATUS_ARENA_FULL,
-        |tw|::KERNEL_ERR_STACK_OVERFLOW -> ARITH_STATUS_STACK_OVERFLOW,
-        |tw|::KERNEL_ERR_STEP_CEILING -> ARITH_STATUS_STEP_CEILING,
-        |tw|::KERNEL_ERR_OVERFLOW -> ARITH_STATUS_OVERFLOW,
-        |tw|::KERNEL_ERR_UNBOUND_REFERENCE -> ARITH_STATUS_UNBOUND_REFERENCE,
+        |term_reduction|::KERNEL_ERR_ARENA_FULL -> ARITH_STATUS_ARENA_FULL,
+        |term_reduction|::KERNEL_ERR_STACK_OVERFLOW -> ARITH_STATUS_STACK_OVERFLOW,
+        |term_reduction|::KERNEL_ERR_STEP_CEILING -> ARITH_STATUS_STEP_CEILING,
+        |term_reduction|::KERNEL_ERR_OVERFLOW -> ARITH_STATUS_OVERFLOW,
+        |term_reduction|::KERNEL_ERR_UNBOUND_REFERENCE -> ARITH_STATUS_UNBOUND_REFERENCE,
         _ -> ARITH_STATUS_INVALID_HANDLE
     }
 }
 
 public machine term_shift(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     root_term: u32,
     shift_cutoff: u32,
     shift_amount: u32
@@ -1089,8 +1243,8 @@ public machine term_shift(
             U32_MAXIMUM
         },
         _ -> {
-            mutable summaries: [|tw|::TermSummary; 0];
-            let shifted: |tw|::TermOpResult = |tw|::shift(
+            mutable summaries: [|term_reduction|::TermSummary; 0];
+            let shifted: |term_reduction|::TermOpResult = |term_reduction|::shift(
                 @summaries[..],
                 terms,
                 arena.term_count as u32,
@@ -1101,7 +1255,7 @@ public machine term_shift(
                 work,
                 arena.shift_steps
             );
-            match shifted.status == |tw|::KERNEL_OK {
+            match shifted.status == |term_reduction|::KERNEL_OK {
                 true -> {
                     arena.term_count = shifted.next_len as u64;
                     shifted.handle
@@ -1120,9 +1274,9 @@ public machine term_shift(
 
 public machine term_arrow(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     domain_term: u32,
     codomain_term: u32
 ) -> u32 {
@@ -1132,9 +1286,9 @@ public machine term_arrow(
 
 public machine term_arrow2(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     first_domain: u32,
     second_domain: u32,
     codomain_term: u32
@@ -1145,7 +1299,7 @@ public machine term_arrow2(
 
 public machine term_pi2(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     first_domain: u32,
     second_domain: u32,
     codomain_term: u32
@@ -1156,7 +1310,7 @@ public machine term_pi2(
 
 public machine term_lambda2(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     first_domain: u32,
     second_domain: u32,
     body_term: u32
@@ -1167,7 +1321,7 @@ public machine term_lambda2(
 
 public machine term_lambda3(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     first_domain: u32,
     second_domain: u32,
     third_domain: u32,
@@ -1179,20 +1333,20 @@ public machine term_lambda3(
 
 public machine term_ascribe(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     expected_type: u32,
     value_term: u32
 ) -> u32 {
     let identity_body: u32 = term_variable(arena, terms, 0u32);
-    let identity_fn: u32 = term_lambda(arena, terms, expected_type, identity_body);
-    term_apply(arena, terms, identity_fn, value_term)
+    let expected_lambda_for_identity_body: u32 = term_lambda(arena, terms, expected_type, identity_body);
+    term_apply(arena, terms, expected_lambda_for_identity_body, value_term)
 }
 
 public machine term_tagged_sum(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     zero_type: u32,
     one_type: u32
 ) -> u32 {
@@ -1209,9 +1363,9 @@ public machine term_tagged_sum(
 // Mirrors `arithmetic.rs::Builder::sym` 1:1.
 public machine proof_sym(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     carrier_type: u32,
     left_term: u32,
     right_term: u32,
@@ -1234,9 +1388,9 @@ public machine proof_sym(
 // Mirrors `arithmetic.rs::Builder::trans` 1:1.
 public machine proof_trans(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     carrier_type: u32,
     first_term: u32,
     middle_term: u32,
@@ -1260,9 +1414,9 @@ public machine proof_trans(
 // Mirrors `arithmetic.rs::Builder::cong` 1:1.
 public machine proof_cong(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     argument_type: u32,
     result_type: u32,
     function_term: u32,
@@ -1290,9 +1444,9 @@ public machine proof_cong(
 // Mirrors `arithmetic.rs::Builder::transport` 1:1.
 public machine proof_transport(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     carrier_type: u32,
     predicate_term: u32,
     from_term: u32,
@@ -1315,9 +1469,9 @@ public machine proof_transport(
 // Mirrors `compare.rs::two_disc` 1:1: derives any `goal_type` from `Id Two TwoOne TwoZero` or `Id Two TwoZero TwoOne`.
 public machine proof_two_disc(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     left_is_one: bool8,
     goal_type: u32,
     equality_proof: u32
@@ -1336,15 +1490,15 @@ public machine proof_two_disc(
     let inner_var_zero: u32 = term_variable(arena, terms, 0u32);
     let path_domain: u32 = term_id(arena, terms, two_type, left_endpoint, inner_var_zero);
     let goal_shift_two: u32 = term_shift(arena, terms, memo, work, goal_type, 0u32, 2u32);
-    let self_id: u32 = term_id(arena, terms, two_type, left_endpoint, left_endpoint);
+    let two_identity_for_left_endpoint: u32 = term_id(arena, terms, two_type, left_endpoint, left_endpoint);
     let type_zero: u32 = term_sort_type(arena, terms, TYPE_ZERO);
     let case_motive: u32 = term_lambda(arena, terms, two_type, type_zero);
     let zero_branch: u32 = match left_is_one {
         true -> goal_shift_two,
-        false -> self_id
+        false -> two_identity_for_left_endpoint
     };
     let one_branch: u32 = match left_is_one {
-        true -> self_id,
+        true -> two_identity_for_left_endpoint,
         false -> goal_shift_two
     };
     let inner_var_one: u32 = term_variable(arena, terms, 1u32);
@@ -1359,9 +1513,9 @@ public machine proof_two_disc(
 // Only the kernel declaration is part of the published signature.
 public machine publish(
     arena: @mutable IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    declaration: |tw|::Declaration,
+    terms: @[|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    declaration: |term_reduction|::Declaration,
     arity: u64,
     conclusion: |shape|::Conclusion
 ) -> u32 {
@@ -1370,7 +1524,7 @@ public machine publish(
         true -> {
             let result_type: |prefix|::PiStripResult = |prefix|::peel_pi_binders(terms, arena.term_count, declaration.ty);
             match result_type.valid && result_type.binder_count == arity && |shape|::matches_conclusion(terms, result_type.conclusion_term, conclusion) {
-                true -> arena_push_declaration(arena, decls, declaration),
+                true -> arena_push_declaration(arena, declarations, declaration),
                 false -> {
                     arena.status = ARITH_STATUS_SHAPE_MISMATCH;
                     U32_MAXIMUM
@@ -1383,8 +1537,8 @@ public machine publish(
 
 public machine define(
     arena: @mutable IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
+    terms: @[|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
     ty: u32,
     body: u32,
     arity: u64,
@@ -1393,13 +1547,13 @@ public machine define(
     publish(
         arena,
         terms,
-        decls,
-        |tw|::Declaration {
+        declarations,
+        |term_reduction|::Declaration {
             level_arity: 0,
             ty: ty,
             has_body: true,
             body: body,
-            kind: |tw|::DeclarationKind::Ordinary
+            kind: |term_reduction|::DeclarationKind::Ordinary
         },
         arity,
         conclusion
@@ -1408,7 +1562,7 @@ public machine define(
 
 public machine wrap_int_pis(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     int_term: u32,
     inner_term: u32,
     binder_count: u8
@@ -1428,7 +1582,7 @@ public machine wrap_int_pis(
 
 public machine wrap_lambdas(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     domain_term: u32,
     body_term: u32,
     binder_count: u8
@@ -1450,12 +1604,12 @@ public machine wrap_lambdas(
 
 public machine valid_prefix(
     arena: @mutable IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[|tw|::Declaration]
+    terms: @[|term_reduction|::TermNode],
+    declarations: @[|term_reduction|::Declaration]
 ) -> bool8 {
     let outcome: bool8 = match {
         arena.status != ARITH_STATUS_OK -> false,
-        arena.term_count <= terms.length && arena.declaration_count <= decls.length -> true,
+        arena.term_count <= terms.length && arena.declaration_count <= declarations.length -> true,
         _ -> {
             arena.status = ARITH_STATUS_INVALID_HANDLE;
             false
@@ -1466,21 +1620,21 @@ public machine valid_prefix(
 
 public machine ensure_integer_core(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
-    valid_prefix(arena, @terms[..], @decls[..]) && available(arena, terms, memo, work, decls, theory)
+    valid_prefix(arena, @terms[..], @declarations[..]) && available(arena, terms, memo, work, declarations, theory)
 }
 
 machine available(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
     let outcome: bool8 = match theory.has_core {
@@ -1500,7 +1654,7 @@ machine available(
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 @nat_ends[..],
                 @nat_fields[..],
                 @mutable ctors[..],
@@ -1522,7 +1676,7 @@ machine available(
                 terms,
                 memo,
                 work,
-                decls,
+                declarations,
                 @int_ends[..],
                 @int_fields[..],
                 @mutable ctors[..],
@@ -1538,28 +1692,28 @@ machine available(
             // 3-4. nat_add, nat_double, nat_mul
             let nat_binop_type: u32 = term_arrow(arena, terms, memo, work, nat_term, nat_to_nat);
             let nat_add_body: u32 = build_nat_add_body(arena, terms, nat_term, nat_to_nat, nat_succ_decl, nat_rec_decl);
-            let nat_add_decl: u32 = define(arena, terms, decls, nat_binop_type, nat_add_body, 2, |shape|::Conclusion::Value);
+            let nat_add_decl: u32 = define(arena, terms, declarations, nat_binop_type, nat_add_body, 2, |shape|::Conclusion::Value);
 
             let nat_double_body: u32 = build_nat_double_body(arena, terms, nat_term, nat_zero_decl, nat_succ_decl, nat_rec_decl);
-            let nat_double_decl: u32 = define(arena, terms, decls, nat_to_nat, nat_double_body, 1, |shape|::Conclusion::Value);
+            let nat_double_decl: u32 = define(arena, terms, declarations, nat_to_nat, nat_double_body, 1, |shape|::Conclusion::Value);
 
             let nat_mul_body: u32 = build_nat_mul_body(arena, terms, nat_term, nat_to_nat, nat_zero_decl, nat_add_decl, nat_rec_decl);
-            let nat_mul_decl: u32 = define(arena, terms, decls, nat_binop_type, nat_mul_body, 2, |shape|::Conclusion::Value);
+            let nat_mul_decl: u32 = define(arena, terms, declarations, nat_binop_type, nat_mul_body, 2, |shape|::Conclusion::Value);
 
             // 5. int_zero, int_one, int_neg_one, int_neg_two
             let zero_nat_term: u32 = term_constant_zero(arena, terms, nat_zero_decl);
             let one_nat_term: u32 = term_apply1(arena, terms, nat_succ_decl, zero_nat_term);
             let int_zero_body: u32 = term_apply1(arena, terms, int_nonneg_decl, zero_nat_term);
-            let int_zero_decl: u32 = define(arena, terms, decls, int_term, int_zero_body, 0, |shape|::Conclusion::Value);
+            let int_zero_decl: u32 = define(arena, terms, declarations, int_term, int_zero_body, 0, |shape|::Conclusion::Value);
 
             let int_one_body: u32 = term_apply1(arena, terms, int_nonneg_decl, one_nat_term);
-            let int_one_decl: u32 = define(arena, terms, decls, int_term, int_one_body, 0, |shape|::Conclusion::Value);
+            let int_one_decl: u32 = define(arena, terms, declarations, int_term, int_one_body, 0, |shape|::Conclusion::Value);
 
             let int_neg_one_body: u32 = term_apply1(arena, terms, int_negsucc_decl, zero_nat_term);
-            let int_neg_one_decl: u32 = define(arena, terms, decls, int_term, int_neg_one_body, 0, |shape|::Conclusion::Value);
+            let int_neg_one_decl: u32 = define(arena, terms, declarations, int_term, int_neg_one_body, 0, |shape|::Conclusion::Value);
 
             let int_neg_two_body: u32 = term_apply1(arena, terms, int_negsucc_decl, one_nat_term);
-            let int_neg_two_decl: u32 = define(arena, terms, decls, int_term, int_neg_two_body, 0, |shape|::Conclusion::Value);
+            let int_neg_two_decl: u32 = define(arena, terms, declarations, int_term, int_neg_two_body, 0, |shape|::Conclusion::Value);
 
             // 6-8. int_succ, int_pred, int_neg
             let int_to_int: u32 = term_arrow(arena, terms, memo, work, int_term, int_term);
@@ -1575,7 +1729,7 @@ machine available(
                 int_rec_decl,
                 int_zero_decl
             );
-            let int_succ_decl: u32 = define(arena, terms, decls, int_to_int, int_succ_body, 1, |shape|::Conclusion::Value);
+            let int_succ_decl: u32 = define(arena, terms, declarations, int_to_int, int_succ_body, 1, |shape|::Conclusion::Value);
 
             let int_pred_body: u32 = build_int_pred_body(
                 arena,
@@ -1589,7 +1743,7 @@ machine available(
                 int_rec_decl,
                 int_neg_one_decl
             );
-            let int_pred_decl: u32 = define(arena, terms, decls, int_to_int, int_pred_body, 1, |shape|::Conclusion::Value);
+            let int_pred_decl: u32 = define(arena, terms, declarations, int_to_int, int_pred_body, 1, |shape|::Conclusion::Value);
 
             let int_neg_body: u32 = build_int_neg_body(
                 arena,
@@ -1603,29 +1757,29 @@ machine available(
                 int_rec_decl,
                 int_zero_decl
             );
-            let int_neg_decl: u32 = define(arena, terms, decls, int_to_int, int_neg_body, 1, |shape|::Conclusion::Value);
+            let int_neg_decl: u32 = define(arena, terms, declarations, int_to_int, int_neg_body, 1, |shape|::Conclusion::Value);
 
             // 9-12. int_add_nat, int_sub_nat, int_add, int_sub
             let int_nat_to_int: u32 = term_arrow(arena, terms, memo, work, int_term, nat_to_int);
             let int_binop_type: u32 = term_arrow(arena, terms, memo, work, int_term, int_to_int);
             let int_add_nat_body: u32 = build_int_iter_nat_body(arena, terms, nat_term, int_term, nat_rec_decl, int_succ_decl);
-            let int_add_nat_decl: u32 = define(arena, terms, decls, int_nat_to_int, int_add_nat_body, 2, |shape|::Conclusion::Value);
+            let int_add_nat_decl: u32 = define(arena, terms, declarations, int_nat_to_int, int_add_nat_body, 2, |shape|::Conclusion::Value);
 
             let int_sub_nat_body: u32 = build_int_iter_nat_body(arena, terms, nat_term, int_term, nat_rec_decl, int_pred_decl);
-            let int_sub_nat_decl: u32 = define(arena, terms, decls, int_nat_to_int, int_sub_nat_body, 2, |shape|::Conclusion::Value);
+            let int_sub_nat_decl: u32 = define(arena, terms, declarations, int_nat_to_int, int_sub_nat_body, 2, |shape|::Conclusion::Value);
 
             let int_add_body: u32 = build_int_add_body(arena, terms, nat_term, int_term, int_rec_decl, int_add_nat_decl, int_sub_nat_decl, int_pred_decl);
-            let int_add_decl: u32 = define(arena, terms, decls, int_binop_type, int_add_body, 2, |shape|::Conclusion::Value);
+            let int_add_decl: u32 = define(arena, terms, declarations, int_binop_type, int_add_body, 2, |shape|::Conclusion::Value);
 
             let int_sub_body: u32 = build_int_sub_body(arena, terms, int_term, int_add_decl, int_neg_decl);
-            let int_sub_decl: u32 = define(arena, terms, decls, int_binop_type, int_sub_body, 2, |shape|::Conclusion::Value);
+            let int_sub_decl: u32 = define(arena, terms, declarations, int_binop_type, int_sub_body, 2, |shape|::Conclusion::Value);
 
             // 13-16. int_mul_nat, int_mul, int_double, int_odd
             let int_mul_nat_body: u32 = build_int_mul_nat_body(arena, terms, nat_term, int_term, nat_rec_decl, int_zero_decl, int_add_decl);
-            let int_mul_nat_decl: u32 = define(arena, terms, decls, int_nat_to_int, int_mul_nat_body, 2, |shape|::Conclusion::Value);
+            let int_mul_nat_decl: u32 = define(arena, terms, declarations, int_nat_to_int, int_mul_nat_body, 2, |shape|::Conclusion::Value);
 
             let int_mul_body: u32 = build_int_mul_body(arena, terms, nat_term, int_term, int_rec_decl, int_mul_nat_decl, int_add_decl, int_neg_decl);
-            let int_mul_decl: u32 = define(arena, terms, decls, int_binop_type, int_mul_body, 2, |shape|::Conclusion::Value);
+            let int_mul_decl: u32 = define(arena, terms, declarations, int_binop_type, int_mul_body, 2, |shape|::Conclusion::Value);
 
             let int_double_body: u32 = build_int_double_or_odd_body(
                 arena,
@@ -1639,7 +1793,7 @@ machine available(
                 int_rec_decl,
                 false
             );
-            let int_double_decl: u32 = define(arena, terms, decls, int_to_int, int_double_body, 1, |shape|::Conclusion::Value);
+            let int_double_decl: u32 = define(arena, terms, declarations, int_to_int, int_double_body, 1, |shape|::Conclusion::Value);
 
             let int_odd_body: u32 = build_int_double_or_odd_body(
                 arena,
@@ -1653,15 +1807,15 @@ machine available(
                 int_rec_decl,
                 true
             );
-            let int_odd_decl: u32 = define(arena, terms, decls, int_to_int, int_odd_body, 1, |shape|::Conclusion::Value);
+            let int_odd_decl: u32 = define(arena, terms, declarations, int_to_int, int_odd_body, 1, |shape|::Conclusion::Value);
 
             // 17-18. int_le, int_lt : Int -> Int -> Type 0
             let int_rel_type: u32 = term_arrow2(arena, terms, memo, work, int_term, int_term, type_zero);
             let int_le_body: u32 = build_int_le_body(arena, terms, nat_term, int_term, int_nonneg_decl, int_add_decl);
-            let int_le_decl: u32 = define(arena, terms, decls, int_rel_type, int_le_body, 2, |shape|::Conclusion::Value);
+            let int_le_decl: u32 = define(arena, terms, declarations, int_rel_type, int_le_body, 2, |shape|::Conclusion::Value);
 
             let int_lt_body: u32 = build_int_lt_body(arena, terms, int_term, int_one_decl, int_add_decl, int_le_decl);
-            let int_lt_decl: u32 = define(arena, terms, decls, int_rel_type, int_lt_body, 2, |shape|::Conclusion::Value);
+            let int_lt_decl: u32 = define(arena, terms, declarations, int_rel_type, int_lt_body, 2, |shape|::Conclusion::Value);
 
             match complete(arena, before) {
                 false -> false,
@@ -1707,13 +1861,13 @@ machine available(
 
 machine build_nat_add_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     nat_to_nat: u32,
     nat_succ_decl: u32,
     nat_rec_decl: u32
 ) -> u32 {
-    let rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let motive_term: u32 = term_lambda(arena, terms, nat_term, nat_to_nat);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_one: u32 = term_variable(arena, terms, 1u32);
@@ -1721,39 +1875,39 @@ machine build_nat_add_body(
     let inner_app: u32 = term_apply(arena, terms, var_one, var_zero);
     let succ_body: u32 = term_apply1(arena, terms, nat_succ_decl, inner_app);
     let succ_case: u32 = term_lambda3(arena, terms, nat_term, nat_to_nat, nat_term, succ_body);
-    let rec_call: u32 = term_apply_four(arena, terms, rec_term, motive_term, zero_case, succ_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, natural_recursor, motive_term, zero_case, succ_case, var_zero);
     term_lambda(arena, terms, nat_term, rec_call)
 }
 
 machine build_nat_double_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     nat_zero_decl: u32,
     nat_succ_decl: u32,
     nat_rec_decl: u32
 ) -> u32 {
-    let rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let motive_term: u32 = term_lambda(arena, terms, nat_term, nat_term);
     let zero_case: u32 = term_constant_zero(arena, terms, nat_zero_decl);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let succ_once: u32 = term_apply1(arena, terms, nat_succ_decl, var_zero);
     let double_step: u32 = term_apply1(arena, terms, nat_succ_decl, succ_once);
     let succ_case: u32 = term_lambda2(arena, terms, nat_term, nat_term, double_step);
-    let rec_call: u32 = term_apply_four(arena, terms, rec_term, motive_term, zero_case, succ_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, natural_recursor, motive_term, zero_case, succ_case, var_zero);
     term_lambda(arena, terms, nat_term, rec_call)
 }
 
 machine build_nat_mul_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     nat_to_nat: u32,
     nat_zero_decl: u32,
     nat_add_decl: u32,
     nat_rec_decl: u32
 ) -> u32 {
-    let rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let motive_term: u32 = term_lambda(arena, terms, nat_term, nat_to_nat);
     let nat_zero_term: u32 = term_constant_zero(arena, terms, nat_zero_decl);
     let zero_case: u32 = term_lambda(arena, terms, nat_term, nat_zero_term);
@@ -1762,13 +1916,13 @@ machine build_nat_mul_body(
     let rest_term: u32 = term_apply(arena, terms, var_one, var_zero);
     let step_body: u32 = term_apply2(arena, terms, nat_add_decl, var_zero, rest_term);
     let succ_case: u32 = term_lambda3(arena, terms, nat_term, nat_to_nat, nat_term, step_body);
-    let rec_call: u32 = term_apply_four(arena, terms, rec_term, motive_term, zero_case, succ_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, natural_recursor, motive_term, zero_case, succ_case, var_zero);
     term_lambda(arena, terms, nat_term, rec_call)
 }
 
 machine build_int_succ_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     nat_succ_decl: u32,
@@ -1778,27 +1932,27 @@ machine build_int_succ_body(
     int_rec_decl: u32,
     int_zero_decl: u32
 ) -> u32 {
-    let int_rec_term: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
-    let nat_rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let integer_recursor: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let int_motive: u32 = term_lambda(arena, terms, int_term, int_term);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_one: u32 = term_variable(arena, terms, 1u32);
-    let succ_k: u32 = term_apply1(arena, terms, nat_succ_decl, var_zero);
-    let nonneg_succ_k: u32 = term_apply1(arena, terms, int_nonneg_decl, succ_k);
+    let natural_successor_declaration_of_var_zero: u32 = term_apply1(arena, terms, nat_succ_decl, var_zero);
+    let nonneg_succ_k: u32 = term_apply1(arena, terms, int_nonneg_decl, natural_successor_declaration_of_var_zero);
     let nonneg_case: u32 = term_lambda(arena, terms, nat_term, nonneg_succ_k);
     let nat_motive: u32 = term_lambda(arena, terms, nat_term, int_term);
     let negsucc_zero: u32 = term_constant_zero(arena, terms, int_zero_decl);
-    let negsucc_m: u32 = term_apply1(arena, terms, int_negsucc_decl, var_one);
-    let negsucc_step: u32 = term_lambda2(arena, terms, nat_term, int_term, negsucc_m);
-    let negsucc_body: u32 = term_apply_four(arena, terms, nat_rec_term, nat_motive, negsucc_zero, negsucc_step, var_zero);
+    let integer_negative_successor_declaration: u32 = term_apply1(arena, terms, int_negsucc_decl, var_one);
+    let negsucc_step: u32 = term_lambda2(arena, terms, nat_term, int_term, integer_negative_successor_declaration);
+    let negsucc_body: u32 = term_apply_four(arena, terms, natural_recursor, nat_motive, negsucc_zero, negsucc_step, var_zero);
     let negsucc_case: u32 = term_lambda(arena, terms, nat_term, negsucc_body);
-    let rec_call: u32 = term_apply_four(arena, terms, int_rec_term, int_motive, nonneg_case, negsucc_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, integer_recursor, int_motive, nonneg_case, negsucc_case, var_zero);
     term_lambda(arena, terms, int_term, rec_call)
 }
 
 machine build_int_pred_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     nat_succ_decl: u32,
@@ -1808,27 +1962,27 @@ machine build_int_pred_body(
     int_rec_decl: u32,
     int_neg_one_decl: u32
 ) -> u32 {
-    let int_rec_term: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
-    let nat_rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let integer_recursor: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let int_motive: u32 = term_lambda(arena, terms, int_term, int_term);
     let nat_motive: u32 = term_lambda(arena, terms, nat_term, int_term);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_one: u32 = term_variable(arena, terms, 1u32);
     let nonneg_zero: u32 = term_constant_zero(arena, terms, int_neg_one_decl);
-    let nonneg_m: u32 = term_apply1(arena, terms, int_nonneg_decl, var_one);
-    let nonneg_step: u32 = term_lambda2(arena, terms, nat_term, int_term, nonneg_m);
-    let nonneg_body: u32 = term_apply_four(arena, terms, nat_rec_term, nat_motive, nonneg_zero, nonneg_step, var_zero);
+    let integer_nonnegative_declaration_of_var_one: u32 = term_apply1(arena, terms, int_nonneg_decl, var_one);
+    let nonneg_step: u32 = term_lambda2(arena, terms, nat_term, int_term, integer_nonnegative_declaration_of_var_one);
+    let nonneg_body: u32 = term_apply_four(arena, terms, natural_recursor, nat_motive, nonneg_zero, nonneg_step, var_zero);
     let nonneg_case: u32 = term_lambda(arena, terms, nat_term, nonneg_body);
-    let succ_k: u32 = term_apply1(arena, terms, nat_succ_decl, var_zero);
-    let negsucc_succ_k: u32 = term_apply1(arena, terms, int_negsucc_decl, succ_k);
+    let natural_successor_declaration_of_var_zero: u32 = term_apply1(arena, terms, nat_succ_decl, var_zero);
+    let negsucc_succ_k: u32 = term_apply1(arena, terms, int_negsucc_decl, natural_successor_declaration_of_var_zero);
     let negsucc_case: u32 = term_lambda(arena, terms, nat_term, negsucc_succ_k);
-    let rec_call: u32 = term_apply_four(arena, terms, int_rec_term, int_motive, nonneg_case, negsucc_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, integer_recursor, int_motive, nonneg_case, negsucc_case, var_zero);
     term_lambda(arena, terms, int_term, rec_call)
 }
 
 machine build_int_neg_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     nat_succ_decl: u32,
@@ -1838,45 +1992,45 @@ machine build_int_neg_body(
     int_rec_decl: u32,
     int_zero_decl: u32
 ) -> u32 {
-    let int_rec_term: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
-    let nat_rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let integer_recursor: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let int_motive: u32 = term_lambda(arena, terms, int_term, int_term);
     let nat_motive: u32 = term_lambda(arena, terms, nat_term, int_term);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_one: u32 = term_variable(arena, terms, 1u32);
     let nonneg_zero: u32 = term_constant_zero(arena, terms, int_zero_decl);
-    let negsucc_m: u32 = term_apply1(arena, terms, int_negsucc_decl, var_one);
-    let nonneg_step: u32 = term_lambda2(arena, terms, nat_term, int_term, negsucc_m);
-    let nonneg_body: u32 = term_apply_four(arena, terms, nat_rec_term, nat_motive, nonneg_zero, nonneg_step, var_zero);
+    let integer_negative_successor_declaration: u32 = term_apply1(arena, terms, int_negsucc_decl, var_one);
+    let nonneg_step: u32 = term_lambda2(arena, terms, nat_term, int_term, integer_negative_successor_declaration);
+    let nonneg_body: u32 = term_apply_four(arena, terms, natural_recursor, nat_motive, nonneg_zero, nonneg_step, var_zero);
     let nonneg_case: u32 = term_lambda(arena, terms, nat_term, nonneg_body);
-    let succ_k: u32 = term_apply1(arena, terms, nat_succ_decl, var_zero);
-    let nonneg_succ_k: u32 = term_apply1(arena, terms, int_nonneg_decl, succ_k);
+    let natural_successor_declaration_of_var_zero: u32 = term_apply1(arena, terms, nat_succ_decl, var_zero);
+    let nonneg_succ_k: u32 = term_apply1(arena, terms, int_nonneg_decl, natural_successor_declaration_of_var_zero);
     let negsucc_case: u32 = term_lambda(arena, terms, nat_term, nonneg_succ_k);
-    let rec_call: u32 = term_apply_four(arena, terms, int_rec_term, int_motive, nonneg_case, negsucc_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, integer_recursor, int_motive, nonneg_case, negsucc_case, var_zero);
     term_lambda(arena, terms, int_term, rec_call)
 }
 
 machine build_int_iter_nat_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     nat_rec_decl: u32,
     step_decl: u32
 ) -> u32 {
-    let nat_rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let nat_motive: u32 = term_lambda(arena, terms, nat_term, int_term);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_one: u32 = term_variable(arena, terms, 1u32);
     let stepped_ih: u32 = term_apply1(arena, terms, step_decl, var_zero);
     let step_case: u32 = term_lambda2(arena, terms, nat_term, int_term, stepped_ih);
-    let rec_call: u32 = term_apply_four(arena, terms, nat_rec_term, nat_motive, var_one, step_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, natural_recursor, nat_motive, var_one, step_case, var_zero);
     term_lambda2(arena, terms, int_term, nat_term, rec_call)
 }
 
 machine build_int_add_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     int_rec_decl: u32,
@@ -1884,7 +2038,7 @@ machine build_int_add_body(
     int_sub_nat_decl: u32,
     int_pred_decl: u32
 ) -> u32 {
-    let int_rec_term: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
+    let integer_recursor: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
     let int_motive: u32 = term_lambda(arena, terms, int_term, int_term);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_two: u32 = term_variable(arena, terms, 2u32);
@@ -1893,13 +2047,13 @@ machine build_int_add_body(
     let negsucc_inner: u32 = term_apply2(arena, terms, int_sub_nat_decl, var_two, var_zero);
     let pred_inner: u32 = term_apply1(arena, terms, int_pred_decl, negsucc_inner);
     let negsucc_case: u32 = term_lambda(arena, terms, nat_term, pred_inner);
-    let rec_call: u32 = term_apply_four(arena, terms, int_rec_term, int_motive, nonneg_case, negsucc_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, integer_recursor, int_motive, nonneg_case, negsucc_case, var_zero);
     term_lambda2(arena, terms, int_term, int_term, rec_call)
 }
 
 machine build_int_sub_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     int_term: u32,
     int_add_decl: u32,
     int_neg_decl: u32
@@ -1913,27 +2067,27 @@ machine build_int_sub_body(
 
 machine build_int_mul_nat_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     nat_rec_decl: u32,
     int_zero_decl: u32,
     int_add_decl: u32
 ) -> u32 {
-    let nat_rec_term: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
+    let natural_recursor: u32 = term_constant_level(arena, terms, nat_rec_decl, TYPE_ZERO);
     let nat_motive: u32 = term_lambda(arena, terms, nat_term, int_term);
     let zero_case: u32 = term_constant_zero(arena, terms, int_zero_decl);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_three: u32 = term_variable(arena, terms, 3u32);
     let step_body: u32 = term_apply2(arena, terms, int_add_decl, var_zero, var_three);
     let step_case: u32 = term_lambda2(arena, terms, nat_term, int_term, step_body);
-    let rec_call: u32 = term_apply_four(arena, terms, nat_rec_term, nat_motive, zero_case, step_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, natural_recursor, nat_motive, zero_case, step_case, var_zero);
     term_lambda2(arena, terms, int_term, nat_term, rec_call)
 }
 
 machine build_int_mul_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     int_rec_decl: u32,
@@ -1941,7 +2095,7 @@ machine build_int_mul_body(
     int_add_decl: u32,
     int_neg_decl: u32
 ) -> u32 {
-    let int_rec_term: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
+    let integer_recursor: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
     let int_motive: u32 = term_lambda(arena, terms, int_term, int_term);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_two: u32 = term_variable(arena, terms, 2u32);
@@ -1950,13 +2104,13 @@ machine build_int_mul_body(
     let sum_term: u32 = term_apply2(arena, terms, int_add_decl, partial_mul, var_two);
     let neg_sum: u32 = term_apply1(arena, terms, int_neg_decl, sum_term);
     let negsucc_case: u32 = term_lambda(arena, terms, nat_term, neg_sum);
-    let rec_call: u32 = term_apply_four(arena, terms, int_rec_term, int_motive, nonneg_case, negsucc_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, integer_recursor, int_motive, nonneg_case, negsucc_case, var_zero);
     term_lambda2(arena, terms, int_term, int_term, rec_call)
 }
 
 machine build_int_double_or_odd_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     nat_succ_decl: u32,
@@ -1966,7 +2120,7 @@ machine build_int_double_or_odd_body(
     int_rec_decl: u32,
     is_odd: bool8
 ) -> u32 {
-    let int_rec_term: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
+    let integer_recursor: u32 = term_constant_level(arena, terms, int_rec_decl, TYPE_ZERO);
     let int_motive: u32 = term_lambda(arena, terms, int_term, int_term);
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let doubled_var: u32 = term_apply1(arena, terms, nat_double_decl, var_zero);
@@ -1983,13 +2137,13 @@ machine build_int_double_or_odd_body(
     let nonneg_case: u32 = term_lambda(arena, terms, nat_term, nonneg_val);
     let negsucc_val: u32 = term_apply1(arena, terms, int_negsucc_decl, negsucc_inner);
     let negsucc_case: u32 = term_lambda(arena, terms, nat_term, negsucc_val);
-    let rec_call: u32 = term_apply_four(arena, terms, int_rec_term, int_motive, nonneg_case, negsucc_case, var_zero);
+    let rec_call: u32 = term_apply_four(arena, terms, integer_recursor, int_motive, nonneg_case, negsucc_case, var_zero);
     term_lambda(arena, terms, int_term, rec_call)
 }
 
 machine build_int_le_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     nat_term: u32,
     int_term: u32,
     int_nonneg_decl: u32,
@@ -1998,8 +2152,8 @@ machine build_int_le_body(
     let var_zero: u32 = term_variable(arena, terms, 0u32);
     let var_one: u32 = term_variable(arena, terms, 1u32);
     let var_two: u32 = term_variable(arena, terms, 2u32);
-    let nonneg_k: u32 = term_apply1(arena, terms, int_nonneg_decl, var_zero);
-    let lhs_term: u32 = term_apply2(arena, terms, int_add_decl, var_two, nonneg_k);
+    let integer_nonnegative_declaration_of_var_zero: u32 = term_apply1(arena, terms, int_nonneg_decl, var_zero);
+    let lhs_term: u32 = term_apply2(arena, terms, int_add_decl, var_two, integer_nonnegative_declaration_of_var_zero);
     let eq_term: u32 = term_id(arena, terms, int_term, lhs_term, var_one);
     let sigma_term: u32 = term_sigma(arena, terms, nat_term, eq_term);
     term_lambda2(arena, terms, int_term, int_term, sigma_term)
@@ -2007,7 +2161,7 @@ machine build_int_le_body(
 
 machine build_int_lt_body(
     arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     int_term: u32,
     int_one_decl: u32,
     int_add_decl: u32,

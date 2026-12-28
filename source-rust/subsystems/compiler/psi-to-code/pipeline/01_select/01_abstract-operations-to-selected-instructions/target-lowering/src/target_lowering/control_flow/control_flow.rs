@@ -1,7 +1,7 @@
 // Common target control-flow graph lowering: turns a checked `AbstractFunction`
 // into a `TargetControlGraph` in `lower`. We first validate that every scalar
 // value and structural place has a unique definition, build CSR predecessor and
-// successor tables (`in_offsets`/`in_targets`, `out_offsets`/`out_targets`),
+// successor tables (`incoming_offsets`/`incoming_targets`, `outgoing_offsets`/`outgoing_targets`),
 // and compute the dominator tree. We then walk the dominator tree in DFS order,
 // lowering each block's body and terminator while propagating reference
 // descriptor storage (`ReferenceStorageMap`, `BorrowedSources`, and
@@ -570,8 +570,13 @@ impl DominatingStorageScope {
     }
 
     #[inline]
-    fn contains(&self, dom_tree: &dominance::DominatorTree, block: usize, id: PlaceId) -> bool {
-        if !dom_tree.is_reachable(block) {
+    fn contains(
+        &self,
+        dominator_tree: &dominance::DominatorTree,
+        block: usize,
+        id: PlaceId,
+    ) -> bool {
+        if !dominator_tree.is_reachable(block) {
             return false;
         }
         let Some(&site) = self.defs.get(&id) else {
@@ -579,17 +584,19 @@ impl DominatingStorageScope {
         };
         match site {
             StorageDefSite::EntryParam => true,
-            StorageDefSite::BlockParam(def_block) => dom_tree.dominates(def_block as usize, block),
+            StorageDefSite::BlockParam(def_block) => {
+                dominator_tree.dominates(def_block as usize, block)
+            }
             StorageDefSite::OpResult(def_block) => {
-                dom_tree.strictly_dominates(def_block as usize, block)
+                dominator_tree.strictly_dominates(def_block as usize, block)
             }
             StorageDefSite::Multi(mut cursor) => {
                 while cursor != EXTRA_DEF_EMPTY {
                     let (inclusive, def_block, next) = self.extra_nodes[cursor as usize];
                     let ok = if inclusive {
-                        dom_tree.dominates(def_block as usize, block)
+                        dominator_tree.dominates(def_block as usize, block)
                     } else {
-                        dom_tree.strictly_dominates(def_block as usize, block)
+                        dominator_tree.strictly_dominates(def_block as usize, block)
                     };
                     if ok {
                         return true;
@@ -608,12 +615,13 @@ impl ReferenceBlockExit {
         target: semantic_vocabulary::BlockId,
         function: &optimization_unit::PsiOptimizationFunction,
         storage: &DominatingStorageScope,
-        dom_tree: &dominance::DominatorTree,
+        dominator_tree: &dominance::DominatorTree,
         target_position: usize,
     ) -> Result<ReferenceEdgeStorage, LoweringError> {
         let scoped = |mut exit: ReferenceEdgeStorage| {
-            exit.references
-                .retain(|(carrier, _), _| storage.contains(dom_tree, target_position, *carrier));
+            exit.references.retain(|(carrier, _), _| {
+                storage.contains(dominator_tree, target_position, *carrier)
+            });
             exit
         };
         if self.edge_exits.is_empty() {
@@ -877,21 +885,21 @@ use crate::graph_scratch::Slab;
 /// Forward and reverse CSR indexed by dense block position.
 #[derive(Default)]
 pub(crate) struct GraphScratch {
-    out_offsets: Slab<u32>,
-    out_targets: Slab<u32>,
-    seen: Slab<u32>,
-    in_offsets: Slab<usize>,
-    in_targets: Slab<usize>,
+    outgoing_offsets: Slab<u32>,
+    outgoing_targets: Slab<u32>,
+    target_stamps: Slab<u32>,
+    incoming_offsets: Slab<usize>,
+    incoming_targets: Slab<usize>,
 }
 
 impl GraphScratch {
     pub(super) fn reset(&mut self) {
-        self.out_targets.reset();
-        let bytes = self.out_offsets.bytes()
-            + self.out_targets.bytes()
-            + self.seen.bytes()
-            + self.in_offsets.bytes()
-            + self.in_targets.bytes();
+        self.outgoing_targets.reset();
+        let bytes = self.outgoing_offsets.bytes()
+            + self.outgoing_targets.bytes()
+            + self.target_stamps.bytes()
+            + self.incoming_offsets.bytes()
+            + self.incoming_targets.bytes();
         if bytes > crate::graph_scratch::SCRATCH_BYTES {
             *self = Self::default();
         }
@@ -1112,16 +1120,16 @@ pub(crate) fn lower(
     if block_count >= dominance::NO_DOMINATOR as usize {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let out_offsets = scratch.out_offsets.zeroed(block_count + 1);
-    let out_targets = &mut scratch.out_targets;
-    let in_offsets = scratch.in_offsets.zeroed(block_count + 1);
-    let seen_target_stamp = scratch.seen.zeroed(block_count);
+    let outgoing_offsets = scratch.outgoing_offsets.zeroed(block_count + 1);
+    let outgoing_targets = &mut scratch.outgoing_targets;
+    let incoming_offsets = scratch.incoming_offsets.zeroed(block_count + 1);
+    let seen_target_stamp = scratch.target_stamps.zeroed(block_count);
     let mut entry_position = None;
     let add_edge = |position: usize,
                     target_block,
                     seen_target_stamp: &mut [u32],
-                    out_targets: &mut Slab<u32>,
-                    in_offsets: &mut [usize]|
+                    outgoing_targets: &mut Slab<u32>,
+                    incoming_offsets: &mut [usize]|
      -> Result<(), LoweringError> {
         let target_position = entries
             .binary_search_by_key(&target_block, |candidate| candidate.id)
@@ -1129,8 +1137,8 @@ pub(crate) fn lower(
         let edge_stamp = (position + 1) as u32;
         if seen_target_stamp[target_position] != edge_stamp {
             seen_target_stamp[target_position] = edge_stamp;
-            out_targets.push(target_position as u32);
-            in_offsets[target_position + 1] += 1;
+            outgoing_targets.push(target_position as u32);
+            incoming_offsets[target_position + 1] += 1;
         }
         Ok(())
     };
@@ -1169,8 +1177,8 @@ pub(crate) fn lower(
                     position,
                     *target,
                     seen_target_stamp,
-                    out_targets,
-                    in_offsets,
+                    outgoing_targets,
+                    incoming_offsets,
                 )?;
             }
             AbstractOperation::Conditional {
@@ -1182,15 +1190,15 @@ pub(crate) fn lower(
                     position,
                     when_true.target,
                     seen_target_stamp,
-                    out_targets,
-                    in_offsets,
+                    outgoing_targets,
+                    incoming_offsets,
                 )?;
                 add_edge(
                     position,
                     when_false.target,
                     seen_target_stamp,
-                    out_targets,
-                    in_offsets,
+                    outgoing_targets,
+                    incoming_offsets,
                 )?;
             }
             AbstractOperation::StructuralCase { cases, .. } => {
@@ -1199,47 +1207,47 @@ pub(crate) fn lower(
                         position,
                         case.target,
                         seen_target_stamp,
-                        out_targets,
-                        in_offsets,
+                        outgoing_targets,
+                        incoming_offsets,
                     )?;
                 }
             }
             _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
         }
-        let end_offset = u32::try_from(out_targets.len())
+        let end_offset = u32::try_from(outgoing_targets.len())
             .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?;
-        out_offsets[position + 1] = end_offset;
+        outgoing_offsets[position + 1] = end_offset;
     }
     let entry_position =
         entry_position.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-    if in_offsets[entry_position + 1] != 0 {
+    if incoming_offsets[entry_position + 1] != 0 {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    for block_pos in 0..block_count {
-        in_offsets[block_pos + 1] += in_offsets[block_pos];
+    for block_position in 0..block_count {
+        incoming_offsets[block_position + 1] += incoming_offsets[block_position];
     }
-    let in_targets = scratch.in_targets.zeroed(out_targets.len());
+    let incoming_targets = scratch.incoming_targets.zeroed(outgoing_targets.len());
     // Fill from the end of each predecessor range in reverse source order.
     // This leaves the range starts in slots 1.., avoiding a cursor allocation.
     for source_block in (0..block_count).rev() {
-        let start = out_offsets[source_block] as usize;
-        let end = out_offsets[source_block + 1] as usize;
-        for &target_block in &out_targets[start..end] {
-            let dst_idx = target_block as usize;
-            in_offsets[dst_idx + 1] -= 1;
-            in_targets[in_offsets[dst_idx + 1]] = source_block;
+        let start = outgoing_offsets[source_block] as usize;
+        let end = outgoing_offsets[source_block + 1] as usize;
+        for &target_block in &outgoing_targets[start..end] {
+            let target_block_position = target_block as usize;
+            incoming_offsets[target_block_position + 1] -= 1;
+            incoming_targets[incoming_offsets[target_block_position + 1]] = source_block;
         }
     }
-    in_offsets.copy_within(1.., 0);
-    in_offsets[block_count] = out_targets.len();
-    let dom_tree = if block_count == 1 && out_targets.is_empty() && entry_position == 0 {
+    incoming_offsets.copy_within(1.., 0);
+    incoming_offsets[block_count] = outgoing_targets.len();
+    let dominator_tree = if block_count == 1 && outgoing_targets.is_empty() && entry_position == 0 {
         dominance::DominatorTree::single_block()
     } else {
         dominance::DominatorTree::compute(
-            in_offsets,
-            in_targets,
-            out_offsets,
-            out_targets,
+            incoming_offsets,
+            incoming_targets,
+            outgoing_offsets,
+            outgoing_targets,
             entry_position,
         )
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
@@ -1248,7 +1256,7 @@ pub(crate) fn lower(
     for parameter in function.structural_parameters.iter() {
         reference_storage_scope.record_entry_param(parameter.place);
     }
-    for &(position, _) in &dom_tree.preorder {
+    for &(position, _) in &dominator_tree.preorder {
         let block_idx = position as usize;
         for parameter in &entries[block_idx].structural_parameters {
             reference_storage_scope.record_block_site(parameter.place, position, true);
@@ -1262,13 +1270,13 @@ pub(crate) fn lower(
     }
     let mut reference_exits: Vec<Option<ReferenceBlockExit>> =
         (0..entries.len()).map(|_| None).collect();
-    let mut block_delta_ranges: Vec<(u32, u32)> = if dom_tree.has_backedge {
+    let mut block_delta_ranges: Vec<(u32, u32)> = if dominator_tree.has_backedge {
         vec![(0, 0); entries.len()]
     } else {
         Vec::new()
     };
     let mut block_delta_entries: Vec<LiveDeltaEntry<'_>> = Vec::new();
-    let mut track_entries = dom_tree.has_backedge;
+    let mut track_entries = dominator_tree.has_backedge;
     let saved_entry_state = if !track_entries {
         Some((
             entry_references.clone(),
@@ -1324,16 +1332,17 @@ pub(crate) fn lower(
         Enter(u32),
         Exit(LiveCheckpoint),
     }
-    let mut dfs_stack = Vec::with_capacity((dom_tree.reachable_count as usize).saturating_mul(2));
+    let mut dfs_stack =
+        Vec::with_capacity((dominator_tree.reachable_count as usize).saturating_mul(2));
     let mut pass_index = 0usize;
     let mut single_pass_complete = false;
     loop {
         let mut changed = false;
         let mut deferred = false;
         let mut all_predecessors_ready =
-            pass_index == 0 && dom_tree.reachable_count as usize == entries.len();
+            pass_index == 0 && dominator_tree.reachable_count as usize == entries.len();
         dfs_stack.clear();
-        dfs_stack.push(DomWalkStep::Enter(dom_tree.entry));
+        dfs_stack.push(DomWalkStep::Enter(dominator_tree.entry));
         'blocks: while let Some(step) = dfs_stack.pop() {
             let position = match step {
                 DomWalkStep::Exit(mark) => {
@@ -1342,7 +1351,7 @@ pub(crate) fn lower(
                 }
                 DomWalkStep::Enter(position) => position as usize,
             };
-            let children = dom_tree.children(position);
+            let children = dominator_tree.children(position);
             let mut unchanged = false;
             let arrival = if position == entry_position {
                 if track_entries && tracked_entries[position].is_some() {
@@ -1350,15 +1359,16 @@ pub(crate) fn lower(
                 }
                 None
             } else {
-                let incoming_preds = &in_targets[in_offsets[position]..in_offsets[position + 1]];
+                let predecessor_positions =
+                    &incoming_targets[incoming_offsets[position]..incoming_offsets[position + 1]];
                 if all_predecessors_ready
-                    && incoming_preds
+                    && predecessor_positions
                         .iter()
                         .any(|predecessor| reference_exits[*predecessor].is_none())
                 {
                     all_predecessors_ready = false;
                 }
-                let mut predecessors = incoming_preds
+                let mut predecessors = predecessor_positions
                     .iter()
                     .filter_map(|predecessor| reference_exits[*predecessor].as_ref());
                 let Some(predecessor) = predecessors.next() else {
@@ -1370,7 +1380,7 @@ pub(crate) fn lower(
                     entries[position].id,
                     function,
                     &reference_storage_scope,
-                    &dom_tree,
+                    &dominator_tree,
                     position,
                 ) {
                     Ok(arrival) => arrival,
@@ -1385,7 +1395,7 @@ pub(crate) fn lower(
                         entries[position].id,
                         function,
                         &reference_storage_scope,
-                        &dom_tree,
+                        &dominator_tree,
                         position,
                     ) {
                         Ok(arrival) => arrival,
@@ -1586,10 +1596,10 @@ pub(crate) fn lower(
                 operations,
                 terminator,
             });
-            if out_offsets[position] != out_offsets[position + 1] {
+            if outgoing_offsets[position] != outgoing_offsets[position + 1] {
                 reference_exits[position] = Some(live.capture_reference_exit());
             }
-            if dom_tree.has_backedge && !children.is_empty() {
+            if dominator_tree.has_backedge && !children.is_empty() {
                 block_delta_ranges[position] =
                     live.capture_delta_into(mark, &mut block_delta_entries);
             }
@@ -1628,7 +1638,7 @@ pub(crate) fn lower(
             }
             continue;
         }
-        if !dom_tree.has_backedge && deferred {
+        if !dominator_tree.has_backedge && deferred {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         if !changed {
@@ -1641,7 +1651,8 @@ pub(crate) fn lower(
     }
     if !single_pass_complete {
         for position in 0..block_count {
-            let predecessors = &in_targets[in_offsets[position]..in_offsets[position + 1]];
+            let predecessors =
+                &incoming_targets[incoming_offsets[position]..incoming_offsets[position + 1]];
             let mut arrivals = predecessors.iter().map(|predecessor| {
                 reference_exits[*predecessor]
                     .as_ref()
@@ -1650,7 +1661,7 @@ pub(crate) fn lower(
                         entries[position].id,
                         function,
                         &reference_storage_scope,
-                        &dom_tree,
+                        &dominator_tree,
                         position,
                     )
             });
@@ -1672,14 +1683,14 @@ pub(crate) fn lower(
         }
     }
     let mut blocks = Vec::with_capacity(lowered.len());
-    for (block_pos, pending) in lowered.into_iter().enumerate() {
+    for (block_position, pending) in lowered.into_iter().enumerate() {
         let mut pending =
             pending.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         // Live arrivals can revisit a pending block. Stable source annotations
         // are copied only once, when publishing the final target graph.
         let source = function
             .blocks
-            .get(block_pos)
+            .get(block_position)
             .filter(|block| block.id == pending.block)
             .or_else(|| function.block(pending.block))
             .ok_or(LoweringError::InstructionMetadata {
@@ -1797,58 +1808,58 @@ mod dominating_storage_scope_tests {
     use super::{DominatingStorageScope, dominance};
     use semantic_vocabulary::PlaceId;
 
-    fn pid(raw_id: u64) -> PlaceId {
+    fn place_id(raw_id: u64) -> PlaceId {
         PlaceId::new(raw_id).expect("non-zero place id")
     }
 
     #[test]
     fn scope_matches_dominator_visibility_and_multi_def_fallback() {
         // 0 -> {1, 3}, 1 -> {2}, 2 -> {3}; block 4 is out-of-range/unreachable.
-        let out_offsets = [0u32, 2, 3, 4, 4];
-        let out_targets = [1u32, 3, 2, 3];
-        let in_offsets = [0usize, 0, 1, 2, 4];
-        let in_targets = [0usize, 1, 0, 2];
+        let outgoing_offsets = [0u32, 2, 3, 4, 4];
+        let outgoing_targets = [1u32, 3, 2, 3];
+        let incoming_offsets = [0usize, 0, 1, 2, 4];
+        let incoming_targets = [0usize, 1, 0, 2];
         let dom = dominance::DominatorTree::compute(
-            &in_offsets,
-            &in_targets,
-            &out_offsets,
-            &out_targets,
+            &incoming_offsets,
+            &incoming_targets,
+            &outgoing_offsets,
+            &outgoing_targets,
             0,
         )
         .unwrap();
 
         let mut scope = DominatingStorageScope::new();
-        scope.record_entry_param(pid(1));
-        scope.record_block_site(pid(2), 1, true);
-        scope.record_block_site(pid(3), 1, false);
-        // Multi-def fallback: pid(4) defined as OpResult in block 1 AND BlockParam in block 3.
-        scope.record_block_site(pid(4), 1, false);
-        scope.record_block_site(pid(4), 3, true);
+        scope.record_entry_param(place_id(1));
+        scope.record_block_site(place_id(2), 1, true);
+        scope.record_block_site(place_id(3), 1, false);
+        // Multi-def fallback: place_id(4) defined as OpResult in block 1 AND BlockParam in block 3.
+        scope.record_block_site(place_id(4), 1, false);
+        scope.record_block_site(place_id(4), 3, true);
 
         // Entry param visible in every reachable block, absent in unreachable block 4.
-        assert!(scope.contains(&dom, 0, pid(1)));
-        assert!(scope.contains(&dom, 2, pid(1)));
-        assert!(!scope.contains(&dom, 4, pid(1)));
+        assert!(scope.contains(&dom, 0, place_id(1)));
+        assert!(scope.contains(&dom, 2, place_id(1)));
+        assert!(!scope.contains(&dom, 4, place_id(1)));
 
         // BlockParam(1): visible at 1 and 2, absent at 0 and 3.
-        assert!(!scope.contains(&dom, 0, pid(2)));
-        assert!(scope.contains(&dom, 1, pid(2)));
-        assert!(scope.contains(&dom, 2, pid(2)));
-        assert!(!scope.contains(&dom, 3, pid(2)));
+        assert!(!scope.contains(&dom, 0, place_id(2)));
+        assert!(scope.contains(&dom, 1, place_id(2)));
+        assert!(scope.contains(&dom, 2, place_id(2)));
+        assert!(!scope.contains(&dom, 3, place_id(2)));
 
         // OpResult(1): strictly dominated descendants only (2, not 1 or 3).
-        assert!(!scope.contains(&dom, 1, pid(3)));
-        assert!(scope.contains(&dom, 2, pid(3)));
-        assert!(!scope.contains(&dom, 3, pid(3)));
+        assert!(!scope.contains(&dom, 1, place_id(3)));
+        assert!(scope.contains(&dom, 2, place_id(3)));
+        assert!(!scope.contains(&dom, 3, place_id(3)));
 
         // Multi-def pid(4): visible at 2 (strictly dominated by 1) and 3 (inclusive at 3), not 0 or 1.
-        assert!(!scope.contains(&dom, 0, pid(4)));
-        assert!(!scope.contains(&dom, 1, pid(4)));
-        assert!(scope.contains(&dom, 2, pid(4)));
-        assert!(scope.contains(&dom, 3, pid(4)));
-        assert!(!scope.contains(&dom, 4, pid(4)));
+        assert!(!scope.contains(&dom, 0, place_id(4)));
+        assert!(!scope.contains(&dom, 1, place_id(4)));
+        assert!(scope.contains(&dom, 2, place_id(4)));
+        assert!(scope.contains(&dom, 3, place_id(4)));
+        assert!(!scope.contains(&dom, 4, place_id(4)));
 
         // Absent place always returns false.
-        assert!(!scope.contains(&dom, 0, pid(99)));
+        assert!(!scope.contains(&dom, 0, place_id(99)));
     }
 }

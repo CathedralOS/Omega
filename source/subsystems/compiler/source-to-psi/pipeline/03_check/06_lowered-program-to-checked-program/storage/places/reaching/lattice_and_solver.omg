@@ -340,44 +340,42 @@ public machine supply_within(
     state: Supply,
     limit: u64
 ) -> Supply {
-    let outcome: Supply = match state.kind == SUPPLY_DIRECT {
-        true -> supply_direct(reached_within(state.reached, limit)),
-        false ->
-            match state.kind == SUPPLY_BOUNDARY {
-                true -> supply_boundary(state.value_id, min_u64(state.depth, limit)),
-                false ->
-                    Supply {
-                        kind: SUPPLY_TRANSFER,
-                        reached: state.reached,
-                        value_id: state.value_id,
-                        source_eq: state.source_eq,
-                        depth: min_u64(state.depth, limit),
-                        loses_identity: state.loses_identity
-                    }
+    let outcome: Supply = match
+    state.kind == SUPPLY_DIRECT {
+        true -> supply_direct(reached_within(state.reached, limit)), false -> match
+        state.kind == SUPPLY_BOUNDARY {
+            true -> supply_boundary(state.value_id, min_u64(state.depth, limit)), false -> Supply {
+                kind: SUPPLY_TRANSFER,
+                reached: state.reached,
+                value_id: state.value_id,
+                source_eq: state.source_eq,
+                depth: min_u64(state.depth, limit),
+                loses_identity: state.loses_identity
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
 public machine supply_without_identity(
     state: Supply
 ) -> Supply {
-    let outcome: Supply = match state.kind == SUPPLY_DIRECT {
-        true -> supply_direct(reached_without_identity(state.reached)),
-        false ->
-            match state.kind == SUPPLY_BOUNDARY {
-                true -> supply_direct(reached_unknown()),
-                false ->
-                    Supply {
-                        kind: SUPPLY_TRANSFER,
-                        reached: state.reached,
-                        value_id: state.value_id,
-                        source_eq: state.source_eq,
-                        depth: state.depth,
-                        loses_identity: true
-                    }
+    let outcome: Supply = match
+    state.kind == SUPPLY_DIRECT {
+        true -> supply_direct(reached_without_identity(state.reached)), false -> match
+        state.kind == SUPPLY_BOUNDARY {
+            true -> supply_direct(reached_unknown()), false -> Supply {
+                kind: SUPPLY_TRANSFER,
+                reached: state.reached,
+                value_id: state.value_id,
+                source_eq: state.source_eq,
+                depth: state.depth,
+                loses_identity: true
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -402,7 +400,7 @@ public machine add_seed_supply(
     let outcome: bool8 = match destination < equations.length {
         false -> false,
         true -> {
-            let eq: ReachingEquation = equations[destination];
+            let reaching_equation: ReachingEquation = equations[destination];
             match supply.kind == SUPPLY_DIRECT {
                 true -> {
                     let right: BoundaryDepth = match supply.reached.kind == REACHED_CYCLE {
@@ -418,10 +416,10 @@ public machine add_seed_supply(
                         false -> supply.reached
                     };
                     equations[destination] = ReachingEquation {
-                        seed: reached_merge(eq.seed, effective),
-                        seed_boundary: boundary_merge(eq.seed_boundary, right),
-                        direct: eq.direct,
-                        boundary: eq.boundary
+                        seed: reached_merge(reaching_equation.seed, effective),
+                        seed_boundary: boundary_merge(reaching_equation.seed_boundary, right),
+                        direct: reaching_equation.direct,
+                        boundary: reaching_equation.boundary
                     };
                     true
                 },
@@ -431,19 +429,19 @@ public machine add_seed_supply(
                             match initialization != INIT_NOT_ASKED {
                                 true -> {
                                     equations[destination] = ReachingEquation {
-                                        seed: reached_merge(eq.seed, reached_unknown()),
-                                        seed_boundary: boundary_merge(eq.seed_boundary, boundary_local()),
-                                        direct: eq.direct,
-                                        boundary: eq.boundary
+                                        seed: reached_merge(reaching_equation.seed, reached_unknown()),
+                                        seed_boundary: boundary_merge(reaching_equation.seed_boundary, boundary_local()),
+                                        direct: reaching_equation.direct,
+                                        boundary: reaching_equation.boundary
                                     };
                                     true
                                 },
                                 false -> {
                                     equations[destination] = ReachingEquation {
-                                        seed: reached_merge(eq.seed, reached_value(supply.value_id)),
-                                        seed_boundary: boundary_merge(eq.seed_boundary, boundary_established(supply.depth)),
-                                        direct: eq.direct,
-                                        boundary: eq.boundary
+                                        seed: reached_merge(reaching_equation.seed, reached_value(supply.value_id)),
+                                        seed_boundary: boundary_merge(reaching_equation.seed_boundary, boundary_established(supply.depth)),
+                                        direct: reaching_equation.direct,
+                                        boundary: reaching_equation.boundary
                                     };
                                     true
                                 }
@@ -544,12 +542,12 @@ machine prefix_sum_offsets_step(
     let outcome: u64 = match index < eq_count {
         false -> offsets[eq_count],
         true -> {
-            let prev: u64 = offsets[index];
+            let previous: u64 = offsets[index];
             let current: u64 = offsets[index + 1u64];
-            match current < NO_ID - prev {
+            match current < NO_ID - previous {
                 false -> NO_ID,
                 true -> {
-                    offsets[index + 1u64] = prev + current;
+                    offsets[index + 1u64] = previous + current;
                     prefix_sum_offsets_step(offsets, eq_count, index + 1u64)
                 }
             }
@@ -798,30 +796,30 @@ machine propagate_transfers_step(
     let outcome: TransferPushResult = match edge_pos < edge_end {
         false -> TransferPushResult { ok: true, len: pending_len },
         true -> {
-            let tr: TransferEdge = csr_edges[edge_pos];
-            match tr.destination < eq_count {
+            let transfer_edge: TransferEdge = csr_edges[edge_pos];
+            match transfer_edge.destination < eq_count {
                 false -> TransferPushResult { ok: false, len: pending_len },
                 true -> {
-                    let next_reached: Reached = match tr.loses_identity {
+                    let next_reached: Reached = match transfer_edge.loses_identity {
                         true -> reached_without_identity(prev_direct),
-                        false -> reached_within(prev_direct, tr.depth)
+                        false -> reached_within(prev_direct, transfer_edge.depth)
                     };
-                    let next_boundary: BoundaryDepth = match tr.loses_identity {
+                    let next_boundary: BoundaryDepth = match transfer_edge.loses_identity {
                         true -> boundary_local(),
-                        false -> boundary_within(prev_boundary, tr.depth)
+                        false -> boundary_within(prev_boundary, transfer_edge.depth)
                     };
-                    let step_res: TransferPushResult = merge_and_enqueue_destination(
+                    let step_result: TransferPushResult = merge_and_enqueue_destination(
                         equations,
                         eq_count,
-                        tr.destination,
+                        transfer_edge.destination,
                         next_reached,
                         next_boundary,
                         queued,
                         pending,
                         pending_len
                     );
-                    match step_res.ok {
-                        false -> step_res,
+                    match step_result.ok {
+                        false -> step_result,
                         true ->
                             propagate_transfers_step(
                                 equations,
@@ -833,7 +831,7 @@ machine propagate_transfers_step(
                                 prev_boundary,
                                 queued,
                                 pending,
-                                step_res.len
+                                step_result.len
                             )
                     }
                 }
@@ -865,14 +863,14 @@ machine solve_worklist_step(
             match steps_left == 0u64 {
                 true -> false,
                 false -> {
-                    let pop_idx: u64 = pending_len - 1u64;
-                    let source: u64 = pending[pop_idx];
+                    let pop_index: u64 = pending_len - 1u64;
+                    let source: u64 = pending[pop_index];
                     match source < eq_count {
                         false -> false,
                         true -> {
                             queued[source] = false;
-                            let src_direct: Reached = equations[source].direct;
-                            let src_boundary: BoundaryDepth = equations[source].boundary;
+                            let source_direct: Reached = equations[source].direct;
+                            let source_boundary: BoundaryDepth = equations[source].boundary;
                             let start: u64 = offsets[source];
                             let end: u64 = offsets[source + 1u64];
                             match start <= end && end <= csr_edges.length {
@@ -884,11 +882,11 @@ machine solve_worklist_step(
                                         csr_edges,
                                         start,
                                         end,
-                                        src_direct,
-                                        src_boundary,
+                                        source_direct,
+                                        source_boundary,
                                         queued,
                                         pending,
-                                        pop_idx
+                                        pop_index
                                     );
                                     match pushed.ok {
                                         false -> false,
@@ -926,8 +924,8 @@ machine solve_equations_checked(
             match offsets[eq_count] <= csr_edges.length {
                 false -> SolveStepResult { ok: false, reached: reached_unknown() },
                 true -> {
-                    let initial_len: u64 = seed_worklist_step(equations, eq_count, queued, pending, 0u64, 0u64);
-                    let converged: bool8 = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_len, max_steps);
+                    let initial_length: u64 = seed_worklist_step(equations, eq_count, queued, pending, 0u64, 0u64);
+                    let converged: bool8 = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_length, max_steps);
                     match converged {
                         true -> SolveStepResult { ok: true, reached: equations[root].direct },
                         false -> SolveStepResult { ok: false, reached: reached_unknown() }
@@ -1050,12 +1048,12 @@ machine apply_fallbacks_reverse_step(
     let outcome: SolveStepResult = match remaining == 0u64 {
         true -> SolveStepResult { ok: true, reached: current_solved },
         false -> {
-            let fb_idx: u64 = remaining - 1u64;
-            let fb: EntryFallback = fallbacks[fb_idx];
-            match fb.upstream < eq_count && fb.destination < eq_count {
+            let fb_index: u64 = remaining - 1u64;
+            let entry_fallback: EntryFallback = fallbacks[fb_index];
+            match entry_fallback.upstream < eq_count && entry_fallback.destination < eq_count {
                 false -> SolveStepResult { ok: false, reached: reached_unknown() },
                 true -> {
-                    let up_eq: ReachingEquation = equations[fb.upstream];
+                    let up_eq: ReachingEquation = equations[entry_fallback.upstream];
                     let up_direct: Reached = up_eq.direct;
                     let extent_stale: bool8 = match up_direct.kind == REACHED_EXTENT {
                         false -> false,
@@ -1072,13 +1070,13 @@ machine apply_fallbacks_reverse_step(
                             }
                     };
                     let arrival: Reached = match up_direct.kind == REACHED_UNKNOWN || up_direct.kind == REACHED_ESTABLISHED || extent_stale {
-                        true -> reached_value(fb.value_id),
+                        true -> reached_value(entry_fallback.value_id),
                         false -> up_direct
                     };
-                    let dst_seed: Reached = equations[fb.destination].seed;
-                    let dst_seed_b: BoundaryDepth = equations[fb.destination].seed_boundary;
-                    equations[fb.destination].seed = reached_merge(dst_seed, arrival);
-                    equations[fb.destination].seed_boundary = boundary_merge(dst_seed_b, up_eq.boundary);
+                    let destination_seed: Reached = equations[entry_fallback.destination].seed;
+                    let dst_seed_b: BoundaryDepth = equations[entry_fallback.destination].seed_boundary;
+                    equations[entry_fallback.destination].seed = reached_merge(destination_seed, arrival);
+                    equations[entry_fallback.destination].seed_boundary = boundary_merge(dst_seed_b, up_eq.boundary);
                     let next_solved: SolveStepResult = solve_equations_checked(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
                     match next_solved.ok {
                         false -> SolveStepResult { ok: false, reached: reached_unknown() },
@@ -1095,7 +1093,7 @@ machine apply_fallbacks_reverse_step(
                                 crossed_entries,
                                 root,
                                 max_steps,
-                                fb_idx,
+                                fb_index,
                                 next_solved.reached
                             )
                     }
@@ -1300,11 +1298,11 @@ machine mix_init_u64(
 public machine solved_init_key_hash(
     key: SolvedInitKey
 ) -> u64 {
-    let h0: u64 = mix_init_u64(14695981039346656037u64, key.block_id);
-    let h1: u64 = mix_init_u64(h0, key.position);
-    let h2: u64 = mix_init_u64(h1, key.location_hash);
-    let h3: u64 = mix_init_u64(h2, key.query_kind);
-    mix_init_u64(h3, key.init_mode)
+    let first_hash_state: u64 = mix_init_u64(14695981039346656037u64, key.block_id);
+    let second_hash_state: u64 = mix_init_u64(first_hash_state, key.position);
+    let third_hash_state: u64 = mix_init_u64(second_hash_state, key.location_hash);
+    let fourth_hash_state: u64 = mix_init_u64(third_hash_state, key.query_kind);
+    mix_init_u64(fourth_hash_state, key.init_mode)
 }
 
 machine solved_init_key_eq(

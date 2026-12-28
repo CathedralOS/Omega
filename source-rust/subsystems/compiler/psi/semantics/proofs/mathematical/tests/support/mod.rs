@@ -57,12 +57,12 @@ pub fn pair(arena: &mut TermArena, first: TermHandle, second: TermHandle) -> Ter
     arena.insert(Term::Pair { first, second })
 }
 
-pub fn fst(arena: &mut TermArena, p: TermHandle) -> TermHandle {
-    arena.insert(Term::Fst { pair: p })
+pub fn fst(arena: &mut TermArena, term_handle: TermHandle) -> TermHandle {
+    arena.insert(Term::Fst { pair: term_handle })
 }
 
-pub fn snd(arena: &mut TermArena, p: TermHandle) -> TermHandle {
-    arena.insert(Term::Snd { pair: p })
+pub fn snd(arena: &mut TermArena, term_handle: TermHandle) -> TermHandle {
+    arena.insert(Term::Snd { pair: term_handle })
 }
 
 pub fn var(arena: &mut TermArena, index: u32) -> TermHandle {
@@ -87,8 +87,8 @@ pub fn type_n(arena: &mut TermArena, n: u32) -> TermHandle {
     arena.insert(Term::Sort(Sort::Type(Level::Constant(n))))
 }
 
-pub fn apps(arena: &mut TermArena, head: TermHandle, args: &[TermHandle]) -> TermHandle {
-    arena.apply_arguments(head, args)
+pub fn apps(arena: &mut TermArena, head: TermHandle, arguments: &[TermHandle]) -> TermHandle {
+    arena.apply_arguments(head, arguments)
 }
 
 pub fn id_ty(
@@ -115,10 +115,10 @@ pub fn scalar_theory(arena: &mut TermArena) -> Vec<Declaration> {
     let le_ab = apps(arena, le, &[v2, v1]);
     let le_bc = apps(arena, le, &[v2, v1]);
     let le_ac = apps(arena, le, &[v4, v2]);
-    let le_trans_ty = pi_many(arena, &[scalar, scalar, scalar, le_ab, le_bc], le_ac);
+    let le_trans_type = pi_many(arena, &[scalar, scalar, scalar, le_ab, le_bc], le_ac);
     vec![
         Declaration::assumption(0, t0),
         Declaration::assumption(0, le_ty),
-        Declaration::assumption(0, le_trans_ty),
+        Declaration::assumption(0, le_trans_type),
     ]
 }

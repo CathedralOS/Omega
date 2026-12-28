@@ -59,8 +59,8 @@ fn neither_selector_requirements_nor_aliasing_rank_a_retry() {
                     1,
                 );
             }
-            let app = scratch.path().join("application");
-            reject_unranked_wait(&app, &source);
+            let application_directory = scratch.path().join("application");
+            reject_unranked_wait(&application_directory, &source);
         }
     }
 }

@@ -129,18 +129,18 @@ mod tests {
 
     #[test]
     fn input_bindings_reject_a_package_binding_from_another_activation() {
-        let ty = StructuralTypeId::new(13).unwrap();
+        let structural_type_id = StructuralTypeId::new(13).unwrap();
         let first = ActivationHandles::allocate().unwrap();
         let second = ActivationHandles::allocate().unwrap();
 
         let first_marker = first
-            .mint(ActivationHandleKind::InputBinding, 0, ty)
+            .mint(ActivationHandleKind::InputBinding, 0, structural_type_id)
             .unwrap();
         let second_marker = second
-            .mint(ActivationHandleKind::InputBinding, 0, ty)
+            .mint(ActivationHandleKind::InputBinding, 0, structural_type_id)
             .unwrap();
         let wrong_kind = second
-            .mint(ActivationHandleKind::Registration, 0, ty)
+            .mint(ActivationHandleKind::Registration, 0, structural_type_id)
             .unwrap();
 
         let libraries: Arc<[_]> = Arc::from([]);

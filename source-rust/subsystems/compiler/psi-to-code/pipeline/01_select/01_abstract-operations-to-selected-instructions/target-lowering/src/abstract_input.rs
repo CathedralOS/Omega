@@ -1301,11 +1301,11 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
 
     let caller_id = machine();
     let pruned_id = MachineId::new(2).unwrap();
-    let inlined_op_obl = ObligationId::new(8).unwrap();
-    let inlined_edge_obl = ObligationId::new(9).unwrap();
-    let dropped_op_obl = ObligationId::new(10).unwrap();
-    let inlined_ensures_obl = ObligationId::new(11).unwrap();
-    let dropped_ensures_obl = ObligationId::new(12).unwrap();
+    let inlined_operation_obligation = ObligationId::new(8).unwrap();
+    let inlined_edge_obligation = ObligationId::new(9).unwrap();
+    let dropped_operation_obligation = ObligationId::new(10).unwrap();
+    let inlined_ensures_obligation = ObligationId::new(11).unwrap();
+    let dropped_ensures_obligation = ObligationId::new(12).unwrap();
     let scalar_type = ScalarType::Integer(u64_type());
     let sample_prop = Proposition::LessThan(
         ScalarTerm::value(val(1), scalar_type),
@@ -1338,11 +1338,11 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
 
     let mut pruned_contract = MachineContract::empty(ContractId::new(2).unwrap());
     pruned_contract.ensures.push(ContractClause {
-        obligation: inlined_ensures_obl,
+        obligation: inlined_ensures_obligation,
         proposition: sample_prop.clone(),
     });
     pruned_contract.ensures.push(ContractClause {
-        obligation: dropped_ensures_obl,
+        obligation: dropped_ensures_obligation,
         proposition: sample_prop,
     });
     let mut pruned_block = Block::plain(
@@ -1358,7 +1358,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
             erased_proof_arguments: Vec::new(),
             structural_arguments: Vec::new(),
             claim_transfers: Vec::new(),
-            requirement_obligations: vec![inlined_edge_obl],
+            requirement_obligations: vec![inlined_edge_obligation],
             crash_continuations: Vec::new(),
         },
     );
@@ -1372,7 +1372,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
             callee: caller_id,
             structural_arguments: Vec::new(),
             claim_transfers: Vec::new(),
-            requirement_obligations: vec![inlined_op_obl],
+            requirement_obligations: vec![inlined_operation_obligation],
             crash_continuations: Vec::new(),
         },
     ));
@@ -1386,7 +1386,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
             callee: caller_id,
             structural_arguments: Vec::new(),
             claim_transfers: Vec::new(),
-            requirement_obligations: vec![dropped_op_obl],
+            requirement_obligations: vec![dropped_operation_obligation],
             crash_continuations: Vec::new(),
         },
     ));
@@ -1439,7 +1439,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
             obligation: ObligationId::new(102).unwrap(),
             origin_machine: pruned_id,
             origin_operation: op(10),
-            origin_obligation: inlined_ensures_obl,
+            origin_obligation: inlined_ensures_obligation,
         });
 
     let mut abstract_plan = plan(
@@ -1462,7 +1462,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
 
     assert!(origins.contains(&RetainedObligation {
         machine: pruned_id,
-        obligation: inlined_op_obl,
+        obligation: inlined_operation_obligation,
         origin: ObligationOrigin::CallRequirement {
             site: InvocationSite::Operation(op(10)),
             clause: 0,
@@ -1470,7 +1470,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
     }));
     assert!(origins.contains(&RetainedObligation {
         machine: pruned_id,
-        obligation: inlined_edge_obl,
+        obligation: inlined_edge_obligation,
         origin: ObligationOrigin::CallRequirement {
             site: InvocationSite::InvokeNoNormal(edge(11)),
             clause: 0,
@@ -1478,12 +1478,13 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
     }));
     assert!(origins.contains(&RetainedObligation {
         machine: pruned_id,
-        obligation: inlined_ensures_obl,
+        obligation: inlined_ensures_obligation,
         origin: ObligationOrigin::Guarantee {
             contract: ContractId::new(2).unwrap(),
             clause: 0,
         },
     }));
     assert!(!origins.iter().any(|row| row.machine == pruned_id
-        && (row.obligation == dropped_op_obl || row.obligation == dropped_ensures_obl)));
+        && (row.obligation == dropped_operation_obligation
+            || row.obligation == dropped_ensures_obligation)));
 }

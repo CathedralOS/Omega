@@ -1,5 +1,5 @@
-use statements.omg as stmts;
-use statements_and_transitions.omg as ep;
+use statements.omg;
+use statements_and_transitions.omg;
 use transitions.omg as trans;
 
 public trait Stage05StatementsAndTransitionsTests {
@@ -32,57 +32,57 @@ public machine test_type_const_checks_unary_peel_and_generic_walk()
     // 4: ConstExpr (open expr_id=88)
     // 5: Generic with args [2, 3, 4]
     // 6: Reference -> 5 (@Generic<...>) — peels to 5 then walks args in source order [77, 88].
-    let nodes: [|stmts|::TypeRefNode; 7] = [
-        |stmts|::TypeRefNode {
-            kind: |stmts|::TREF_NAMED,
+    let nodes: [|statements|::TypeRefNode; 7] = [
+        |statements|::TypeRefNode {
+            kind: |statements|::TREF_NAMED,
             child: 0u64,
             args_start: 0u64,
             args_len: 0u64,
             is_closed_or_trivial: false,
             expr_id: 0u64
         },
-        |stmts|::TypeRefNode {
-            kind: |stmts|::TREF_REFERENCE,
+        |statements|::TypeRefNode {
+            kind: |statements|::TREF_REFERENCE,
             child: 0u64,
             args_start: 0u64,
             args_len: 0u64,
             is_closed_or_trivial: false,
             expr_id: 0u64
         },
-        |stmts|::TypeRefNode {
-            kind: |stmts|::TREF_CONST_EXPR,
+        |statements|::TypeRefNode {
+            kind: |statements|::TREF_CONST_EXPR,
             child: 0u64,
             args_start: 0u64,
             args_len: 0u64,
             is_closed_or_trivial: true,
             expr_id: 11u64
         },
-        |stmts|::TypeRefNode {
-            kind: |stmts|::TREF_CONST_EXPR,
+        |statements|::TypeRefNode {
+            kind: |statements|::TREF_CONST_EXPR,
             child: 0u64,
             args_start: 0u64,
             args_len: 0u64,
             is_closed_or_trivial: false,
             expr_id: 77u64
         },
-        |stmts|::TypeRefNode {
-            kind: |stmts|::TREF_CONST_EXPR,
+        |statements|::TypeRefNode {
+            kind: |statements|::TREF_CONST_EXPR,
             child: 0u64,
             args_start: 0u64,
             args_len: 0u64,
             is_closed_or_trivial: false,
             expr_id: 88u64
         },
-        |stmts|::TypeRefNode {
-            kind: |stmts|::TREF_GENERIC,
+        |statements|::TypeRefNode {
+            kind: |statements|::TREF_GENERIC,
             child: 0u64,
             args_start: 0u64,
             args_len: 3u64,
             is_closed_or_trivial: false,
             expr_id: 0u64
         },
-        |stmts|::TypeRefNode {
-            kind: |stmts|::TREF_REFERENCE,
+        |statements|::TypeRefNode {
+            kind: |statements|::TREF_REFERENCE,
             child: 5u64,
             args_start: 0u64,
             args_len: 0u64,
@@ -90,75 +90,75 @@ public machine test_type_const_checks_unary_peel_and_generic_walk()
             expr_id: 0u64
         }
     ];
-    let args: [u64; 3] = [2u64, 3u64, 4u64];
+    let arguments: [u64; 3] = [2u64, 3u64, 4u64];
     mutable work: [u64; 16] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable visited: [bool8; 16];
-    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable output_buffer: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // @u64 exits via zero-stack unary peel!
-    let r_ref: |stmts|::ConstCheckResult = |stmts|::collect_type_const_checks_into(
+    let r_ref: |statements|::ConstCheckResult = |statements|::collect_type_const_checks_into(
         false,
         true,
         false,
         false,
         @nodes[..],
-        @args[..],
+        @arguments[..],
         1u64,
         @mutable work[..],
         @mutable visited[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
     assert_true(!r_ref.used_work_stack && r_ref.out_len == 0u64);
 
     // Direct open ConstExpr collects without touching work stack.
-    let r_ce: |stmts|::ConstCheckResult = |stmts|::collect_type_const_checks_into(
+    let r_ce: |statements|::ConstCheckResult = |statements|::collect_type_const_checks_into(
         false,
         true,
         false,
         false,
         @nodes[..],
-        @args[..],
+        @arguments[..],
         3u64,
         @mutable work[..],
         @mutable visited[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
-    assert_true(!r_ce.used_work_stack && r_ce.out_len == 1u64 && out[0u64] == 77u64);
+    assert_true(!r_ce.used_work_stack && r_ce.out_len == 1u64 && output_buffer[0u64] == 77u64);
 
     // @Generic<closed, 77, 88> peels Reference, walks Generic args in source order [77, 88].
-    let r_gen: |stmts|::ConstCheckResult = |stmts|::collect_type_const_checks_into(
+    let r_gen: |statements|::ConstCheckResult = |statements|::collect_type_const_checks_into(
         false,
         true,
         false,
         false,
         @nodes[..],
-        @args[..],
+        @arguments[..],
         6u64,
         @mutable work[..],
         @mutable visited[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
     assert_true(r_gen.used_work_stack && r_gen.out_len == 2u64);
-    assert_true(out[0u64] == 77u64 && out[1u64] == 88u64);
+    assert_true(output_buffer[0u64] == 77u64 && output_buffer[1u64] == 88u64);
 }
 
 public machine test_cite_theorem_whole_replacement_and_write_refusal()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap
 {
-    assert_true(|stmts|::can_cite_theorem(false, true, false, false, false, false, false, false, true));
-    assert_true(!|stmts|::can_cite_theorem(true, true, false, false, false, false, false, false, true));
-    assert_true(!|stmts|::can_cite_theorem(false, true, false, false, false, false, false, true, true));
+    assert_true(|statements|::can_cite_theorem(false, true, false, false, false, false, false, false, true));
+    assert_true(!|statements|::can_cite_theorem(true, true, false, false, false, false, false, false, true));
+    assert_true(!|statements|::can_cite_theorem(false, true, false, false, false, false, false, true, true));
 
-    assert_true(|stmts|::check_whole_replacement(true, false, false) == |stmts|::STMT_REJECT);
-    assert_true(|stmts|::check_whole_replacement(true, false, true) == |stmts|::STMT_OK);
-    assert_true(|stmts|::check_whole_replacement(true, true, false) == |stmts|::STMT_OK);
+    assert_true(|statements|::check_whole_replacement(true, false, false) == |statements|::STMT_REJECT);
+    assert_true(|statements|::check_whole_replacement(true, false, true) == |statements|::STMT_OK);
+    assert_true(|statements|::check_whole_replacement(true, true, false) == |statements|::STMT_OK);
 
-    assert_true(|stmts|::classify_write_refusal(false, |stmts|::BORROW_SHARED) == |stmts|::STMT_REF_ACCESS_VIOLATION);
-    assert_true(|stmts|::classify_write_refusal(false, |stmts|::BORROW_NONE) == |stmts|::STMT_IMMUTABLE_OWNED);
-    assert_true(|stmts|::classify_write_refusal(true, |stmts|::BORROW_SHARED) == |stmts|::STMT_REJECT);
+    assert_true(|statements|::classify_write_refusal(false, |statements|::BORROW_SHARED) == |statements|::STMT_REF_ACCESS_VIOLATION);
+    assert_true(|statements|::classify_write_refusal(false, |statements|::BORROW_NONE) == |statements|::STMT_IMMUTABLE_OWNED);
+    assert_true(|statements|::classify_write_refusal(true, |statements|::BORROW_SHARED) == |statements|::STMT_REJECT);
 }
 
 public machine test_transition_arm_labels_and_header_validation()
@@ -183,8 +183,8 @@ public machine test_transition_condition_plan_and_case_arm_dispatch()
     let mixed: [bool8; 3] = [true, false, true];
 
     // Unguarded product binding with no field tests yields COND_NONE.
-    let first_param: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, false, false, true, true, @all_none[..]);
-    assert_true(first_param.status == |trans|::TRANS_OK && first_param.kind == |trans|::COND_NONE);
+    let first_transition_condition_plan: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, false, false, true, true, @all_none[..]);
+    assert_true(first_transition_condition_plan.status == |trans|::TRANS_OK && first_transition_condition_plan.kind == |trans|::COND_NONE);
 
     // Missing conjunction when has_row_guard is true -> TRANS_FOREIGN.
     let p_bad: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, true, false, true, true, @mixed[..]);
@@ -210,56 +210,56 @@ public machine test_reference_capture_inferred_field_lifetimes()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap
 {
-    let declared_shared: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
-        access: |stmts|::BORROW_SHARED,
+    let declared_shared: |statements|::ReferenceCaptureType = |statements|::ReferenceCaptureType {
+        access: |statements|::BORROW_SHARED,
         erased_carrier: 100u64,
         region_arity: 1u64,
         exact_type_id: 1001u64
     };
-    let actual_instantiated: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
-        access: |stmts|::BORROW_SHARED,
+    let actual_instantiated: |statements|::ReferenceCaptureType = |statements|::ReferenceCaptureType {
+        access: |statements|::BORROW_SHARED,
         erased_carrier: 100u64,
         region_arity: 1u64,
         exact_type_id: 2002u64
     };
-    let declared_exclusive: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
-        access: |stmts|::BORROW_MUTABLE,
+    let declared_exclusive: |statements|::ReferenceCaptureType = |statements|::ReferenceCaptureType {
+        access: |statements|::BORROW_MUTABLE,
         erased_carrier: 100u64,
         region_arity: 1u64,
         exact_type_id: 1001u64
     };
-    let other_carrier: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
-        access: |stmts|::BORROW_SHARED,
+    let other_carrier: |statements|::ReferenceCaptureType = |statements|::ReferenceCaptureType {
+        access: |statements|::BORROW_SHARED,
         erased_carrier: 200u64,
         region_arity: 1u64,
         exact_type_id: 3003u64
     };
-    let other_arity: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
-        access: |stmts|::BORROW_SHARED,
+    let other_arity: |statements|::ReferenceCaptureType = |statements|::ReferenceCaptureType {
+        access: |statements|::BORROW_SHARED,
         erased_carrier: 100u64,
         region_arity: 2u64,
         exact_type_id: 4004u64
     };
-    let no_borrow: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
-        access: |stmts|::BORROW_NONE,
+    let no_borrow: |statements|::ReferenceCaptureType = |statements|::ReferenceCaptureType {
+        access: |statements|::BORROW_NONE,
         erased_carrier: 100u64,
         region_arity: 1u64,
         exact_type_id: 1001u64
     };
 
     // Positive: inferred type accepts instantiated place lifetime; authored type requires exact match.
-    assert_true(|stmts|::reference_capture_matches_referent(true, declared_shared, actual_instantiated));
-    assert_true(!|stmts|::reference_capture_matches_referent(false, declared_shared, actual_instantiated));
-    assert_true(|stmts|::reference_capture_matches_referent(false, declared_shared, declared_shared));
-    assert_true(!|stmts|::reference_capture_constrain_expected_regions(true));
-    assert_true(|stmts|::reference_capture_constrain_expected_regions(false));
+    assert_true(|statements|::reference_capture_matches_referent(true, declared_shared, actual_instantiated));
+    assert_true(!|statements|::reference_capture_matches_referent(false, declared_shared, actual_instantiated));
+    assert_true(|statements|::reference_capture_matches_referent(false, declared_shared, declared_shared));
+    assert_true(!|statements|::reference_capture_constrain_expected_regions(true));
+    assert_true(|statements|::reference_capture_constrain_expected_regions(false));
 
     // Negatives: exclusive vs shared access, different erased carrier, different region arity, and non-borrow fail closed.
-    assert_true(!|stmts|::reference_capture_matches_referent(false, declared_exclusive, actual_instantiated));
-    assert_true(!|stmts|::reference_capture_matches_referent(true, declared_exclusive, actual_instantiated));
-    assert_true(!|stmts|::reference_capture_matches_referent(true, other_carrier, actual_instantiated));
-    assert_true(!|stmts|::reference_capture_matches_referent(true, other_arity, actual_instantiated));
-    assert_true(!|stmts|::reference_capture_matches_referent(true, no_borrow, no_borrow));
+    assert_true(!|statements|::reference_capture_matches_referent(false, declared_exclusive, actual_instantiated));
+    assert_true(!|statements|::reference_capture_matches_referent(true, declared_exclusive, actual_instantiated));
+    assert_true(!|statements|::reference_capture_matches_referent(true, other_carrier, actual_instantiated));
+    assert_true(!|statements|::reference_capture_matches_referent(true, other_arity, actual_instantiated));
+    assert_true(!|statements|::reference_capture_matches_referent(true, no_borrow, no_borrow));
 }
 
 public machine test_wired_all_statements_and_transitions_entrypoints()
@@ -267,20 +267,20 @@ public machine test_wired_all_statements_and_transitions_entrypoints()
     crashes? Trap
 {
     // statements.omg through facade
-    assert_true(|ep|::check_whole_replacement(false, false, false) == |stmts|::STMT_OK);
-    assert_true(|ep|::check_whole_replacement(true, false, false) == |stmts|::STMT_REJECT);
-    assert_true(|ep|::classify_write_refusal(false, |stmts|::BORROW_SHARED) == |stmts|::STMT_REF_ACCESS_VIOLATION);
+    assert_true(|statements_and_transitions|::check_whole_replacement(false, false, false) == |statements|::STMT_OK);
+    assert_true(|statements_and_transitions|::check_whole_replacement(true, false, false) == |statements|::STMT_REJECT);
+    assert_true(|statements_and_transitions|::classify_write_refusal(false, |statements|::BORROW_SHARED) == |statements|::STMT_REF_ACCESS_VIOLATION);
 
     // transitions.omg through facade
-    assert_true(|ep|::validate_transition_header(false, 0u64) == |trans|::TRANS_OK);
-    assert_true(|ep|::validate_transition_header(false, 1u64) == |trans|::TRANS_UNSERVED);
-    assert_true(|ep|::validate_transition_header(true, 0u64) == |trans|::TRANS_FOREIGN);
-    assert_true(|ep|::pattern_names_case(true, true, false));
-    assert_true(!|ep|::pattern_names_case(true, true, true));
+    assert_true(|statements_and_transitions|::validate_transition_header(false, 0u64) == |trans|::TRANS_OK);
+    assert_true(|statements_and_transitions|::validate_transition_header(false, 1u64) == |trans|::TRANS_UNSERVED);
+    assert_true(|statements_and_transitions|::validate_transition_header(true, 0u64) == |trans|::TRANS_FOREIGN);
+    assert_true(|statements_and_transitions|::pattern_names_case(true, true, false));
+    assert_true(!|statements_and_transitions|::pattern_names_case(true, true, true));
 }
 
 machine init_wide_generic_const_nodes_step(
-    nodes: @mutable [|stmts|::TypeRefNode],
+    nodes: @mutable [|statements|::TypeRefNode],
     args: @mutable [u64],
     arg_count: u64,
     index: u64
@@ -294,16 +294,16 @@ machine init_wide_generic_const_nodes_step(
     match index == arg_count {
         true -> {},
         false -> {
-            let node_idx: u64 = index + 2u64;
-            nodes[node_idx] = |stmts|::TypeRefNode {
-                kind: |stmts|::TREF_CONST_EXPR,
+            let node_index: u64 = index + 2u64;
+            nodes[node_index] = |statements|::TypeRefNode {
+                kind: |statements|::TREF_CONST_EXPR,
                 child: 0u64,
                 args_start: 0u64,
                 args_len: 0u64,
                 is_closed_or_trivial: false,
                 expr_id: 1000u64 + index
             };
-            args[index] = node_idx;
+            args[index] = node_index;
             init_wide_generic_const_nodes_step(nodes, args, arg_count, index + 1u64)
         }
     };
@@ -331,92 +331,92 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
     crashes? Trap
 {
     // 82 nodes: Reference(0) -> Generic(1) with 80 (>64) open ConstExpr args [2..82].
-    mutable nodes: [|stmts|::TypeRefNode; 82];
-    nodes[0u64] = |stmts|::TypeRefNode {
-        kind: |stmts|::TREF_REFERENCE,
+    mutable nodes: [|statements|::TypeRefNode; 82];
+    nodes[0u64] = |statements|::TypeRefNode {
+        kind: |statements|::TREF_REFERENCE,
         child: 1u64,
         args_start: 0u64,
         args_len: 0u64,
         is_closed_or_trivial: false,
         expr_id: 0u64
     };
-    nodes[1u64] = |stmts|::TypeRefNode {
-        kind: |stmts|::TREF_GENERIC,
+    nodes[1u64] = |statements|::TypeRefNode {
+        kind: |statements|::TREF_GENERIC,
         child: 0u64,
         args_start: 0u64,
         args_len: 80u64,
         is_closed_or_trivial: false,
         expr_id: 0u64
     };
-    mutable args: [u64; 80];
-    init_wide_generic_const_nodes_step(@mutable nodes[..], @mutable args[..], 80u64, 0u64);
+    mutable arguments: [u64; 80];
+    init_wide_generic_const_nodes_step(@mutable nodes[..], @mutable arguments[..], 80u64, 0u64);
 
     mutable work_96: [u64; 96];
     mutable visited_96: [bool8; 96];
-    mutable out_96: [u64; 96];
+    mutable output_96: [u64; 96];
     fill_bools_step(@mutable visited_96[..], true, 0u64);
 
     // Positive twin: >64 work slice and dirty visited slice collect all 80 exprs in order.
-    let ok_res: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+    let valid_result: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
         false,
         true,
         false,
         false,
         @nodes[..],
-        @args[..],
+        @arguments[..],
         0u64,
         @mutable work_96[..],
         @mutable visited_96[..],
-        @mutable out_96[..]
+        @mutable output_96[..]
     );
-    assert_true(ok_res.used_work_stack && ok_res.capacity_ok && ok_res.out_len == 80u64);
-    assert_true(out_96[0u64] == 1000u64 && out_96[79u64] == 1079u64);
+    assert_true(valid_result.used_work_stack && valid_result.capacity_ok && valid_result.out_len == 80u64);
+    assert_true(output_96[0u64] == 1000u64 && output_96[79u64] == 1079u64);
 
     // Negative twin 1: undersized 64-entry work stack fails closed.
     mutable work_64: [u64; 64];
-    let short_work: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+    let short_work: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
         false,
         true,
         false,
         false,
         @nodes[..],
-        @args[..],
+        @arguments[..],
         0u64,
         @mutable work_64[..],
         @mutable visited_96[..],
-        @mutable out_96[..]
+        @mutable output_96[..]
     );
     assert_true(!short_work.capacity_ok);
 
     // Negative twin 2: undersized 64-entry visited slice fails closed for 82 nodes.
     mutable visited_64: [bool8; 64];
-    let short_visited: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+    let short_visited: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
         false,
         true,
         false,
         false,
         @nodes[..],
-        @args[..],
+        @arguments[..],
         0u64,
         @mutable work_96[..],
         @mutable visited_64[..],
-        @mutable out_96[..]
+        @mutable output_96[..]
     );
     assert_true(!short_visited.capacity_ok);
 
     // Negative twin 3: undersized 64-entry out_exprs fails closed instead of silently truncating.
-    mutable out_64: [u64; 64];
-    let short_out: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+    mutable output_64: [u64; 64];
+    let short_out: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
         false,
         true,
         false,
         false,
         @nodes[..],
-        @args[..],
+        @arguments[..],
         0u64,
         @mutable work_96[..],
         @mutable visited_96[..],
-        @mutable out_64[..]
+        @mutable output_64[..]
     );
     assert_true(!short_out.capacity_ok);
 }
@@ -445,18 +445,18 @@ public machine test_plan_transition_condition_above_128_tests()
     mutable flags: [bool8; 200];
     init_200_test_present(@mutable flags[..], 0u64);
 
-    let reduced: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(false, false, false, true, true, @flags[..]);
+    let reduced: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(false, false, false, true, true, @flags[..]);
     assert_true(reduced.status == |trans|::TRANS_OK && reduced.kind == |trans|::COND_REDUCED_TESTS && reduced.non_empty_tests == 50u64);
 
-    let guarded: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(true, true, true, true, true, @flags[..]);
+    let guarded: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(true, true, true, true, true, @flags[..]);
     assert_true(guarded.status == |trans|::TRANS_OK && guarded.kind == |trans|::COND_GUARD && guarded.non_empty_tests == 50u64);
 
     // Negative twin 1: non-bool guard rejects with TRANS_REJECT.
-    let bad_bool: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(true, true, true, true, false, @flags[..]);
+    let bad_bool: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(true, true, true, true, false, @flags[..]);
     assert_true(bad_bool.status == |trans|::TRANS_REJECT && bad_bool.non_empty_tests == 50u64);
 
     // Negative twin 2: mismatched row tests fails closed with TRANS_FOREIGN.
-    let bad_row: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(true, true, true, false, true, @flags[..]);
+    let bad_row: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(true, true, true, false, true, @flags[..]);
     assert_true(bad_row.status == |trans|::TRANS_FOREIGN && bad_row.non_empty_tests == 50u64);
 }
 
@@ -487,10 +487,10 @@ public machine test_dispatch_hoist_block_reachability_and_borrowed_captures()
     assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_WRITE_ONLY, |trans|::CAPTURE_SHARED) == |trans|::TRANS_REJECT);
 
     // #24049: Dispatch arm exit ordinals align with `dispatch_index + 1 + arm_index` and skip crashing arms.
-    let arm0: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 0u64, false);
-    let arm2: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 2u64, false);
+    let first_dispatch_arm_exit_result: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 0u64, false);
+    let second_dispatch_arm_exit_result: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 2u64, false);
     let arm_crash: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 1u64, true);
-    assert_true(arm0.recorded && arm0.exit_ordinal == 5u64);
-    assert_true(arm2.recorded && arm2.exit_ordinal == 7u64);
+    assert_true(first_dispatch_arm_exit_result.recorded && first_dispatch_arm_exit_result.exit_ordinal == 5u64);
+    assert_true(second_dispatch_arm_exit_result.recorded && second_dispatch_arm_exit_result.exit_ordinal == 7u64);
     assert_true(!arm_crash.recorded && arm_crash.exit_ordinal == 0u64);
 }

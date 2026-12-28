@@ -126,11 +126,11 @@ public machine project_restricted_build_request(
                         false -> RESTRICTED_OP_SCOPED_FILESYSTEM
                     };
                     let is_captured_scoped: bool8 = filesystem_access == FS_ACCESS_CAPTURED_SCOPED;
-                    let eff_read_len: u64 = match is_unscoped {
+                    let eff_read_length: u64 = match is_unscoped {
                         true -> 0u64,
                         false -> read_roots.length
                     };
-                    let eff_write_len: u64 = match is_unscoped {
+                    let eff_write_length: u64 = match is_unscoped {
                         true -> 0u64,
                         false -> write_roots.length
                     };
@@ -146,7 +146,7 @@ public machine project_restricted_build_request(
                                 false -> false
                             }
                     };
-                    match eff_read_len > read_grants_out.length || extra_captured > read_grants_out.length - eff_read_len || eff_write_len > write_grants_out.length {
+                    match eff_read_length > read_grants_out.length || extra_captured > read_grants_out.length - eff_read_length || eff_write_length > write_grants_out.length {
                         true ->
                             RestrictedRequestSummary {
                                 has_request: false,
@@ -159,10 +159,10 @@ public machine project_restricted_build_request(
                                 artifact_only: artifact_only
                             },
                         false -> {
-                            copy_grants(read_roots, eff_read_len, has_captured_source_inventory, read_grants_out, 0u64);
-                            match is_captured_scoped && eff_read_len < read_grants_out.length {
+                            copy_grants(read_roots, eff_read_length, has_captured_source_inventory, read_grants_out, 0u64);
+                            match is_captured_scoped && eff_read_length < read_grants_out.length {
                                 true -> {
-                                    read_grants_out[eff_read_len] = ProjectedGrant {
+                                    read_grants_out[eff_read_length] = ProjectedGrant {
                                         root_kind: GRANT_ROOT_SOURCE_INVENTORY,
                                         other_identity: 0u64,
                                         canonical_metadata: true,
@@ -171,13 +171,13 @@ public machine project_restricted_build_request(
                                 },
                                 false -> {}
                             };
-                            copy_grants(write_roots, eff_write_len, has_captured_source_inventory, write_grants_out, 0u64);
+                            copy_grants(write_roots, eff_write_length, has_captured_source_inventory, write_grants_out, 0u64);
                             RestrictedRequestSummary {
                                 has_request: true,
                                 overflow: false,
                                 operation: op_entry,
-                                read_grant_count: eff_read_len + extra_captured,
-                                write_grant_count: eff_write_len,
+                                read_grant_count: eff_read_length + extra_captured,
+                                write_grant_count: eff_write_length,
                                 has_filesystem_sponsor: fs_sponsor_present,
                                 has_evaluation_sponsor: has_evaluation_sponsor,
                                 artifact_only: artifact_only

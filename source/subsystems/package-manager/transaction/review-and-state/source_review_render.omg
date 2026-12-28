@@ -70,19 +70,19 @@ machine slice_text_span(
 machine copy_bytes_into_loop(
     source: @[u8],
     destination: @mutable [u8],
-    dst_offset: u64,
+    destination_offset: u64,
     byte_index: u64
 )
-    requires dst_offset <= destination.length
-    requires source.length <= destination.length - dst_offset
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
     requires byte_index <= source.length
     terminates by source.length - byte_index
 {
     match byte_index < source.length {
         false -> {},
         true -> {
-            destination[dst_offset + byte_index] = source[byte_index];
-            copy_bytes_into_loop(source, destination, dst_offset, byte_index + 1u64)
+            destination[destination_offset + byte_index] = source[byte_index];
+            copy_bytes_into_loop(source, destination, destination_offset, byte_index + 1u64)
         }
     };
 }
@@ -117,7 +117,7 @@ machine hex_nibble_ascii(
 
 machine encode_identity_prefix_loop(
     prefix: @[u8; 6],
-    out: @mutable [u8; 12],
+    output_bytes: @mutable [u8; 12],
     byte_index: u64
 )
     requires byte_index <= 6u64
@@ -127,11 +127,11 @@ machine encode_identity_prefix_loop(
         false -> {},
         true -> {
             let value: u8 = prefix[byte_index];
-            let hi: u8 = (value >> 4u8) & 15u8;
-            let lo: u8 = value & 15u8;
-            out[byte_index * 2u64] = hex_nibble_ascii(hi);
-            out[byte_index * 2u64 + 1u64] = hex_nibble_ascii(lo);
-            encode_identity_prefix_loop(prefix, out, byte_index + 1u64)
+            let high_nibble: u8 = (value >> 4u8) & 15u8;
+            let low_nibble: u8 = value & 15u8;
+            output_bytes[byte_index * 2u64] = hex_nibble_ascii(high_nibble);
+            output_bytes[byte_index * 2u64 + 1u64] = hex_nibble_ascii(low_nibble);
+            encode_identity_prefix_loop(prefix, output_bytes, byte_index + 1u64)
         }
     };
 }
@@ -176,8 +176,8 @@ machine format_u64_decimal(
             DecimalDigits { bytes: digits, start: 19u64 }
         },
         false -> {
-            let start_pos: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
-            DecimalDigits { bytes: digits, start: start_pos }
+            let start_position: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
+            DecimalDigits { bytes: digits, start: start_position }
         }
     };
     outcome
@@ -193,22 +193,22 @@ machine append_label_name_identity(
     requires cursor <= report.length
     ensures result.written <= report.length
 {
-    let s1: WriteStep = append_bytes(report, cursor, label);
-    let outcome: WriteStep = match s1.ok {
-        false -> s1,
+    let after_label: WriteStep = append_bytes(report, cursor, label);
+    let outcome: WriteStep = match after_label.ok {
+        false -> after_label,
         true -> {
-            let s2: WriteStep = append_bytes(report, s1.written, name);
-            match s2.ok {
-                false -> s2,
+            let after_name: WriteStep = append_bytes(report, after_label.written, name);
+            match after_name.ok {
+                false -> after_name,
                 true -> {
-                    let s3: WriteStep = append_bytes(report, s2.written, " [");
-                    match s3.ok {
-                        false -> s3,
+                    let after_separator: WriteStep = append_bytes(report, after_name.written, " [");
+                    match after_separator.ok {
+                        false -> after_separator,
                         true -> {
-                            let s4: WriteStep = append_bytes(report, s3.written, @identity_hex[..]);
-                            match s4.ok {
-                                false -> s4,
-                                true -> append_bytes(report, s4.written, "]: ")
+                            let after_identity_hex: WriteStep = append_bytes(report, after_separator.written, @identity_hex[..]);
+                            match after_identity_hex.ok {
+                                false -> after_identity_hex,
+                                true -> append_bytes(report, after_identity_hex.written, "]: ")
                             }
                         }
                     }
@@ -246,10 +246,10 @@ machine append_baseline_preamble(
                     match s1.ok {
                         false -> s1,
                         true -> {
-                            let s2: WriteStep = append_bytes(report, s1.written, reason);
-                            match s2.ok {
-                                false -> s2,
-                                true -> append_bytes(report, s2.written, "; standalone candidate audit only.\n")
+                            let after_reason: WriteStep = append_bytes(report, s1.written, reason);
+                            match after_reason.ok {
+                                false -> after_reason,
+                                true -> append_bytes(report, after_reason.written, "; standalone candidate audit only.\n")
                             }
                         }
                     }
@@ -276,29 +276,35 @@ machine append_patch_success_report(
         true -> "Source diff: ",
         false -> "Standalone candidate source: "
     };
-    let s1: WriteStep = append_label_name_identity(report, cursor, kind_label, name, identity_hex);
-    let outcome: WriteStep = match s1.ok {
-        false -> s1,
+    let after_identity_hex: WriteStep = append_label_name_identity(report, cursor, kind_label, name, identity_hex);
+    let outcome: WriteStep = match after_identity_hex.ok {
+        false -> after_identity_hex,
         true -> {
-            let dec: DecimalDigits = format_u64_decimal(changed_entries);
-            let s2: WriteStep = append_bytes(report, s1.written, @dec.bytes[dec.start..20u64]);
-            match s2.ok {
-                false -> s2,
+            let decimal_digits: DecimalDigits = format_u64_decimal(changed_entries);
+            let after_decimal_bytes: WriteStep = append_bytes(report, after_identity_hex.written, @decimal_digits.bytes[decimal_digits.start..20u64]);
+            match after_decimal_bytes.ok {
+                false -> after_decimal_bytes,
                 true -> {
-                    let s3: WriteStep = append_bytes(report, s2.written, " changed entries.\n");
-                    match s3.ok {
-                        false -> s3,
+                    let after_separator: WriteStep = append_bytes(report, after_decimal_bytes.written, " changed entries.\n");
+                    match after_separator.ok {
+                        false -> after_separator,
                         true -> {
                             match requires_standalone_audit {
-                                false -> s3,
+                                false -> after_separator,
                                 true -> {
-                                    let s4: WriteStep = append_label_name_identity(report, s3.written, "Source view incomplete: ", name, identity_hex);
-                                    match s4.ok {
-                                        false -> s4,
+                                    let after_identity_hex_2: WriteStep = append_label_name_identity(
+                                        report,
+                                        after_separator.written,
+                                        "Source view incomplete: ",
+                                        name,
+                                        identity_hex
+                                    );
+                                    match after_identity_hex_2.ok {
+                                        false -> after_identity_hex_2,
                                         true ->
                                             append_bytes(
                                                 report,
-                                                s4.written,
+                                                after_identity_hex_2.written,
                                                 "binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\n"
                                             )
                                     }
@@ -333,14 +339,14 @@ machine append_fallback_report_line(
     requires cursor <= report.length
     ensures result.written <= report.length
 {
-    let s1: WriteStep = append_label_name_identity(report, cursor, "Source output unavailable: ", name, identity_hex);
-    let outcome: WriteStep = match s1.ok {
-        false -> s1,
+    let after_identity_hex: WriteStep = append_label_name_identity(report, cursor, "Source output unavailable: ", name, identity_hex);
+    let outcome: WriteStep = match after_identity_hex.ok {
+        false -> after_identity_hex,
         true -> {
-            let s2: WriteStep = append_bytes(report, s1.written, fallback_reason_text(patch_status));
-            match s2.ok {
-                false -> s2,
-                true -> append_bytes(report, s2.written, "; obtain the exact sources for standalone audit.\n")
+            let write_step: WriteStep = append_bytes(report, after_identity_hex.written, fallback_reason_text(patch_status));
+            match write_step.ok {
+                false -> write_step,
+                true -> append_bytes(report, write_step.written, "; obtain the exact sources for standalone audit.\n")
             }
         }
     };
@@ -350,28 +356,28 @@ machine append_fallback_report_line(
 machine span_in_bounds(
     offset: u64,
     length: u64,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    transition offset <= pool_len {
+    transition offset <= pool_length {
         false -> false,
-        true -> length <= pool_len - offset
+        true -> length <= pool_length - offset
     }
 }
 
 machine fits_within_limit(
     cursor: u64,
-    add_len: u64,
+    add_length: u64,
     byte_limit: u64
 ) -> bool8 {
     transition cursor <= byte_limit {
         false -> false,
-        true -> add_len <= byte_limit - cursor
+        true -> add_length <= byte_limit - cursor
     }
 }
 
 machine rows_valid_loop(
     rows: @[SourceReviewPackageRow],
-    pool_len: u64,
+    pool_length: u64,
     row_index: u64
 ) -> bool8
     requires row_index <= rows.length
@@ -382,12 +388,12 @@ machine rows_valid_loop(
         true -> {
             let row: SourceReviewPackageRow = rows[row_index];
             let tags_ok: bool8 = row.baseline_kind <= BASELINE_UNAVAILABLE && row.patch_status <= PATCH_ERR_RESOURCE_LIMIT;
-            let name_ok: bool8 = span_in_bounds(row.name_offset, row.name_length, pool_len);
-            let reason_ok: bool8 = span_in_bounds(row.baseline_reason_offset, row.baseline_reason_length, pool_len);
-            let patch_ok: bool8 = span_in_bounds(row.patch_offset, row.patch_length, pool_len);
+            let name_ok: bool8 = span_in_bounds(row.name_offset, row.name_length, pool_length);
+            let reason_ok: bool8 = span_in_bounds(row.baseline_reason_offset, row.baseline_reason_length, pool_length);
+            let patch_ok: bool8 = span_in_bounds(row.patch_offset, row.patch_length, pool_length);
             match tags_ok && name_ok && reason_ok && patch_ok {
                 false -> false,
-                true -> rows_valid_loop(rows, pool_len, row_index + 1u64)
+                true -> rows_valid_loop(rows, pool_length, row_index + 1u64)
             }
         }
     };
@@ -429,7 +435,7 @@ machine assemble_rows_loop(
             let name_off: u64 = row.name_offset;
             let name_len: u64 = row.name_length;
             let reason_off: u64 = row.baseline_reason_offset;
-            let reason_len: u64 = row.baseline_reason_length;
+            let reason_length: u64 = row.baseline_reason_length;
             let patch_off: u64 = row.patch_offset;
             let patch_len: u64 = row.patch_length;
             match name_off <= text_pool.length && reason_off <= text_pool.length && patch_off <= text_pool.length {
@@ -442,7 +448,7 @@ machine assemble_rows_loop(
                         fallback_count: 0u64
                     },
                 true -> {
-                    match name_len <= text_pool.length - name_off && reason_len <= text_pool.length - reason_off && patch_len <= text_pool.length - patch_off {
+                    match name_len <= text_pool.length - name_off && reason_length <= text_pool.length - reason_off && patch_len <= text_pool.length - patch_off {
                         false ->
                             SourceReviewAssemblyOutcome {
                                 status: SOURCE_REVIEW_ERR_INVALID_INPUT,
@@ -453,7 +459,7 @@ machine assemble_rows_loop(
                             },
                         true -> {
                             let name_slice: @[u8] = slice_text_span(text_pool, name_off, name_len);
-                            let reason_slice: @[u8] = slice_text_span(text_pool, reason_off, reason_len);
+                            let reason_slice: @[u8] = slice_text_span(text_pool, reason_off, reason_length);
                             let patch_slice: @[u8] = slice_text_span(text_pool, patch_off, patch_len);
                             let id_prefix: [u8; 6] = row.identity_prefix;
                             let id_hex: [u8; 12] = encode_identity_prefix12(@id_prefix);
@@ -523,9 +529,15 @@ machine assemble_rows_loop(
                                             }
                                         },
                                         false -> {
-                                            let msg_start: u64 = pre_step.written;
-                                            let fb_step: WriteStep = append_fallback_report_line(report_out, msg_start, name_slice, @id_hex, row.patch_status);
-                                            match fb_step.ok && msg_start <= fb_step.written {
+                                            let message_start: u64 = pre_step.written;
+                                            let fb_step: WriteStep = append_fallback_report_line(
+                                                report_out,
+                                                message_start,
+                                                name_slice,
+                                                @id_hex,
+                                                row.patch_status
+                                            );
+                                            match fb_step.ok && message_start <= fb_step.written {
                                                 false ->
                                                     SourceReviewAssemblyOutcome {
                                                         status: SOURCE_REVIEW_ERR_CAPACITY,
@@ -535,8 +547,8 @@ machine assemble_rows_loop(
                                                         fallback_count: 0u64
                                                     },
                                                 true -> {
-                                                    let msg_len: u64 = fb_step.written - msg_start;
-                                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
+                                                    let message_length: u64 = fb_step.written - message_start;
+                                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, message_length, document_byte_limit);
                                                     match fb_fits_limit {
                                                         false ->
                                                             assemble_rows_loop(
@@ -555,7 +567,7 @@ machine assemble_rows_loop(
                                                             let doc_step: WriteStep = append_bytes(
                                                                 document_out,
                                                                 doc_cursor,
-                                                                @report_out[msg_start..fb_step.written]
+                                                                @report_out[message_start..fb_step.written]
                                                             );
                                                             match doc_step.ok {
                                                                 false ->
@@ -613,14 +625,14 @@ machine append_report_footer(
     let outcome: WriteStep = match after_note.ok {
         false -> after_note,
         true -> {
-            let s1: WriteStep = append_bytes(report_out, after_note.written, "Source-code output (separate from editable capability review): ");
-            match s1.ok {
-                false -> s1,
+            let after_separator: WriteStep = append_bytes(report_out, after_note.written, "Source-code output (separate from editable capability review): ");
+            match after_separator.ok {
+                false -> after_separator,
                 true -> {
-                    let s2: WriteStep = append_bytes(report_out, s1.written, output_path);
-                    match s2.ok {
-                        false -> s2,
-                        true -> append_bytes(report_out, s2.written, "\n")
+                    let after_output_path: WriteStep = append_bytes(report_out, after_separator.written, output_path);
+                    match after_output_path.ok {
+                        false -> after_output_path,
+                        true -> append_bytes(report_out, after_output_path.written, "\n")
                     }
                 }
             }
@@ -646,18 +658,18 @@ machine consume_source_review_budget(
 
 machine measure_label_name_identity(
     remaining: u64,
-    label_len: u64,
-    name_len: u64
+    label_length: u64,
+    name_length: u64
 ) -> SourceReviewBudget {
     // label + name + " [" (2) + 12 hex + "]: " (3) = label_len + name_len + 17
-    let s1: SourceReviewBudget = consume_source_review_budget(remaining, label_len);
-    let outcome: SourceReviewBudget = match s1.fits {
-        false -> s1,
+    let source_review_budget: SourceReviewBudget = consume_source_review_budget(remaining, label_length);
+    let outcome: SourceReviewBudget = match source_review_budget.fits {
+        false -> source_review_budget,
         true -> {
-            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, name_len);
-            match s2.fits {
-                false -> s2,
-                true -> consume_source_review_budget(s2.remaining, 17u64)
+            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(source_review_budget.remaining, name_length);
+            match source_review_budget_2.fits {
+                false -> source_review_budget_2,
+                true -> consume_source_review_budget(source_review_budget_2.remaining, 17u64)
             }
         }
     };
@@ -667,12 +679,12 @@ machine measure_label_name_identity(
 machine measure_baseline_preamble(
     remaining: u64,
     baseline_kind: u8,
-    name_len: u64,
-    reason_len: u64
+    name_length: u64,
+    reason_length: u64
 ) -> SourceReviewBudget {
     let outcome: SourceReviewBudget = match baseline_kind == BASELINE_NONE {
         true -> {
-            let s1: SourceReviewBudget = measure_label_name_identity(remaining, "New package source: ".length, name_len);
+            let s1: SourceReviewBudget = measure_label_name_identity(remaining, "New package source: ".length, name_length);
             match s1.fits {
                 false -> s1,
                 true -> consume_source_review_budget(s1.remaining, "no prior revision to compare.\n".length)
@@ -682,14 +694,14 @@ machine measure_baseline_preamble(
             match baseline_kind == BASELINE_UNAVAILABLE {
                 false -> SourceReviewBudget { fits: true, remaining: remaining },
                 true -> {
-                    let s1: SourceReviewBudget = measure_label_name_identity(remaining, "Source diff unavailable: ".length, name_len);
+                    let s1: SourceReviewBudget = measure_label_name_identity(remaining, "Source diff unavailable: ".length, name_length);
                     match s1.fits {
                         false -> s1,
                         true -> {
-                            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, reason_len);
-                            match s2.fits {
-                                false -> s2,
-                                true -> consume_source_review_budget(s2.remaining, "; standalone candidate audit only.\n".length)
+                            let source_review_budget: SourceReviewBudget = consume_source_review_budget(s1.remaining, reason_length);
+                            match source_review_budget.fits {
+                                false -> source_review_budget,
+                                true -> consume_source_review_budget(source_review_budget.remaining, "; standalone candidate audit only.\n".length)
                             }
                         }
                     }
@@ -703,33 +715,40 @@ machine measure_baseline_preamble(
 machine measure_patch_success_report(
     remaining: u64,
     has_baseline: bool8,
-    name_len: u64,
+    name_length: u64,
     changed_entries: u64,
     requires_standalone_audit: bool8
 ) -> SourceReviewBudget {
-    let kind_len: u64 = match has_baseline {
+    let kind_length: u64 = match has_baseline {
         true -> "Source diff: ".length,
         false -> "Standalone candidate source: ".length
     };
-    let s1: SourceReviewBudget = measure_label_name_identity(remaining, kind_len, name_len);
-    let outcome: SourceReviewBudget = match s1.fits {
-        false -> s1,
+    let source_review_budget: SourceReviewBudget = measure_label_name_identity(remaining, kind_length, name_length);
+    let outcome: SourceReviewBudget = match source_review_budget.fits {
+        false -> source_review_budget,
         true -> {
-            let dec: DecimalDigits = format_u64_decimal(changed_entries);
-            let digits_len: u64 = 20u64 - dec.start;
-            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, digits_len + " changed entries.\n".length);
-            match s2.fits {
-                false -> s2,
+            let decimal_digits: DecimalDigits = format_u64_decimal(changed_entries);
+            let digits_length: u64 = 20u64 - decimal_digits.start;
+            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(
+                source_review_budget.remaining,
+                digits_length + " changed entries.\n".length
+            );
+            match source_review_budget_2.fits {
+                false -> source_review_budget_2,
                 true -> {
                     match requires_standalone_audit {
-                        false -> s2,
+                        false -> source_review_budget_2,
                         true -> {
-                            let s3: SourceReviewBudget = measure_label_name_identity(s2.remaining, "Source view incomplete: ".length, name_len);
-                            match s3.fits {
-                                false -> s3,
+                            let source_review_budget_3: SourceReviewBudget = measure_label_name_identity(
+                                source_review_budget_2.remaining,
+                                "Source view incomplete: ".length,
+                                name_length
+                            );
+                            match source_review_budget_3.fits {
+                                false -> source_review_budget_3,
                                 true ->
                                     consume_source_review_budget(
-                                        s3.remaining,
+                                        source_review_budget_3.remaining,
                                         "binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\n".length
                                     )
                             }
@@ -744,17 +763,20 @@ machine measure_patch_success_report(
 
 machine measure_fallback_report_line(
     remaining: u64,
-    name_len: u64,
+    name_length: u64,
     patch_status: u8
 ) -> SourceReviewBudget {
-    let s1: SourceReviewBudget = measure_label_name_identity(remaining, "Source output unavailable: ".length, name_len);
-    let outcome: SourceReviewBudget = match s1.fits {
-        false -> s1,
+    let source_review_budget: SourceReviewBudget = measure_label_name_identity(remaining, "Source output unavailable: ".length, name_length);
+    let outcome: SourceReviewBudget = match source_review_budget.fits {
+        false -> source_review_budget,
         true -> {
-            let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, fallback_reason_text(patch_status).length);
-            match s2.fits {
-                false -> s2,
-                true -> consume_source_review_budget(s2.remaining, "; obtain the exact sources for standalone audit.\n".length)
+            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(
+                source_review_budget.remaining,
+                fallback_reason_text(patch_status).length
+            );
+            match source_review_budget_2.fits {
+                false -> source_review_budget_2,
+                true -> consume_source_review_budget(source_review_budget_2.remaining, "; obtain the exact sources for standalone audit.\n".length)
             }
         }
     };
@@ -764,24 +786,27 @@ machine measure_fallback_report_line(
 machine measure_report_footer(
     remaining: u64,
     has_accepted_lock: bool8,
-    output_path_len: u64
+    output_path_length: u64
 ) -> SourceReviewBudget {
-    let note_len: u64 = "Capability comparison uses accepted lock policy independently of old-source availability.\n".length;
-    let s0: SourceReviewBudget = match has_accepted_lock {
-        true -> consume_source_review_budget(remaining, note_len),
+    let note_length: u64 = "Capability comparison uses accepted lock policy independently of old-source availability.\n".length;
+    let source_review_budget: SourceReviewBudget = match has_accepted_lock {
+        true -> consume_source_review_budget(remaining, note_length),
         false -> SourceReviewBudget { fits: true, remaining: remaining }
     };
-    let outcome: SourceReviewBudget = match s0.fits {
-        false -> s0,
+    let outcome: SourceReviewBudget = match source_review_budget.fits {
+        false -> source_review_budget,
         true -> {
-            let s1: SourceReviewBudget = consume_source_review_budget(s0.remaining, "Source-code output (separate from editable capability review): ".length);
-            match s1.fits {
-                false -> s1,
+            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(
+                source_review_budget.remaining,
+                "Source-code output (separate from editable capability review): ".length
+            );
+            match source_review_budget_2.fits {
+                false -> source_review_budget_2,
                 true -> {
-                    let s2: SourceReviewBudget = consume_source_review_budget(s1.remaining, output_path_len);
-                    match s2.fits {
-                        false -> s2,
-                        true -> consume_source_review_budget(s2.remaining, 1u64)
+                    let source_review_budget_3: SourceReviewBudget = consume_source_review_budget(source_review_budget_2.remaining, output_path_length);
+                    match source_review_budget_3.fits {
+                        false -> source_review_budget_3,
+                        true -> consume_source_review_budget(source_review_budget_3.remaining, 1u64)
                     }
                 }
             }
@@ -798,14 +823,14 @@ machine measure_source_review_rows_loop(
     doc_capacity: u64,
     rep_remaining: u64,
     has_accepted_lock: bool8,
-    output_path_len: u64
+    output_path_length: u64
 ) -> bool8
     requires row_index <= rows.length
     requires doc_cursor <= doc_capacity
     terminates by rows.length - row_index
 {
     let outcome: bool8 = match row_index < rows.length {
-        false -> measure_report_footer(rep_remaining, has_accepted_lock, output_path_len).fits,
+        false -> measure_report_footer(rep_remaining, has_accepted_lock, output_path_length).fits,
         true -> {
             let row: SourceReviewPackageRow = rows[row_index];
             let pre_fit: SourceReviewBudget = measure_baseline_preamble(rep_remaining, row.baseline_kind, row.name_length, row.baseline_reason_length);
@@ -833,7 +858,7 @@ machine measure_source_review_rows_loop(
                                         doc_capacity,
                                         rep_fit.remaining,
                                         has_accepted_lock,
-                                        output_path_len
+                                        output_path_length
                                     )
                             }
                         },
@@ -842,8 +867,8 @@ machine measure_source_review_rows_loop(
                             match fb_fit.fits && fb_fit.remaining <= pre_fit.remaining {
                                 false -> false,
                                 true -> {
-                                    let msg_len: u64 = pre_fit.remaining - fb_fit.remaining;
-                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
+                                    let message_length: u64 = pre_fit.remaining - fb_fit.remaining;
+                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, message_length, document_byte_limit);
                                     match fb_fits_limit {
                                         false ->
                                             measure_source_review_rows_loop(
@@ -854,21 +879,21 @@ machine measure_source_review_rows_loop(
                                                 doc_capacity,
                                                 fb_fit.remaining,
                                                 has_accepted_lock,
-                                                output_path_len
+                                                output_path_length
                                             ),
                                         true -> {
-                                            match msg_len <= doc_capacity - doc_cursor {
+                                            match message_length <= doc_capacity - doc_cursor {
                                                 false -> false,
                                                 true ->
                                                     measure_source_review_rows_loop(
                                                         rows,
                                                         row_index + 1u64,
                                                         document_byte_limit,
-                                                        doc_cursor + msg_len,
+                                                        doc_cursor + message_length,
                                                         doc_capacity,
                                                         fb_fit.remaining,
                                                         has_accepted_lock,
-                                                        output_path_len
+                                                        output_path_length
                                                     )
                                             }
                                         }
@@ -951,7 +976,7 @@ public machine assemble_source_review(
                                         fallback_count: 0u64
                                     },
                                 true -> {
-                                    let rows_res: SourceReviewAssemblyOutcome = assemble_rows_loop(
+                                    let rows_result: SourceReviewAssemblyOutcome = assemble_rows_loop(
                                         rows,
                                         text_pool,
                                         0u64,
@@ -963,12 +988,12 @@ public machine assemble_source_review(
                                         0u64,
                                         0u64
                                     );
-                                    match rows_res.status == SOURCE_REVIEW_OK {
-                                        false -> rows_res,
+                                    match rows_result.status == SOURCE_REVIEW_OK {
+                                        false -> rows_result,
                                         true -> {
                                             let footer_step: WriteStep = append_report_footer(
                                                 report_out,
-                                                rows_res.report_written,
+                                                rows_result.report_written,
                                                 has_accepted_lock,
                                                 output_path
                                             );
@@ -984,10 +1009,10 @@ public machine assemble_source_review(
                                                 true ->
                                                     SourceReviewAssemblyOutcome {
                                                         status: SOURCE_REVIEW_OK,
-                                                        document_written: rows_res.document_written,
+                                                        document_written: rows_result.document_written,
                                                         report_written: footer_step.written,
-                                                        appended_patches: rows_res.appended_patches,
-                                                        fallback_count: rows_res.fallback_count
+                                                        appended_patches: rows_result.appended_patches,
+                                                        fallback_count: rows_result.fallback_count
                                                     }
                                             }
                                         }

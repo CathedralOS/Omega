@@ -147,8 +147,8 @@ impl Graph {
         let count = self.subjects.len() + 1;
         let mut lower = Vec::with_capacity(count);
         lower.push(BigInt::zero());
-        for (_, ty) in &self.subjects {
-            lower.push(ty.minimum_big()?);
+        for (_, value_type) in &self.subjects {
+            lower.push(value_type.minimum_big()?);
         }
         let incoming = EdgeRows::by_target(count, &self.edges);
 

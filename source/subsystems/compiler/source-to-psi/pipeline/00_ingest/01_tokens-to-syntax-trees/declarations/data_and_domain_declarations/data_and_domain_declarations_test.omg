@@ -7,7 +7,7 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use domain_and_import_rules.omg as rules;
-use data_and_domain_declarations.omg as ep;
+use data_and_domain_declarations.omg;
 
 public trait Stage01DataAndDomainDeclarationsTests {
     machine run()
@@ -17,7 +17,8 @@ public trait Stage01DataAndDomainDeclarationsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -28,7 +29,8 @@ machine assert_true(
 
 public machine test_data_member_introducer_classification()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|data_identity_and_members|::classify_data_member_introducer(
         |data_identity_and_members|::MEMBER_WORD_PUBLIC,
         |data_identity_and_members|::MEMBER_NEXT_DATA,
@@ -86,27 +88,30 @@ public machine test_data_member_introducer_classification()
 
 public machine test_data_identity_mode_validation()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
-        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as table_init } -> {
             mutable table: |trees|::SyntaxTreeTables = move table_init;
-    let field: |data_identity_and_members|::Scope = |data_identity_and_members|::Scope { fields: true, .. };
-    let plain: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, |numbers|::OptU64 { .. }, false, 0);
-    assert_true(|data_identity_and_members|::validate(plain, 0) in |data_identity_and_members|::Verdict::Valid);
-    assert_true(|data_identity_and_members|::validate(plain, 1) in |data_identity_and_members|::Verdict::NeedsNumbers);
-    let id: |numbers|::OptU64 = |numbers|::OptU64 { some: true, value: 0 };
-    let partial: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, plain, id, false, 0);
-    assert_true(|data_identity_and_members|::validate(partial, 0) in |data_identity_and_members|::Verdict::Partial);
-    mutable mixed: |data_identity_and_members|::Scope = partial;
-    mixed.cases = true;
-    assert_true(|data_identity_and_members|::validate(mixed, 0) in |data_identity_and_members|::Verdict::Mixed);
-    let numbered: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, id, false, 0);
-    assert_true(|data_identity_and_members|::validate(numbered, 0) in |data_identity_and_members|::Verdict::Valid);
-    |trees|::retired_values_set(@mutable table.retired_members, 0, 0);
-    table.retired_members.count = 1;
-    let duplicate: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, id, false, 1);
-    assert_true(|data_identity_and_members|::validate(duplicate, 1) in |data_identity_and_members|::Verdict::Duplicate);
+            let field: |data_identity_and_members|::Scope = |data_identity_and_members|::Scope { fields: true, .. };
+            let plain: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, |numbers|::OptU64 { .. }, false, 0);
+            assert_true(|data_identity_and_members|::validate(plain, 0) in |data_identity_and_members|::Verdict::Valid);
+            assert_true(|data_identity_and_members|::validate(plain, 1) in |data_identity_and_members|::Verdict::NeedsNumbers);
+            let optional_u64: |numbers|::OptU64 = |numbers|::OptU64 { some: true, value: 0 };
+            let partial: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, plain, optional_u64, false, 0);
+            assert_true(|data_identity_and_members|::validate(partial, 0) in |data_identity_and_members|::Verdict::Partial);
+            mutable mixed: |data_identity_and_members|::Scope = partial;
+            mixed.cases = true;
+            assert_true(|data_identity_and_members|::validate(mixed, 0) in |data_identity_and_members|::Verdict::Mixed);
+            let numbered: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, optional_u64, false, 0);
+            assert_true(|data_identity_and_members|::validate(numbered, 0) in |data_identity_and_members|::Verdict::Valid);
+            |trees|::retired_values_set(@mutable table.retired_members, 0, 0);
+            table.retired_members.count = 1;
+            let duplicate: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, optional_u64, false, 1);
+            assert_true(|data_identity_and_members|::validate(duplicate, 1) in |data_identity_and_members|::Verdict::Duplicate);
             |trees|::syntax_tree_tables_release(move table);
         }
     };
@@ -114,7 +119,8 @@ public machine test_data_identity_mode_validation()
 
 public machine test_domain_fact_boundaries()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let name: [u8; 2] = [|tokens|::KIND_COMMENT_BLOCK, |tokens|::KIND_IDENTIFIER];
     let declaration: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC)];
     let body: [u8; 1] = [|delimiters|::LEFT_BRACE];
@@ -139,7 +145,8 @@ public machine test_domain_fact_boundaries()
 
 public machine test_domain_access_policy()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let name: [u8; 1] = [|tokens|::KIND_IDENTIFIER];
     let declaration: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_MACHINE)];
     let semicolon: [u8; 1] = [|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON)];
@@ -158,7 +165,8 @@ public machine test_domain_access_policy()
 
 public machine test_capability_contract_and_state_boundaries()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let identifier: u8 = |tokens|::KIND_IDENTIFIER;
     let name: [u8; 2] = [|tokens|::KIND_WHITESPACE, identifier];
     let member: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_STATE)];
@@ -187,7 +195,8 @@ public machine test_capability_contract_and_state_boundaries()
 
 public machine test_import_packed_contracts()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let relative: @[u8] = "language/core/hardware/assembly_packed_integer.omg";
     assert_true(|imports|::is_packed_contract_import_path("omega", relative));
     assert_true(|imports|::is_packed_contract_import_path("", "omega/language/core/hardware/assembly_packed_integer.omg"));
@@ -205,7 +214,8 @@ machine import_at(
     start: u64,
     end: u64
 ) -> |imports|::UseItem
-    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    requires start <= 4294967295u64 && end <= 4294967295u64
+{
     mutable item: |imports|::UseItem;
     item.alias.source_span.span.start = start as u32;
     item.alias.source_span.span.end = end as u32;
@@ -214,7 +224,8 @@ machine import_at(
 
 public machine test_file_aliases_follow_spelling_then_source_order()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use z.omg; use other.omg as z;\nuse a.omg; use ab.omg; use last.omg as a; use a.omg;";
     let items: [|imports|::UseItem; 6] = [
         import_at(4, 5),
@@ -233,7 +244,8 @@ public machine test_file_aliases_follow_spelling_then_source_order()
 
 public machine test_file_aliases_use_the_entire_file_slice()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "abcdefghijkla";
     let items: [|imports|::UseItem; 13] = [
         import_at(0, 1),
@@ -259,10 +271,19 @@ public machine test_file_aliases_use_the_entire_file_slice()
 
 public machine test_wired_all_data_and_domain_declarations_entrypoints()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // data_identity_and_members through facade
-    assert_true(|ep|::classify_data_member_introducer(|data_identity_and_members|::MEMBER_WORD_DATA, |data_identity_and_members|::MEMBER_NEXT_NAME, true) == |data_identity_and_members|::MEMBER_ACTION_NESTED_DATA);
-    assert_true(|ep|::classify_data_member_introducer(|data_identity_and_members|::MEMBER_WORD_PUBLIC, |data_identity_and_members|::MEMBER_NEXT_DATA, false) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_PUBLIC_NESTED_DATA);
+    assert_true(|data_and_domain_declarations|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_DATA,
+        |data_identity_and_members|::MEMBER_NEXT_NAME,
+        true
+    ) == |data_identity_and_members|::MEMBER_ACTION_NESTED_DATA);
+    assert_true(|data_and_domain_declarations|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_PUBLIC,
+        |data_identity_and_members|::MEMBER_NEXT_DATA,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_PUBLIC_NESTED_DATA);
 
     let ok_scope: |data_identity_and_members|::Scope = |data_identity_and_members|::Scope {
         first: 0u64,
@@ -274,7 +295,7 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
         numbered: false,
         duplicate: |numbers|::OptU64 { some: false, value: 0u64 }
     };
-    let ok_verdict: bool8 = match |ep|::validate_data_identity_scope(ok_scope, 0u64) {
+    let ok_verdict: bool8 = match |data_and_domain_declarations|::validate_data_identity_scope(ok_scope, 0u64) {
         |data_identity_and_members|::Verdict::Valid -> true,
         _ -> false
     };
@@ -290,7 +311,7 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
         numbered: false,
         duplicate: |numbers|::OptU64 { some: false, value: 0u64 }
     };
-    let mixed_verdict: bool8 = match |ep|::validate_data_identity_scope(mixed_scope, 0u64) {
+    let mixed_verdict: bool8 = match |data_and_domain_declarations|::validate_data_identity_scope(mixed_scope, 0u64) {
         |data_identity_and_members|::Verdict::Mixed -> true,
         _ -> false
     };
@@ -306,23 +327,23 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
         _ -> false
     };
     assert_true(access_semi);
-    let cap_req: bool8 = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "requires") {
+    let capability_requirement: bool8 = match |data_and_domain_declarations|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "requires") {
         |rules|::CapabilityContractHead::Requires -> true,
         _ -> false
     };
-    assert_true(cap_req);
-    let cap_bad: bool8 = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "bogus") {
+    assert_true(capability_requirement);
+    let cap_bad: bool8 = match |data_and_domain_declarations|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "bogus") {
         |rules|::CapabilityContractHead::Unexpected -> true,
         _ -> false
     };
     assert_true(cap_bad);
 
     // imports through facade
-    assert_true(|ep|::is_packed_contract_import_path("omega", "language/core/hardware/assembly_packed_integer.omg"));
-    assert_true(!|ep|::is_packed_contract_import_path("user", "app.omg"));
+    assert_true(|data_and_domain_declarations|::is_packed_contract_import_path("omega", "language/core/hardware/assembly_packed_integer.omg"));
+    assert_true(!|data_and_domain_declarations|::is_packed_contract_import_path("user", "app.omg"));
     let source: @[u8] = "alpha beta alpha";
     let items: [|imports|::UseItem; 3] = [import_at(0, 5), import_at(6, 10), import_at(11, 16)];
-    assert_true(|ep|::check_file_aliases(source, @items[..2]).length == 0u64);
-    let dup: |imports|::DuplicateAlias = |ep|::check_file_aliases(source, @items[..]);
-    assert_true(dup.length == 5u64 && dup.first == 0u64 && dup.second == 11u64);
+    assert_true(|data_and_domain_declarations|::check_file_aliases(source, @items[..2]).length == 0u64);
+    let duplicate_alias: |imports|::DuplicateAlias = |data_and_domain_declarations|::check_file_aliases(source, @items[..]);
+    assert_true(duplicate_alias.length == 5u64 && duplicate_alias.first == 0u64 && duplicate_alias.second == 11u64);
 }

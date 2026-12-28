@@ -334,7 +334,7 @@ fn find_storage_slot(
 
 #[cfg(any(windows, test))]
 fn scalar_u32(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u32, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 32)
@@ -342,7 +342,7 @@ fn scalar_u32(
     let Some(TerminalScalarValue::Integer {
         scalar_type,
         value: int_value @ IntegerValue::Unsigned(raw_value),
-    }) = args.get(argument_index)
+    }) = arguments.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected u32 scalar argument",
@@ -359,7 +359,7 @@ fn scalar_u32(
 
 #[cfg(any(windows, test))]
 fn scalar_i32(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<i32, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Signed, 32)
@@ -367,7 +367,7 @@ fn scalar_i32(
     let Some(TerminalScalarValue::Integer {
         scalar_type,
         value: int_value @ IntegerValue::Signed(raw_value),
-    }) = args.get(argument_index)
+    }) = arguments.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected i32 scalar argument",
@@ -384,7 +384,7 @@ fn scalar_i32(
 
 #[cfg(any(windows, test))]
 fn scalar_u64(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u64, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 64)
@@ -392,7 +392,7 @@ fn scalar_u64(
     let Some(TerminalScalarValue::Integer {
         scalar_type,
         value: int_value @ IntegerValue::Unsigned(raw_value),
-    }) = args.get(argument_index)
+    }) = arguments.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected u64 scalar argument",
@@ -487,7 +487,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
             {
                 return Err(invalid());
             }
-            let args = call.arguments;
+            let arguments = call.arguments;
             let map_err = |msg: &'static str| TerminalEffectRejection::new(msg);
             match self.operation {
                 WindowsGuiOp::CreateWindowExA => {
@@ -514,18 +514,18 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         StorageTransfer::Observe,
                     )?;
                     let hwnd = windows_gui::create_window_ex_a(
-                        scalar_u32(args, 0)?,
+                        scalar_u32(arguments, 0)?,
                         &class_buf.bytes,
                         &title_buf.bytes,
-                        scalar_u32(args, 1)?,
-                        scalar_i32(args, 2)?,
-                        scalar_i32(args, 3)?,
-                        scalar_i32(args, 4)?,
-                        scalar_i32(args, 5)?,
-                        scalar_u64(args, 6)?,
-                        scalar_u64(args, 7)?,
-                        scalar_u64(args, 8)?,
-                        scalar_u64(args, 9)?,
+                        scalar_u32(arguments, 1)?,
+                        scalar_i32(arguments, 2)?,
+                        scalar_i32(arguments, 3)?,
+                        scalar_i32(arguments, 4)?,
+                        scalar_i32(arguments, 5)?,
+                        scalar_u64(arguments, 6)?,
+                        scalar_u64(arguments, 7)?,
+                        scalar_u64(arguments, 8)?,
+                        scalar_u64(arguments, 9)?,
                     )
                     .map_err(map_err)?;
                     result_u64(hwnd)
@@ -534,11 +534,11 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     result_u64(windows_gui::get_foreground_window())
                 }
                 WindowsGuiOp::IsWindow => {
-                    result_i32(windows_gui::is_window(scalar_u64(args, 0)?).map_err(map_err)?)
+                    result_i32(windows_gui::is_window(scalar_u64(arguments, 0)?).map_err(map_err)?)
                 }
-                WindowsGuiOp::DestroyWindow => {
-                    result_i32(windows_gui::destroy_window(scalar_u64(args, 0)?).map_err(map_err)?)
-                }
+                WindowsGuiOp::DestroyWindow => result_i32(
+                    windows_gui::destroy_window(scalar_u64(arguments, 0)?).map_err(map_err)?,
+                ),
                 WindowsGuiOp::PeekMessageA => {
                     let msg_slot = find_storage_slot(storage_buffers, 0)?;
                     let mut msg_buf = CapturedStorage::capture(
@@ -556,10 +556,10 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         .ok_or_else(invalid)?;
                     let present = windows_gui::peek_message_a(
                         &mut raw,
-                        scalar_u64(args, 0)?,
-                        scalar_u32(args, 1)?,
-                        scalar_u32(args, 2)?,
-                        scalar_u32(args, 3)?,
+                        scalar_u64(arguments, 0)?,
+                        scalar_u32(arguments, 1)?,
+                        scalar_u32(arguments, 2)?,
+                        scalar_u32(arguments, 3)?,
                     )
                     .map_err(map_err)?;
                     msg_buf.bytes[..WINDOWS_MESSAGE].copy_from_slice(&raw);
@@ -601,7 +601,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     result_i64(windows_gui::dispatch_message_a(&raw))
                 }
                 WindowsGuiOp::GetAsyncKeyState => {
-                    result_i32(windows_gui::get_async_key_state(scalar_u32(args, 0)?))
+                    result_i32(windows_gui::get_async_key_state(scalar_u32(arguments, 0)?))
                 }
                 WindowsGuiOp::AdjustWindowRectEx => {
                     let rect_slot = find_storage_slot(storage_buffers, 0)?;
@@ -620,19 +620,19 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         .ok_or_else(invalid)?;
                     let ok = windows_gui::adjust_window_rect_ex(
                         &mut raw,
-                        scalar_u32(args, 0)?,
-                        scalar_i32(args, 1)?,
-                        scalar_u32(args, 2)?,
+                        scalar_u32(arguments, 0)?,
+                        scalar_i32(arguments, 1)?,
+                        scalar_u32(arguments, 2)?,
                     );
                     rect_buf.bytes[..WINDOWS_RECT].copy_from_slice(&raw);
                     rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], WINDOWS_RECT)?;
                     result_i32(ok)
                 }
                 WindowsGuiOp::GetDC => {
-                    result_u64(windows_gui::get_dc(scalar_u64(args, 0)?).map_err(map_err)?)
+                    result_u64(windows_gui::get_dc(scalar_u64(arguments, 0)?).map_err(map_err)?)
                 }
                 WindowsGuiOp::ReleaseDC => result_i32(
-                    windows_gui::release_dc(scalar_u64(args, 0)?, scalar_u64(args, 1)?)
+                    windows_gui::release_dc(scalar_u64(arguments, 0)?, scalar_u64(arguments, 1)?)
                         .map_err(map_err)?,
                 ),
                 WindowsGuiOp::GetClientRect => {
@@ -650,7 +650,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         .get(..WINDOWS_RECT)
                         .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
-                    let ok = windows_gui::get_client_rect(scalar_u64(args, 0)?, &mut raw)
+                    let ok = windows_gui::get_client_rect(scalar_u64(arguments, 0)?, &mut raw)
                         .map_err(map_err)?;
                     rect_buf.bytes[..WINDOWS_RECT].copy_from_slice(&raw);
                     rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], WINDOWS_RECT)?;
@@ -680,19 +680,19 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         StorageTransfer::Observe,
                     )?;
                     let copied = windows_gui::stretch_dibits(
-                        scalar_u64(args, 0)?,
-                        scalar_i32(args, 1)?,
-                        scalar_i32(args, 2)?,
-                        scalar_i32(args, 3)?,
-                        scalar_i32(args, 4)?,
-                        scalar_i32(args, 5)?,
-                        scalar_i32(args, 6)?,
-                        scalar_i32(args, 7)?,
-                        scalar_i32(args, 8)?,
+                        scalar_u64(arguments, 0)?,
+                        scalar_i32(arguments, 1)?,
+                        scalar_i32(arguments, 2)?,
+                        scalar_i32(arguments, 3)?,
+                        scalar_i32(arguments, 4)?,
+                        scalar_i32(arguments, 5)?,
+                        scalar_i32(arguments, 6)?,
+                        scalar_i32(arguments, 7)?,
+                        scalar_i32(arguments, 8)?,
                         &pixels_buf.bytes,
                         &info_buf.bytes,
-                        scalar_u32(args, 9)?,
-                        scalar_u32(args, 10)?,
+                        scalar_u32(arguments, 9)?,
+                        scalar_u32(arguments, 10)?,
                     )
                     .map_err(map_err)?;
                     result_i32(copied)
@@ -762,7 +762,7 @@ mod tests {
         let u32_t = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
         let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let args = [
+        let arguments = [
             TerminalScalarValue::Integer {
                 scalar_type: u32_t,
                 value: IntegerValue::Unsigned(11),
@@ -780,11 +780,11 @@ mod tests {
                 value: IntegerValue::Signed(i128::from(i32::MAX) + 1),
             },
         ];
-        assert_eq!(scalar_u32(&args, 0).unwrap(), 11);
-        assert!(scalar_u32(&args, 2).is_err());
-        assert_eq!(scalar_i32(&args, 1).unwrap(), -5);
-        assert!(scalar_i32(&args, 3).is_err());
-        assert_eq!(scalar_u64(&args, 2).unwrap(), 99);
-        assert!(scalar_u64(&args, 0).is_err());
+        assert_eq!(scalar_u32(&arguments, 0).unwrap(), 11);
+        assert!(scalar_u32(&arguments, 2).is_err());
+        assert_eq!(scalar_i32(&arguments, 1).unwrap(), -5);
+        assert!(scalar_i32(&arguments, 3).is_err());
+        assert_eq!(scalar_u64(&arguments, 2).unwrap(), 99);
+        assert!(scalar_u64(&arguments, 0).is_err());
     }
 }

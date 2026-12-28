@@ -133,30 +133,30 @@ public machine test_settlement_requires_the_selected_plan_and_its_authority()
     let result: |providers|::ProviderPhaseResult = admit_fixture(@valid);
     require_true(result.status == |providers|::PROVIDER_OK && result.admitted_plan_count == 2 && result.settled_roster_count == 1);
 
-    mutable bad_perm_req: ProviderFixture = fixture();
-    bad_perm_req.permissions[0].permitted_mask = |provider_acceptance|::AUTH_FILESYSTEM;
-    let bad_perm_res: |providers|::ProviderPhaseResult = admit_fixture(@bad_perm_req);
-    require_true(bad_perm_res.status == |providers|::PROVIDER_ERR_PERMISSIONS);
+    mutable bad_perm_request: ProviderFixture = fixture();
+    bad_perm_request.permissions[0].permitted_mask = |provider_acceptance|::AUTH_FILESYSTEM;
+    let bad_perm_result: |providers|::ProviderPhaseResult = admit_fixture(@bad_perm_request);
+    require_true(bad_perm_result.status == |providers|::PROVIDER_ERR_PERMISSIONS);
 
-    mutable dup_slot_req: ProviderFixture = fixture();
-    dup_slot_req.selected_plans[1].slot_id = 10u64;
-    let dup_slot_res: |providers|::ProviderPhaseResult = admit_fixture(@dup_slot_req);
-    require_true(dup_slot_res.status == |providers|::PROVIDER_ERR_DUPLICATE_OR_CONFLICT);
+    mutable duplicate_slot_request: ProviderFixture = fixture();
+    duplicate_slot_request.selected_plans[1].slot_id = 10u64;
+    let duplicate_slot_result: |providers|::ProviderPhaseResult = admit_fixture(@duplicate_slot_request);
+    require_true(duplicate_slot_result.status == |providers|::PROVIDER_ERR_DUPLICATE_OR_CONFLICT);
 
-    mutable bad_reach_req: ProviderFixture = fixture();
-    bad_reach_req.resolved_service_ids[1] = 99u64;
-    let bad_reach_res: |providers|::ProviderPhaseResult = admit_fixture(@bad_reach_req);
-    require_true(bad_reach_res.status == |providers|::PROVIDER_ERR_REACH_BOUND);
+    mutable bad_reach_request: ProviderFixture = fixture();
+    bad_reach_request.resolved_service_ids[1] = 99u64;
+    let bad_reach_result: |providers|::ProviderPhaseResult = admit_fixture(@bad_reach_request);
+    require_true(bad_reach_result.status == |providers|::PROVIDER_ERR_REACH_BOUND);
 }
 
 public machine test_recovery_cannot_substitute_another_plan_or_service()
     satisfies ProviderSettlementTests::run
     crashes? Trap
 {
-    mutable roster_collision_req: ProviderFixture = fixture();
-    roster_collision_req.recovered_settled_ids[0] = 1u64;
-    let roster_collision_res: |providers|::ProviderPhaseResult = admit_fixture(@roster_collision_req);
-    require_true(roster_collision_res.status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
+    mutable roster_collision_request: ProviderFixture = fixture();
+    roster_collision_request.recovered_settled_ids[0] = 1u64;
+    let roster_collision_result: |providers|::ProviderPhaseResult = admit_fixture(@roster_collision_request);
+    require_true(roster_collision_result.status == |providers|::PROVIDER_ERR_CLOSURE_RECOVERY);
 
     // Matching report keys cannot authorize a different plan or service.
     mutable changed: ProviderFixture = fixture();
@@ -204,17 +204,17 @@ machine fill_roster(
             upper_bound_service_ids[entry_cursor] = 100u64 + entry_cursor;
             match entry_cursor < 12u64 {
                 true -> {
-                    let req_id: u64 = 1000u64 + entry_cursor;
+                    let method_requirement_id: u64 = 1000u64 + entry_cursor;
                     let slot_id: u64 = 10u64 + entry_cursor;
                     let identity_id: u64 = 1u64 + entry_cursor;
                     schema_methods[entry_cursor] = |provider_selections|::SchemaMethodSummary {
-                        requirement_id: req_id,
+                        requirement_id: method_requirement_id,
                         is_template: false,
                         has_calling_commitment: true
                     };
                     plan_rows[entry_cursor] = |provider_selections|::PlanRowSummary {
-                        requirement_id: req_id,
-                        declared_requirement_id: req_id,
+                        requirement_id: method_requirement_id,
+                        declared_requirement_id: method_requirement_id,
                         binding_kind: |provider_selections|::BINDING_IMPORT,
                         has_calling_signature: true,
                         numeric_arg: 0i64,
@@ -245,8 +245,8 @@ public machine test_recovery_requires_the_complete_roster()
     satisfies ProviderSettlementTests::run
     crashes? Trap
 {
-    mutable prov_req: ProviderFixture = fixture();
-    prov_req.plan_header.row_count = 12u64;
+    mutable prov_request: ProviderFixture = fixture();
+    prov_request.plan_header.row_count = 12u64;
     mutable schema_methods: [|provider_selections|::SchemaMethodSummary; 12];
     mutable plan_rows: [|provider_selections|::PlanRowSummary; 12];
     mutable selected_plans: [|provider_selections|::SelectedPlanSummary; 12];
@@ -263,11 +263,11 @@ public machine test_recovery_requires_the_complete_roster()
         0u64
     );
     let prov_ok: |providers|::ProviderPhaseResult = |providers|::admit_and_settle_providers(
-        provider_request(@prov_req),
+        provider_request(@prov_request),
         "core/console/ConsoleIo",
-        @prov_req.permissions[..],
+        @prov_request.permissions[..],
         "write_stdout",
-        @prov_req.identities[..],
+        @prov_request.identities[..],
         @schema_methods[..],
         @plan_rows[..],
         @selected_plans[..],
@@ -277,11 +277,11 @@ public machine test_recovery_requires_the_complete_roster()
     );
     require_true(prov_ok.status == |providers|::PROVIDER_OK && prov_ok.admitted_plan_count == 12u64 && prov_ok.settled_roster_count == 12u64);
     let prov_short: |providers|::ProviderPhaseResult = |providers|::admit_and_settle_providers(
-        provider_request(@prov_req),
+        provider_request(@prov_request),
         "core/console/ConsoleIo",
-        @prov_req.permissions[..],
+        @prov_request.permissions[..],
         "write_stdout",
-        @prov_req.identities[..],
+        @prov_request.identities[..],
         @schema_methods[..],
         @plan_rows[..],
         @selected_plans[..],

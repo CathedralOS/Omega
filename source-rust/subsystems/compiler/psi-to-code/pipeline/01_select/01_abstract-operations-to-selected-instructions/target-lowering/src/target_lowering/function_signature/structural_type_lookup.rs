@@ -751,11 +751,11 @@ mod tests {
         let t_zero_arr_of_ref = StructuralTypeId::new(4).unwrap();
         let t_nonzero_arr_of_rec = StructuralTypeId::new(5).unwrap();
         let t_erased_ref_field = StructuralTypeId::new(6).unwrap();
-        let t_type_param = StructuralTypeId::new(7).unwrap();
+        let t_type_parameter = StructuralTypeId::new(7).unwrap();
         let t_plain_rec = StructuralTypeId::new(8).unwrap();
-        let t_elem_view_of_param = StructuralTypeId::new(9).unwrap();
+        let t_element_view_of_parameter = StructuralTypeId::new(9).unwrap();
 
-        let decls = vec![
+        let declarations = vec![
             make_decl(
                 1,
                 names.intern("scalar"),
@@ -833,23 +833,23 @@ mod tests {
                 9,
                 names.intern("elem_view"),
                 StructuralTypeShape::ElementView {
-                    element: t_type_param,
+                    element: t_type_parameter,
                     access: Some(StructuralAccess::SharedBorrow),
                 },
             ),
         ];
-        let layouts = StructuralLayouts::new(decls.iter()).unwrap();
+        let layouts = StructuralLayouts::new(declarations.iter()).unwrap();
         let precomputed = compute_reference_bearing_types(&layouts);
-        for decl in &decls {
+        for declaration in &declarations {
             let expected = terminal_psi::structural_type_contains_reference_by(
                 |id| layouts.get(id).copied(),
-                decl.id,
+                declaration.id,
             );
             assert_eq!(
-                precomputed.contains(&decl.id),
+                precomputed.contains(&declaration.id),
                 expected,
                 "mismatch for structural type {:?}",
-                decl.id
+                declaration.id
             );
         }
         assert!(!precomputed.contains(&t_scalar));
@@ -858,8 +858,8 @@ mod tests {
         assert!(!precomputed.contains(&t_zero_arr_of_ref));
         assert!(precomputed.contains(&t_nonzero_arr_of_rec));
         assert!(precomputed.contains(&t_erased_ref_field));
-        assert!(precomputed.contains(&t_type_param));
+        assert!(precomputed.contains(&t_type_parameter));
         assert!(!precomputed.contains(&t_plain_rec));
-        assert!(precomputed.contains(&t_elem_view_of_param));
+        assert!(precomputed.contains(&t_element_view_of_parameter));
     }
 }

@@ -1,37 +1,37 @@
 // Unit tests for `storage/cold_spans.omg`: cold parallel byte-offset spans,
 // checkpoint/rewind, `SyntaxSourceSpan` projection, and lazy `(line, column)` computation.
 
-use storage/cold_spans.omg as cs;
-use storage/relocation.omg as rel;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use storage/cold_spans.omg;
+use storage/relocation.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data ColdSpansTestBufs [linear] {
-    table: |cs|::ColdSpanTable;
+    table: |cold_spans|::ColdSpanTable;
 }
 
 public trait ColdSpansTests {
     machine run(
         bufs: @mutable ColdSpansTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data ColdSpansTestFn = machine(bufs: @mutable ColdSpansTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data ColdSpansTestFn = machine(bufs: @mutable ColdSpansTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_cold_spans_bufs<const Test: ColdSpansTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |cs|::cold_span_table_create() {
-        |cs|::ColdSpanTableCreateOutcome::Failed -> {
+    match |cold_spans|::cold_span_table_create() {
+        |cold_spans|::ColdSpanTableCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cs|::ColdSpanTableCreateOutcome::Ok { table } -> {
-            mutable bufs: ColdSpansTestBufs = ColdSpansTestBufs { table: move table };
-            Test(@mutable bufs);
-            let { table as owned } = move bufs;
-            |cs|::cold_span_table_release(move owned);
+        |cold_spans|::ColdSpanTableCreateOutcome::Ok { table } -> {
+            mutable buffers: ColdSpansTestBufs = ColdSpansTestBufs { table: move table };
+            Test(@mutable buffers);
+            let { table as owned } = move buffers;
+            |cold_spans|::cold_span_table_release(move owned);
         }
     };
 }
@@ -60,30 +60,30 @@ public machine test_cold_span_table_push_get_rewind_and_source_span(
     bufs: @mutable ColdSpansTestBufs
 )
     satisfies ColdSpansTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |cs|::cold_span_table_init(@mutable bufs.table, 7u32);
+    |cold_spans|::cold_span_table_init(@mutable bufs.table, 7u32);
 
-    let first_slot: u32 = |cs|::cold_span_table_push(@mutable bufs.table, |cs|::cold_span_from_offsets(0u64, 7u64));
-    let checkpoint: |cs|::ColdSpanCheckpoint = |cs|::cold_span_table_checkpoint(@bufs.table);
-    let second_slot: u32 = |cs|::cold_span_table_push(@mutable bufs.table, |cs|::cold_span_from_offsets(12u64, 25u64));
+    let first_slot: u32 = |cold_spans|::cold_span_table_push(@mutable bufs.table, |cold_spans|::cold_span_from_offsets(0u64, 7u64));
+    let checkpoint: |cold_spans|::ColdSpanCheckpoint = |cold_spans|::cold_span_table_checkpoint(@bufs.table);
+    let second_slot: u32 = |cold_spans|::cold_span_table_push(@mutable bufs.table, |cold_spans|::cold_span_from_offsets(12u64, 25u64));
 
     require_true(first_slot == 1u32);
     require_true(second_slot == 2u32);
     require_true(bufs.table.count == 2u32);
 
-    let full_span: |rel|::SyntaxSourceSpan = |cs|::cold_span_table_to_source_span(@bufs.table, second_slot);
+    let full_span: |relocation|::SyntaxSourceSpan = |cold_spans|::cold_span_table_to_source_span(@bufs.table, second_slot);
     require_true(full_span.source_id == 7u64);
     require_true(full_span.span.start == 12u64);
     require_true(full_span.span.end == 25u64);
 
     // Rewinding drops tentative speculative spans while preserving committed slots.
-    |cs|::cold_span_table_rewind(@mutable bufs.table, checkpoint);
+    |cold_spans|::cold_span_table_rewind(@mutable bufs.table, checkpoint);
     require_true(bufs.table.count == 1u32);
-    let after_rewind: |cs|::ColdByteSpan = |cs|::cold_span_table_get(@bufs.table, second_slot);
+    let after_rewind: |cold_spans|::ColdByteSpan = |cold_spans|::cold_span_table_get(@bufs.table, second_slot);
     require_true(after_rewind.start_byte == 0u32 && after_rewind.byte_length == 0u32);
-    let kept: |cs|::ColdByteSpan = |cs|::cold_span_table_get(@bufs.table, first_slot);
+    let kept: |cold_spans|::ColdByteSpan = |cold_spans|::cold_span_table_get(@bufs.table, first_slot);
     require_true(kept.start_byte == 0u32 && kept.byte_length == 7u32);
 }
 
@@ -91,25 +91,25 @@ public machine test_lazy_diagnostic_line_column_tracks_lf_and_crlf(
     bufs: @mutable ColdSpansTestBufs
 )
     satisfies ColdSpansTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Line 1: "alpha\n" (bytes 0..6)
     // Line 2: "beta\r\n" (bytes 6..12)
     // Line 3: "gamma" (bytes 12..17), 'm' at byte 14 -> line 3, col 3
     let source: @[u8] = "alpha\nbeta\r\ngamma";
-    |cs|::cold_span_table_init(@mutable bufs.table, 3u32);
+    |cold_spans|::cold_span_table_init(@mutable bufs.table, 3u32);
 
-    let slot_line1: u32 = |cs|::cold_span_table_push(@mutable bufs.table, |cs|::cold_span_from_offsets(2u64, 5u64));
-    let slot_line2: u32 = |cs|::cold_span_table_push(@mutable bufs.table, |cs|::cold_span_from_offsets(6u64, 10u64));
-    let slot_line3: u32 = |cs|::cold_span_table_push(@mutable bufs.table, |cs|::cold_span_from_offsets(14u64, 17u64));
+    let slot_line1: u32 = |cold_spans|::cold_span_table_push(@mutable bufs.table, |cold_spans|::cold_span_from_offsets(2u64, 5u64));
+    let slot_line2: u32 = |cold_spans|::cold_span_table_push(@mutable bufs.table, |cold_spans|::cold_span_from_offsets(6u64, 10u64));
+    let slot_line3: u32 = |cold_spans|::cold_span_table_push(@mutable bufs.table, |cold_spans|::cold_span_from_offsets(14u64, 17u64));
 
-    let loc1: |cs|::DiagnosticLineColumn = |cs|::cold_span_diagnostic_line_column(@bufs.table, slot_line1, source);
-    require_true(loc1.line == 1u32 && loc1.column == 3u32);
+    let first_diagnostic_line_column: |cold_spans|::DiagnosticLineColumn = |cold_spans|::cold_span_diagnostic_line_column(@bufs.table, slot_line1, source);
+    require_true(first_diagnostic_line_column.line == 1u32 && first_diagnostic_line_column.column == 3u32);
 
-    let loc2: |cs|::DiagnosticLineColumn = |cs|::cold_span_diagnostic_line_column(@bufs.table, slot_line2, source);
-    require_true(loc2.line == 2u32 && loc2.column == 1u32);
+    let second_diagnostic_line_column: |cold_spans|::DiagnosticLineColumn = |cold_spans|::cold_span_diagnostic_line_column(@bufs.table, slot_line2, source);
+    require_true(second_diagnostic_line_column.line == 2u32 && second_diagnostic_line_column.column == 1u32);
 
-    let loc3: |cs|::DiagnosticLineColumn = |cs|::cold_span_diagnostic_line_column(@bufs.table, slot_line3, source);
-    require_true(loc3.line == 3u32 && loc3.column == 3u32);
+    let third_diagnostic_line_column: |cold_spans|::DiagnosticLineColumn = |cold_spans|::cold_span_diagnostic_line_column(@bufs.table, slot_line3, source);
+    require_true(third_diagnostic_line_column.line == 3u32 && third_diagnostic_line_column.column == 3u32);
 }

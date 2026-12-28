@@ -558,13 +558,13 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
 
     // Block 1 (entry) jumps to Block 3 (higher ID, performs `sti`), which jumps to Block 2 (Install).
     let mut body = machine(1, installer_boundary);
-    let b1 = BlockId::new(1).unwrap();
-    let b2 = BlockId::new(2).unwrap();
-    let b3 = BlockId::new(3).unwrap();
-    body.entry = b1;
+    let block_1 = BlockId::new(1).unwrap();
+    let block_2 = BlockId::new(2).unwrap();
+    let block_3 = BlockId::new(3).unwrap();
+    body.entry = block_1;
     body.blocks = vec![
         Block {
-            id: b1,
+            id: block_1,
             parameters: Default::default(),
             structural_parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
@@ -572,7 +572,7 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
             assembly_exit: None,
             operations: Default::default(),
             terminator: Terminator::Jump {
-                target: b3,
+                target: block_3,
                 arguments: Vec::new(),
                 structural_arguments: Vec::new(),
                 erased_arguments: Vec::new(),
@@ -582,7 +582,7 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
             },
         },
         Block {
-            id: b2,
+            id: block_2,
             parameters: Default::default(),
             structural_parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
@@ -606,7 +606,7 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
             },
         },
         Block {
-            id: b3,
+            id: block_3,
             parameters: Default::default(),
             structural_parameters: Default::default(),
             erased_scalar_formals: Vec::new(),
@@ -624,7 +624,7 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
             )]
             .into(),
             terminator: Terminator::Jump {
-                target: b2,
+                target: block_2,
                 arguments: Vec::new(),
                 structural_arguments: Vec::new(),
                 erased_arguments: Vec::new(),
@@ -720,12 +720,12 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
     .into();
 
     // Pre-publication installer with an early branch that executes PrivilegeExit before Install.
-    let b1 = BlockId::new(1).unwrap();
-    let b2 = BlockId::new(2).unwrap();
-    let b3 = BlockId::new(3).unwrap();
+    let block_1 = BlockId::new(1).unwrap();
+    let block_2 = BlockId::new(2).unwrap();
+    let block_3 = BlockId::new(3).unwrap();
     let install_op = OperationId::new(10).unwrap();
     let mut b2_block = Block::plain(
-        b2,
+        block_2,
         Vec::new(),
         Terminator::ReturnUnit {
             edge,
@@ -745,16 +745,16 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
     )]
     .into();
     let mut pre_pub_branch_installer = machine(5, installer_boundary_id);
-    pre_pub_branch_installer.entry = b1;
+    pre_pub_branch_installer.entry = block_1;
     pre_pub_branch_installer.blocks = vec![
         Block::plain(
-            b1,
+            block_1,
             Vec::new(),
             Terminator::Conditional {
                 condition: semantic_vocabulary::ValueId::new(1).unwrap(),
                 when_true: SuccessorEdge {
                     edge,
-                    target: b2,
+                    target: block_2,
                     arguments: Vec::new(),
                     erased_arguments: Vec::new(),
                     erased_proof_arguments: Vec::new(),
@@ -763,7 +763,7 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
                 },
                 when_false: SuccessorEdge {
                     edge: EdgeId::new(2).unwrap(),
-                    target: b3,
+                    target: block_3,
                     arguments: Vec::new(),
                     erased_arguments: Vec::new(),
                     erased_proof_arguments: Vec::new(),
@@ -773,7 +773,7 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
             },
         ),
         b2_block,
-        Block::plain(b3, Vec::new(), privilege_exit_terminator()),
+        Block::plain(block_3, Vec::new(), privilege_exit_terminator()),
     ]
     .into();
 

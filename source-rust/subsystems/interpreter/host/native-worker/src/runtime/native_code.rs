@@ -223,7 +223,7 @@ mod tests {
             encode_wide_nul_terminated("adapter.dll".encode_utf16()).unwrap(),
             "adapter.dll\0".encode_utf16().collect::<Vec<_>>()
         );
-        let err = encode_wide_nul_terminated("safe.dll\0ignored".encode_utf16()).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        let error = encode_wide_nul_terminated("safe.dll\0ignored".encode_utf16()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 }

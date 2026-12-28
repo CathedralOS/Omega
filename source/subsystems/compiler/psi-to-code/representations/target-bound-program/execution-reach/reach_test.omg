@@ -1,6 +1,6 @@
 // Unit & parity tests for `source/subsystems/compiler/psi-to-code/representations/target-bound-program/execution-reach/`.
 
-use reach.omg as er;
+use reach.omg;
 
 public trait ExecutionReachTests {
     machine run()
@@ -33,33 +33,33 @@ public machine test_execution_reach_sorts_and_queries()
 {
     mutable machines: [u64; 4] = [30u64, 10u64, 40u64, 20u64];
     mutable boundaries: [u64; 3] = [9u64, 3u64, 6u64];
-    let cbs: [|er|::ReachedCallback; 2] = [
-        |er|::ReachedCallback { application_index: 1u32, terminal_operation: 100u64 },
-        |er|::ReachedCallback { application_index: 2u32, terminal_operation: 200u64 }
+    let cbs: [|reach|::ReachedCallback; 2] = [
+        |reach|::ReachedCallback { application_index: 1u32, terminal_operation: 100u64 },
+        |reach|::ReachedCallback { application_index: 2u32, terminal_operation: 200u64 }
     ];
-    let reach: |er|::ExecutionReach = |er|::finish_reach(@mutable machines[..], @mutable boundaries[..], @cbs[..]);
+    let reach: |reach|::ExecutionReach = |reach|::finish_reach(@mutable machines[..], @mutable boundaries[..], @cbs[..]);
     require_true(reach.machine_count == 4u64);
     require_true(machines[0u64] == 10u64 && machines[3u64] == 40u64);
-    require_true(|er|::contains_id(@machines[..], reach.machine_count, 10u64));
-    require_true(|er|::contains_id(@machines[..], reach.machine_count, 20u64));
-    require_true(|er|::contains_id(@machines[..], reach.machine_count, 30u64));
-    require_true(|er|::contains_id(@machines[..], reach.machine_count, 40u64));
-    require_true(!|er|::contains_id(@machines[..], reach.machine_count, 25u64));
-    require_true(!|er|::contains_id(@machines[..], reach.machine_count, 0u64));
+    require_true(|reach|::contains_id(@machines[..], reach.machine_count, 10u64));
+    require_true(|reach|::contains_id(@machines[..], reach.machine_count, 20u64));
+    require_true(|reach|::contains_id(@machines[..], reach.machine_count, 30u64));
+    require_true(|reach|::contains_id(@machines[..], reach.machine_count, 40u64));
+    require_true(!|reach|::contains_id(@machines[..], reach.machine_count, 25u64));
+    require_true(!|reach|::contains_id(@machines[..], reach.machine_count, 0u64));
 
     require_true(reach.boundary_count == 3u64);
-    require_true(|er|::contains_id(@boundaries[..], reach.boundary_count, 3u64));
-    require_true(|er|::contains_id(@boundaries[..], reach.boundary_count, 6u64));
-    require_true(|er|::contains_id(@boundaries[..], reach.boundary_count, 9u64));
-    require_true(!|er|::contains_id(@boundaries[..], reach.boundary_count, 7u64));
+    require_true(|reach|::contains_id(@boundaries[..], reach.boundary_count, 3u64));
+    require_true(|reach|::contains_id(@boundaries[..], reach.boundary_count, 6u64));
+    require_true(|reach|::contains_id(@boundaries[..], reach.boundary_count, 9u64));
+    require_true(!|reach|::contains_id(@boundaries[..], reach.boundary_count, 7u64));
 
     require_true(reach.callback_count == 2u64);
     require_true(cbs[0u64].application_index == 1u32 && cbs[1u64].terminal_operation == 200u64);
 
     // Empty reach queries cleanly return false.
-    let empty: |er|::ExecutionReach = |er|::finish_reach(@mutable machines[0u64..0u64], @mutable boundaries[0u64..0u64], @cbs[0u64..0u64]);
-    require_true(!|er|::contains_id(@machines[..], empty.machine_count, 10u64));
-    require_true(!|er|::contains_id(@boundaries[..], empty.boundary_count, 3u64));
+    let empty: |reach|::ExecutionReach = |reach|::finish_reach(@mutable machines[0u64..0u64], @mutable boundaries[0u64..0u64], @cbs[0u64..0u64]);
+    require_true(!|reach|::contains_id(@machines[..], empty.machine_count, 10u64));
+    require_true(!|reach|::contains_id(@boundaries[..], empty.boundary_count, 3u64));
 }
 
 public machine test_execution_reach_only_sorts_and_searches_live_prefixes()
@@ -68,68 +68,68 @@ public machine test_execution_reach_only_sorts_and_searches_live_prefixes()
 {
     mutable machines: [u64; 4] = [50u64, 10u64, 30u64, 20u64];
     mutable boundaries: [u64; 3] = [90u64, 12u64, 50u64];
-    let callbacks: [|er|::ReachedCallback; 0] = [];
-    let reach: |er|::ExecutionReach = |er|::finish_reach(@mutable machines[0u64..3u64], @mutable boundaries[0u64..2u64], @callbacks[..]);
+    let callbacks: [|reach|::ReachedCallback; 0] = [];
+    let reach: |reach|::ExecutionReach = |reach|::finish_reach(@mutable machines[0u64..3u64], @mutable boundaries[0u64..2u64], @callbacks[..]);
     require_true(machines[3u64] == 20u64 && boundaries[2u64] == 50u64);
-    require_true(|er|::contains_id(@machines[..], reach.machine_count, 10u64));
-    require_true(|er|::contains_id(@machines[..], reach.machine_count, 50u64));
-    require_true(!|er|::contains_id(@machines[..], reach.machine_count, 20u64));
-    require_true(|er|::contains_id(@boundaries[..], reach.boundary_count, 12u64));
-    require_true(|er|::contains_id(@boundaries[..], reach.boundary_count, 90u64));
-    require_true(!|er|::contains_id(@boundaries[..], reach.boundary_count, 50u64));
+    require_true(|reach|::contains_id(@machines[..], reach.machine_count, 10u64));
+    require_true(|reach|::contains_id(@machines[..], reach.machine_count, 50u64));
+    require_true(!|reach|::contains_id(@machines[..], reach.machine_count, 20u64));
+    require_true(|reach|::contains_id(@boundaries[..], reach.boundary_count, 12u64));
+    require_true(|reach|::contains_id(@boundaries[..], reach.boundary_count, 90u64));
+    require_true(!|reach|::contains_id(@boundaries[..], reach.boundary_count, 50u64));
 }
 
 machine fill_dense_ids(
-    out_ids: @mutable [u64],
+    output_ids: @mutable [u64],
     index: u64,
     count: u64
 )
-    requires count <= out_ids.length && index <= count && count <= 1024u64
+    requires count <= output_ids.length && index <= count && count <= 1024u64
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            out_ids[index] = index + 1u64;
-            fill_dense_ids(out_ids, index + 1u64, count)
+            output_ids[index] = index + 1u64;
+            fill_dense_ids(output_ids, index + 1u64, count)
         }
     };
 }
 
 machine fill_sparse_descending_ids(
-    out_ids: @mutable [u64],
+    output_ids: @mutable [u64],
     index: u64,
     count: u64
 )
-    requires count <= out_ids.length && index <= count && count <= 1024u64
+    requires count <= output_ids.length && index <= count && count <= 1024u64
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
             let rev: u64 = count - 1u64 - index;
-            out_ids[index] = rev * 3u64 + 5u64;
-            fill_sparse_descending_ids(out_ids, index + 1u64, count)
+            output_ids[index] = rev * 3u64 + 5u64;
+            fill_sparse_descending_ids(output_ids, index + 1u64, count)
         }
     };
 }
 
 machine fill_callbacks(
-    out_cbs: @mutable [|er|::ReachedCallback],
+    output_cbs: @mutable [|reach|::ReachedCallback],
     index: u64,
     count: u64
 )
-    requires count <= out_cbs.length && index <= count && count <= 1024u64
+    requires count <= output_cbs.length && index <= count && count <= 1024u64
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            out_cbs[index] = |er|::ReachedCallback {
+            output_cbs[index] = |reach|::ReachedCallback {
                 application_index: index as u32,
                 terminal_operation: index + 1u64
             };
-            fill_callbacks(out_cbs, index + 1u64, count)
+            fill_callbacks(output_cbs, index + 1u64, count)
         }
     };
 }
@@ -138,25 +138,25 @@ public machine test_dense_and_sparse_execution_reach()
     satisfies ExecutionReachTests::run
     crashes? Trap
 {
-    mutable src_machines: [u64; 160];
-    mutable src_boundaries: [u64; 160];
-    mutable src_callbacks: [|er|::ReachedCallback; 80];
-    fill_dense_ids(@mutable src_machines[..], 0u64, 160u64);
-    fill_sparse_descending_ids(@mutable src_boundaries[..], 0u64, 160u64);
-    fill_callbacks(@mutable src_callbacks[..], 0u64, 80u64);
+    mutable source_machines: [u64; 160];
+    mutable source_boundaries: [u64; 160];
+    mutable source_callbacks: [|reach|::ReachedCallback; 80];
+    fill_dense_ids(@mutable source_machines[..], 0u64, 160u64);
+    fill_sparse_descending_ids(@mutable source_boundaries[..], 0u64, 160u64);
+    fill_callbacks(@mutable source_callbacks[..], 0u64, 80u64);
 
-    let built: |er|::ExecutionReach = |er|::finish_reach(@mutable src_machines[..], @mutable src_boundaries[..], @src_callbacks[..]);
+    let built: |reach|::ExecutionReach = |reach|::finish_reach(@mutable source_machines[..], @mutable source_boundaries[..], @source_callbacks[..]);
     require_true(built.machine_count == 160u64 && built.boundary_count == 160u64 && built.callback_count == 80u64);
-    require_true(src_boundaries[0u64] == 5u64 && src_boundaries[159u64] == 482u64);
-    require_true(src_callbacks[79u64].application_index == 79u32 && src_callbacks[79u64].terminal_operation == 80u64);
+    require_true(source_boundaries[0u64] == 5u64 && source_boundaries[159u64] == 482u64);
+    require_true(source_callbacks[79u64].application_index == 79u32 && source_callbacks[79u64].terminal_operation == 80u64);
 
     // O(1) direct-index probe on dense 1-based machines + O(log N) binary search on sparse sorted boundaries.
-    require_true(|er|::contains_id(@src_machines[..], built.machine_count, 1u64));
-    require_true(|er|::contains_id(@src_machines[..], built.machine_count, 160u64));
-    require_true(!|er|::contains_id(@src_machines[..], built.machine_count, 161u64));
-    require_true(|er|::contains_id(@src_boundaries[..], built.boundary_count, 5u64));
-    require_true(|er|::contains_id(@src_boundaries[..], built.boundary_count, 482u64));
-    require_true(!|er|::contains_id(@src_boundaries[..], built.boundary_count, 6u64));
+    require_true(|reach|::contains_id(@source_machines[..], built.machine_count, 1u64));
+    require_true(|reach|::contains_id(@source_machines[..], built.machine_count, 160u64));
+    require_true(!|reach|::contains_id(@source_machines[..], built.machine_count, 161u64));
+    require_true(|reach|::contains_id(@source_boundaries[..], built.boundary_count, 5u64));
+    require_true(|reach|::contains_id(@source_boundaries[..], built.boundary_count, 482u64));
+    require_true(!|reach|::contains_id(@source_boundaries[..], built.boundary_count, 6u64));
     // Negative twin: out-of-bounds count fails closed.
-    require_true(!|er|::contains_id(@src_machines[..], 161u64, 1u64));
+    require_true(!|reach|::contains_id(@source_machines[..], 161u64, 1u64));
 }

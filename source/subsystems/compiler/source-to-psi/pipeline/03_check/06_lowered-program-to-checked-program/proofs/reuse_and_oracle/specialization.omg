@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Generic instantiation and specialization (mirrors Rust `src/proofs/reuse/specialization.rs`).
 
 use model.omg;
@@ -127,21 +127,21 @@ machine match_fixed_array_extent(
     theirs: |model|::StructuralTypeRow,
     mine: |model|::StructuralTypeRow
 ) -> bool8 {
-    let is_param_extent: bool8 = theirs.array_extent_kind == |model|::ARRAY_EXTENT_PARAMETER && mine.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL
+    let is_parameter_extent: bool8 = theirs.array_extent_kind == |model|::ARRAY_EXTENT_PARAMETER && mine.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL
         && theirs.array_extent_owner_machine_id == generic_machine_id;
-    let outcome: bool8 = match is_param_extent {
+    let outcome: bool8 = match is_parameter_extent {
         true -> {
-            let param_row: u64 = |term_transport|::find_value_row(generic_values, theirs.array_extent_parameter_value_id);
-            match param_row < generic_values.length {
+            let parameter_row: u64 = |term_transport|::find_value_row(generic_values, theirs.array_extent_parameter_value_id);
+            match parameter_row < generic_values.length {
                 false -> false,
                 true -> {
-                    let param_scalar: |model|::ScalarTypeDesc = generic_values[param_row].scalar_type;
-                    let extent_lit: |model|::IntegerLiteralValue = |terms_and_equality|::integer_literal_unsigned(mine.array_extent_literal);
-                    |terms_and_equality|::integer_literal_fits_type(param_scalar, extent_lit) && |term_transport|::instantiation_bind_value_parameter(
+                    let parameter_scalar: |model|::ScalarTypeDesc = generic_values[parameter_row].scalar_type;
+                    let extent_literal: |model|::IntegerLiteralValue = |terms_and_equality|::integer_literal_unsigned(mine.array_extent_literal);
+                    |terms_and_equality|::integer_literal_fits_type(parameter_scalar, extent_literal) && |term_transport|::instantiation_bind_value_parameter(
                         state,
                         theirs.array_extent_parameter_value_id,
-                        param_scalar,
-                        extent_lit
+                        parameter_scalar,
+                        extent_literal
                     )
                 }
             }
@@ -380,8 +380,8 @@ machine unify_bind_leaf_pair(
                     match zero_based >= authored {
                         false -> true,
                         true -> {
-                            let param_position: u64 = zero_based - authored;
-                            match param_position < rigid_count && param_position < state.bound_parameters.length {
+                            let parameter_position: u64 = zero_based - authored;
+                            match parameter_position < rigid_count && parameter_position < state.bound_parameters.length {
                                 false -> true,
                                 true ->
                                     |terms_and_equality|::scalar_types_equal(theirs.scalar_type, mine.scalar_type) && |term_transport|::instantiation_bind_value_parameter(
@@ -564,111 +564,111 @@ machine local_instantiation_unify_proposition(
     spec_prop_root: u64
 ) -> bool8 {
     let slots: u64 = (specialization_values.length +| generic_terms.length +| generic_maths.length +| generic_props.length +| generic_prop_children.length +| spec_terms.length +| spec_maths.length +| spec_props.length +| spec_prop_children.length +| 1u64) *| 3u64;
-    let selected_outcome: bool8 = match |dyn|::allocate_zeroed::<u64>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             false
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_generic_leaves } -> {
-            mutable generic_leaves: |dyn|::DynamicBuffer<u64> = move created_generic_leaves;
-            match |dyn|::allocate_zeroed::<u64>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move generic_leaves);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_generic_leaves } -> {
+            mutable generic_leaves: |dynamic_buffer|::DynamicBuffer<u64> = move created_generic_leaves;
+            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move generic_leaves);
                     false
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_spec_leaves } -> {
-                    mutable spec_leaves: |dyn|::DynamicBuffer<u64> = move created_spec_leaves;
-                    match |dyn|::allocate_zeroed::<|model|::ScalarTermNode>(slots) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u64>(move spec_leaves);
-                            |dyn|::release::<u64>(move generic_leaves);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_spec_leaves } -> {
+                    mutable spec_leaves: |dynamic_buffer|::DynamicBuffer<u64> = move created_spec_leaves;
+                    match |dynamic_buffer|::allocate_zeroed::<|model|::ScalarTermNode>(slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move spec_leaves);
+                            |dynamic_buffer|::release::<u64>(move generic_leaves);
                             false
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as created_scratch_terms } -> {
-                            mutable scratch_terms: |dyn|::DynamicBuffer<|model|::ScalarTermNode> = move created_scratch_terms;
-                            match |dyn|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                    |dyn|::release::<u64>(move spec_leaves);
-                                    |dyn|::release::<u64>(move generic_leaves);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_scratch_terms } -> {
+                            mutable scratch_terms: |dynamic_buffer|::DynamicBuffer<|model|::ScalarTermNode> = move created_scratch_terms;
+                            match |dynamic_buffer|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                    |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                    |dynamic_buffer|::release::<u64>(move generic_leaves);
                                     false
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as created_scratch_maths } -> {
-                                    mutable scratch_maths: |dyn|::DynamicBuffer<|model|::IntegerMathTermNode> = move created_scratch_maths;
-                                    match |dyn|::allocate_zeroed::<|model|::PropositionNode>(slots) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
-                                            |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                            |dyn|::release::<u64>(move spec_leaves);
-                                            |dyn|::release::<u64>(move generic_leaves);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_scratch_maths } -> {
+                                    mutable scratch_maths: |dynamic_buffer|::DynamicBuffer<|model|::IntegerMathTermNode> = move created_scratch_maths;
+                                    match |dynamic_buffer|::allocate_zeroed::<|model|::PropositionNode>(slots) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                            |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                            |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                            |dynamic_buffer|::release::<u64>(move generic_leaves);
                                             false
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as created_scratch_props } -> {
-                                            mutable scratch_props: |dyn|::DynamicBuffer<|model|::PropositionNode> = move created_scratch_props;
-                                            match |dyn|::allocate_zeroed::<u64>(slots) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
-                                                    |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                                    |dyn|::release::<u64>(move spec_leaves);
-                                                    |dyn|::release::<u64>(move generic_leaves);
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_scratch_props } -> {
+                                            mutable scratch_props: |dynamic_buffer|::DynamicBuffer<|model|::PropositionNode> = move created_scratch_props;
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                    |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                                    |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                                    |dynamic_buffer|::release::<u64>(move generic_leaves);
                                                     false
                                                 },
-                                                |dyn|::CreateOutcome::Ok { buffer as created_scratch_prop_children } -> {
-                                                    mutable scratch_prop_children: |dyn|::DynamicBuffer<u64> = move created_scratch_prop_children;
-                                                    match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<u64>(move scratch_prop_children);
-                                                            |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                            |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
-                                                            |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                                            |dyn|::release::<u64>(move spec_leaves);
-                                                            |dyn|::release::<u64>(move generic_leaves);
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_scratch_prop_children } -> {
+                                                    mutable scratch_prop_children: |dynamic_buffer|::DynamicBuffer<u64> = move created_scratch_prop_children;
+                                                    match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move scratch_prop_children);
+                                                            |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                            |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                            |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                                            |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                                            |dynamic_buffer|::release::<u64>(move generic_leaves);
                                                             false
                                                         },
-                                                        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
-                                                            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-                                                            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
-                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                                                    |dyn|::release::<u64>(move scratch_prop_children);
-                                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
-                                                                    |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                                                    |dyn|::release::<u64>(move spec_leaves);
-                                                                    |dyn|::release::<u64>(move generic_leaves);
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+                                                            mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+                                                            match |dynamic_buffer|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                                                    |dynamic_buffer|::release::<u64>(move scratch_prop_children);
+                                                                    |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                                    |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                                                    |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                                                    |dynamic_buffer|::release::<u64>(move generic_leaves);
                                                                     false
                                                                 },
-                                                                |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
-                                                                    mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
-                                                                    match |dyn|::allocate_zeroed::<u64>(slots) {
-                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                            |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                                                                            |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                                                            |dyn|::release::<u64>(move scratch_prop_children);
-                                                                            |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                                            |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
-                                                                            |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                                                            |dyn|::release::<u64>(move spec_leaves);
-                                                                            |dyn|::release::<u64>(move generic_leaves);
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_local_map } -> {
+                                                                    mutable local_map: |dynamic_buffer|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
+                                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                            |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                                                            |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                                                            |dynamic_buffer|::release::<u64>(move scratch_prop_children);
+                                                                            |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                                            |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                                            |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                                                            |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                                                            |dynamic_buffer|::release::<u64>(move generic_leaves);
                                                                             false
                                                                         },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as created_cmp_left_stack } -> {
-                                                                            mutable cmp_left_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_left_stack;
-                                                                            match |dyn|::allocate_zeroed::<u64>(slots) {
-                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                    |dyn|::release::<u64>(move cmp_left_stack);
-                                                                                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                                                                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                                                                    |dyn|::release::<u64>(move scratch_prop_children);
-                                                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
-                                                                                    |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                                                                    |dyn|::release::<u64>(move spec_leaves);
-                                                                                    |dyn|::release::<u64>(move generic_leaves);
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_cmp_left_stack } -> {
+                                                                            mutable comparison_left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_cmp_left_stack;
+                                                                            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                                    |dynamic_buffer|::release::<u64>(move comparison_left_stack);
+                                                                                    |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                                                                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                                                                    |dynamic_buffer|::release::<u64>(move scratch_prop_children);
+                                                                                    |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                                                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                                                    |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                                                                    |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                                                                    |dynamic_buffer|::release::<u64>(move generic_leaves);
                                                                                     false
                                                                                 },
-                                                                                |dyn|::CreateOutcome::Ok { buffer as created_cmp_right_stack } -> {
-                                                                                    mutable cmp_right_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_right_stack;
+                                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_cmp_right_stack } -> {
+                                                                                    mutable comparison_right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_cmp_right_stack;
                                                                                     let outcome: bool8 = instantiation_unify_proposition_slice(
                                                                                         state,
                                                                                         specialization_values,
@@ -682,28 +682,28 @@ machine local_instantiation_unify_proposition(
                                                                                         spec_props,
                                                                                         spec_prop_children,
                                                                                         spec_prop_root,
-                                                                                        |dyn|::as_mut_slice::<u64>(@mutable generic_leaves),
-                                                                                        |dyn|::as_mut_slice::<u64>(@mutable spec_leaves),
-                                                                                        |dyn|::as_mut_slice::<|model|::ScalarTermNode>(@mutable scratch_terms),
-                                                                                        |dyn|::as_mut_slice::<|model|::IntegerMathTermNode>(@mutable scratch_maths),
-                                                                                        |dyn|::as_mut_slice::<|model|::PropositionNode>(@mutable scratch_props),
-                                                                                        |dyn|::as_mut_slice::<u64>(@mutable scratch_prop_children),
-                                                                                        |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
-                                                                                        |dyn|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
-                                                                                        |dyn|::as_mut_slice::<u64>(@mutable cmp_left_stack),
-                                                                                        |dyn|::as_mut_slice::<u64>(@mutable cmp_right_stack),
+                                                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable generic_leaves),
+                                                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable spec_leaves),
+                                                                                        |dynamic_buffer|::as_mut_slice::<|model|::ScalarTermNode>(@mutable scratch_terms),
+                                                                                        |dynamic_buffer|::as_mut_slice::<|model|::IntegerMathTermNode>(@mutable scratch_maths),
+                                                                                        |dynamic_buffer|::as_mut_slice::<|model|::PropositionNode>(@mutable scratch_props),
+                                                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch_prop_children),
+                                                                                        |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                                                                                        |dynamic_buffer|::as_mut_slice::<|model|::ExplicitValueMapping>(@mutable local_map),
+                                                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable comparison_left_stack),
+                                                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable comparison_right_stack),
                                                                                         |model|::transport_steps(slots)
                                                                                     );
-                                                                                    |dyn|::release::<u64>(move cmp_right_stack);
-                                                                                    |dyn|::release::<u64>(move cmp_left_stack);
-                                                                                    |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
-                                                                                    |dyn|::release::<|model|::WorkFrame>(move work_stack);
-                                                                                    |dyn|::release::<u64>(move scratch_prop_children);
-                                                                                    |dyn|::release::<|model|::PropositionNode>(move scratch_props);
-                                                                                    |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
-                                                                                    |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
-                                                                                    |dyn|::release::<u64>(move spec_leaves);
-                                                                                    |dyn|::release::<u64>(move generic_leaves);
+                                                                                    |dynamic_buffer|::release::<u64>(move comparison_right_stack);
+                                                                                    |dynamic_buffer|::release::<u64>(move comparison_left_stack);
+                                                                                    |dynamic_buffer|::release::<|model|::ExplicitValueMapping>(move local_map);
+                                                                                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                                                                                    |dynamic_buffer|::release::<u64>(move scratch_prop_children);
+                                                                                    |dynamic_buffer|::release::<|model|::PropositionNode>(move scratch_props);
+                                                                                    |dynamic_buffer|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
+                                                                                    |dynamic_buffer|::release::<|model|::ScalarTermNode>(move scratch_terms);
+                                                                                    |dynamic_buffer|::release::<u64>(move spec_leaves);
+                                                                                    |dynamic_buffer|::release::<u64>(move generic_leaves);
                                                                                     outcome
                                                                                 }
                                                                             }
@@ -778,7 +778,7 @@ machine pair_requires_try_candidate(
         true -> depth,
         false -> {
             let width: u64 = state.bound_parameters.length;
-            copy_bound_params_step(|dyn|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters), saved, width, 0u64);
+            copy_bound_params_step(|dynamic_buffer|::as_slice::<|model|::BoundValueParameter>(@state.bound_parameters), saved, width, 0u64);
             let unified: bool8 = local_instantiation_unify_proposition(
                 state,
                 specialization_values,
@@ -795,7 +795,7 @@ machine pair_requires_try_candidate(
             );
             match unified {
                 false -> {
-                    let parameters: @mutable [|model|::BoundValueParameter] = |dyn|::as_mut_slice::<|model|::BoundValueParameter>(@mutable state.bound_parameters);
+                    let parameters: @mutable [|model|::BoundValueParameter] = |dynamic_buffer|::as_mut_slice::<|model|::BoundValueParameter>(@mutable state.bound_parameters);
                     match width == parameters.length {
                         true -> {
                             copy_bound_params_step(@saved[..], parameters, width, 0u64);
@@ -871,7 +871,7 @@ machine pair_requires_backtrack_step(
                             match previous_choice < spec_requires_count {
                                 true -> {
                                     taken[previous_choice] = false;
-                                    let parameters: @mutable [|model|::BoundValueParameter] = |dyn|::as_mut_slice::<|model|::BoundValueParameter>(@mutable state.bound_parameters);
+                                    let parameters: @mutable [|model|::BoundValueParameter] = |dynamic_buffer|::as_mut_slice::<|model|::BoundValueParameter>(@mutable state.bound_parameters);
                                     copy_bound_params_step(@snapshots[offset..], parameters, width, 0u64);
                                     frames[depth].chosen_candidate = |model|::INVALID_INDEX;
                                 },
@@ -1016,20 +1016,20 @@ public machine instantiation_pair_requires_clauses_slice(
         },
         _ -> {
             let width: u64 = state.bound_parameters.length;
-            match |dyn|::allocate_zeroed::<|model|::RequiresPairFrame>(generic_requires_count) {
-                |dyn|::CreateOutcome::Failed -> {
+            match |dynamic_buffer|::allocate_zeroed::<|model|::RequiresPairFrame>(generic_requires_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
                     |model|::STATUS_CAPACITY_EXCEEDED
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_choices } -> {
-                    mutable choices: |dyn|::DynamicBuffer<|model|::RequiresPairFrame> = move created_choices;
-                    match |dyn|::allocate_zeroed::<|model|::BoundValueParameter>(generic_requires_count *| width) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|model|::RequiresPairFrame>(move choices);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_choices } -> {
+                    mutable choices: |dynamic_buffer|::DynamicBuffer<|model|::RequiresPairFrame> = move created_choices;
+                    match |dynamic_buffer|::allocate_zeroed::<|model|::BoundValueParameter>(generic_requires_count *| width) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|model|::RequiresPairFrame>(move choices);
                             |model|::STATUS_CAPACITY_EXCEEDED
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as created_history } -> {
-                            mutable history: |dyn|::DynamicBuffer<|model|::BoundValueParameter> = move created_history;
-                            let frames: @mutable [|model|::RequiresPairFrame] = |dyn|::as_mut_slice::<|model|::RequiresPairFrame>(@mutable choices);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_history } -> {
+                            mutable history: |dynamic_buffer|::DynamicBuffer<|model|::BoundValueParameter> = move created_history;
+                            let frames: @mutable [|model|::RequiresPairFrame] = |dynamic_buffer|::as_mut_slice::<|model|::RequiresPairFrame>(@mutable choices);
                             clear_taken_flags_step(taken, spec_requires_count, 0u64);
                             frames[0u64].next_candidate = 0u64;
                             frames[0u64].chosen_candidate = |model|::INVALID_INDEX;
@@ -1052,13 +1052,13 @@ public machine instantiation_pair_requires_clauses_slice(
                                 spec_requires_count,
                                 taken,
                                 frames,
-                                |dyn|::as_mut_slice::<|model|::BoundValueParameter>(@mutable history),
+                                |dynamic_buffer|::as_mut_slice::<|model|::BoundValueParameter>(@mutable history),
                                 width,
                                 0u64,
                                 max_steps
                             );
-                            |dyn|::release::<|model|::BoundValueParameter>(move history);
-                            |dyn|::release::<|model|::RequiresPairFrame>(move choices);
+                            |dynamic_buffer|::release::<|model|::BoundValueParameter>(move history);
+                            |dynamic_buffer|::release::<|model|::RequiresPairFrame>(move choices);
                             outcome
                         }
                     }
@@ -1093,13 +1093,13 @@ machine bind_rigid_types_from_values_step(
                             match spec_slot < specialization_values.length {
                                 false -> |model|::STATUS_FOREIGN_IDENTITY,
                                 true -> {
-                                    let arg: |model|::TypeArgument = |model|::TypeArgument {
+                                    let argument_value: |model|::TypeArgument = |model|::TypeArgument {
                                         kind: |model|::TYPE_ARG_SCALAR,
                                         scalar_type: specialization_values[spec_slot].scalar_type,
                                         has_storage: false,
                                         storage_type_id: 0u64
                                     };
-                                    match |term_transport|::instantiation_bind_type(state, theirs.rigid_type_ordinal, arg) {
+                                    match |term_transport|::instantiation_bind_type(state, theirs.rigid_type_ordinal, argument_value) {
                                         false -> |model|::STATUS_UNSUPPORTED,
                                         true -> bind_rigid_types_from_values_step(state, generic_values, specialization_values, row_index + 1u64)
                                     }
@@ -1135,8 +1135,13 @@ machine bind_width_from_spec_value(
                     match same_int_shape {
                         false -> |model|::STATUS_FOREIGN_IDENTITY,
                         true -> {
-                            let width_lit: |model|::IntegerLiteralValue = |terms_and_equality|::integer_literal_unsigned(actual_type.fixed_bits);
-                            match |term_transport|::instantiation_bind_value_parameter(state, theirs.scalar_type.width_parameter_value_id, u64_type, width_lit) {
+                            let width_literal: |model|::IntegerLiteralValue = |terms_and_equality|::integer_literal_unsigned(actual_type.fixed_bits);
+                            match |term_transport|::instantiation_bind_value_parameter(
+                                    state,
+                                    theirs.scalar_type.width_parameter_value_id,
+                                    u64_type,
+                                    width_literal
+                                ) {
                                 false -> |model|::STATUS_FOREIGN_IDENTITY,
                                 true -> |model|::STATUS_OK
                             }
@@ -1156,8 +1161,8 @@ machine bind_width_from_value_row(
     specialization_values: @[|model|::ValueTableRow],
     theirs: |model|::ValueTableRow
 ) -> u8 {
-    let has_param_width: bool8 = theirs.scalar_type.kind == |model|::SCALAR_KIND_INTEGER && theirs.scalar_type.width_kind == |model|::INT_WIDTH_PARAMETER;
-    let outcome: u8 = match has_param_width {
+    let has_parameter_width: bool8 = theirs.scalar_type.kind == |model|::SCALAR_KIND_INTEGER && theirs.scalar_type.width_kind == |model|::INT_WIDTH_PARAMETER;
+    let outcome: u8 = match has_parameter_width {
         false -> |model|::STATUS_OK,
         true ->
             match theirs.scalar_type.width_owner_machine_id == generic_machine_id {
@@ -1235,7 +1240,7 @@ machine match_structural_params_step(
             match theirs.metadata_fingerprint == mine.metadata_fingerprint {
                 false -> StructuralMatchResult { matched: false, next_visited_count: visited_count },
                 true -> {
-                    let step_res: StructuralMatchResult = instantiation_match_structural_type_slice(
+                    let step_result: StructuralMatchResult = instantiation_match_structural_type_slice(
                         state,
                         generic_machine_id,
                         generic_values,
@@ -1249,8 +1254,8 @@ machine match_structural_params_step(
                         work_pairs,
                         max_structural_steps
                     );
-                    match step_res.matched {
-                        false -> step_res,
+                    match step_result.matched {
+                        false -> step_result,
                         true ->
                             match_structural_params_step(
                                 state,
@@ -1264,7 +1269,7 @@ machine match_structural_params_step(
                                 param_count,
                                 param_index + 1u64,
                                 visited,
-                                step_res.next_visited_count,
+                                step_result.next_visited_count,
                                 work_pairs,
                                 max_structural_steps
                             )
@@ -1363,7 +1368,7 @@ machine instantiation_match_result_shape(
             match generic_summary.result_metadata_fingerprint == spec_summary.result_metadata_fingerprint {
                 false -> false,
                 true -> {
-                    let res_match: StructuralMatchResult = instantiation_match_structural_type_slice(
+                    let result_match: StructuralMatchResult = instantiation_match_structural_type_slice(
                         state,
                         generic_summary.machine_id,
                         generic_values,
@@ -1377,7 +1382,7 @@ machine instantiation_match_result_shape(
                         work_pairs,
                         max_structural_steps
                     );
-                    res_match.matched
+                    result_match.matched
                 }
             },
         false -> !(generic_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL || spec_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL)
@@ -1404,7 +1409,7 @@ machine instantiation_match_structural_signature(
     let outcome: bool8 = match counts_ok {
         false -> false,
         true -> {
-            let params_matched: StructuralMatchResult = match_structural_params_step(
+            let parameters_matched: StructuralMatchResult = match_structural_params_step(
                 state,
                 generic_summary.machine_id,
                 generic_values,
@@ -1420,7 +1425,7 @@ machine instantiation_match_structural_signature(
                 work_pairs,
                 max_structural_steps
             );
-            match params_matched.matched {
+            match parameters_matched.matched {
                 false -> false,
                 true ->
                     instantiation_match_result_shape(
@@ -1432,7 +1437,7 @@ machine instantiation_match_structural_signature(
                         generic_types,
                         specialization_types,
                         visited,
-                        params_matched.next_visited_count,
+                        parameters_matched.next_visited_count,
                         work_pairs,
                         max_structural_steps
                     )
@@ -1560,9 +1565,9 @@ public machine instantiation_build_from_machines_slice(
             out_state.owner_machine_id = generic_summary.machine_id;
             out_state.authored_formal_count = authored;
             out_state.rigid_value_parameter_count = rigid;
-            |dyn|::clear::<|model|::BoundValueParameter>(@mutable out_state.bound_parameters);
-            |dyn|::clear::<|model|::RigidTypeBinding>(@mutable out_state.type_bindings);
-            let rigid_status: u8 = match |dyn|::resize_zeroed_in_place::<|model|::BoundValueParameter>(@mutable out_state.bound_parameters, rigid) {
+            |dynamic_buffer|::clear::<|model|::BoundValueParameter>(@mutable out_state.bound_parameters);
+            |dynamic_buffer|::clear::<|model|::RigidTypeBinding>(@mutable out_state.type_bindings);
+            let rigid_status: u8 = match |dynamic_buffer|::resize_zeroed_in_place::<|model|::BoundValueParameter>(@mutable out_state.bound_parameters, rigid) {
                 false -> |model|::STATUS_CAPACITY_EXCEEDED,
                 true -> bind_rigid_types_from_values_step(out_state, generic_values, specialization_values, 0u64)
             };
@@ -1573,7 +1578,7 @@ public machine instantiation_build_from_machines_slice(
                     match width_status == |model|::STATUS_OK {
                         false -> width_status,
                         true -> {
-                            let sig_ok: bool8 = instantiation_match_structural_signature(
+                            let signature_valid: bool8 = instantiation_match_structural_signature(
                                 out_state,
                                 generic_summary,
                                 spec_summary,
@@ -1587,7 +1592,7 @@ public machine instantiation_build_from_machines_slice(
                                 work_pairs,
                                 max_structural_steps
                             );
-                            match sig_ok {
+                            match signature_valid {
                                 false -> |model|::STATUS_FOREIGN_IDENTITY,
                                 true -> {
                                     let has_membership: bool8 = generic_summary.membership_requires_count > 0u64 || spec_summary.membership_requires_count > 0u64

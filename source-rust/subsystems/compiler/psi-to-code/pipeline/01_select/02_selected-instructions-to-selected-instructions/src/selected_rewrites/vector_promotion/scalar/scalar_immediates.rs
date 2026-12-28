@@ -79,10 +79,10 @@ fn clear_dst_facts(
 }
 
 #[inline]
-fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
-    inst.kind.is_call_or_barrier()
-        || inst.kind.effect().may_trap
-        || inst.provenance.has_any_obligations()
+fn is_work_motion_barrier(instruction: &SelectedInstruction) -> bool {
+    instruction.kind.is_call_or_barrier()
+        || instruction.kind.effect().may_trap
+        || instruction.provenance.has_any_obligations()
 }
 
 #[inline]

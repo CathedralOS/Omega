@@ -166,18 +166,18 @@ pub(super) fn emit_pos_homomorphisms(
                 (id int_type, (call bridge.pos_to_int, (call arith.pos_succ, (var a_))),
                     (call core.int_succ, (call bridge.pos_to_int, (var a_)))));
             let c0 = (lam [r: bin_pos_type] {
-                let ih_ty = (id int_type, (call bridge.pos_to_int, (call arith.pos_succ, (var r))),
+                let induction_hypothesis_type = (id int_type, (call bridge.pos_to_int, (call arith.pos_succ, (var r))),
                     (call core.int_succ, (call bridge.pos_to_int, (var r))));
-                (lam [_ih: ih_ty] {
+                (lam [_ih: induction_hypothesis_type] {
                     let pr = (call bridge.pos_to_int, (var r));
                     (sym int_type, (call core.int_succ, (call core.int_double, pr)), (call core.int_odd, pr),
                         (expr succ_double(builder, pr)))
                 })
             });
             let cx1 = (lam [r: bin_pos_type] {
-                let ih_ty = (id int_type, (call bridge.pos_to_int, (call arith.pos_succ, (var r))),
+                let induction_hypothesis_type = (id int_type, (call bridge.pos_to_int, (call arith.pos_succ, (var r))),
                     (call core.int_succ, (call bridge.pos_to_int, (var r))));
-                (lam [ih: ih_ty] {
+                (lam [ih: induction_hypothesis_type] {
                     let pr = (call bridge.pos_to_int, (var r));
                     let e1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_double, (var _w))),
                         (call bridge.pos_to_int, (call arith.pos_succ, (var r))), (call core.int_succ, pr),
@@ -218,9 +218,9 @@ pub(super) fn emit_pos_homomorphisms(
         }),
     ]
         (pi [y: bin_pos_type] {
-            let x2 = (shift value_term, 0, 2);
-            (id int_type, (call bridge.pos_to_int, (call arith.pos_add_carry, x2, (var y))),
-                (call core.int_succ, (call core.int_add, (call bridge.pos_to_int, x2), (call bridge.pos_to_int, (var y)))))
+            let shifted_term_2 = (shift value_term, 0, 2);
+            (id int_type, (call bridge.pos_to_int, (call arith.pos_add_carry, shifted_term_2, (var y))),
+                (call core.int_succ, (call core.int_add, (call bridge.pos_to_int, shifted_term_2), (call bridge.pos_to_int, (var y)))))
         }))));
                 let add_one_l = (expr |builder: &Builder<'_>, bin_int_term: TermHandle| kernel_term!(builder, {
         let one = (decl core.int_one);
@@ -254,7 +254,7 @@ pub(super) fn emit_pos_homomorphisms(
                                         (call core.int_succ, pb), (call pos_to_int_succ, (var b_)));
                                     let e2 = (sym int_type, (call core.int_succ, (call core.int_odd, pb)), (call core.int_double, (call core.int_succ, pb)),
                                         (expr succ_odd(builder, pb)));
-                                    let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pb),
+                                    let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pb),
                                         (call core.int_succ, dpb),
                                         (sym int_type, (call core.int_succ, dpb), (call core.int_odd, pb), (expr succ_double(builder, pb))));
                                     let e4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_succ, dpb),
@@ -264,7 +264,7 @@ pub(super) fn emit_pos_homomorphisms(
                                     (trans_chain int_type, (call core.int_double, (call bridge.pos_to_int, (call arith.pos_succ, (var b_)))),
                                         [(call core.int_double, (call core.int_succ, pb)), e1],
                                         [(call core.int_succ, (call core.int_odd, pb)), e2],
-                                        [(call core.int_succ, (call core.int_succ, dpb)), e3],
+                                        [(call core.int_succ, (call core.int_succ, dpb)), congruence_proof_3],
                                         [(call core.int_succ, (call core.int_add, (decl core.int_one), dpb)), e4])
                                 })
                             });
@@ -280,7 +280,7 @@ pub(super) fn emit_pos_homomorphisms(
                                     let e2 = (sym int_type, (call core.int_succ, (call core.int_double, (call core.int_succ, pb))),
                                         (call core.int_odd, (call core.int_succ, pb)),
                                         (expr succ_double(builder, kernel_term!(builder, (call core.int_succ, pb)))));
-                                    let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
+                                    let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
                                         (call core.int_double, (call core.int_succ, pb)), (call core.int_succ, opb),
                                         (sym int_type, (call core.int_succ, opb), (call core.int_double, (call core.int_succ, pb)),
                                             (expr succ_odd(builder, pb))));
@@ -291,7 +291,7 @@ pub(super) fn emit_pos_homomorphisms(
                                     (trans_chain int_type, (call core.int_odd, (call bridge.pos_to_int, (call arith.pos_succ, (var b_)))),
                                         [(call core.int_odd, (call core.int_succ, pb)), e1],
                                         [(call core.int_succ, (call core.int_double, (call core.int_succ, pb))), e2],
-                                        [(call core.int_succ, (call core.int_succ, opb)), e3],
+                                        [(call core.int_succ, (call core.int_succ, opb)), congruence_proof_3],
                                         [(call core.int_succ, (call core.int_add, (decl core.int_one), opb)), e4])
                                 })
                             });
@@ -368,13 +368,13 @@ pub(super) fn emit_pos_homomorphisms(
                                     (call core.int_succ, pa), (call pos_to_int_succ, (var a)));
                                 let e2 = (sym int_type, (call core.int_succ, (call core.int_odd, pa)), (call core.int_double, (call core.int_succ, pa)),
                                     (expr succ_odd(builder, pa)));
-                                let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pa),
+                                let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pa),
                                     (call core.int_succ, dpa),
                                     (sym int_type, (call core.int_succ, dpa), (call core.int_odd, pa), (expr succ_double(builder, pa))));
                                 (trans_chain int_type, (call core.int_double, (call bridge.pos_to_int, (call arith.pos_succ, (var a)))),
                                     [(call core.int_double, (call core.int_succ, pa)), e1],
                                     [(call core.int_succ, (call core.int_odd, pa)), e2],
-                                    [(call core.int_succ, (call core.int_add, dpa, (decl core.int_one))), e3])
+                                    [(call core.int_succ, (call core.int_add, dpa, (decl core.int_one))), congruence_proof_3])
                             };
                             let y0 = (lam [b_: bin_pos_type] {
                                 let ih_y = (id int_type, (call bridge.pos_to_int, (call arith.pos_add_carry, (call ops.pos_x0, (var a)), (var b_))),
@@ -389,14 +389,14 @@ pub(super) fn emit_pos_homomorphisms(
                                         (apply (fst (var ih)), (var b_)));
                                     let e2 = (sym int_type, (call core.int_succ, (call core.int_double, pab)), (call core.int_odd, pab),
                                         (expr succ_double(builder, pab)));
-                                    let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_double, pab),
+                                    let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_double, pab),
                                         (call core.int_add, (call core.int_double, pa), (call core.int_double, pb)),
                                         (sym int_type, (call core.int_add, (call core.int_double, pa), (call core.int_double, pb)),
                                             (call core.int_double, pab), (expr add_dd(builder, pa, pb))));
                                     (trans_chain int_type, (call core.int_odd, (call bridge.pos_to_int, (call arith.pos_add, (var a), (var b_)))),
                                         [(call core.int_odd, pab), e1],
                                         [(call core.int_succ, (call core.int_double, pab)), e2],
-                                        [(call core.int_succ, (call core.int_add, (call core.int_double, pa), (call core.int_double, pb))), e3])
+                                        [(call core.int_succ, (call core.int_add, (call core.int_double, pa), (call core.int_double, pb))), congruence_proof_3])
                                 })
                             });
                             let yx1 = (lam [b_: bin_pos_type] {
@@ -412,7 +412,7 @@ pub(super) fn emit_pos_homomorphisms(
                                         (call core.int_succ, pab), (apply (snd (var ih)), (var b_)));
                                     let e2 = (sym int_type, (call core.int_succ, (call core.int_odd, pab)), (call core.int_double, (call core.int_succ, pab)),
                                         (expr succ_odd(builder, pab)));
-                                    let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pab),
+                                    let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pab),
                                         (call core.int_add, (call core.int_double, pa), (call core.int_odd, pb)),
                                         (sym int_type, (call core.int_add, (call core.int_double, pa), (call core.int_odd, pb)),
                                             (call core.int_odd, pab), (expr add_do(builder, pa, pb))));
@@ -420,7 +420,7 @@ pub(super) fn emit_pos_homomorphisms(
                                         (call core.int_double, (call bridge.pos_to_int, (call arith.pos_add_carry, (var a), (var b_)))),
                                         [(call core.int_double, (call core.int_succ, pab)), e1],
                                         [(call core.int_succ, (call core.int_odd, pab)), e2],
-                                        [(call core.int_succ, (call core.int_add, (call core.int_double, pa), (call core.int_odd, pb))), e3])
+                                        [(call core.int_succ, (call core.int_add, (call core.int_double, pa), (call core.int_odd, pb))), congruence_proof_3])
                                 })
                             });
                             (apply prec, my, y1, y0, yx1, (var y))
@@ -498,7 +498,7 @@ pub(super) fn emit_pos_homomorphisms(
                                 let e2 = (sym int_type, (call core.int_succ, (call core.int_double, (call core.int_succ, pa))),
                                     (call core.int_odd, (call core.int_succ, pa)),
                                     (expr succ_double(builder, kernel_term!(builder, (call core.int_succ, pa)))));
-                                let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
+                                let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
                                     (call core.int_double, (call core.int_succ, pa)),
                                     (call core.int_succ, (call core.int_odd, pa)),
                                     (sym int_type, (call core.int_succ, (call core.int_odd, pa)), (call core.int_double, (call core.int_succ, pa)),
@@ -506,7 +506,7 @@ pub(super) fn emit_pos_homomorphisms(
                                 (trans_chain int_type, (call core.int_odd, (call bridge.pos_to_int, (call arith.pos_succ, (var a)))),
                                     [(call core.int_odd, (call core.int_succ, pa)), e1],
                                     [(call core.int_succ, (call core.int_double, (call core.int_succ, pa))), e2],
-                                    [(call core.int_succ, (call core.int_add, (call core.int_odd, pa), (decl core.int_one))), e3])
+                                    [(call core.int_succ, (call core.int_add, (call core.int_odd, pa), (decl core.int_one))), congruence_proof_3])
                             };
                             let y0 = (lam [b_: bin_pos_type] {
                                 let ih_y = (id int_type, (call bridge.pos_to_int, (call arith.pos_add_carry, (call ops.pos_x1, (var a)), (var b_))),
@@ -521,7 +521,7 @@ pub(super) fn emit_pos_homomorphisms(
                                         (call core.int_succ, pab), (apply (snd (var ih)), (var b_)));
                                     let e2 = (sym int_type, (call core.int_succ, (call core.int_odd, pab)), (call core.int_double, (call core.int_succ, pab)),
                                         (expr succ_odd(builder, pab)));
-                                    let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pab),
+                                    let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_odd, pab),
                                         (call core.int_add, (call core.int_odd, pa), (call core.int_double, pb)),
                                         (sym int_type, (call core.int_add, (call core.int_odd, pa), (call core.int_double, pb)),
                                             (call core.int_odd, pab), (expr add_od(builder, pa, pb))));
@@ -529,7 +529,7 @@ pub(super) fn emit_pos_homomorphisms(
                                         (call core.int_double, (call bridge.pos_to_int, (call arith.pos_add_carry, (var a), (var b_)))),
                                         [(call core.int_double, (call core.int_succ, pab)), e1],
                                         [(call core.int_succ, (call core.int_odd, pab)), e2],
-                                        [(call core.int_succ, (call core.int_add, (call core.int_odd, pa), (call core.int_double, pb))), e3])
+                                        [(call core.int_succ, (call core.int_add, (call core.int_odd, pa), (call core.int_double, pb))), congruence_proof_3])
                                 })
                             });
                             let yx1 = (lam [b_: bin_pos_type] {
@@ -546,7 +546,7 @@ pub(super) fn emit_pos_homomorphisms(
                                     let e2 = (sym int_type, (call core.int_succ, (call core.int_double, (call core.int_succ, pab))),
                                         (call core.int_odd, (call core.int_succ, pab)),
                                         (expr succ_double(builder, kernel_term!(builder, (call core.int_succ, pab)))));
-                                    let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
+                                    let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))),
                                         (call core.int_double, (call core.int_succ, pab)),
                                         (call core.int_add, (call core.int_odd, pa), (call core.int_odd, pb)),
                                         (sym int_type, (call core.int_add, (call core.int_odd, pa), (call core.int_odd, pb)),
@@ -556,7 +556,7 @@ pub(super) fn emit_pos_homomorphisms(
                                         (call core.int_odd, (call bridge.pos_to_int, (call arith.pos_add_carry, (var a), (var b_)))),
                                         [(call core.int_odd, (call core.int_succ, pab)), e1],
                                         [(call core.int_succ, (call core.int_double, (call core.int_succ, pab))), e2],
-                                        [(call core.int_succ, (call core.int_add, (call core.int_odd, pa), (call core.int_odd, pb))), e3])
+                                        [(call core.int_succ, (call core.int_add, (call core.int_odd, pa), (call core.int_odd, pb))), congruence_proof_3])
                                 })
                             });
                             (apply prec, my, y1, y0, yx1, (var y))
@@ -594,9 +594,9 @@ pub(super) fn emit_pos_homomorphisms(
                 (sym int_type, (call core.int_mul, (decl core.int_one), py), py, (call mul_laws.int_mul_one_left, py))
             };
             let c0 = (lam [a: bin_pos_type] {
-                let ih_ty = (id int_type, (call bridge.pos_to_int, (call arith.pos_mul, (var a), (var y))),
+                let induction_hypothesis_type = (id int_type, (call bridge.pos_to_int, (call arith.pos_mul, (var a), (var y))),
                     (call core.int_mul, (call bridge.pos_to_int, (var a)), (call bridge.pos_to_int, (var y))));
-                (lam [ih: ih_ty] {
+                (lam [ih: induction_hypothesis_type] {
                     let pa = (call bridge.pos_to_int, (var a));
                     let py = (call bridge.pos_to_int, (var y));
                     let e1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_double, (var _w))),
@@ -611,9 +611,9 @@ pub(super) fn emit_pos_homomorphisms(
                 })
             });
             let cx1 = (lam [a: bin_pos_type] {
-                let ih_ty = (id int_type, (call bridge.pos_to_int, (call arith.pos_mul, (var a), (var y))),
+                let induction_hypothesis_type = (id int_type, (call bridge.pos_to_int, (call arith.pos_mul, (var a), (var y))),
                     (call core.int_mul, (call bridge.pos_to_int, (var a)), (call bridge.pos_to_int, (var y))));
-                (lam [ih: ih_ty] {
+                (lam [ih: induction_hypothesis_type] {
                     let pa = (call bridge.pos_to_int, (var a));
                     let py = (call bridge.pos_to_int, (var y));
                     let dpa = (call core.int_double, pa);
@@ -622,22 +622,22 @@ pub(super) fn emit_pos_homomorphisms(
                         (lam [_w: int_type]
                             (call core.int_add, (call bridge.pos_to_int, (var y)), (call core.int_double, (var _w)))),
                         (call bridge.pos_to_int, ay), (call core.int_mul, pa, py), (var ih));
-                    let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (call bridge.pos_to_int, (var y)), (var _w))),
+                    let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (call bridge.pos_to_int, (var y)), (var _w))),
                         (call core.int_double, (call core.int_mul, pa, py)), (call core.int_mul, dpa, py),
                         (sym int_type, (call core.int_mul, dpa, py), (call core.int_double, (call core.int_mul, pa, py)),
                             (call mul_laws.int_double_mul, pa, py)));
-                    let e5 = (sym int_type, (call core.int_mul, (call core.int_succ, dpa), py),
+                    let symmetry_proof_5 = (sym int_type, (call core.int_mul, (call core.int_succ, dpa), py),
                         (call core.int_add, (call core.int_mul, dpa, py), py),
                         (call mul_laws.int_mul_succ_left, dpa, py));
-                    let e6 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_mul, (var _w), (call bridge.pos_to_int, (var y)))),
+                    let congruence_proof_6 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_mul, (var _w), (call bridge.pos_to_int, (var y)))),
                         (call core.int_succ, dpa), (call core.int_odd, pa), (expr succ_double(builder, pa)));
                     (trans_chain int_type, (call bridge.pos_to_int, (call arith.pos_add, (var y), (call ops.pos_x0, ay))),
                         [(call core.int_add, py, (call core.int_double, (call bridge.pos_to_int, ay))), (call pos_to_int_add, (var y), (call ops.pos_x0, ay))],
                         [(call core.int_add, py, (call core.int_double, (call core.int_mul, pa, py))), e2],
-                        [(call core.int_add, py, (call core.int_mul, dpa, py)), e3],
+                        [(call core.int_add, py, (call core.int_mul, dpa, py)), congruence_proof_3],
                         [(call core.int_add, (call core.int_mul, dpa, py), py), (call order_laws.int_add_comm, py, (call core.int_mul, dpa, py))],
-                        [(call core.int_mul, (call core.int_succ, dpa), py), e5],
-                        [(call core.int_mul, (call core.int_odd, pa), py), e6])
+                        [(call core.int_mul, (call core.int_succ, dpa), py), symmetry_proof_5],
+                        [(call core.int_mul, (call core.int_odd, pa), py), congruence_proof_6])
                 })
             });
             (apply prec, mx, c1, c0, cx1, (var x))
@@ -657,14 +657,14 @@ pub(super) fn emit_pos_homomorphisms(
             ] {
                 let pr = (call bridge.pos_to_int, (var r));
                 let zero_int = (decl core.int_zero);
-                let p1 = (call order_laws.int_add_monotone_both, (decl core.int_one), pr, zero_int, pr, (var ih),
+                let multi_argument_application_1 = (call order_laws.int_add_monotone_both, (decl core.int_one), pr, zero_int, pr, (var ih),
                     (call order_laws.int_lt_to_le, zero_int, pr, (var ih)));
-                let p2 = (call order_laws.int_le_subst_left, (call core.int_add, (decl core.int_one), zero_int), (decl core.int_one),
-                    (call core.int_add, pr, pr), (call order_laws.int_add_zero_right, (decl core.int_one)), p1);
+                let multi_argument_application_2 = (call order_laws.int_le_subst_left, (call core.int_add, (decl core.int_one), zero_int), (decl core.int_one),
+                    (call core.int_add, pr, pr), (call order_laws.int_add_zero_right, (decl core.int_one)), multi_argument_application_1);
                 (call order_laws.int_le_subst_right, (decl core.int_one), (call core.int_add, pr, pr),
                     (call core.int_double, pr),
                     (sym int_type, (call core.int_double, pr), (call core.int_add, pr, pr), (call order_laws.int_double_eq_add, pr)),
-                    p2)
+                    multi_argument_application_2)
             });
             let cx1 = (lam [
                 r: bin_pos_type,
@@ -673,15 +673,15 @@ pub(super) fn emit_pos_homomorphisms(
                 let pr = (call bridge.pos_to_int, (var r));
                 let zero_int = (decl core.int_zero);
                 let dpr = (call core.int_double, pr);
-                let le0 = (call order_laws.int_lt_to_le, zero_int, pr, (var ih));
+                let multi_argument_application_0 = (call order_laws.int_lt_to_le, zero_int, pr, (var ih));
                 let d_nn = (call order_laws.int_le_subst_right, zero_int, (call core.int_add, pr, pr), dpr,
                     (sym int_type, dpr, (call core.int_add, pr, pr), (call order_laws.int_double_eq_add, pr)),
-                    (call order_laws.int_add_monotone_both, zero_int, pr, zero_int, pr, le0, le0));
-                let p1 = (call order_laws.int_add_monotone_both, zero_int, dpr, (decl core.int_one), (decl core.int_one), d_nn,
+                    (call order_laws.int_add_monotone_both, zero_int, pr, zero_int, pr, multi_argument_application_0, multi_argument_application_0));
+                let multi_argument_application_1 = (call order_laws.int_add_monotone_both, zero_int, dpr, (decl core.int_one), (decl core.int_one), d_nn,
                     (call order_laws.int_le_refl, (decl core.int_one)));
                 (call order_laws.int_le_subst_right, (call core.int_add, zero_int, (decl core.int_one)),
                     (call core.int_add, dpr, (decl core.int_one)), (call core.int_odd, pr),
-                    (expr succ_double(builder, pr)), p1)
+                    (expr succ_double(builder, pr)), multi_argument_application_1)
             });
             (apply prec,
                 (lam [a_: bin_pos_type]

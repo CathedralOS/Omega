@@ -60,11 +60,11 @@ pub(crate) fn lower_plan_functions(
     Vec<Diagnostic>,
 > {
     let is_memory64 = layouts.is_memory64;
-    let addr_ty = arena.addr_val_type();
+    let address_type = arena.addr_val_type();
     let imported_count = import_plan.imports.len() as u32;
 
     let mut fn_metas = FlatIdMap::new();
-    for (idx, func) in plan.functions.iter().enumerate() {
+    for (function_index, func) in plan.functions.iter().enumerate() {
         let meta = compute_function_meta(
             func,
             layouts,
@@ -72,7 +72,7 @@ pub(crate) fn lower_plan_functions(
                 .function(func.machine)
                 .ok_or_else(|| vec![Diagnostic::error("missing stack function ABI")])?
                 .1,
-            imported_count + idx as u32,
+            imported_count + function_index as u32,
             types,
         );
         fn_metas.insert(func.machine, meta);
@@ -129,13 +129,13 @@ pub(crate) fn lower_plan_functions(
         &fixed_activations,
         &installed_calls,
     );
-    let step_type_idx = if worker_order.is_empty() {
+    let step_type_index = if worker_order.is_empty() {
         0
     } else {
         intern_type_vec(
             types,
             FuncType {
-                params: vec![addr_ty],
+                params: vec![address_type],
                 results: vec![ValType::I32],
             },
         )
@@ -143,23 +143,23 @@ pub(crate) fn lower_plan_functions(
     let mut worker_step_fn_indices: FlatIdMap<MachineId, u32> = FlatIdMap::new();
     let mut worker_step_idx_list: Vec<(MachineId, u32)> = Vec::with_capacity(worker_order.len());
     for (k, &mid) in worker_order.iter().enumerate() {
-        let step_idx = imported_count + plan.functions.len() as u32 + k as u32;
-        worker_step_fn_indices.insert(mid, step_idx);
-        worker_step_idx_list.push((mid, step_idx));
+        let step_index = imported_count + plan.functions.len() as u32 + k as u32;
+        worker_step_fn_indices.insert(mid, step_index);
+        worker_step_idx_list.push((mid, step_index));
     }
 
-    let func_by_machine: FlatIdMap<MachineId, &AbstractFunction> =
+    let function_by_machine: FlatIdMap<MachineId, &AbstractFunction> =
         plan.functions.iter().map(|f| (f.machine, f)).collect();
     let mut worker_layouts: FlatIdMap<MachineId, WorkerCoroutineLayout> = FlatIdMap::new();
     let mut worker_step_defs: Vec<DefinedFunction> = Vec::with_capacity(worker_order.len());
-    for (mid, step_idx) in worker_step_idx_list {
-        let func = func_by_machine[&mid];
+    for (mid, step_index) in worker_step_idx_list {
+        let func = function_by_machine[&mid];
         let meta = &fn_metas[&mid];
         let (step_def, layout) = crate::wasm::lower::coroutine::lower_worker_coroutine(
             func,
             meta,
-            step_idx,
-            step_type_idx,
+            step_index,
+            step_type_index,
             plan,
             import_plan,
             &fixed_activations,
@@ -172,7 +172,7 @@ pub(crate) fn lower_plan_functions(
             arena,
             stack_limit,
             is_memory64,
-            addr_ty,
+            address_type,
             types,
         )?;
         worker_layouts.insert(mid, layout);
@@ -213,7 +213,7 @@ pub(crate) fn lower_plan_functions(
             arena,
             stack_limit,
             is_memory64,
-            addr_ty,
+            address_type,
             types,
         )?;
         lowered_frame_sizes.push((func.machine, frame_size));
@@ -255,32 +255,35 @@ pub(in crate::wasm::lower) fn machine_for_descriptor(
 }
 
 pub(in crate::wasm::lower) fn compute_function_meta(
-    func: &AbstractFunction,
+    function: &AbstractFunction,
     layouts: &WasmLayouts,
     uninhabited: bool,
     wasm_func_idx: u32,
     types: &mut Vec<FuncType>,
 ) -> CompiledFunctionMeta {
     let is_memory64 = layouts.is_memory64;
-    let addr_ty = if is_memory64 {
+    let address_type = if is_memory64 {
         ValType::I64
     } else {
         ValType::I32
     };
 
     let mut params = Vec::with_capacity(
-        func.parameters.len()
-            + func.structural_parameters.len()
-            + usize::from(matches!(func.result, AbstractFunctionResult::Structural(_))),
+        function.parameters.len()
+            + function.structural_parameters.len()
+            + usize::from(matches!(
+                function.result,
+                AbstractFunctionResult::Structural(_)
+            )),
     );
-    for p in func.parameters.iter() {
-        params.push(scalar_to_val_type(p.scalar_type, is_memory64));
+    for parameter in function.parameters.iter() {
+        params.push(scalar_to_val_type(parameter.scalar_type, is_memory64));
     }
-    for _ in func.structural_parameters.iter() {
-        params.push(addr_ty);
+    for _ in function.structural_parameters.iter() {
+        params.push(address_type);
     }
 
-    let (results, result_scalar, sret_size) = match &func.result {
+    let (results, result_scalar, sret_size) = match &function.result {
         AbstractFunctionResult::Unit => (Vec::new(), None, None),
         AbstractFunctionResult::Scalar(r) => (
             vec![scalar_to_val_type(r.scalar_type, is_memory64)],
@@ -294,7 +297,7 @@ pub(in crate::wasm::lower) fn compute_function_meta(
                 let sz = layouts
                     .get(s.structural_type)
                     .map_or(layouts.pointer_size, |l| l.size.max(1));
-                params.push(addr_ty);
+                params.push(address_type);
                 (Vec::new(), None, Some(sz))
             }
         }
@@ -304,7 +307,7 @@ pub(in crate::wasm::lower) fn compute_function_meta(
     let type_idx = intern_type_ref(types, &sig);
 
     CompiledFunctionMeta {
-        machine_id: func.machine,
+        machine_id: function.machine,
         wasm_func_idx,
         type_idx,
         sig,
@@ -368,8 +371,8 @@ pub(in crate::wasm::lower) struct CoroCtx {
 }
 
 impl crate::wasm::simd::SimdScratchAlloc for FnLowerCtx<'_> {
-    fn alloc_local(&mut self, ty: ValType) -> u32 {
-        FnLowerCtx::alloc_local(self, ty)
+    fn alloc_local(&mut self, value_type: ValType) -> u32 {
+        FnLowerCtx::alloc_local(self, value_type)
     }
 
     fn is_memory64(&self) -> bool {
@@ -398,16 +401,16 @@ impl<'a> FnLowerCtx<'a> {
     pub(in crate::wasm::lower) fn push_value_as_i64(
         &mut self,
         vid: ValueId,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         let vt = self.value_val_type(vid, ValType::I64);
         let loc = self.get_value_local(vid, vt);
-        out.push(Instruction::LocalGet(loc));
+        output_instructions.push(Instruction::LocalGet(loc));
         if vt == ValType::I32 {
             let signed = self.value_scalars.get(&vid).is_some_and(
                 |s| matches!(s, ScalarType::Integer(it) if it.sign() == IntegerSign::Signed),
             );
-            out.push(if signed {
+            output_instructions.push(if signed {
                 Instruction::I64ExtendI32S
             } else {
                 Instruction::I64ExtendI32U
@@ -418,17 +421,17 @@ impl<'a> FnLowerCtx<'a> {
     pub(in crate::wasm::lower) fn push_value_as_addr_unchecked(
         &mut self,
         vid: ValueId,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         let vt = self.value_val_type(vid, self.addr_ty);
         let loc = self.get_value_local(vid, vt);
-        out.push(Instruction::LocalGet(loc));
+        output_instructions.push(Instruction::LocalGet(loc));
         match (vt, self.is_memory64) {
             (ValType::I64, false) => {
-                out.push(Instruction::I32WrapI64);
+                output_instructions.push(Instruction::I32WrapI64);
             }
             (ValType::I32, true) => {
-                out.push(Instruction::I64ExtendI32U);
+                output_instructions.push(Instruction::I64ExtendI32U);
             }
             _ => {}
         }
@@ -437,17 +440,21 @@ impl<'a> FnLowerCtx<'a> {
     pub(in crate::wasm::lower) fn push_value_as_addr(
         &mut self,
         vid: ValueId,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         let vt = self.value_val_type(vid, self.addr_ty);
         let loc = self.get_value_local(vid, vt);
-        out.push(Instruction::LocalGet(loc));
+        output_instructions.push(Instruction::LocalGet(loc));
         match (vt, self.is_memory64) {
             (ValType::I64, false) => {
-                crate::wasm::memory64::emit_checked_u64_to_addr(false, self.tmp_i64_b, out);
+                crate::wasm::memory64::emit_checked_u64_to_addr(
+                    false,
+                    self.tmp_i64_b,
+                    output_instructions,
+                );
             }
             (ValType::I32, true) => {
-                out.push(Instruction::I64ExtendI32U);
+                output_instructions.push(Instruction::I64ExtendI32U);
             }
             _ => {}
         }
@@ -457,24 +464,24 @@ impl<'a> FnLowerCtx<'a> {
         &mut self,
         vid: ValueId,
         target_vt: ValType,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         let vt = self.value_val_type(vid, target_vt);
         let loc = self.get_value_local(vid, vt);
-        out.push(Instruction::LocalGet(loc));
+        output_instructions.push(Instruction::LocalGet(loc));
         match (vt, target_vt) {
             (ValType::I32, ValType::I64) => {
                 let signed = self.value_scalars.get(&vid).is_some_and(
                     |s| matches!(s, ScalarType::Integer(it) if it.sign() == IntegerSign::Signed),
                 );
-                out.push(if signed {
+                output_instructions.push(if signed {
                     Instruction::I64ExtendI32S
                 } else {
                     Instruction::I64ExtendI32U
                 });
             }
             (ValType::I64, ValType::I32) => {
-                crate::wasm::memory64::emit_checked_u64_to_i32(self.tmp_i64_b, out);
+                crate::wasm::memory64::emit_checked_u64_to_i32(self.tmp_i64_b, output_instructions);
             }
             _ => {}
         }
@@ -484,31 +491,34 @@ impl<'a> FnLowerCtx<'a> {
         &mut self,
         vid: ValueId,
         target_vt: ValType,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) -> u32 {
         if let Some(&(loc, actual_vt)) = self.value_locals.get(&vid) {
             if actual_vt == target_vt {
                 return loc;
             }
             let cast_loc = self.alloc_local(target_vt);
-            out.push(Instruction::LocalGet(loc));
+            output_instructions.push(Instruction::LocalGet(loc));
             match (actual_vt, target_vt) {
                 (ValType::I32, ValType::I64) => {
                     let signed = self.value_scalars.get(&vid).is_some_and(|s| {
                         matches!(s, ScalarType::Integer(it) if it.sign() == IntegerSign::Signed)
                     });
-                    out.push(if signed {
+                    output_instructions.push(if signed {
                         Instruction::I64ExtendI32S
                     } else {
                         Instruction::I64ExtendI32U
                     });
                 }
                 (ValType::I64, ValType::I32) => {
-                    crate::wasm::memory64::emit_checked_u64_to_i32(self.tmp_i64_b, out);
+                    crate::wasm::memory64::emit_checked_u64_to_i32(
+                        self.tmp_i64_b,
+                        output_instructions,
+                    );
                 }
                 _ => {}
             }
-            out.push(Instruction::LocalSet(cast_loc));
+            output_instructions.push(Instruction::LocalSet(cast_loc));
             return cast_loc;
         }
         self.get_value_local(vid, target_vt)
@@ -518,15 +528,15 @@ impl<'a> FnLowerCtx<'a> {
         &mut self,
         place: PlaceId,
         path: &[StructuralPathSegment],
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) -> u32 {
-        let (off, _, _) = self.resolve_projection_addr(place, path, out);
+        let (off, _, _) = self.resolve_projection_addr(place, path, output_instructions);
         if off > 0 {
-            emit_addr_const(off, self.is_memory64, out);
-            emit_addr_add(self.is_memory64, out);
+            emit_addr_const(off, self.is_memory64, output_instructions);
+            emit_addr_add(self.is_memory64, output_instructions);
         }
         let ptr_loc = self.alloc_local(self.addr_ty);
-        out.push(Instruction::LocalSet(ptr_loc));
+        output_instructions.push(Instruction::LocalSet(ptr_loc));
         ptr_loc
     }
 
@@ -559,22 +569,22 @@ impl<'a> FnLowerCtx<'a> {
     pub(in crate::wasm::lower) fn get_value_local(
         &mut self,
         vid: ValueId,
-        fallback_ty: ValType,
+        fallback_type: ValType,
     ) -> u32 {
         if let Some(&(loc, _)) = self.value_locals.get(&vid) {
             loc
         } else {
-            self.bind_value(vid, fallback_ty)
+            self.bind_value(vid, fallback_type)
         }
     }
 
     pub(in crate::wasm::lower) fn record_place_ptr(
         &mut self,
         place: PlaceId,
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         if let Some(&param_ptr_loc) = self.place_ptr_locals.get(&place) {
-            out.push(Instruction::LocalGet(param_ptr_loc));
+            output_instructions.push(Instruction::LocalGet(param_ptr_loc));
             return;
         }
         let slot = if let Some(&s) = self.frame.slots.get(&place) {
@@ -601,10 +611,10 @@ impl<'a> FnLowerCtx<'a> {
             };
             self.frame.alloc_place(place, size, align, st, sc)
         };
-        out.push(Instruction::LocalGet(self.frame_ptr_local));
+        output_instructions.push(Instruction::LocalGet(self.frame_ptr_local));
         if slot.offset > 0 {
-            emit_addr_const(slot.offset, self.is_memory64, out);
-            emit_addr_add(self.is_memory64, out);
+            emit_addr_const(slot.offset, self.is_memory64, output_instructions);
+            emit_addr_add(self.is_memory64, output_instructions);
         }
     }
 
@@ -612,20 +622,20 @@ impl<'a> FnLowerCtx<'a> {
         &mut self,
         place: PlaceId,
         path: &[StructuralPathSegment],
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) -> (u64, Option<StructuralTypeId>, Option<ScalarType>) {
-        self.record_place_ptr(place, out);
-        let cur_ty = self.place_types.get(&place).copied();
+        self.record_place_ptr(place, output_instructions);
+        let current_type = self.place_types.get(&place).copied();
         let cur_scalar = self.place_scalars.get(&place).copied();
-        self.resolve_path_from(cur_ty, cur_scalar, path, out)
+        self.resolve_path_from(current_type, cur_scalar, path, output_instructions)
     }
 
     pub(in crate::wasm::lower) fn resolve_path_from(
         &mut self,
-        mut cur_ty: Option<StructuralTypeId>,
+        mut current_type: Option<StructuralTypeId>,
         mut cur_scalar: Option<ScalarType>,
         path: &[StructuralPathSegment],
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) -> (u64, Option<StructuralTypeId>, Option<ScalarType>) {
         let mut cur_case: Option<StructuralCaseId> = None;
         let mut offset_acc = 0u64;
@@ -636,7 +646,7 @@ impl<'a> FnLowerCtx<'a> {
                     cur_case = Some(*case_id);
                 }
                 StructuralPathSegment::Field(ident_idx) => {
-                    if let Some(tid) = cur_ty
+                    if let Some(tid) = current_type
                         && let Some(decl) = terminal_psi::find_structural_type(
                             &self.body_plan.structural_types,
                             tid,
@@ -651,7 +661,7 @@ impl<'a> FnLowerCtx<'a> {
                             resolve_field_in_layout(self.layouts, tid, cur_case, fdecl.id)
                     {
                         offset_acc += foff;
-                        cur_ty = fty.as_structural();
+                        current_type = fty.as_structural();
                         cur_scalar = fty.scalar_type();
                         cur_case = None;
                     }
@@ -663,16 +673,16 @@ impl<'a> FnLowerCtx<'a> {
                         elem_scalar,
                         is_indirect_view,
                         inline_data_offset,
-                    )) = self.resolve_element_indexing(cur_ty)
+                    )) = self.resolve_element_indexing(current_type)
                     {
                         if is_indirect_view {
-                            emit_addr_load(offset_acc, self.is_memory64, out);
+                            emit_addr_load(offset_acc, self.is_memory64, output_instructions);
                             offset_acc = 0;
                         } else {
                             offset_acc += inline_data_offset;
                         }
                         offset_acc += idx.saturating_mul(stride);
-                        cur_ty = elem_ty;
+                        current_type = elem_ty;
                         cur_scalar = elem_scalar;
                         cur_case = None;
                     }
@@ -684,18 +694,22 @@ impl<'a> FnLowerCtx<'a> {
                         elem_scalar,
                         is_indirect_view,
                         inline_data_offset,
-                    )) = self.resolve_element_indexing(cur_ty)
+                    )) = self.resolve_element_indexing(current_type)
                     {
                         if is_indirect_view {
-                            emit_addr_load(offset_acc, self.is_memory64, out);
+                            emit_addr_load(offset_acc, self.is_memory64, output_instructions);
                             offset_acc = 0;
                         } else {
                             offset_acc += inline_data_offset;
                         }
-                        self.push_value_as_addr_unchecked(*index, out);
-                        crate::wasm::lower::ops::emit_stride_mul(stride, self.is_memory64, out);
-                        emit_addr_add(self.is_memory64, out);
-                        cur_ty = elem_ty;
+                        self.push_value_as_addr_unchecked(*index, output_instructions);
+                        crate::wasm::lower::ops::emit_stride_mul(
+                            stride,
+                            self.is_memory64,
+                            output_instructions,
+                        );
+                        emit_addr_add(self.is_memory64, output_instructions);
+                        current_type = elem_ty;
                         cur_scalar = elem_scalar;
                         cur_case = None;
                     }
@@ -704,11 +718,11 @@ impl<'a> FnLowerCtx<'a> {
                     emit_addr_load(
                         offset_acc + u64::from(self.layouts.reference_layout.address_byte_offset),
                         self.is_memory64,
-                        out,
+                        output_instructions,
                     );
                     offset_acc = 0;
-                    let (rty, rsc) = self.resolve_referent_type(cur_ty);
-                    cur_ty = rty;
+                    let (rty, rsc) = self.resolve_referent_type(current_type);
+                    current_type = rty;
                     cur_scalar = rsc;
                     cur_case = None;
                 }
@@ -717,14 +731,14 @@ impl<'a> FnLowerCtx<'a> {
                 | StructuralPathSegment::RepresentationView { .. } => {}
             }
         }
-        (offset_acc, cur_ty, cur_scalar)
+        (offset_acc, current_type, cur_scalar)
     }
 
     pub(in crate::wasm::lower) fn resolve_referent_type(
         &self,
-        cur_ty: Option<StructuralTypeId>,
+        current_type: Option<StructuralTypeId>,
     ) -> (Option<StructuralTypeId>, Option<ScalarType>) {
-        let Some(tid) = cur_ty else {
+        let Some(tid) = current_type else {
             return (None, None);
         };
         let Some(decl) = terminal_psi::find_structural_type(&self.body_plan.structural_types, tid)
@@ -750,12 +764,13 @@ impl<'a> FnLowerCtx<'a> {
 
     pub(in crate::wasm::lower) fn resolve_element_indexing(
         &self,
-        cur_ty: Option<StructuralTypeId>,
+        current_type: Option<StructuralTypeId>,
     ) -> Option<(u64, Option<StructuralTypeId>, Option<ScalarType>, bool, u64)> {
         // Returns `(stride, elem_ty, elem_scalar, is_indirect_view, inline_data_offset)`
-        let tid = cur_ty?;
-        let decl = terminal_psi::find_structural_type(&self.body_plan.structural_types, tid)?;
-        match &decl.shape {
+        let tid = current_type?;
+        let declaration =
+            terminal_psi::find_structural_type(&self.body_plan.structural_types, tid)?;
+        match &declaration.shape {
             terminal_psi::StructuralTypeShape::FixedArray { element, .. } => {
                 let (stride, elem_scalar) = self.layouts.get(*element).map_or((1, None), |l| {
                     let s = crate::wasm::memory::align_up(l.size.max(1), l.align.max(1));
@@ -816,10 +831,10 @@ impl<'a> FnLowerCtx<'a> {
         &mut self,
         place: PlaceId,
         path: &[CanonicalStructuralPathSegment],
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) -> (u64, Option<StructuralTypeId>) {
-        self.record_place_ptr(place, out);
-        let mut cur_ty = self.place_types.get(&place).copied();
+        self.record_place_ptr(place, output_instructions);
+        let mut current_type = self.place_types.get(&place).copied();
         let mut cur_case: Option<StructuralCaseId> = None;
         let mut offset_acc = 0u64;
         for seg in path {
@@ -828,27 +843,27 @@ impl<'a> FnLowerCtx<'a> {
                     cur_case = Some(*case_id);
                 }
                 CanonicalStructuralPathSegment::Field(fid) => {
-                    if let Some(tid) = cur_ty
+                    if let Some(tid) = current_type
                         && let Some((foff, _, fty)) =
                             resolve_field_in_layout(self.layouts, tid, cur_case, *fid)
                     {
                         offset_acc += foff;
-                        cur_ty = fty.as_structural();
+                        current_type = fty.as_structural();
                         cur_case = None;
                     }
                 }
                 CanonicalStructuralPathSegment::FixedIndex(idx) => {
                     if let Some((stride, elem_ty, _, is_indirect_view, inline_data_offset)) =
-                        self.resolve_element_indexing(cur_ty)
+                        self.resolve_element_indexing(current_type)
                     {
                         if is_indirect_view {
-                            emit_addr_load(offset_acc, self.is_memory64, out);
+                            emit_addr_load(offset_acc, self.is_memory64, output_instructions);
                             offset_acc = 0;
                         } else {
                             offset_acc += inline_data_offset;
                         }
                         offset_acc += idx.saturating_mul(stride);
-                        cur_ty = elem_ty;
+                        current_type = elem_ty;
                         cur_case = None;
                     }
                 }
@@ -856,16 +871,16 @@ impl<'a> FnLowerCtx<'a> {
                     emit_addr_load(
                         offset_acc + u64::from(self.layouts.reference_layout.address_byte_offset),
                         self.is_memory64,
-                        out,
+                        output_instructions,
                     );
                     offset_acc = 0;
-                    let (rty, _) = self.resolve_referent_type(cur_ty);
-                    cur_ty = rty;
+                    let (rty, _) = self.resolve_referent_type(current_type);
+                    current_type = rty;
                     cur_case = None;
                 }
             }
         }
-        (offset_acc, cur_ty)
+        (offset_acc, current_type)
     }
 
     pub(in crate::wasm::lower) fn field_offset_for_case(
@@ -881,7 +896,7 @@ impl<'a> FnLowerCtx<'a> {
     pub(in crate::wasm::lower) fn emit_cleanup_actions(
         &mut self,
         actions: &[TerminalAffineCleanupAction],
-        out: &mut Vec<Instruction>,
+        output_instructions: &mut Vec<Instruction>,
     ) {
         for act in actions {
             if let TerminalAffineCleanupAction::InvokeOwned(inv) = act
@@ -895,11 +910,11 @@ impl<'a> FnLowerCtx<'a> {
                     })
             {
                 if has_params {
-                    self.record_place_ptr(inv.subject.place, out);
+                    self.record_place_ptr(inv.subject.place, output_instructions);
                 }
-                out.push(Instruction::Call(wasm_func_idx));
+                output_instructions.push(Instruction::Call(wasm_func_idx));
                 for _ in 0..result_len {
-                    out.push(Instruction::Drop);
+                    output_instructions.push(Instruction::Drop);
                 }
             }
         }
@@ -907,7 +922,7 @@ impl<'a> FnLowerCtx<'a> {
 }
 
 pub(in crate::wasm::lower) fn lower_single_function(
-    func: &AbstractFunction,
+    function: &AbstractFunction,
     vector_plan: Option<&AbstractOperationPlan>,
     meta: &CompiledFunctionMeta,
     body_plan: &target_lowering::stack::StackBodyPlan<'_>,
@@ -969,64 +984,74 @@ pub(in crate::wasm::lower) fn lower_single_function(
     ctx.tmp_addr_a = ctx.alloc_local(addr_ty);
     ctx.tmp_addr_b = ctx.alloc_local(addr_ty);
 
-    let mut param_cursor = 0u32;
-    for p in func.parameters.iter() {
-        let vt = scalar_to_val_type(p.scalar_type, is_memory64);
-        ctx.value_locals.insert(p.value, (param_cursor, vt));
-        ctx.value_scalars.insert(p.value, p.scalar_type);
-        param_cursor += 1;
+    let mut parameter_cursor = 0u32;
+    for parameter in function.parameters.iter() {
+        let vt = scalar_to_val_type(parameter.scalar_type, is_memory64);
+        ctx.value_locals
+            .insert(parameter.value, (parameter_cursor, vt));
+        ctx.value_scalars
+            .insert(parameter.value, parameter.scalar_type);
+        parameter_cursor += 1;
     }
-    for sp in func.structural_parameters.iter() {
-        ctx.place_ptr_locals.insert(sp.place, param_cursor);
-        ctx.place_types.insert(sp.place, sp.structural_type);
-        param_cursor += 1;
+    for structural_parameter in function.structural_parameters.iter() {
+        ctx.place_ptr_locals
+            .insert(structural_parameter.place, parameter_cursor);
+        ctx.place_types.insert(
+            structural_parameter.place,
+            structural_parameter.structural_type,
+        );
+        parameter_cursor += 1;
     }
     if meta.sret_size.is_some() {
-        ctx.sret_param_local = Some(param_cursor);
+        ctx.sret_param_local = Some(parameter_cursor);
     }
 
-    let block_idx_map: FlatIdMap<BlockId, CfgBlockId> = func
+    let block_idx_map: FlatIdMap<BlockId, CfgBlockId> = function
         .blocks
         .iter()
         .enumerate()
         .map(|(i, b)| (b.block, CfgBlockId(i)))
         .collect();
 
-    let mut cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::with_capacity(func.blocks.len());
+    let mut cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::with_capacity(function.blocks.len());
     let mut extra_cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::new();
-    let mut next_cfg_id = func.blocks.len();
-    let mut block_param_locals = BlockParamLocals::with_block_capacity(func.blocks.len());
-    let mut block_borrowed_places = BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
-    for blk in &func.blocks {
-        for bp in &blk.parameters {
+    let mut next_cfg_id = function.blocks.len();
+    let mut block_param_locals = BlockParamLocals::with_block_capacity(function.blocks.len());
+    let mut block_borrowed_places = BlockBorrowedPlaces::with_block_capacity(function.blocks.len());
+    for block in &function.blocks {
+        for bp in &block.parameters {
             let vt = scalar_to_val_type(bp.scalar_type, is_memory64);
             let loc = ctx.bind_value(bp.value, vt);
             ctx.value_scalars.insert(bp.value, bp.scalar_type);
             block_param_locals.push_local(loc, vt);
         }
-        for sp in &blk.structural_parameters {
-            ctx.place_types.or_insert(sp.place, sp.structural_type);
-            if sp.access != terminal_psi::StructuralAccess::Owned {
+        for structural_parameter in &block.structural_parameters {
+            ctx.place_types.or_insert(
+                structural_parameter.place,
+                structural_parameter.structural_type,
+            );
+            if structural_parameter.access != terminal_psi::StructuralAccess::Owned {
                 let ptr_loc = ctx.alloc_local(addr_ty);
-                ctx.place_ptr_locals.insert(sp.place, ptr_loc);
+                ctx.place_ptr_locals
+                    .insert(structural_parameter.place, ptr_loc);
                 block_param_locals.push_local(ptr_loc, addr_ty);
-                block_borrowed_places.push_place(sp.place);
+                block_borrowed_places.push_place(structural_parameter.place);
             }
         }
         block_param_locals.finish_block();
         block_borrowed_places.finish_block();
     }
 
-    for (blk_idx, blk) in func.blocks.iter().enumerate() {
+    for (block_index, block) in function.blocks.iter().enumerate() {
         let mut blk_insns = Vec::new();
         if let Some(plan) = vector_plan {
-            crate::wasm::lower::vectorize::prepend(plan, func, blk, &mut ctx, &mut blk_insns);
+            crate::wasm::lower::vectorize::prepend(plan, function, block, &mut ctx, &mut blk_insns);
         }
         let mut term_opt = None;
-        for op in &blk.operations {
+        for operation in &block.operations {
             if let Some(term) = try_lower_terminator_op(
-                op,
-                blk,
+                operation,
+                block,
                 &block_idx_map,
                 &block_borrowed_places,
                 &mut extra_cfg_blocks,
@@ -1036,14 +1061,14 @@ pub(in crate::wasm::lower) fn lower_single_function(
             )? {
                 term_opt = Some(term);
             } else {
-                crate::wasm::lower::ops::lower_operation(op, &mut ctx, &mut blk_insns)?;
+                crate::wasm::lower::ops::lower_operation(operation, &mut ctx, &mut blk_insns)?;
             }
         }
         let terminator =
             term_opt.unwrap_or_else(|| CfgTerminator::Terminal(vec![Instruction::Unreachable]));
         cfg_blocks.push(CfgBlock {
-            id: block_idx_map[&blk.block],
-            param_locals: block_param_locals.for_block_vec(blk_idx),
+            id: block_idx_map[&block.block],
+            param_locals: block_param_locals.for_block_vec(block_index),
             ops: blk_insns,
             terminator,
         });
@@ -1051,7 +1076,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
     cfg_blocks.extend(extra_cfg_blocks);
 
     let entry_cfg_id = block_idx_map
-        .get(&func.entry)
+        .get(&function.entry)
         .copied()
         .unwrap_or(CfgBlockId(0));
     let first_ssa_local = param_count + 7;
@@ -1094,12 +1119,12 @@ pub(in crate::wasm::lower) fn lower_single_function(
     // cannot leak frame space; we defer this until after `emit_structured_cfg` because `frame_size`
     // is only finalized once all blocks are lowered.
     if frame_size > 0 {
-        for insn in body_ops {
-            if matches!(insn, Instruction::Return) {
+        for instruction in body_ops {
+            if matches!(instruction, Instruction::Return) {
                 emit_shadow_stack_epilogue(frame_size, is_memory64, &mut final_body);
                 final_body.push(Instruction::Return);
             } else {
-                final_body.push(insn);
+                final_body.push(instruction);
             }
         }
     } else {
@@ -1118,7 +1143,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
     Ok((
         DefinedFunction {
             type_idx: meta.type_idx,
-            name: Some(format!("fn_{}", func.machine.get()).into()),
+            name: Some(format!("fn_{}", function.machine.get()).into()),
             locals: ctx.extra_locals,
             body: final_body,
         },
@@ -1129,7 +1154,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
 pub(in crate::wasm::lower) fn try_direct_borrowed_pass_through(
     target_borrowed_places: &[PlaceId],
     bindings: &[abstract_operations::AbstractStructuralBinding],
-    ctx: &FnLowerCtx<'_>,
+    context: &FnLowerCtx<'_>,
 ) -> Option<Vec<u32>> {
     if bindings.len() != target_borrowed_places.len() {
         return None;
@@ -1142,7 +1167,7 @@ pub(in crate::wasm::lower) fn try_direct_borrowed_pass_through(
         if !binding.argument.path.is_empty() {
             return None;
         }
-        let ptr_local = *ctx.place_ptr_locals.get(&binding.argument.place)?;
+        let ptr_local = *context.place_ptr_locals.get(&binding.argument.place)?;
         result.push(ptr_local);
     }
     Some(result)
@@ -1151,47 +1176,54 @@ pub(in crate::wasm::lower) fn try_direct_borrowed_pass_through(
 pub(in crate::wasm::lower) fn copy_structural_bindings(
     target_borrowed_places: &[PlaceId],
     bindings: &[abstract_operations::AbstractStructuralBinding],
-    ctx: &mut FnLowerCtx<'_>,
-    out: &mut Vec<Instruction>,
+    context: &mut FnLowerCtx<'_>,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Vec<u32> {
     if let Some(direct_locals) =
-        try_direct_borrowed_pass_through(target_borrowed_places, bindings, ctx)
+        try_direct_borrowed_pass_through(target_borrowed_places, bindings, context)
     {
         return direct_locals;
     }
     let mut bound_ptrs: FlatIdMap<PlaceId, u32> = FlatIdMap::new();
     for sb in bindings {
         if target_borrowed_places.contains(&sb.parameter) {
-            let ptr_loc = ctx.resolve_structural_arg_ptr(sb.argument.place, &sb.argument.path, out);
+            let ptr_loc = context.resolve_structural_arg_ptr(
+                sb.argument.place,
+                &sb.argument.path,
+                output_instructions,
+            );
             bound_ptrs.insert(sb.parameter, ptr_loc);
         } else {
-            let (arg_off, arg_tid, _) =
-                ctx.resolve_projection_addr(sb.argument.place, &sb.argument.path, out);
+            let (arg_off, arg_tid, _) = context.resolve_projection_addr(
+                sb.argument.place,
+                &sb.argument.path,
+                output_instructions,
+            );
             if arg_off > 0 {
-                emit_addr_const(arg_off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+                emit_addr_const(arg_off, context.is_memory64, output_instructions);
+                emit_addr_add(context.is_memory64, output_instructions);
             }
-            out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+            output_instructions.push(Instruction::LocalSet(context.tmp_addr_b));
             if let Some(tid) = arg_tid {
-                ctx.place_types.or_insert(sb.parameter, tid);
+                context.place_types.or_insert(sb.parameter, tid);
             }
-            ctx.record_place_ptr(sb.parameter, out);
-            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
-            let sz = ctx
+            context.record_place_ptr(sb.parameter, output_instructions);
+            output_instructions.push(Instruction::LocalGet(context.tmp_addr_b));
+            let sz = context
                 .place_types
                 .get(&sb.parameter)
-                .and_then(|tid| ctx.layouts.get(*tid))
-                .map_or(ctx.layouts.pointer_size, |l| l.size);
-            emit_memory_copy_const_len(sz, ctx.is_memory64, out);
+                .and_then(|tid| context.layouts.get(*tid))
+                .map_or(context.layouts.pointer_size, |l| l.size);
+            emit_memory_copy_const_len(sz, context.is_memory64, output_instructions);
         }
     }
     target_borrowed_places
         .iter()
         .map(|p| {
             bound_ptrs.get(p).copied().unwrap_or_else(|| {
-                let z = ctx.alloc_local(ctx.addr_ty);
-                emit_addr_const(0, ctx.is_memory64, out);
-                out.push(Instruction::LocalSet(z));
+                let z = context.alloc_local(context.addr_ty);
+                emit_addr_const(0, context.is_memory64, output_instructions);
+                output_instructions.push(Instruction::LocalSet(z));
                 z
             })
         })
@@ -1217,8 +1249,8 @@ impl BlockParamLocals {
     }
 
     #[inline]
-    pub(in crate::wasm::lower) fn push_local(&mut self, local: u32, ty: ValType) {
-        self.locals.push((local, ty));
+    pub(in crate::wasm::lower) fn push_local(&mut self, local: u32, value_type: ValType) {
+        self.locals.push((local, value_type));
     }
 
     #[inline]
@@ -1228,9 +1260,9 @@ impl BlockParamLocals {
     }
 
     #[inline]
-    pub(in crate::wasm::lower) fn for_block_vec(&self, block_idx: usize) -> Vec<(u32, ValType)> {
-        let start = self.offsets[block_idx] as usize;
-        let end = self.offsets[block_idx + 1] as usize;
+    pub(in crate::wasm::lower) fn for_block_vec(&self, block_index: usize) -> Vec<(u32, ValType)> {
+        let start = self.offsets[block_index] as usize;
+        let end = self.offsets[block_index + 1] as usize;
         if start == end {
             Vec::new()
         } else {
@@ -1269,27 +1301,27 @@ impl BlockBorrowedPlaces {
 
     #[inline]
     pub(in crate::wasm::lower) fn for_cfg_block(&self, id: CfgBlockId) -> &[PlaceId] {
-        let idx = id.0;
-        if idx + 1 >= self.offsets.len() {
+        let offset_index = id.0;
+        if offset_index + 1 >= self.offsets.len() {
             return &[];
         }
-        let start = self.offsets[idx] as usize;
-        let end = self.offsets[idx + 1] as usize;
+        let start = self.offsets[offset_index] as usize;
+        let end = self.offsets[offset_index + 1] as usize;
         &self.places[start..end]
     }
 }
 
 pub(in crate::wasm::lower) fn try_lower_terminator_op(
-    op: &AbstractOperation,
-    blk: &AbstractBlock,
+    operation: &AbstractOperation,
+    block: &AbstractBlock,
     block_idx_map: &FlatIdMap<BlockId, CfgBlockId>,
     block_borrowed_places: &BlockBorrowedPlaces,
     extra_cfg_blocks: &mut Vec<CfgBlock<Instruction>>,
     next_cfg_id: &mut usize,
-    ctx: &mut FnLowerCtx<'_>,
-    blk_insns: &mut Vec<Instruction>,
+    context: &mut FnLowerCtx<'_>,
+    block_instructions: &mut Vec<Instruction>,
 ) -> Result<Option<CfgTerminator<Instruction>>, Vec<Diagnostic>> {
-    match op {
+    match operation {
         AbstractOperation::Jump {
             target,
             structural_bindings,
@@ -1299,20 +1331,24 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
         } => {
             let target_id = block_idx_map[target];
             let target_borrowed = block_borrowed_places.for_cfg_block(target_id);
-            let extra_ptr_locs =
-                copy_structural_bindings(target_borrowed, structural_bindings, ctx, blk_insns);
-            ctx.emit_cleanup_actions(cleanup_actions, blk_insns);
-            let mut arg_locs: Vec<u32> = bindings
+            let extra_ptr_locs = copy_structural_bindings(
+                target_borrowed,
+                structural_bindings,
+                context,
+                block_instructions,
+            );
+            context.emit_cleanup_actions(cleanup_actions, block_instructions);
+            let mut argument_locals: Vec<u32> = bindings
                 .iter()
                 .map(|b| {
-                    let vt = scalar_to_val_type(b.scalar_type, ctx.is_memory64);
-                    ctx.get_value_local(b.argument, vt)
+                    let vt = scalar_to_val_type(b.scalar_type, context.is_memory64);
+                    context.get_value_local(b.argument, vt)
                 })
                 .collect();
-            arg_locs.extend(extra_ptr_locs);
+            argument_locals.extend(extra_ptr_locs);
             Ok(Some(CfgTerminator::Goto(CfgEdge {
                 target: target_id,
-                arg_locals: arg_locs,
+                arg_locals: argument_locals,
             })))
         }
         AbstractOperation::Conditional {
@@ -1320,14 +1356,14 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
             when_true,
             when_false,
         } => {
-            let cond_loc = ctx.get_value_local(*condition, ValType::I32);
+            let cond_loc = context.get_value_local(*condition, ValType::I32);
             let mut build_succ_edge = |succ: &abstract_operations::AbstractSuccessor| -> CfgEdge {
                 let mut locs: Vec<u32> = succ
                     .bindings
                     .iter()
                     .map(|b| {
-                        let vt = scalar_to_val_type(b.scalar_type, ctx.is_memory64);
-                        ctx.get_value_local(b.argument, vt)
+                        let vt = scalar_to_val_type(b.scalar_type, context.is_memory64);
+                        context.get_value_local(b.argument, vt)
                     })
                     .collect();
                 let target_id = block_idx_map[&succ.target];
@@ -1336,7 +1372,7 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
                     && let Some(direct_ptrs) = try_direct_borrowed_pass_through(
                         target_borrowed,
                         &succ.structural_bindings,
-                        ctx,
+                        context,
                     )
                 {
                     locs.extend(direct_ptrs);
@@ -1360,10 +1396,10 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
                     let extra_ptr_locs = copy_structural_bindings(
                         target_borrowed,
                         &succ.structural_bindings,
-                        ctx,
+                        context,
                         &mut tramp_ops,
                     );
-                    ctx.emit_cleanup_actions(&succ.cleanup_actions, &mut tramp_ops);
+                    context.emit_cleanup_actions(&succ.cleanup_actions, &mut tramp_ops);
                     locs.extend(extra_ptr_locs);
                     extra_cfg_blocks.push(CfgBlock {
                         id: tramp_id,
@@ -1395,15 +1431,23 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
             ..
         } => {
             let mut tag_ops = Vec::new();
-            let (src_off, tid_opt, _) = ctx.resolve_projection_addr(*source, path, &mut tag_ops);
+            let (src_off, tid_opt, _) =
+                context.resolve_projection_addr(*source, path, &mut tag_ops);
             if src_off > 0 {
-                emit_addr_const(src_off, ctx.is_memory64, &mut tag_ops);
-                emit_addr_add(ctx.is_memory64, &mut tag_ops);
+                emit_addr_const(src_off, context.is_memory64, &mut tag_ops);
+                emit_addr_add(context.is_memory64, &mut tag_ops);
             }
-            let src_ptr_loc = ctx.alloc_local(ctx.addr_ty);
-            tag_ops.push(Instruction::LocalSet(src_ptr_loc));
+            let source_pointer_location = context.alloc_local(context.addr_ty);
+            tag_ops.push(Instruction::LocalSet(source_pointer_location));
             let tag_cases = tid_opt
-                .and_then(|tid| emit_read_sum_tag_i32(ctx.layouts, tid, src_ptr_loc, &mut tag_ops))
+                .and_then(|tid| {
+                    emit_read_sum_tag_i32(
+                        context.layouts,
+                        tid,
+                        source_pointer_location,
+                        &mut tag_ops,
+                    )
+                })
                 .unwrap_or(&[]);
 
             let mut switch_cases = Vec::with_capacity(cases.len());
@@ -1431,36 +1475,41 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
                     let tramp_id = CfgBlockId(*next_cfg_id);
                     *next_cfg_id += 1;
                     let mut tramp_ops = Vec::new();
-                    let mut arg_locs =
+                    let mut argument_locals =
                         Vec::with_capacity(edge.payloads.len() + target_borrowed.len());
-                    for p in &edge.payloads {
-                        let vt = scalar_to_val_type(p.scalar_type, ctx.is_memory64);
-                        let dst = ctx.alloc_local(vt);
+                    for payload in &edge.payloads {
+                        let vt = scalar_to_val_type(payload.scalar_type, context.is_memory64);
+                        let destination = context.alloc_local(vt);
                         if let Some(tid) = tid_opt
                             && let Some((off, _)) =
-                                ctx.field_offset_for_case(tid, edge.case, p.field)
+                                context.field_offset_for_case(tid, edge.case, payload.field)
                         {
-                            tramp_ops.push(Instruction::LocalGet(src_ptr_loc));
-                            emit_scalar_load(p.scalar_type, off, ctx.is_memory64, &mut tramp_ops);
-                            tramp_ops.push(Instruction::LocalSet(dst));
+                            tramp_ops.push(Instruction::LocalGet(source_pointer_location));
+                            emit_scalar_load(
+                                payload.scalar_type,
+                                off,
+                                context.is_memory64,
+                                &mut tramp_ops,
+                            );
+                            tramp_ops.push(Instruction::LocalSet(destination));
                         }
-                        arg_locs.push(dst);
+                        argument_locals.push(destination);
                     }
                     let extra_ptr_locs = copy_structural_bindings(
                         target_borrowed,
                         &edge.structural_bindings,
-                        ctx,
+                        context,
                         &mut tramp_ops,
                     );
-                    ctx.emit_cleanup_actions(&edge.cleanup_actions, &mut tramp_ops);
-                    arg_locs.extend(extra_ptr_locs);
+                    context.emit_cleanup_actions(&edge.cleanup_actions, &mut tramp_ops);
+                    argument_locals.extend(extra_ptr_locs);
                     extra_cfg_blocks.push(CfgBlock {
                         id: tramp_id,
                         param_locals: Vec::new(),
                         ops: tramp_ops,
                         terminator: CfgTerminator::Goto(CfgEdge {
                             target: target_id,
-                            arg_locals: arg_locs,
+                            arg_locals: argument_locals,
                         }),
                     });
                     switch_cases.push((
@@ -1476,7 +1525,7 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
                 .pop()
                 .map(|(_, e)| e)
                 .unwrap_or_else(|| CfgEdge {
-                    target: block_idx_map[&blk.block],
+                    target: block_idx_map[&block.block],
                     arg_locals: Vec::new(),
                 });
             Ok(Some(CfgTerminator::Switch {
@@ -1492,16 +1541,16 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
             ..
         } => {
             let mut term_ops = Vec::new();
-            ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
-            let res_vt = scalar_to_val_type(*scalar_type, ctx.is_memory64);
-            let vloc = ctx.get_value_local(*value, res_vt);
-            if let Some(coro) = ctx.coro.as_ref() {
+            context.emit_cleanup_actions(cleanup_actions, &mut term_ops);
+            let res_vt = scalar_to_val_type(*scalar_type, context.is_memory64);
+            let vloc = context.get_value_local(*value, res_vt);
+            if let Some(coro) = context.coro.as_ref() {
                 term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
                 term_ops.push(Instruction::LocalGet(vloc));
                 emit_scalar_store(
                     *scalar_type,
                     coro.res_offset,
-                    ctx.is_memory64,
+                    context.is_memory64,
                     &mut term_ops,
                 );
                 emit_coro_mark_returned(coro.ctrl_ptr_local, &mut term_ops);
@@ -1515,8 +1564,8 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
             cleanup_actions, ..
         } => {
             let mut term_ops = Vec::new();
-            ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
-            if let Some(coro) = ctx.coro.as_ref() {
+            context.emit_cleanup_actions(cleanup_actions, &mut term_ops);
+            if let Some(coro) = context.coro.as_ref() {
                 emit_coro_mark_returned(coro.ctrl_ptr_local, &mut term_ops);
             }
             term_ops.push(Instruction::Return);
@@ -1528,13 +1577,15 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
             ..
         } => {
             let mut term_ops = Vec::new();
-            if let (Some(sret_loc), Some(sret_sz)) = (ctx.sret_param_local, ctx.meta.sret_size) {
+            if let (Some(sret_loc), Some(sret_sz)) =
+                (context.sret_param_local, context.meta.sret_size)
+            {
                 term_ops.push(Instruction::LocalGet(sret_loc));
-                ctx.record_place_ptr(*source, &mut term_ops);
-                emit_memory_copy_const_len(sret_sz, ctx.is_memory64, &mut term_ops);
+                context.record_place_ptr(*source, &mut term_ops);
+                emit_memory_copy_const_len(sret_sz, context.is_memory64, &mut term_ops);
             }
-            ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
-            if let Some(coro) = ctx.coro.as_ref() {
+            context.emit_cleanup_actions(cleanup_actions, &mut term_ops);
+            if let Some(coro) = context.coro.as_ref() {
                 emit_coro_mark_returned(coro.ctrl_ptr_local, &mut term_ops);
             }
             term_ops.push(Instruction::Return);
@@ -1552,7 +1603,7 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
             ..
         } => {
             let mut term_ops = Vec::new();
-            let fn_metas = ctx.fn_metas;
+            let fn_metas = context.fn_metas;
             if let Some(callee_meta) = fn_metas.get(callee) {
                 for (i, &arg_v) in arguments.iter().enumerate() {
                     let vt = callee_meta
@@ -1561,14 +1612,14 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
                         .get(i)
                         .copied()
                         .unwrap_or(ValType::I32);
-                    ctx.push_arg_as_type(arg_v, vt, &mut term_ops);
+                    context.push_arg_as_type(arg_v, vt, &mut term_ops);
                 }
                 for sa in structural_arguments {
                     let (off, _, _) =
-                        ctx.resolve_projection_addr(sa.place, &sa.path, &mut term_ops);
+                        context.resolve_projection_addr(sa.place, &sa.path, &mut term_ops);
                     if off > 0 {
-                        emit_addr_const(off, ctx.is_memory64, &mut term_ops);
-                        emit_addr_add(ctx.is_memory64, &mut term_ops);
+                        emit_addr_const(off, context.is_memory64, &mut term_ops);
+                        emit_addr_add(context.is_memory64, &mut term_ops);
                     }
                 }
                 term_ops.push(Instruction::Call(callee_meta.wasm_func_idx));
@@ -1593,7 +1644,7 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
                 arguments,
                 structural_arguments,
                 None,
-                ctx,
+                context,
                 &mut term_ops,
             )?;
             term_ops.push(Instruction::Unreachable);
@@ -1697,18 +1748,18 @@ pub(in crate::wasm::lower) fn try_lower_terminator_op(
 
 /// Packs `STATE_DONE` (`-1i32` at `+0`) and `OUTCOME_RETURNED` (`0i32` at `+4`)
 /// into a single little-endian `i64.store`, then pushes `OUTCOME_RETURNED` (`0i32`).
-fn emit_coro_mark_returned(ctrl_ptr_local: u32, out: &mut Vec<Instruction>) {
+fn emit_coro_mark_returned(ctrl_ptr_local: u32, output_instructions: &mut Vec<Instruction>) {
     const {
         assert!(STATE_TAG_OFFSET == 0 && OUTCOME_TAG_OFFSET == 4);
     }
     let packed = u64::from(STATE_DONE as u32) | (u64::from(OUTCOME_RETURNED as u32) << 32);
-    out.push(Instruction::LocalGet(ctrl_ptr_local));
-    out.push(Instruction::I64Const(packed as i64));
-    out.push(Instruction::I64Store(MemArg {
+    output_instructions.push(Instruction::LocalGet(ctrl_ptr_local));
+    output_instructions.push(Instruction::I64Const(packed as i64));
+    output_instructions.push(Instruction::I64Store(MemArg {
         align: 0,
         offset: STATE_TAG_OFFSET,
     }));
-    out.push(Instruction::I32Const(OUTCOME_RETURNED));
+    output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
 }
 
 /// Aliases parameters of reachable non-entry blocks that have a single incoming
@@ -1719,7 +1770,7 @@ fn emit_coro_mark_returned(ctrl_ptr_local: u32, out: &mut Vec<Instruction>) {
 fn alias_single_predecessor_block_params(
     cfg_blocks: &mut [CfgBlock<Instruction>],
     entry_id: CfgBlockId,
-    param_count: u32,
+    parameter_count: u32,
     first_ssa_local: u32,
 ) {
     let block_count = cfg_blocks.len();
@@ -1774,7 +1825,7 @@ fn alias_single_predecessor_block_params(
     // Record incoming edge counts and the unique incoming `(source_block_index, edge_slot)`
     // for every reachable non-entry block.
     let mut incoming_count = vec![0u32; block_count];
-    let mut single_args: Vec<Option<Vec<u32>>> = vec![None; block_count];
+    let mut single_arguments: Vec<Option<Vec<u32>>> = vec![None; block_count];
     for (block_index, block) in cfg_blocks.iter().enumerate() {
         if !reachable[block_index] {
             continue;
@@ -1783,9 +1834,9 @@ fn alias_single_predecessor_block_params(
             if let Some(&target_index) = by_id.get(&edge.target) {
                 incoming_count[target_index] = incoming_count[target_index].saturating_add(1);
                 if incoming_count[target_index] == 1 {
-                    single_args[target_index] = Some(edge.arg_locals.clone());
+                    single_arguments[target_index] = Some(edge.arg_locals.clone());
                 } else {
-                    single_args[target_index] = None;
+                    single_arguments[target_index] = None;
                 }
             }
         };
@@ -1840,15 +1891,15 @@ fn alias_single_predecessor_block_params(
         {
             continue;
         }
-        let Some(ref args) = single_args[block_index] else {
+        let Some(ref args) = single_arguments[block_index] else {
             continue;
         };
         if args.len() != block.param_locals.len() {
             continue;
         }
         for (&(param_local, _), &arg_local) in block.param_locals.iter().zip(args.iter()) {
-            let arg_is_scratch = arg_local >= param_count && arg_local < first_ssa_local;
-            if arg_is_scratch || arg_local == param_local {
+            let argument_is_scratch = arg_local >= parameter_count && arg_local < first_ssa_local;
+            if argument_is_scratch || arg_local == param_local {
                 continue;
             }
             if written_in_body.get(&param_local).copied().unwrap_or(false) {

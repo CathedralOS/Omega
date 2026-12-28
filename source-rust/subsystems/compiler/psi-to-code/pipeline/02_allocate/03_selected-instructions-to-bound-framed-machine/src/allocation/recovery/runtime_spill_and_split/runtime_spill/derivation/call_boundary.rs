@@ -30,17 +30,17 @@ impl CallBoundaryPlan {
 }
 
 #[inline]
-fn is_call_or_heavy_clobber(inst: &SelectedInstruction) -> bool {
-    inst.kind.call_target().is_some()
+fn is_call_or_heavy_clobber(instruction: &SelectedInstruction) -> bool {
+    instruction.kind.call_target().is_some()
         || matches!(
-            inst.kind,
+            instruction.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
         )
-        || inst.clobbers.len() >= 4
+        || instruction.clobbers.len() >= 4
 }
 
 fn is_spill_slot_reload_def(function: &SelectedFunction, victim: &VirtualRegister) -> bool {
-    let def_id = match victim.origin {
+    let definition_id = match victim.origin {
         VirtualRegisterOrigin::InstructionResult { instruction, .. }
         | VirtualRegisterOrigin::InstructionScratch { instruction, .. }
         | VirtualRegisterOrigin::AbiTransport { instruction, .. } => instruction,
@@ -52,12 +52,12 @@ fn is_spill_slot_reload_def(function: &SelectedFunction, victim: &VirtualRegiste
         | VirtualRegisterOrigin::EntryParameter { .. }
         | VirtualRegisterOrigin::BlockParameter { .. } => return false,
     };
-    let Some(block_idx) = function.blocks.instruction_block(def_id) else {
+    let Some(block_idx) = function.blocks.instruction_block(definition_id) else {
         return false;
     };
     let Some(inst_idx) = function
         .blocks
-        .instruction_index_in_block(block_idx, def_id)
+        .instruction_index_in_block(block_idx, definition_id)
     else {
         return false;
     };
@@ -194,9 +194,9 @@ impl CallBoundarySnapshot {
         ];
         let mut any_clobber = false;
         for (b, block) in function.blocks.iter().enumerate() {
-            for (idx, inst) in block.instructions.iter().enumerate() {
-                if is_call_or_heavy_clobber(inst) {
-                    block_info[b].first_clobber = u32::try_from(idx)
+            for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+                if is_call_or_heavy_clobber(instruction) {
+                    block_info[b].first_clobber = u32::try_from(instruction_index)
                         .ok()
                         .filter(|&slot| slot != NO_CLOBBER)
                         .expect("instruction index fits in u32");
@@ -229,7 +229,7 @@ impl CallBoundarySnapshot {
         let mut total_backedges = 0usize;
         let mut edge_buf: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
         let mut row_seen: Vec<u32> = Vec::new();
-        for (src, block) in function.blocks.iter().enumerate() {
+        for (source, block) in function.blocks.iter().enumerate() {
             row_seen.clear();
             for succ in terminator_successors(&block.terminator) {
                 if let Some(tgt) = position(succ.block) {
@@ -238,12 +238,12 @@ impl CallBoundarySnapshot {
                         row_seen.push(tgt_u32);
                         edge_buf.push(tgt_u32);
                         succ_builder
-                            .count(src as u32)
+                            .count(source as u32)
                             .expect("successor CSR count fits in u32");
                         pred_builder
                             .count(tgt_u32)
                             .expect("predecessor CSR count fits in u32");
-                        if dominance.dominates(tgt, src) {
+                        if dominance.dominates(tgt, source) {
                             latch_builder
                                 .count(tgt_u32)
                                 .expect("latch CSR count fits in u32");
@@ -260,7 +260,7 @@ impl CallBoundarySnapshot {
             .start_fill::<u32>()
             .expect("predecessor CSR offsets fit in u32");
         let mut edge_cursor = 0usize;
-        for (src, block) in function.blocks.iter().enumerate() {
+        for (source, block) in function.blocks.iter().enumerate() {
             row_seen.clear();
             for succ in terminator_successors(&block.terminator) {
                 if let Some(tgt) = position(succ.block) {
@@ -270,10 +270,10 @@ impl CallBoundarySnapshot {
                         let target = edge_buf[edge_cursor];
                         edge_cursor += 1;
                         succ_fill
-                            .push(src as u32, target)
+                            .push(source as u32, target)
                             .expect("successor CSR scatter matches count pass");
                         pred_fill
-                            .push(target, src as u32)
+                            .push(target, source as u32)
                             .expect("predecessor CSR scatter matches count pass");
                     }
                 }
@@ -396,11 +396,11 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     }
     let def = &definitions[0];
     let def_block = def.block_index;
-    let (def_start_idx, def_is_fixed) =
+    let (def_start_index, def_is_fixed) =
         match (def.position, super::decode_definition_anchor(def.anchor)) {
             (StoragePosition::AfterInstruction(_), Some(idx)) => {
-                let def_inst = &function.blocks[def_block].instructions[idx];
-                let fixed = def_inst.operands.iter().any(|op| {
+                let def_instruction = &function.blocks[def_block].instructions[idx];
+                let fixed = def_instruction.operands.iter().any(|op| {
                     op.virtual_register == register
                         && op.access != RegisterOperandAccess::Use
                         && op.fixed_view.is_some()
@@ -420,17 +420,17 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     if block_count == 1 && !any_clobber {
         return CallBoundaryPlan::empty();
     }
-    let succs = &snapshot.succs;
-    let preds = &snapshot.preds;
+    let successors = &snapshot.succs;
+    let predecessors = &snapshot.preds;
     let total_backedges = snapshot.total_backedges;
-    let succs_of = |block_idx: usize| -> &[u32] { succs.row(block_idx as u32) };
-    let preds_of = |block_idx: usize| -> &[u32] { preds.row(block_idx as u32) };
+    let succs_of = |block_idx: usize| -> &[u32] { successors.row(block_idx as u32) };
+    let preds_of = |block_idx: usize| -> &[u32] { predecessors.row(block_idx as u32) };
 
     // First clobber at or after `def_start_idx` in `def_block`.
-    let def_block_first_clobber = function.blocks[def_block].instructions[def_start_idx..]
+    let def_block_first_clobber = function.blocks[def_block].instructions[def_start_index..]
         .iter()
         .position(is_call_or_heavy_clobber)
-        .map(|rel| def_start_idx + rel);
+        .map(|rel| def_start_index + rel);
     let def_block_has_clobber_after_def = def_block_first_clobber.is_some()
         || is_call_or_heavy_clobber(terminator_instruction(
             &function.blocks[def_block].terminator,
@@ -519,25 +519,28 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         // Check whether at least one reloaded use lies AFTER a clobber (so
         // retaining strictly call-free uses strictly eliminates call-crossing).
         let mut has_post_clobber_use = false;
-        for (b, pos) in use_positions.iter().enumerate() {
-            let has_any = !pos.unpinned.is_empty()
-                || !pos.pinned.is_empty()
-                || !pos.dedicated.is_empty()
-                || pos.end_of_block;
+        for (b, use_position_index) in use_positions.iter().enumerate() {
+            let has_any = !use_position_index.unpinned.is_empty()
+                || !use_position_index.pinned.is_empty()
+                || !use_position_index.dedicated.is_empty()
+                || use_position_index.end_of_block;
             if !has_any {
                 continue;
             }
             if b == def_block {
                 if let Some(clobber_idx) = def_block_first_clobber
-                    && (pos.unpinned.iter().any(|&i| i > clobber_idx)
-                        || pos.pinned.iter().any(|&i| i > clobber_idx)
-                        || pos.dedicated.iter().any(|&i| i > clobber_idx)
-                        || pos.end_of_block)
+                    && (use_position_index.unpinned.iter().any(|&i| i > clobber_idx)
+                        || use_position_index.pinned.iter().any(|&i| i > clobber_idx)
+                        || use_position_index
+                            .dedicated
+                            .iter()
+                            .any(|&i| i > clobber_idx)
+                        || use_position_index.end_of_block)
                 {
                     has_post_clobber_use = true;
                     break;
                 }
-                if def_block_has_clobber_after_def && pos.end_of_block {
+                if def_block_has_clobber_after_def && use_position_index.end_of_block {
                     has_post_clobber_use = true;
                     break;
                 }
@@ -546,10 +549,13 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                 break;
             } else if call_free_entry[b] && block_info[b].first_clobber != NO_CLOBBER {
                 let clobber_idx = block_info[b].first_clobber as usize;
-                if pos.unpinned.iter().any(|&i| i > clobber_idx)
-                    || pos.pinned.iter().any(|&i| i > clobber_idx)
-                    || pos.dedicated.iter().any(|&i| i > clobber_idx)
-                    || pos.end_of_block
+                if use_position_index.unpinned.iter().any(|&i| i > clobber_idx)
+                    || use_position_index.pinned.iter().any(|&i| i > clobber_idx)
+                    || use_position_index
+                        .dedicated
+                        .iter()
+                        .any(|&i| i > clobber_idx)
+                    || use_position_index.end_of_block
                 {
                     has_post_clobber_use = true;
                     break;
@@ -562,7 +568,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             let mut retained_indices = Vec::new();
             let mut ops: Vec<u16> = Vec::new();
             for b in 0..block_count {
-                let (limit_idx, can_retain_end) = if b == def_block {
+                let (limit_index, can_retain_end) = if b == def_block {
                     (
                         def_block_first_clobber.unwrap_or(usize::MAX),
                         !def_block_has_clobber_after_def,
@@ -589,16 +595,16 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                     if remaining <= 1 {
                         break;
                     }
-                    if b == def_block && inst_idx < def_start_idx {
+                    if b == def_block && inst_idx < def_start_index {
                         continue;
                     }
-                    if inst_idx >= limit_idx {
+                    if inst_idx >= limit_index {
                         break;
                     }
-                    let inst = &block.instructions[inst_idx];
+                    let instruction = &block.instructions[inst_idx];
                     let mut all_ok = true;
                     ops.clear();
-                    for op in &inst.operands {
+                    for op in &instruction.operands {
                         if op.virtual_register != register
                             || !matches!(
                                 op.access,
@@ -618,7 +624,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                     }
                     if all_ok && !ops.is_empty() {
                         for &op_idx in &ops {
-                            retained_uses.push((inst.id, op_idx));
+                            retained_uses.push((instruction.id, op_idx));
                         }
                         retained_indices.push(inst_idx);
                         remaining -= 1;
@@ -878,7 +884,7 @@ mod tests {
         let machine = MachineId::new(1).unwrap();
         let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
         let gpr = register_model::RegisterClassId(0);
-        let victim_reg = VirtualRegisterId(0);
+        let victim_register = VirtualRegisterId(0);
         let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
             SelectedInstruction {
                 id: SelectedInstructionId(id),
@@ -912,7 +918,7 @@ mod tests {
         };
 
         let victim = VirtualRegister {
-            id: victim_reg,
+            id: victim_register,
             class: gpr,
             scalar_type: i64_ty,
             origin: VirtualRegisterOrigin::InstructionResult {
@@ -1010,7 +1016,7 @@ mod tests {
         let definitions = vec![StorageDefinition {
             block_index: 0,
             position: StoragePosition::AfterInstruction(SelectedInstructionId(0)),
-            register: victim_reg,
+            register: victim_register,
             anchor: super::super::encode_definition_anchor(Some(0)).unwrap(),
         }];
         let dedicated_tie_uses = super::super::SparseBlockLists::empty();
@@ -1030,7 +1036,7 @@ mod tests {
         let plan = plan_call_boundary_and_loop_hoists(
             &CallBoundaryInputs {
                 function: &clobbering_preheader_fn,
-                register: victim_reg,
+                register: victim_register,
                 victim: &victim,
                 definitions: &definitions,
                 dedicated_tie_uses: &dedicated_tie_uses,
@@ -1060,7 +1066,7 @@ mod tests {
         let pressured = plan_call_boundary_and_loop_hoists(
             &CallBoundaryInputs {
                 function: &clean_fn,
-                register: victim_reg,
+                register: victim_register,
                 victim: &victim,
                 definitions: &definitions,
                 dedicated_tie_uses: &dedicated_tie_uses,
@@ -1078,7 +1084,7 @@ mod tests {
         let clean_plan = plan_call_boundary_and_loop_hoists(
             &CallBoundaryInputs {
                 function: &clean_fn,
-                register: victim_reg,
+                register: victim_register,
                 victim: &victim,
                 definitions: &definitions,
                 dedicated_tie_uses: &dedicated_tie_uses,

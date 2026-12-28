@@ -1,7 +1,7 @@
 // Architectural state affected by selected x86-64 model-specific registers.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/model_specific_state.rs` 1:1.
 
-use {backend_calling_conventions}/vocabulary.omg as voc;
+use {backend_calling_conventions}/vocabulary.omg;
 
 public const IA32_APIC_BASE: u32 = 27u32; // 0x0000_001b
 public const IA32_MTRRCAP: u32 = 254u32; // 0x0000_00fe
@@ -37,8 +37,8 @@ public const MSR_ERR_WRONG_OPERATION: u8 = 5u8;
 
 public data MsrStateEffectsResult [copy] {
     error: u8;
-    machine_state: |voc|::MachineStateSet;
-    clobbered_state: |voc|::MachineStateSet;
+    machine_state: |vocabulary|::MachineStateSet;
+    clobbered_state: |vocabulary|::MachineStateSet;
 }
 
 machine is_read_only_control_selector(
@@ -54,11 +54,15 @@ public machine x86_64_model_specific_register_state(
     has_selector: bool8,
     selector: u32
 ) -> MsrStateEffectsResult {
-    let ctrl: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE) };
-    let seg: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_SEGMENT_STATE) };
-    let empty: |voc|::MachineStateSet = |voc|::mstate_set_empty();
+    let ctrl: |vocabulary|::MachineStateSet = |vocabulary|::MachineStateSet {
+        bits: |vocabulary|::mstate_bit(|vocabulary|::MSTATE_CONTROL_STATE)
+    };
+    let segment: |vocabulary|::MachineStateSet = |vocabulary|::MachineStateSet {
+        bits: |vocabulary|::mstate_bit(|vocabulary|::MSTATE_SEGMENT_STATE)
+    };
+    let empty: |vocabulary|::MachineStateSet = |vocabulary|::mstate_set_empty();
     let is_ctrl_common: bool8 = selector == IA32_PAT || (selector >= IA32_EFER && selector <= IA32_FMASK);
-    let is_seg: bool8 = selector >= IA32_FS_BASE && selector <= IA32_KERNEL_GS_BASE;
+    let is_segment: bool8 = selector >= IA32_FS_BASE && selector <= IA32_KERNEL_GS_BASE;
     let outcome: MsrStateEffectsResult = match op_kind {
         0u8 -> {
             match !has_selector {
@@ -71,7 +75,11 @@ public machine x86_64_model_specific_register_state(
                     match {
                         is_ctrl_common || is_read_only_control_selector(selector) ->
                             MsrStateEffectsResult { error: MSR_OK, machine_state: ctrl, clobbered_state: empty },
-                        is_seg -> MsrStateEffectsResult { error: MSR_OK, machine_state: seg, clobbered_state: empty },
+                        is_segment -> MsrStateEffectsResult {
+                                error: MSR_OK,
+                                machine_state: segment,
+                                clobbered_state: empty
+                            },
                         _ -> MsrStateEffectsResult {
                                 error: MSR_ERR_UNMODELED_READ,
                                 machine_state: empty,
@@ -91,7 +99,11 @@ public machine x86_64_model_specific_register_state(
                 _ -> {
                     match {
                         is_ctrl_common || selector == IA32_X2APIC_EOI -> MsrStateEffectsResult { error: MSR_OK, machine_state: ctrl, clobbered_state: ctrl },
-                        is_seg -> MsrStateEffectsResult { error: MSR_OK, machine_state: seg, clobbered_state: seg },
+                        is_segment -> MsrStateEffectsResult {
+                                error: MSR_OK,
+                                machine_state: segment,
+                                clobbered_state: segment
+                            },
                         _ -> MsrStateEffectsResult {
                                 error: MSR_ERR_UNMODELED_WRITE,
                                 machine_state: empty,

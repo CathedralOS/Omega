@@ -66,16 +66,16 @@ public machine reset_const_cache(
 
     machine clear_valid(
         flags: @mutable [bool8],
-        reg_index: u64
+        register_index: u64
     )
-        requires reg_index <= flags.length
-        terminates by flags.length - reg_index
+        requires register_index <= flags.length
+        terminates by flags.length - register_index
     {
-        match reg_index < flags.length {
+        match register_index < flags.length {
             false -> {},
             true -> {
-                flags[reg_index] = false;
-                clear_valid(flags, reg_index + 1u64)
+                flags[register_index] = false;
+                clear_valid(flags, register_index + 1u64)
             }
         };
     }
@@ -85,15 +85,15 @@ machine find_known_const(
     valid: @[bool8],
     values: @[u64],
     bits: u64,
-    reg_index: u64
+    register_index: u64
 ) -> u8
-    requires reg_index <= valid.length && valid.length == values.length && valid.length <= 32u64
-    terminates by valid.length - reg_index
+    requires register_index <= valid.length && valid.length == values.length && valid.length <= 32u64
+    terminates by valid.length - register_index
 {
     transition {
-        reg_index >= valid.length -> 255u8,
-        valid[reg_index] && values[reg_index] == bits -> reg_index as u8,
-        _ -> find_known_const(valid, values, bits, reg_index + 1u64)
+        register_index >= valid.length -> 255u8,
+        valid[register_index] && values[register_index] == bits -> register_index as u8,
+        _ -> find_known_const(valid, values, bits, register_index + 1u64)
     }
 }
 
@@ -184,12 +184,12 @@ public machine immediate(
             match already_present {
                 true -> {},
                 false -> {
-                    let cached_reg: u8 = find_known_const(@table.known_const_valid[..], @table.known_const_value[..], bits, 0u64);
-                    match cached_reg < 32u8 {
+                    let cached_register: u8 = find_known_const(@table.known_const_valid[..], @table.known_const_value[..], bits, 0u64);
+                    match cached_register < 32u8 {
                         true -> {
                             byte(table, out, MOV);
                             byte(table, out, destination);
-                            byte(table, out, cached_reg);
+                            byte(table, out, cached_register);
                         },
                         false -> {
                             byte(table, out, IMM);

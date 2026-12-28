@@ -678,7 +678,7 @@ fn publication_rows(
                             source_span,
                             service_path,
                         } => {
-                            let decl_req = Arc::new(
+                            let declaration_req = Arc::new(
                                 crate::declaration_selection::ProductDeclarationRequest {
                                     source_span: *source_span,
                                     operation:
@@ -695,12 +695,12 @@ fn publication_rows(
                             if !companions
                                 .declarations
                                 .iter()
-                                .any(|existing| existing == &decl_req)
+                                .any(|existing| existing == &declaration_req)
                             {
-                                companions.declarations.push(Arc::clone(&decl_req));
+                                companions.declarations.push(Arc::clone(&declaration_req));
                             }
                             crate::declaration_selection::BuildSelectionRequest::Declaration(
-                                decl_req,
+                                declaration_req,
                             )
                         }
                         LoweredBuildSelection::EnableUnsafe { source_span, atom } => {

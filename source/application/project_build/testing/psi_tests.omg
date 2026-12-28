@@ -12,7 +12,7 @@ use {build_planning}/observations.omg as limits;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Allocate once per suite. Each invocation observes only the written
 // prefix of each stream, even when the previous invocation wrote more.
@@ -36,7 +36,7 @@ public machine execute<'a>(
     execution: @mutable |activation|::InterpreterWorkspace,
     groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
     crashes? Abort
@@ -87,7 +87,7 @@ machine execute_with_streams<'a>(
     execution: @mutable |activation|::InterpreterWorkspace,
     groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -99,14 +99,14 @@ machine execute_with_streams<'a>(
             match |storage|::create_interpreter_state() {
                 |storage|::CreateStateOutcome::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-                    mutable vm: |storage|::InterpreterState = move live_vm;
+                    mutable interpreter: |storage|::InterpreterState = move live_vm;
                     match |storage|::create_catalog_buffers() {
                         |storage|::CatalogBuffersOutcome::Failed -> {
-                            |storage|::release_interpreter_state(move vm);
+                            |storage|::release_interpreter_state(move interpreter);
                             |test_entries|::GroupRunResult::DiscoveryFailed
                         },
                         |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
-                            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                            mutable catalog_buffers: |storage|::CatalogBuffers = move owned_cat;
                             let outcome: |test_entries|::GroupRunResult = |test_entries|::execute_plan(
                                 report,
                                 @execution.dependencies,
@@ -123,13 +123,13 @@ machine execute_with_streams<'a>(
                                 work_budget,
                                 @mutable execution.metadata,
                                 @mutable execution.tables,
-                                @mutable catalog_bufs,
+                                @mutable catalog_buffers,
                                 @mutable slots[0].stdout[..],
                                 @mutable slots[0].stderr[..],
-                                @mutable vm
+                                @mutable interpreter
                             );
-                            |storage|::release_catalog_buffers(move catalog_bufs);
-                            |storage|::release_interpreter_state(move vm);
+                            |storage|::release_catalog_buffers(move catalog_buffers);
+                            |storage|::release_interpreter_state(move interpreter);
                             outcome
                         }
                     }

@@ -329,7 +329,7 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
         let names: Vec<_> = block
             .instructions
             .iter()
-            .map(|op| op.mnemonic.as_str(&trees))
+            .map(|instruction| instruction.mnemonic.as_str(&trees))
             .collect();
         assert_eq!(names, ["lfence", "sfence", "ret"]);
         assert!(matches!(

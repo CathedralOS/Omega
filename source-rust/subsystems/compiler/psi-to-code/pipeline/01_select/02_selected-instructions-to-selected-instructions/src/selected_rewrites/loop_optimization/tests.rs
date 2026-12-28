@@ -195,10 +195,10 @@ fn build_vector_loop_function(
         };
     let vector_class = environment.constraint(load_key).unwrap().operands[2].class;
 
-    let dst_ptr = VirtualRegisterId(0);
-    let src_a_ptr = VirtualRegisterId(1);
-    let src_b_ptr = VirtualRegisterId(2);
-    let limit_reg = VirtualRegisterId(3);
+    let destination_pointer = VirtualRegisterId(0);
+    let source_a_pointer = VirtualRegisterId(1);
+    let source_b_pointer = VirtualRegisterId(2);
+    let limit_register = VirtualRegisterId(3);
     let iv_reg = VirtualRegisterId(4);
     let vec_a = VirtualRegisterId(5);
     let vec_b = VirtualRegisterId(6);
@@ -206,7 +206,7 @@ fn build_vector_loop_function(
 
     let virtual_registers = vec![
         VirtualRegister {
-            id: dst_ptr,
+            id: destination_pointer,
             class: gpr_class,
             scalar_type: u64_type(),
             origin: VirtualRegisterOrigin::StructuralParameter {
@@ -217,7 +217,7 @@ fn build_vector_loop_function(
             entry_fixed_view: None,
         },
         VirtualRegister {
-            id: src_a_ptr,
+            id: source_a_pointer,
             class: gpr_class,
             scalar_type: u64_type(),
             origin: VirtualRegisterOrigin::StructuralParameter {
@@ -228,7 +228,7 @@ fn build_vector_loop_function(
             entry_fixed_view: None,
         },
         VirtualRegister {
-            id: src_b_ptr,
+            id: source_b_pointer,
             class: gpr_class,
             scalar_type: u64_type(),
             origin: VirtualRegisterOrigin::StructuralParameter {
@@ -239,7 +239,7 @@ fn build_vector_loop_function(
             entry_fixed_view: None,
         },
         VirtualRegister {
-            id: limit_reg,
+            id: limit_register,
             class: gpr_class,
             scalar_type: u64_type(),
             origin: VirtualRegisterOrigin::EntryParameter {
@@ -333,7 +333,7 @@ fn build_vector_loop_function(
             2,
             SelectedInstructionKind::CompareI64,
             keys.compare_i64,
-            &[iv_reg, limit_reg],
+            &[iv_reg, limit_register],
             environment,
         ),
     };
@@ -358,14 +358,26 @@ fn build_vector_loop_function(
         id: SelectedBlockId(2),
         origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
         instructions: vec![
-            inst(4, load, load_key, &[src_a_ptr, iv_reg, vec_a], environment),
-            inst(5, load, load_key, &[src_b_ptr, iv_reg, vec_b], environment),
+            inst(
+                4,
+                load,
+                load_key,
+                &[source_a_pointer, iv_reg, vec_a],
+                environment,
+            ),
+            inst(
+                5,
+                load,
+                load_key,
+                &[source_b_pointer, iv_reg, vec_b],
+                environment,
+            ),
             inst(6, op_kind, op_key, &[vec_a, vec_b, vec_sum], environment),
             inst(
                 7,
                 store,
                 store_key,
-                &[dst_ptr, iv_reg, vec_sum],
+                &[destination_pointer, iv_reg, vec_sum],
                 environment,
             ),
             inst(
@@ -692,10 +704,10 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
 
-    let dst_ptr = VirtualRegisterId(0);
-    let src_a_ptr = VirtualRegisterId(1);
-    let src_b_ptr = VirtualRegisterId(2);
-    let limit_reg = VirtualRegisterId(3);
+    let destination_pointer = VirtualRegisterId(0);
+    let source_a_pointer = VirtualRegisterId(1);
+    let source_b_pointer = VirtualRegisterId(2);
+    let limit_register = VirtualRegisterId(3);
     let iv_reg = VirtualRegisterId(4);
     let v_a = VirtualRegisterId(5);
     let v_b = VirtualRegisterId(6);
@@ -717,7 +729,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
     };
     let virtual_registers = vec![
         make_vreg(
-            dst_ptr,
+            destination_pointer,
             u64_ty,
             gpr_class,
             VirtualRegisterOrigin::StructuralParameter {
@@ -726,7 +738,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
             },
         ),
         make_vreg(
-            src_a_ptr,
+            source_a_pointer,
             u64_ty,
             gpr_class,
             VirtualRegisterOrigin::StructuralParameter {
@@ -735,7 +747,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
             },
         ),
         make_vreg(
-            src_b_ptr,
+            source_b_pointer,
             u64_ty,
             gpr_class,
             VirtualRegisterOrigin::StructuralParameter {
@@ -744,7 +756,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
             },
         ),
         make_vreg(
-            limit_reg,
+            limit_register,
             u64_ty,
             gpr_class,
             VirtualRegisterOrigin::EntryParameter {
@@ -886,7 +898,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
             2,
             SelectedInstructionKind::CompareI64,
             keys.compare_i64,
-            &[iv_reg, limit_reg],
+            &[iv_reg, limit_register],
             &environment,
         )],
         terminator: SelectedTerminator::ConditionalBranchU64LessThan {
@@ -912,7 +924,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
                     scale: 1,
                 },
                 load128_key,
-                &[src_a_ptr, iv_reg, v_a],
+                &[source_a_pointer, iv_reg, v_a],
                 &environment,
             ),
             inst(
@@ -922,7 +934,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
                     scale: 1,
                 },
                 load128_key,
-                &[src_b_ptr, iv_reg, v_b],
+                &[source_b_pointer, iv_reg, v_b],
                 &environment,
             ),
             inst(
@@ -981,7 +993,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
                     scale: 1,
                 },
                 store128_key,
-                &[dst_ptr, iv_reg, v_packed],
+                &[destination_pointer, iv_reg, v_packed],
                 &environment,
             ),
             inst(
@@ -1107,7 +1119,7 @@ fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses(
     // Prepend a runtime `CpuFeatureProbe(Avx2)` guard block (SelectedBlockId(4)) that
     // branches to the loop preheader (SelectedBlockId(0)) when AVX2 is present and to
     // the exit block (SelectedBlockId(3)) otherwise.
-    let probe_reg = VirtualRegisterId(base_function.virtual_registers.len() as u32);
+    let probe_register = VirtualRegisterId(base_function.virtual_registers.len() as u32);
     let next_id = base_function
         .instructions_and_terminators()
         .map(|row| row.id.0)
@@ -1117,7 +1129,7 @@ fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses(
     Arc::make_mut(&mut base_function.contracts)
         .virtual_registers
         .push(VirtualRegister {
-            id: probe_reg,
+            id: probe_register,
             scalar_type: u64_ty,
             class: gpr_class,
             origin: VirtualRegisterOrigin::InstructionScratch {
@@ -1149,14 +1161,14 @@ fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses(
                     ),
                 },
                 probe_key,
-                &[probe_reg],
+                &[probe_register],
                 &environment,
             ),
             inst(
                 next_id + 1,
                 SelectedInstructionKind::CompareI64Zero,
                 keys.compare_i64_zero,
-                &[probe_reg],
+                &[probe_register],
                 &environment,
             ),
         ],

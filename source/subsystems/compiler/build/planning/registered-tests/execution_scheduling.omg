@@ -2,8 +2,8 @@
 // classification, Psi execution-status mapping, and private filesystem adapters.
 // Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{registered_tests,native,psi}.rs` 1:1.
 
-use plan_and_wasm.omg as pw;
-use result_assessment.omg as ra;
+use plan_and_wasm.omg;
+use result_assessment.omg;
 
 public const TEST_FILE_CAPTURE_BYTES: u64 = 67108864u64;
 public const TEST_PSI_WORK_ALLOWANCE: u64 = 100000000u64;
@@ -77,7 +77,7 @@ public machine resolve_test_work_budget(
 
 // Mirrors `cohort_worker_count` (`registered_tests.rs:338-347`).
 public machine cohort_worker_count(
-    bucket_len: u64,
+    bucket_length: u64,
     on_budget_worker: bool8,
     budget_workers: u64,
     available_parallelism: u64
@@ -94,9 +94,9 @@ public machine cohort_worker_count(
         true -> base,
         false -> COHORT_MAX_WORKERS
     };
-    let capped_bucket: u64 = match capped_max < bucket_len {
+    let capped_bucket: u64 = match capped_max < bucket_length {
         true -> capped_max,
-        false -> bucket_len
+        false -> bucket_length
     };
     transition capped_bucket > 0u64 {
         true -> capped_bucket,
@@ -157,11 +157,11 @@ public machine partition_tests_into_cohorts(
     {
         let outcome: u64 = match index < keys.length {
             true -> {
-                let next_acc: u64 = match keys[index] == target_key {
+                let next_accumulator: u64 = match keys[index] == target_key {
                     true -> accumulator + 1u64,
                     false -> accumulator
                 };
-                count_matching_key(keys, target_key, index + 1u64, next_acc)
+                count_matching_key(keys, target_key, index + 1u64, next_accumulator)
             },
             false -> accumulator
         };
@@ -258,9 +258,11 @@ public machine resolve_standard_input_mode(
     let outcome: u8 = match has_explicit_stdin {
         true -> STDIN_EXPLICIT,
         false ->
-            match target_profile == |pw|::TARGET_PROFILE_LINUX_X64 || target_profile == |pw|::TARGET_PROFILE_LINUX_ARM64 || target_profile == |pw|::TARGET_PROFILE_MACOS_ARM64
-                    || target_profile == |pw|::TARGET_PROFILE_MACOS_X64 || target_profile == |pw|::TARGET_PROFILE_WINDOWS_X64 || target_profile == |pw|::TARGET_PROFILE_WINDOWS_ARM64
-                    || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2 {
+            match target_profile == |plan_and_wasm|::TARGET_PROFILE_LINUX_X64 || target_profile == |plan_and_wasm|::TARGET_PROFILE_LINUX_ARM64
+                    || target_profile == |plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64 || target_profile == |plan_and_wasm|::TARGET_PROFILE_MACOS_X64
+                    || target_profile == |plan_and_wasm|::TARGET_PROFILE_WINDOWS_X64 || target_profile == |plan_and_wasm|::TARGET_PROFILE_WINDOWS_ARM64
+                    || target_profile == |plan_and_wasm|::TARGET_PROFILE_WASM32_WASI || target_profile == |plan_and_wasm|::TARGET_PROFILE_WASM64_WASI
+                    || target_profile == |plan_and_wasm|::TARGET_PROFILE_WASM32_WASI_P2 {
                 true -> STDIN_EMPTY_PIPE,
                 false -> STDIN_NONE
             }
@@ -274,14 +276,14 @@ public machine classify_native_capture_error(
     has_limit_reached: bool8
 ) -> u8 {
     let outcome: u8 = match capture_err_kind == CAPTURE_ERR_SPAWN {
-        true -> |ra|::ENGINE_UNAVAILABLE,
+        true -> |result_assessment|::ENGINE_UNAVAILABLE,
         false ->
             match capture_err_kind == CAPTURE_ERR_INVALID_LIMITS {
-                true -> |ra|::ENGINE_FAILED,
+                true -> |result_assessment|::ENGINE_FAILED,
                 false ->
                     match capture_err_kind != CAPTURE_ERR_NONE || has_limit_reached {
-                        true -> |ra|::ENGINE_INCOMPLETE,
-                        false -> |ra|::ENGINE_OK
+                        true -> |result_assessment|::ENGINE_INCOMPLETE,
+                        false -> |result_assessment|::ENGINE_OK
                     }
             }
     };
@@ -295,11 +297,11 @@ public machine map_psi_runtime_error(
     unavailable_before_guest_effects: bool8
 ) -> u8 {
     let outcome: u8 = match has_sponsor_exhaustion || is_file_observation_error {
-        true -> |ra|::ENGINE_INCOMPLETE,
+        true -> |result_assessment|::ENGINE_INCOMPLETE,
         false ->
             match unavailable_before_guest_effects {
-                true -> |ra|::ENGINE_UNAVAILABLE,
-                false -> |ra|::ENGINE_FAILED
+                true -> |result_assessment|::ENGINE_UNAVAILABLE,
+                false -> |result_assessment|::ENGINE_FAILED
             }
     };
     outcome
@@ -312,9 +314,10 @@ public machine classify_psi_execution_status(
     crash_cause: u8
 ) -> PsiExecutionClassification {
     let outcome: PsiExecutionClassification = match exec_status == PSI_STATUS_COMPLETE_UNIT {
-        true -> PsiExecutionClassification {
-                engine_status: |ra|::ENGINE_OK,
-                termination_kind: |ra|::PSI_TERM_RETURNED,
+        true ->
+            PsiExecutionClassification {
+                engine_status: |result_assessment|::ENGINE_OK,
+                termination_kind: |result_assessment|::PSI_TERM_RETURNED,
                 exit_code: 0i32,
                 crash_cause: 0u8
             },
@@ -322,8 +325,8 @@ public machine classify_psi_execution_status(
             match exec_status == PSI_STATUS_CRASHED {
                 true ->
                     PsiExecutionClassification {
-                        engine_status: |ra|::ENGINE_OK,
-                        termination_kind: |ra|::PSI_TERM_CRASHED,
+                        engine_status: |result_assessment|::ENGINE_OK,
+                        termination_kind: |result_assessment|::PSI_TERM_CRASHED,
                         exit_code: 0i32,
                         crash_cause: crash_cause
                     },
@@ -331,8 +334,8 @@ public machine classify_psi_execution_status(
                     match exec_status == PSI_STATUS_EXTERNAL_COMPLETION {
                         true ->
                             PsiExecutionClassification {
-                                engine_status: |ra|::ENGINE_OK,
-                                termination_kind: |ra|::PSI_TERM_EXITED,
+                                engine_status: |result_assessment|::ENGINE_OK,
+                                termination_kind: |result_assessment|::PSI_TERM_EXITED,
                                 exit_code: exit_code,
                                 crash_cause: 0u8
                             },
@@ -340,15 +343,15 @@ public machine classify_psi_execution_status(
                             match exec_status == PSI_STATUS_SPONSOR_EXHAUSTED {
                                 true ->
                                     PsiExecutionClassification {
-                                        engine_status: |ra|::ENGINE_INCOMPLETE,
-                                        termination_kind: |ra|::PSI_TERM_RETURNED,
+                                        engine_status: |result_assessment|::ENGINE_INCOMPLETE,
+                                        termination_kind: |result_assessment|::PSI_TERM_RETURNED,
                                         exit_code: 0i32,
                                         crash_cause: 0u8
                                     },
                                 false ->
                                     PsiExecutionClassification {
-                                        engine_status: |ra|::ENGINE_FAILED,
-                                        termination_kind: |ra|::PSI_TERM_RETURNED,
+                                        engine_status: |result_assessment|::ENGINE_FAILED,
+                                        termination_kind: |result_assessment|::PSI_TERM_RETURNED,
                                         exit_code: 0i32,
                                         crash_cause: 0u8
                                     }
@@ -369,12 +372,13 @@ public machine select_psi_filesystem_mode(
     let outcome: u8 = match !private_filesystem {
         true -> FS_MODE_STANDARD_STREAMS_ONLY,
         false ->
-            match target_profile == |pw|::TARGET_PROFILE_LINUX_X64 || target_profile == |pw|::TARGET_PROFILE_LINUX_ARM64 || target_profile == |pw|::TARGET_PROFILE_MACOS_ARM64
-                    || target_profile == |pw|::TARGET_PROFILE_MACOS_X64 || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI
-                    || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2 {
+            match target_profile == |plan_and_wasm|::TARGET_PROFILE_LINUX_X64 || target_profile == |plan_and_wasm|::TARGET_PROFILE_LINUX_ARM64
+                    || target_profile == |plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64 || target_profile == |plan_and_wasm|::TARGET_PROFILE_MACOS_X64
+                    || target_profile == |plan_and_wasm|::TARGET_PROFILE_WASM32_WASI || target_profile == |plan_and_wasm|::TARGET_PROFILE_WASM64_WASI
+                    || target_profile == |plan_and_wasm|::TARGET_PROFILE_WASM32_WASI_P2 {
                 true -> FS_MODE_PRIVATE_IN_MEMORY,
                 false ->
-                    match host_is_windows && (target_profile == |pw|::TARGET_PROFILE_WINDOWS_X64 || target_profile == |pw|::TARGET_PROFILE_WINDOWS_ARM64)
+                    match host_is_windows && (target_profile == |plan_and_wasm|::TARGET_PROFILE_WINDOWS_X64 || target_profile == |plan_and_wasm|::TARGET_PROFILE_WINDOWS_ARM64)
                             && target_profile == host_profile {
                         true -> FS_MODE_WINDOWS_MAPPED_PRIVATE,
                         false -> FS_MODE_UNAVAILABLE
@@ -416,13 +420,13 @@ public machine validate_windows_private_path(
         let outcome: bool8 = match seg_start >= seg_end {
             true -> false,
             false -> {
-                let seg_len: u64 = seg_end - seg_start;
-                match seg_len > WIN_PRIVATE_SEGMENT_MAX_LEN {
+                let segment_length: u64 = seg_end - seg_start;
+                match segment_length > WIN_PRIVATE_SEGMENT_MAX_LEN {
                     true -> false,
                     false ->
-                        match seg_len == 1u64 && bytes[seg_start] == 46u8 {
+                        match segment_length == 1u64 && bytes[seg_start] == 46u8 {
                             true -> false,
-                            false -> !(seg_start + 1u64 < seg_end && seg_len == 2u64 && bytes[seg_start] == 46u8 && bytes[seg_start + 1u64] == 46u8)
+                            false -> !(seg_start + 1u64 < seg_end && segment_length == 2u64 && bytes[seg_start] == 46u8 && bytes[seg_start + 1u64] == 46u8)
                         }
                 }
             }
@@ -475,43 +479,44 @@ public machine validate_windows_private_path(
         let outcome: bool8 = match position >= bytes.length {
             true -> true,
             false -> {
-                let b0: u8 = bytes[position];
-                match b0 < 128u8 {
+                let input_byte_0: u8 = bytes[position];
+                match input_byte_0 < 128u8 {
                     true -> is_valid_utf8(bytes, position + 1u64),
                     false ->
-                        match b0 >= 194u8 && b0 <= 223u8 {
+                        match input_byte_0 >= 194u8 && input_byte_0 <= 223u8 {
                             true ->
                                 match position + 1u64 < bytes.length && is_cont(bytes[position + 1u64]) {
                                     true -> is_valid_utf8(bytes, position + 2u64),
                                     false -> false
                                 },
                             false ->
-                                match b0 >= 224u8 && b0 <= 239u8 {
+                                match input_byte_0 >= 224u8 && input_byte_0 <= 239u8 {
                                     true ->
                                         match position + 2u64 < bytes.length {
                                             false -> false,
                                             true -> {
                                                 let b1: u8 = bytes[position + 1u64];
                                                 let b2: u8 = bytes[position + 2u64];
-                                                let ok3: bool8 = is_cont(b1) && is_cont(b2) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8 && b1 >= 160u8);
-                                                match ok3 {
+                                                let is_cont_result: bool8 = is_cont(b1) && is_cont(b2) && !(input_byte_0 == 224u8 && b1 < 160u8)
+                                                    && !(input_byte_0 == 237u8 && b1 >= 160u8);
+                                                match is_cont_result {
                                                     true -> is_valid_utf8(bytes, position + 3u64),
                                                     false -> false
                                                 }
                                             }
                                         },
                                     false ->
-                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                        match input_byte_0 >= 240u8 && input_byte_0 <= 244u8 {
                                             true ->
                                                 match position + 3u64 < bytes.length {
                                                     false -> false,
                                                     true -> {
                                                         let b1: u8 = bytes[position + 1u64];
                                                         let b2: u8 = bytes[position + 2u64];
-                                                        let b3: u8 = bytes[position + 3u64];
-                                                        let ok4: bool8 = is_cont(b1) && is_cont(b2) && is_cont(b3) && !(b0 == 240u8 && b1 < 144u8)
-                                                            && !(b0 == 244u8 && b1 >= 144u8);
-                                                        match ok4 {
+                                                        let input_byte_3: u8 = bytes[position + 3u64];
+                                                        let is_cont_result_2: bool8 = is_cont(b1) && is_cont(b2) && is_cont(input_byte_3) && !(input_byte_0 == 240u8
+                                                            && b1 < 144u8) && !(input_byte_0 == 244u8 && b1 >= 144u8);
+                                                        match is_cont_result_2 {
                                                             true -> is_valid_utf8(bytes, position + 4u64),
                                                             false -> false
                                                         }

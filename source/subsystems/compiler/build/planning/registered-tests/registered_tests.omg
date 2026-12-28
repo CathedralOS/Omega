@@ -8,50 +8,51 @@
 // - `plan_and_wasm.omg`           — test plan and Wasm execution rules
 // - `result_assessment.omg`       — test result assessment
 
-use bindings_inventory.omg as bi;
-use execution_scheduling.omg as es;
-use file_observations.omg as fo;
-use orchestration_contracts.omg as oc;
-use plan_and_wasm.omg as pw;
-use result_assessment.omg as ra;
+use bindings_inventory.omg;
+use execution_scheduling.omg;
+use file_observations.omg;
+use orchestration_contracts.omg;
+use plan_and_wasm.omg;
+use result_assessment.omg;
 
 // 1. bindings_inventory.omg
 public machine reg_tests_validate_binding_inventory_receipt(
     has_runtime: bool8,
     has_artifact: bool8
 ) -> u8 {
-    |bi|::validate_binding_inventory_receipt(has_runtime, has_artifact)
+    |bindings_inventory|::validate_binding_inventory_receipt(has_runtime, has_artifact)
 }
 
 // 2. execution_scheduling.omg
 public machine reg_tests_cohort_worker_count(
-    bucket_len: u64,
+    bucket_length: u64,
     on_budget_worker: bool8,
     budget_workers: u64,
     available_parallelism: u64
 ) -> u64 {
-    |es|::cohort_worker_count(bucket_len, on_budget_worker, budget_workers, available_parallelism)
+    |execution_scheduling|::cohort_worker_count(bucket_length, on_budget_worker, budget_workers, available_parallelism)
 }
 
 // 3. file_observations.omg
 public machine reg_tests_lookup_observed_file(
     obs_pool: @[u8],
-    observed: @[|fo|::ObservedFileEntry],
+    observed: @[|file_observations|::ObservedFileEntry],
     target_pool: @[u8],
-    target: |fo|::ByteSpan
-) -> |fo|::LookupResult
+    target: |file_observations|::ByteSpan
+) -> |file_observations|::LookupResult
     requires target.start <= target_pool.length
-    requires target.len <= target_pool.length - target.start {
-    |fo|::lookup_observed_file(obs_pool, observed, target_pool, target)
+    requires target.len <= target_pool.length - target.start
+{
+    |file_observations|::lookup_observed_file(obs_pool, observed, target_pool, target)
 }
 
 // 4. orchestration_contracts.omg
 public machine reg_tests_validate_native_capture_budget(
-    budget: |oc|::NativeCaptureBudgetSpec,
+    budget: |orchestration_contracts|::NativeCaptureBudgetSpec,
     observed_stdout_bytes: u64,
     observed_stderr_bytes: u64
 ) -> u8 {
-    |oc|::validate_native_capture_budget(budget, observed_stdout_bytes, observed_stderr_bytes)
+    |orchestration_contracts|::validate_native_capture_budget(budget, observed_stdout_bytes, observed_stderr_bytes)
 }
 
 // 5. plan_and_wasm.omg
@@ -59,12 +60,12 @@ public machine reg_tests_clamp_cohort_worker_count(
     available_workers: u64,
     bucket_length: u64
 ) -> u64 {
-    |pw|::clamp_cohort_worker_count(available_workers, bucket_length)
+    |plan_and_wasm|::clamp_cohort_worker_count(available_workers, bucket_length)
 }
 
 // 6. result_assessment.omg
 public machine reg_tests_trap_presentation(
     profile: u8
-) -> |ra|::ProcessExitObservation {
-    |ra|::trap_presentation(profile)
+) -> |result_assessment|::ProcessExitObservation {
+    |result_assessment|::trap_presentation(profile)
 }

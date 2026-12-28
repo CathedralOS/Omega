@@ -1,7 +1,7 @@
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
-use structural_type_wire.omg as stw;
+use structural_type_wire.omg;
 
 public trait StructuralTypeWireTests {
     machine run()
@@ -44,8 +44,8 @@ public machine test_structural_declaration_header()
 {
     // Rust record with a requires wrapper, starting at a nonzero offset.
     let record: @[u8] = "\xff\0\x13\0\0\0\0\0\0\0\x41\0\0\0\xec\0\0\0\0\x01\x01\0\x01\0\x11\x01\x0e";
-    mutable header: |stw|::DeclarationHeader;
-    assert_eq_u32(|stw|::decode_declaration_header(record, 1, @mutable header), |stw|::OK);
+    mutable header: |structural_type_wire|::DeclarationHeader;
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(record, 1, @mutable header), |structural_type_wire|::OK);
     assert_eq_u64(header.quotient_carrier, 0);
     assert_eq_u64(header.type_id, 19);
     assert_eq_u32(header.identity, 65);
@@ -54,7 +54,7 @@ public machine test_structural_declaration_header()
     assert_eq_u64(header.authorized_consumer_count, 0);
     assert_eq_u64(header.shape.offset, 26);
     match !header.owns_linear_claim && header.no_code_affine_cleanup && header.descriptor_cleanup && !header.has_erased_lifetimes && header.multiplicity == 1
-            && !header.has_nominal_cleanup && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
+            && !header.has_nominal_cleanup && header.shape.declares_requires && header.shape.shape_tag == |structural_type_wire|::TAG_RECORD_PACKED {
         true -> {},
         false -> {
             crash Trap;
@@ -73,8 +73,8 @@ public machine test_structural_header_selections_and_refusals()
         1, 42, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 3, 1, 0, 0, 0, 0, 1, 9, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 9, 0,
         0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 18
     ];
-    mutable header: |stw|::DeclarationHeader;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::OK);
+    mutable header: |structural_type_wire|::DeclarationHeader;
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::OK);
     assert_eq_u64(header.quotient_carrier, 42);
     assert_eq_u64(header.type_id, 72057594037927943);
     assert_eq_u32(header.identity, 0);
@@ -84,48 +84,51 @@ public machine test_structural_header_selections_and_refusals()
     assert_eq_u64(header.authorized_consumers_offset, 48);
     assert_eq_u64(header.authorized_consumer_count, 2);
     assert_eq_u64(header.shape.offset, 65);
-    let consumer0: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buffer[..], @header, 0u64);
-    let consumer1: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buffer[..], @header, 1u64);
-    let consumer_oob: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buffer[..], @header, 2u64);
-    assert_eq_u32(consumer0.code, |stw|::OK);
+    let consumer0: |structural_type_wire|::DecodeU64 = |structural_type_wire|::read_authorized_consumer(@buffer[..], @header, 0u64);
+    let consumer1: |structural_type_wire|::DecodeU64 = |structural_type_wire|::read_authorized_consumer(@buffer[..], @header, 1u64);
+    let consumer_oob: |structural_type_wire|::DecodeU64 = |structural_type_wire|::read_authorized_consumer(@buffer[..], @header, 2u64);
+    assert_eq_u32(consumer0.code, |structural_type_wire|::OK);
     assert_eq_u64(consumer0.value, 9);
-    assert_eq_u32(consumer1.code, |stw|::OK);
+    assert_eq_u32(consumer1.code, |structural_type_wire|::OK);
     assert_eq_u64(consumer1.value, 15);
-    assert_eq_u32(consumer_oob.code, |stw|::ERR_UNEXPECTED_END);
+    assert_eq_u32(consumer_oob.code, |structural_type_wire|::ERR_UNEXPECTED_END);
     match header.owns_linear_claim && !header.no_code_affine_cleanup && !header.descriptor_cleanup && header.has_erased_lifetimes && header.multiplicity == 3
-            && header.has_nominal_cleanup && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_SUM_WITH_REQUIRES {
+            && header.has_nominal_cleanup && header.shape.declares_requires && header.shape.shape_tag == |structural_type_wire|::TAG_SUM_WITH_REQUIRES {
         true -> {},
         false -> {
             crash Trap;
         }
     };
     reject_prefixes(@buffer[..], 65);
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 18446744073709551615u64, @mutable header), |stw|::ERR_UNEXPECTED_END);
+    assert_eq_u32(
+        |structural_type_wire|::decode_declaration_header(@buffer[..], 18446744073709551615u64, @mutable header),
+        |structural_type_wire|::ERR_UNEXPECTED_END
+    );
     buffer[64] = 9;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_INVALID_SHAPE_TAG);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_INVALID_SHAPE_TAG);
     buffer[56] = 0;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_ZERO_IDENTITY);
     buffer[48] = 0;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_ZERO_IDENTITY);
     buffer[44] = 200;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_UNEXPECTED_END);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_UNEXPECTED_END);
     buffer[36] = 0;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_ZERO_IDENTITY);
     buffer[35] = 2;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_INVALID_BOOLEAN);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_INVALID_BOOLEAN);
     buffer[30] = 2;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_INVALID_BOOLEAN);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_INVALID_BOOLEAN);
     buffer[29] = 4;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_INVALID_MULTIPLICITY_TAG);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_INVALID_MULTIPLICITY_TAG);
     buffer[28] = 2;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_INVALID_BOOLEAN);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_INVALID_BOOLEAN);
     buffer[9] = 0;
     buffer[16] = 0;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_ZERO_IDENTITY);
     buffer[1] = 0;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[0..9], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[0..9], 0, @mutable header), |structural_type_wire|::ERR_ZERO_IDENTITY);
     buffer[0] = 2;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0, @mutable header), |stw|::ERR_INVALID_BOOLEAN);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0, @mutable header), |structural_type_wire|::ERR_INVALID_BOOLEAN);
     // Failed reads preserve the last complete result.
     assert_eq_u64(header.quotient_carrier, 42);
     assert_eq_u64(header.cleanup_machine, 9);
@@ -142,8 +145,11 @@ public machine test_structural_header_selections_and_refusals()
         match remaining == 0 {
             true -> {},
             false -> {
-                mutable row: |stw|::DeclarationHeader;
-                assert_eq_u32(|stw|::decode_declaration_header(@bytes[0..remaining - 1], 0, @mutable row), |stw|::ERR_UNEXPECTED_END);
+                mutable row: |structural_type_wire|::DeclarationHeader;
+                assert_eq_u32(
+                    |structural_type_wire|::decode_declaration_header(@bytes[0..remaining - 1], 0, @mutable row),
+                    |structural_type_wire|::ERR_UNEXPECTED_END
+                );
                 reject_prefixes(bytes, remaining - 1)
             }
         };
@@ -154,44 +160,81 @@ public machine test_shape_headers_requires_wrappers_and_prechecks()
     satisfies StructuralTypeWireTests::run
     crashes? Trap
 {
-    assert_eq_u32(|stw|::validate_multiplicity_tag(1u8), |stw|::OK);
-    assert_eq_u32(|stw|::validate_multiplicity_tag(3u8), |stw|::OK);
-    assert_eq_u32(|stw|::validate_multiplicity_tag(0u8), |stw|::ERR_INVALID_MULTIPLICITY_TAG);
-    assert_eq_u32(|stw|::validate_multiplicity_tag(4u8), |stw|::ERR_INVALID_MULTIPLICITY_TAG);
+    assert_eq_u32(|structural_type_wire|::validate_multiplicity_tag(1u8), |structural_type_wire|::OK);
+    assert_eq_u32(|structural_type_wire|::validate_multiplicity_tag(3u8), |structural_type_wire|::OK);
+    assert_eq_u32(|structural_type_wire|::validate_multiplicity_tag(0u8), |structural_type_wire|::ERR_INVALID_MULTIPLICITY_TAG);
+    assert_eq_u32(|structural_type_wire|::validate_multiplicity_tag(4u8), |structural_type_wire|::ERR_INVALID_MULTIPLICITY_TAG);
 
     // Pre-encode shape validation.
-    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_TYPE_PARAMETER, false, false, false, true, 0u8, true), |stw|::ERR_TYPE_PARAMETER_UNSERIALIZABLE);
-    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_OPAQUE, false, false, true, true, 0u8, true), |stw|::ERR_OPAQUE_PREDICATE_OR_CARRIER);
     assert_eq_u32(
-        |stw|::validate_encodable_shape(|stw|::TAG_FIXED_ARRAY, false, false, false, true, |stw|::EXTENT_PARAMETER, true),
-        |stw|::ERR_ARRAY_EXTENT_RIGID_PARAM
+        |structural_type_wire|::validate_encodable_shape(|structural_type_wire|::TAG_TYPE_PARAMETER, false, false, false, true, 0u8, true),
+        |structural_type_wire|::ERR_TYPE_PARAMETER_UNSERIALIZABLE
     );
     assert_eq_u32(
-        |stw|::validate_encodable_shape(|stw|::TAG_FIXED_ARRAY, false, false, true, true, |stw|::EXTENT_LITERAL, true),
-        |stw|::ERR_REQUIRES_NON_RECORD_SUM
+        |structural_type_wire|::validate_encodable_shape(|structural_type_wire|::TAG_OPAQUE, false, false, true, true, 0u8, true),
+        |structural_type_wire|::ERR_OPAQUE_PREDICATE_OR_CARRIER
     );
-    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_RECORD_PACKED, false, false, true, true, 0u8, true), |stw|::OK);
-    assert_eq_u32(|stw|::validate_encodable_shape(99u8, false, false, false, true, 0u8, true), |stw|::ERR_INVALID_SHAPE_TAG);
-    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_FIXED_ARRAY, false, false, false, true, 99u8, true), |stw|::ERR_INVALID_EXTENT_TAG);
+    assert_eq_u32(
+        |structural_type_wire|::validate_encodable_shape(
+            |structural_type_wire|::TAG_FIXED_ARRAY,
+            false,
+            false,
+            false,
+            true,
+            |structural_type_wire|::EXTENT_PARAMETER,
+            true
+        ),
+        |structural_type_wire|::ERR_ARRAY_EXTENT_RIGID_PARAM
+    );
+    assert_eq_u32(
+        |structural_type_wire|::validate_encodable_shape(
+            |structural_type_wire|::TAG_FIXED_ARRAY,
+            false,
+            false,
+            true,
+            true,
+            |structural_type_wire|::EXTENT_LITERAL,
+            true
+        ),
+        |structural_type_wire|::ERR_REQUIRES_NON_RECORD_SUM
+    );
+    assert_eq_u32(
+        |structural_type_wire|::validate_encodable_shape(|structural_type_wire|::TAG_RECORD_PACKED, false, false, true, true, 0u8, true),
+        |structural_type_wire|::OK
+    );
+    assert_eq_u32(|structural_type_wire|::validate_encodable_shape(99u8, false, false, false, true, 0u8, true), |structural_type_wire|::ERR_INVALID_SHAPE_TAG);
+    assert_eq_u32(
+        |structural_type_wire|::validate_encodable_shape(|structural_type_wire|::TAG_FIXED_ARRAY, false, false, false, true, 99u8, true),
+        |structural_type_wire|::ERR_INVALID_EXTENT_TAG
+    );
 
-    let family: u8 = |stw|::TAG_FINITE_FAMILY;
-    assert_eq_u32(|stw|::validate_encodable_shape(family, false, false, false, true, 0, true), |stw|::OK);
-    assert_eq_u32(|stw|::validate_encodable_shape(family, false, false, true, true, 0, true), |stw|::ERR_REQUIRES_NON_RECORD_SUM);
-    assert_eq_u32(|stw|::decode_shape_header("\x11\x18", 0).code, |stw|::ERR_RECORD_WRAPPER_INNER);
+    let family: u8 = |structural_type_wire|::TAG_FINITE_FAMILY;
+    assert_eq_u32(|structural_type_wire|::validate_encodable_shape(family, false, false, false, true, 0, true), |structural_type_wire|::OK);
+    assert_eq_u32(
+        |structural_type_wire|::validate_encodable_shape(family, false, false, true, true, 0, true),
+        |structural_type_wire|::ERR_REQUIRES_NON_RECORD_SUM
+    );
+    assert_eq_u32(|structural_type_wire|::decode_shape_header("\x11\x18", 0).code, |structural_type_wire|::ERR_RECORD_WRAPPER_INNER);
 
     // RECORD_WITH_REQUIRES wrapper admits ordinary record shapes and refuses non-records.
-    let valid_wrapped: [u8; 2] = [|stw|::TAG_RECORD_WITH_REQUIRES, |stw|::TAG_RECORD_AUTHORED];
-    let h_ok: |stw|::ShapeHeaderDecoded = |stw|::decode_shape_header(@valid_wrapped[..], 0u64);
-    assert_eq_u32(h_ok.code, |stw|::OK);
+    let valid_wrapped: [u8; 2] = [
+        |structural_type_wire|::TAG_RECORD_WITH_REQUIRES,
+        |structural_type_wire|::TAG_RECORD_AUTHORED
+    ];
+    let h_ok: |structural_type_wire|::ShapeHeaderDecoded = |structural_type_wire|::decode_shape_header(@valid_wrapped[..], 0u64);
+    assert_eq_u32(h_ok.code, |structural_type_wire|::OK);
     assert_eq_u64(h_ok.offset, 2u64);
 
-    let bad_wrapped: [u8; 2] = [|stw|::TAG_RECORD_WITH_REQUIRES, |stw|::TAG_OPAQUE];
-    assert_eq_u32(|stw|::decode_shape_header(@bad_wrapped[..], 0u64).code, |stw|::ERR_RECORD_WRAPPER_INNER);
+    let bad_wrapped: [u8; 2] = [
+        |structural_type_wire|::TAG_RECORD_WITH_REQUIRES,
+        |structural_type_wire|::TAG_OPAQUE
+    ];
+    assert_eq_u32(|structural_type_wire|::decode_shape_header(@bad_wrapped[..], 0u64).code, |structural_type_wire|::ERR_RECORD_WRAPPER_INNER);
 
-    assert_eq_u32(|stw|::validate_requires_tail(true, 0u64), |stw|::ERR_EMPTY_REQUIRES_CLAUSES);
-    assert_eq_u32(|stw|::validate_requires_tail(true, 2u64), |stw|::OK);
-    assert_eq_u32(|stw|::validate_borrowing_opaque_lifetimes(0u32), |stw|::ERR_BORROWING_OPAQUE_ZERO_LIFETIMES);
-    assert_eq_u32(|stw|::validate_borrowing_opaque_lifetimes(1u32), |stw|::OK);
+    assert_eq_u32(|structural_type_wire|::validate_requires_tail(true, 0u64), |structural_type_wire|::ERR_EMPTY_REQUIRES_CLAUSES);
+    assert_eq_u32(|structural_type_wire|::validate_requires_tail(true, 2u64), |structural_type_wire|::OK);
+    assert_eq_u32(|structural_type_wire|::validate_borrowing_opaque_lifetimes(0u32), |structural_type_wire|::ERR_BORROWING_OPAQUE_ZERO_LIFETIMES);
+    assert_eq_u32(|structural_type_wire|::validate_borrowing_opaque_lifetimes(1u32), |structural_type_wire|::OK);
 }
 
 public machine test_authored_field_storage_wire_round_trip()
@@ -199,37 +242,37 @@ public machine test_authored_field_storage_wire_round_trip()
     crashes? Trap
 {
     mutable buffer: [u8; 128];
-    let empty_frags: [|stw|::BitFragmentRec; 0] = [];
+    let empty_frags: [|structural_type_wire|::BitFragmentRec; 0] = [];
 
     mutable unused: |places|::ScalarTypeWire;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // Repeated (offset 3, stride 5).
-    let w_rep: u8 = |stw|::encode_authored_field_storage(
+    let w_rep: u8 = |structural_type_wire|::encode_authored_field_storage(
         @mutable writer,
         @mutable buffer[..],
-        |stw|::FIELD_STORAGE_REPEATED,
+        |structural_type_wire|::FIELD_STORAGE_REPEATED,
         3u64,
         5u64,
         unused,
         @empty_frags[..]
     );
     assert_eq_u32(w_rep as u32, |codec|::CODEC_OK as u32);
-    let d_rep: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buffer[..], 0u64);
+    let d_rep: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage(@buffer[..], 0u64);
     assert_eq_u32(d_rep.status as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(d_rep.byte_offset, 3u64);
     assert_eq_u64(d_rep.element_stride, 5u64);
     assert_eq_u64(d_rep.offset, writer.offset);
 
     // Fragmented (2 fragments = 80 bytes payload + 5 header = 85 bytes).
-    let frags: [|stw|::BitFragmentRec; 2] = [
-        |stw|::BitFragmentRec {
+    let frags: [|structural_type_wire|::BitFragmentRec; 2] = [
+        |structural_type_wire|::BitFragmentRec {
             container_byte_offset: 7u64,
             container_width_bits: 16u64,
             destination_lsb: 4u64,
             source_lsb: 0u64,
             width: 3u64
         },
-        |stw|::BitFragmentRec {
+        |structural_type_wire|::BitFragmentRec {
             container_byte_offset: 9u64,
             container_width_bits: 8u64,
             destination_lsb: 1u64,
@@ -238,24 +281,32 @@ public machine test_authored_field_storage_wire_round_trip()
         }
     ];
     writer.offset = 0;
-    let w_frag: u8 = |stw|::encode_authored_field_storage(@mutable writer, @mutable buffer[..], |stw|::FIELD_STORAGE_FRAGMENTED, 0u64, 0u64, unused, @frags[..]);
+    let w_frag: u8 = |structural_type_wire|::encode_authored_field_storage(
+        @mutable writer,
+        @mutable buffer[..],
+        |structural_type_wire|::FIELD_STORAGE_FRAGMENTED,
+        0u64,
+        0u64,
+        unused,
+        @frags[..]
+    );
     assert_eq_u32(w_frag as u32, |codec|::CODEC_OK as u32);
-    let d_frag: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buffer[..], 0u64);
+    let d_frag: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage(@buffer[..], 0u64);
     assert_eq_u32(d_frag.status as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(d_frag.fragment_count, 2u64);
     assert_eq_u64(d_frag.offset, writer.offset);
 
     assert_eq_u64(d_frag.offset, 85);
-    let short: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buffer[..84], 0);
+    let short: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage(@buffer[..84], 0);
     assert_eq_u32(short.status as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
     assert_eq_u64(short.offset, 0);
 
     // Empty fragmented recipe rejects on both encode and decode.
     writer.offset = 0;
-    let w_empty_frag: u8 = |stw|::encode_authored_field_storage(
+    let w_empty_frag: u8 = |structural_type_wire|::encode_authored_field_storage(
         @mutable writer,
         @mutable buffer[..],
-        |stw|::FIELD_STORAGE_FRAGMENTED,
+        |structural_type_wire|::FIELD_STORAGE_FRAGMENTED,
         0u64,
         0u64,
         unused,
@@ -263,8 +314,17 @@ public machine test_authored_field_storage_wire_round_trip()
     );
     assert_eq_u32(w_empty_frag as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
     assert_eq_u64(writer.offset, 0u64);
-    let raw_empty_frag: [u8; 5] = [|stw|::FIELD_STORAGE_FRAGMENTED, 0u8, 0u8, 0u8, 0u8];
-    assert_eq_u32(|stw|::decode_authored_field_storage(@raw_empty_frag[..], 0u64).status as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+    let raw_empty_frag: [u8; 5] = [
+        |structural_type_wire|::FIELD_STORAGE_FRAGMENTED,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u32(
+        |structural_type_wire|::decode_authored_field_storage(@raw_empty_frag[..], 0u64).status as u32,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32
+    );
 }
 
 public machine test_stored_integer_consumes_its_whole_descriptor()
@@ -274,7 +334,7 @@ public machine test_stored_integer_consumes_its_whole_descriptor()
     // Rust Scalar::Integer follows the offset with tag, sign and u16 width.
     // Leave a direct storage record immediately after it.
     let bytes: @[u8] = "\x02\x07\0\0\0\0\0\0\0\x02\x03\x40\0\x04\x09\0\0\0\0\0\0\0";
-    let stored: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(bytes, 0);
+    let stored: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage(bytes, 0);
     assert_eq_u32(stored.status as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(stored.offset, 13);
     assert_eq_u64(stored.byte_offset, 7);
@@ -282,8 +342,8 @@ public machine test_stored_integer_consumes_its_whole_descriptor()
     assert_eq_u64(stored.stored_scalar.width_bits as u64, 64);
     mutable written: [u8; 13];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    let no_fragments: [|stw|::BitFragmentRec; 0] = [];
-    let status: u8 = |stw|::encode_authored_field_storage(
+    let no_fragments: [|structural_type_wire|::BitFragmentRec; 0] = [];
+    let status: u8 = |structural_type_wire|::encode_authored_field_storage(
         @mutable writer,
         @mutable written[..],
         stored.tag,
@@ -300,7 +360,7 @@ public machine test_stored_integer_consumes_its_whole_descriptor()
             crash Trap;
         }
     };
-    let direct: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(bytes, stored.offset);
+    let direct: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage(bytes, stored.offset);
     assert_eq_u32(direct.status as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(direct.byte_offset, 9);
     assert_eq_u64(direct.offset, bytes.length);
@@ -311,14 +371,14 @@ public machine test_stored_scalar_failure_keeps_the_entry_offset()
     crashes? Trap
 {
     let valid: @[u8] = "\xaa\x02\x08\0\0\0\0\0\0\0\x03\x01";
-    let stored: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(valid, 1);
+    let stored: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage(valid, 1);
     assert_eq_u32(stored.status as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(stored.offset, valid.length);
     assert_eq_u64(stored.stored_scalar.sub_tag as u64, 1);
-    let partial: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@valid[..11], 1);
+    let partial: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage(@valid[..11], 1);
     assert_eq_u32(partial.status as u32, |codec|::CODEC_ERR_UNEXPECTED_END as u32);
     assert_eq_u64(partial.offset, 1);
-    let invalid: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage("\xaa\x02\x08\0\0\0\0\0\0\0\x03\xff", 1);
+    let invalid: |structural_type_wire|::FieldStorageDecoded = |structural_type_wire|::decode_authored_field_storage("\xaa\x02\x08\0\0\0\0\0\0\0\x03\xff", 1);
     assert_eq_u32(invalid.status as u32, |codec|::CODEC_ERR_INVALID_TAG as u32);
     assert_eq_u64(invalid.offset, 1);
 }
@@ -330,7 +390,7 @@ public machine test_encode_declaration_header_and_shapes()
     mutable buffer: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
-    mutable hdr: |stw|::DeclarationHeader;
+    mutable hdr: |structural_type_wire|::DeclarationHeader;
     hdr.quotient_carrier = 0u64;
     hdr.type_id = 3u64;
     hdr.identity = 7u32;
@@ -343,30 +403,36 @@ public machine test_encode_declaration_header_and_shapes()
     hdr.cleanup_declaration = 0u32;
     hdr.cleanup_machine = 0u64;
 
-    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32, |codec|::CODEC_OK as u32);
-    assert_eq_u32(|stw|::encode_reference_shape(@mutable writer, @mutable buffer[..], 2u64, 2u8) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|structural_type_wire|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|structural_type_wire|::encode_reference_shape(@mutable writer, @mutable buffer[..], 2u64, 2u8) as u32, |codec|::CODEC_OK as u32);
 
-    mutable dec: |stw|::DeclarationHeader;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[..], 0u64, @mutable dec), |stw|::OK);
+    mutable dec: |structural_type_wire|::DeclarationHeader;
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[..], 0u64, @mutable dec), |structural_type_wire|::OK);
     assert_eq_u64(dec.type_id, 3u64);
     assert_eq_u32(dec.identity, 7u32);
     assert_eq_u32(dec.declaration_identity, 8u32);
     assert_eq_u32(dec.multiplicity as u32, 2u32);
-    assert_eq_u32(dec.shape.shape_tag as u32, |stw|::TAG_REFERENCE as u32);
+    assert_eq_u32(dec.shape.shape_tag as u32, |structural_type_wire|::TAG_REFERENCE as u32);
 
     // Case header accepts absent TerminalIdentityIndex (0) and rejects zero Psi case_id.
     writer.offset = 0u64;
-    assert_eq_u32(|stw|::encode_case_header(@mutable writer, @mutable buffer[..], 0u32, 5u64, 0u32, 2u64) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|structural_type_wire|::encode_case_header(@mutable writer, @mutable buffer[..], 0u32, 5u64, 0u32, 2u64) as u32, |codec|::CODEC_OK as u32);
     assert_eq_u64(writer.offset, 20u64);
     writer.offset = 0u64;
-    assert_eq_u32(|stw|::encode_case_header(@mutable writer, @mutable buffer[..], 1u32, 0u64, 2u32, 0u64) as u32, |codec|::CODEC_ERR_ZERO_IDENTITY as u32);
+    assert_eq_u32(
+        |structural_type_wire|::encode_case_header(@mutable writer, @mutable buffer[..], 1u32, 0u64, 2u32, 0u64) as u32,
+        |codec|::CODEC_ERR_ZERO_IDENTITY as u32
+    );
 
     // Negative twins: owned access on reference and linear claim with unrestricted multiplicity refuse.
     writer.offset = 0u64;
-    assert_eq_u32(|stw|::encode_reference_shape(@mutable writer, @mutable buffer[..], 2u64, 1u8) as u32, |codec|::CODEC_ERR_INVALID_TAG as u32);
+    assert_eq_u32(|structural_type_wire|::encode_reference_shape(@mutable writer, @mutable buffer[..], 2u64, 1u8) as u32, |codec|::CODEC_ERR_INVALID_TAG as u32);
     hdr.owns_linear_claim = true;
     hdr.multiplicity = 1u8;
-    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+    assert_eq_u32(
+        |structural_type_wire|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32
+    );
 }
 
 public machine test_nominal_cleanup_round_trip_and_refusals()
@@ -377,7 +443,7 @@ public machine test_nominal_cleanup_round_trip_and_refusals()
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     // Case 1: NominalCleanup with cleanup_machine = Some(3) + authorized_consumers = [3].
-    mutable hdr: |stw|::DeclarationHeader;
+    mutable hdr: |structural_type_wire|::DeclarationHeader;
     hdr.quotient_carrier = 0u64;
     hdr.type_id = 10u64;
     hdr.identity = 1u32;
@@ -393,23 +459,27 @@ public machine test_nominal_cleanup_round_trip_and_refusals()
     let single_consumer: [u64; 1] = [3u64];
 
     assert_eq_u32(
-        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @single_consumer[..]) as u32,
+        |structural_type_wire|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @single_consumer[..]) as u32,
         |codec|::CODEC_OK as u32
     );
-    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buffer[..], |stw|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
-    let len_some_one: u64 = writer.offset;
-    assert_eq_u64(len_some_one, 49u64);
+    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buffer[..], |structural_type_wire|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
+    let length_some_one: u64 = writer.offset;
+    assert_eq_u64(length_some_one, 49u64);
 
-    mutable dec: |stw|::DeclarationHeader;
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[0u64..len_some_one], 0u64, @mutable dec), |stw|::OK);
+    mutable dec: |structural_type_wire|::DeclarationHeader;
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[0u64..length_some_one], 0u64, @mutable dec), |structural_type_wire|::OK);
     assert_eq_u32(dec.cleanup_declaration, 2u32);
     assert_eq_u64(dec.cleanup_machine, 3u64);
     assert_eq_u64(dec.authorized_consumer_count, 1u64);
-    assert_eq_u64(dec.shape.offset, len_some_one);
-    let c0: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buffer[0u64..len_some_one], @dec, 0u64);
-    assert_eq_u32(c0.code, |stw|::OK);
-    assert_eq_u64(c0.value, 3u64);
-    match dec.has_nominal_cleanup && dec.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
+    assert_eq_u64(dec.shape.offset, length_some_one);
+    let authorized_consumer_decoding: |structural_type_wire|::DecodeU64 = |structural_type_wire|::read_authorized_consumer(
+        @buffer[0u64..length_some_one],
+        @dec,
+        0u64
+    );
+    assert_eq_u32(authorized_consumer_decoding.code, |structural_type_wire|::OK);
+    assert_eq_u64(authorized_consumer_decoding.value, 3u64);
+    match dec.has_nominal_cleanup && dec.shape.shape_tag == |structural_type_wire|::TAG_RECORD_PACKED {
         true -> {},
         false -> {
             crash Trap;
@@ -422,49 +492,63 @@ public machine test_nominal_cleanup_round_trip_and_refusals()
     hdr.cleanup_machine = 0u64;
     let two_consumers: [u64; 2] = [5u64, 11u64];
     assert_eq_u32(
-        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @two_consumers[..]) as u32,
+        |structural_type_wire|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @two_consumers[..]) as u32,
         |codec|::CODEC_OK as u32
     );
-    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buffer[..], |stw|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
-    let len_none_two: u64 = writer.offset;
+    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buffer[..], |structural_type_wire|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
+    let length_none_two: u64 = writer.offset;
     // 23-byte prefix + 4-byte decl + 1-byte None + 4-byte count + 16-byte IDs + 1-byte shape = 49 bytes.
-    assert_eq_u64(len_none_two, 49u64);
+    assert_eq_u64(length_none_two, 49u64);
 
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[0u64..len_none_two], 0u64, @mutable dec), |stw|::OK);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[0u64..length_none_two], 0u64, @mutable dec), |structural_type_wire|::OK);
     assert_eq_u32(dec.cleanup_declaration, 4u32);
     assert_eq_u64(dec.cleanup_machine, 0u64);
     assert_eq_u64(dec.authorized_consumer_count, 2u64);
-    assert_eq_u64(dec.shape.offset, len_none_two);
-    let nc0: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buffer[0u64..len_none_two], @dec, 0u64);
-    let nc1: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buffer[0u64..len_none_two], @dec, 1u64);
-    assert_eq_u32(nc0.code, |stw|::OK);
-    assert_eq_u64(nc0.value, 5u64);
-    assert_eq_u32(nc1.code, |stw|::OK);
-    assert_eq_u64(nc1.value, 11u64);
-    match dec.has_nominal_cleanup && dec.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
+    assert_eq_u64(dec.shape.offset, length_none_two);
+    let authorized_consumer_decoding_2: |structural_type_wire|::DecodeU64 = |structural_type_wire|::read_authorized_consumer(
+        @buffer[0u64..length_none_two],
+        @dec,
+        0u64
+    );
+    let authorized_consumer_decoding_3: |structural_type_wire|::DecodeU64 = |structural_type_wire|::read_authorized_consumer(
+        @buffer[0u64..length_none_two],
+        @dec,
+        1u64
+    );
+    assert_eq_u32(authorized_consumer_decoding_2.code, |structural_type_wire|::OK);
+    assert_eq_u64(authorized_consumer_decoding_2.value, 5u64);
+    assert_eq_u32(authorized_consumer_decoding_3.code, |structural_type_wire|::OK);
+    assert_eq_u64(authorized_consumer_decoding_3.value, 11u64);
+    match dec.has_nominal_cleanup && dec.shape.shape_tag == |structural_type_wire|::TAG_RECORD_PACKED {
         true -> {},
         false -> {
             crash Trap;
         }
     };
     // Truncated consumer-only header must fail closed.
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[0u64..len_none_two - 1u64], 0u64, @mutable dec), |stw|::ERR_UNEXPECTED_END);
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[0u64..32u64], 0u64, @mutable dec), |stw|::ERR_UNEXPECTED_END);
+    assert_eq_u32(
+        |structural_type_wire|::decode_declaration_header(@buffer[0u64..length_none_two - 1u64], 0u64, @mutable dec),
+        |structural_type_wire|::ERR_UNEXPECTED_END
+    );
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[0u64..32u64], 0u64, @mutable dec), |structural_type_wire|::ERR_UNEXPECTED_END);
 
     // Case 3: NominalCleanup with cleanup_machine = None and empty authorized_consumers = [].
     writer.offset = 0u64;
     hdr.cleanup_declaration = 6u32;
     hdr.cleanup_machine = 0u64;
     hdr.authorized_consumer_count = 0u64;
-    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32, |codec|::CODEC_OK as u32);
-    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buffer[..], |stw|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
-    let len_none_empty: u64 = writer.offset;
-    assert_eq_u64(len_none_empty, 33u64);
-    assert_eq_u32(|stw|::decode_declaration_header(@buffer[0u64..len_none_empty], 0u64, @mutable dec), |stw|::OK);
+    assert_eq_u32(|structural_type_wire|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buffer[..], |structural_type_wire|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
+    let length_none_empty: u64 = writer.offset;
+    assert_eq_u64(length_none_empty, 33u64);
+    assert_eq_u32(|structural_type_wire|::decode_declaration_header(@buffer[0u64..length_none_empty], 0u64, @mutable dec), |structural_type_wire|::OK);
     assert_eq_u32(dec.cleanup_declaration, 6u32);
     assert_eq_u64(dec.cleanup_machine, 0u64);
     assert_eq_u64(dec.authorized_consumer_count, 0u64);
-    assert_eq_u32(|stw|::read_authorized_consumer(@buffer[0u64..len_none_empty], @dec, 0u64).code, |stw|::ERR_UNEXPECTED_END);
+    assert_eq_u32(
+        |structural_type_wire|::read_authorized_consumer(@buffer[0u64..length_none_empty], @dec, 0u64).code,
+        |structural_type_wire|::ERR_UNEXPECTED_END
+    );
     match dec.has_nominal_cleanup {
         true -> {},
         false -> {
@@ -476,7 +560,7 @@ public machine test_nominal_cleanup_round_trip_and_refusals()
     writer.offset = 4u64;
     let zero_consumer: [u64; 2] = [5u64, 0u64];
     assert_eq_u32(
-        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @zero_consumer[..]) as u32,
+        |structural_type_wire|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @zero_consumer[..]) as u32,
         |codec|::CODEC_ERR_ZERO_IDENTITY as u32
     );
     assert_eq_u64(writer.offset, 4u64);
@@ -484,27 +568,30 @@ public machine test_nominal_cleanup_round_trip_and_refusals()
     hdr.has_nominal_cleanup = false;
     hdr.cleanup_machine = 3u64;
     assert_eq_u32(
-        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @single_consumer[..]) as u32,
+        |structural_type_wire|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @single_consumer[..]) as u32,
         |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32
     );
     assert_eq_u64(writer.offset, 4u64);
 
     hdr.cleanup_machine = 0u64;
     assert_eq_u32(
-        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @single_consumer[..]) as u32,
+        |structural_type_wire|::encode_declaration_header_with_consumers(@mutable writer, @mutable buffer[..], @hdr, @single_consumer[..]) as u32,
         |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32
     );
     assert_eq_u64(writer.offset, 4u64);
 
     hdr.has_nominal_cleanup = true;
     hdr.authorized_consumer_count = 1u64;
-    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+    assert_eq_u32(
+        |structural_type_wire|::encode_declaration_header(@mutable writer, @mutable buffer[..], @hdr) as u32,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32
+    );
     assert_eq_u64(writer.offset, 4u64);
 
     mutable short_buf: [u8; 32];
     mutable short_writer: |wire|::WireWriter = |wire|::writer_new();
     assert_eq_u32(
-        |stw|::encode_declaration_header_with_consumers(@mutable short_writer, @mutable short_buf[..], @hdr, @two_consumers[..]) as u32,
+        |structural_type_wire|::encode_declaration_header_with_consumers(@mutable short_writer, @mutable short_buf[..], @hdr, @two_consumers[..]) as u32,
         |codec|::CODEC_ERR_UNEXPECTED_END as u32
     );
     assert_eq_u64(short_writer.offset, 0u64);

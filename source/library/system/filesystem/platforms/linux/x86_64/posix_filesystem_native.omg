@@ -1,44 +1,48 @@
 use filesystem/platforms/linux/x86_64/posix_filesystem_io.omg as linux_x86_fs_io;
-use filesystem/platforms/linux/posix_filesystem_native.omg as linux_fs;
+use filesystem/platforms/linux/posix_filesystem_native.omg as linux_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Linux x86-64 POSIX filesystem raw syscall boundary traits. The shared
 // adapters live in `filesystem/platforms/linux/posix_filesystem_native.omg`. `filesystem/platforms/linux/bindings.omg`
 // binds each leaf to its x86-64 system call number.
 
-public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo {
+public LinuxX8664PosixFilesystemIo satisfies |linux_filesystem|::LinuxPosixFilesystemIo {
     machine read(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches |authority|::FilesystemContentRead {
-        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::read(fd, buffer)
+        reaches |authority|::FilesystemContentRead
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::read(file_descriptor, buffer)
     }
 
     machine write(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8]
     ) -> i64
-        reaches |authority|::FilesystemContentWrite {
-        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::write(fd, bytes)
+        reaches |authority|::FilesystemContentWrite
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::write(file_descriptor, bytes)
     }
 
     machine pread64(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8],
         offset: i64
     ) -> i64
-        reaches |authority|::FilesystemContentRead {
-        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::pread64(fd, buffer, offset)
+        reaches |authority|::FilesystemContentRead
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::pread64(file_descriptor, buffer, offset)
     }
 
     machine pwrite64(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8],
         offset: i64
     ) -> i64
-        reaches |authority|::FilesystemContentWrite {
-        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::pwrite64(fd, bytes, offset)
+        reaches |authority|::FilesystemContentWrite
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::pwrite64(file_descriptor, bytes, offset)
     }
 
     machine readlinkat(
@@ -46,16 +50,18 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         path: @[u8; 4096],
         buffer: @mutable [u8]
     ) -> i64
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::readlinkat(dirfd, path, buffer)
     }
 
     machine getdents64(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches |authority|::DirectoryEnumeration {
-        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::getdents64(fd, buffer)
+        reaches |authority|::DirectoryEnumeration
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinuxX86ByteViews::getdents64(file_descriptor, buffer)
     }
 
     machine openat(
@@ -64,24 +70,27 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         flags: i32,
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::openat(dirfd, path, flags, mode)
     }
 
     machine close(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
-        reaches none {
-        |linux_x86_fs_io|::PosixFilesystemLinux::close(fd)
+        reaches none
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::close(file_descriptor)
     }
 
     machine lseek(
-        fd: i32,
+        file_descriptor: i32,
         offset: i64,
         whence: i32
     ) -> i64
-        reaches none {
-        |linux_x86_fs_io|::PosixFilesystemLinux::lseek(fd, offset, whence)
+        reaches none
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::lseek(file_descriptor, offset, whence)
     }
 
     machine mkdirat(
@@ -89,7 +98,8 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         path: @[u8; 4096],
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::mkdirat(dirfd, path, mode)
     }
 
@@ -98,7 +108,8 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         path: @[u8; 4096],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::unlinkat(dirfd, path, flags)
     }
 
@@ -107,16 +118,18 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         path: @[u8; 4096],
         mode: u32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::fchmodat(dirfd, path, mode)
     }
 
     machine fchmod(
-        fd: i32,
+        file_descriptor: i32,
         mode: u32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |linux_x86_fs_io|::PosixFilesystemLinux::fchmod(fd, mode)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::fchmod(file_descriptor, mode)
     }
 
     machine renameat(
@@ -125,7 +138,8 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         to_dirfd: i32,
         to: @[u8; 4096]
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::renameat(from_dirfd, from, to_dirfd, to)
     }
 
@@ -136,7 +150,8 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         to: @[u8; 4096],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::linkat(from_dirfd, from, to_dirfd, to, flags)
     }
 
@@ -145,7 +160,8 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         link_dirfd: i32,
         link: @[u8; 4096]
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::symlinkat(target, link_dirfd, link)
     }
 
@@ -155,24 +171,27 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         buffer: @mutable [u8; 144],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::newfstatat(dirfd, path, buffer, flags)
     }
 
     machine fstat(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8; 144]
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery {
-        |linux_x86_fs_io|::PosixFilesystemLinux::fstat(fd, buffer)
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::fstat(file_descriptor, buffer)
     }
 
     machine ftruncate(
-        fd: i32,
+        file_descriptor: i32,
         length: i64
     ) -> i32
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
-        |linux_x86_fs_io|::PosixFilesystemLinux::ftruncate(fd, length)
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::ftruncate(file_descriptor, length)
     }
 
     machine utimensat(
@@ -181,56 +200,63 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         times: @[u8; 32],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         |linux_x86_fs_io|::PosixFilesystemLinux::utimensat(dirfd, path, times, flags)
     }
 
     machine fsync(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
-        reaches none {
-        |linux_x86_fs_io|::PosixFilesystemLinux::fsync(fd)
+        reaches none
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::fsync(file_descriptor)
     }
 
     machine fdatasync(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
-        reaches none {
-        |linux_x86_fs_io|::PosixFilesystemLinux::fdatasync(fd)
+        reaches none
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::fdatasync(file_descriptor)
     }
 
     machine dup(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
-        reaches none {
-        |linux_x86_fs_io|::PosixFilesystemLinux::dup(fd)
+        reaches none
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::dup(file_descriptor)
     }
 
     machine flock(
-        fd: i32,
+        file_descriptor: i32,
         operation: i32
     ) -> i32
-        reaches none {
-        |linux_x86_fs_io|::PosixFilesystemLinux::flock(fd, operation)
+        reaches none
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::flock(file_descriptor, operation)
     }
 
     machine fchownat(
         dirfd: i32,
         path: @[u8; 4096],
-        uid: i32,
-        gid: i32,
+        user_id: i32,
+        group_id: i32,
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |linux_x86_fs_io|::PosixFilesystemLinux::fchownat(dirfd, path, uid, gid, flags)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::fchownat(dirfd, path, user_id, group_id, flags)
     }
 
     machine fchown(
-        fd: i32,
-        uid: i32,
-        gid: i32
+        file_descriptor: i32,
+        user_id: i32,
+        group_id: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation {
-        |linux_x86_fs_io|::PosixFilesystemLinux::fchown(fd, uid, gid)
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |linux_x86_fs_io|::PosixFilesystemLinux::fchown(file_descriptor, user_id, group_id)
     }
 }

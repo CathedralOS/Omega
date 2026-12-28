@@ -230,7 +230,7 @@ impl NominalSite<'_> {
                 .enumerate()
                 .map(|(index, formal)| {
                     let actual = self.structural.get(index);
-                    let ty = actual.and_then(|argument| {
+                    let value_type = actual.and_then(|argument| {
                         let root = self.caller.structural_place_type(argument.place)?;
                         terminal_semantics::runtime_structural_path_tip(
                             type_index,
@@ -240,7 +240,7 @@ impl NominalSite<'_> {
                     });
                     (
                         CallTypePosition::Parameter(index as u32),
-                        ty.map(|ty| ty.id),
+                        value_type.map(|value_type| value_type.id),
                         formal.structural_type,
                         actual.is_some_and(|arg| arg.access == formal.access),
                     )

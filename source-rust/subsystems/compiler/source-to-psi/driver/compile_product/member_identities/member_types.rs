@@ -124,20 +124,20 @@ impl Encoder<'_> {
                     ],
                 ));
             }
-            let type_params = syntax.items.type_parameters(signature.type_parameters);
-            if !type_params.is_empty() {
+            let type_parameters = syntax.items.type_parameters(signature.type_parameters);
+            if !type_parameters.is_empty() {
                 children.push(compound(
                     CallableForm::Atom,
                     [
                         atom(Label::Kind, "type-parameters"),
-                        atom(Label::Encoding, &type_params.len().to_string()),
+                        atom(Label::Encoding, &type_parameters.len().to_string()),
                     ],
                 ));
             }
             for &param_handle in syntax.items.state_parameters(signature.parameters) {
-                let param = syntax.items.state_parameter(param_handle);
-                let encoded = self.reference(param.type_reference, depth + 1)?;
-                let kind = match (param.is_const, param.is_mutable) {
+                let parameter = syntax.items.state_parameter(param_handle);
+                let encoded = self.reference(parameter.type_reference, depth + 1)?;
+                let kind = match (parameter.is_const, parameter.is_mutable) {
                     (true, _) => "const-param",
                     (false, true) => "mut-param",
                     (false, false) => "param",
@@ -326,23 +326,24 @@ impl Encoder<'_> {
                         let Item::Domain(domain) = self.declaration(symbol)? else {
                             return Err("member constraint does not select a domain".into());
                         };
-                        let domain_params =
+                        let domain_parameters =
                             program.ast.items.type_parameters(domain.type_parameters);
-                        let constraint_args = types.type_reference_handles(constraint.arguments);
-                        let index_args = types.type_reference_handles(domain.index_arguments);
+                        let constraint_arguments =
+                            types.type_reference_handles(constraint.arguments);
+                        let index_arguments = types.type_reference_handles(domain.index_arguments);
                         let target_is_generic = matches!(
                             types.type_reference(domain.target_type),
                             TypeReferenceNode::Generic { .. }
                         );
-                        let expected_constraint_args = if !index_args.is_empty() {
-                            index_args.len()
+                        let expected_constraint_arguments = if !index_arguments.is_empty() {
+                            index_arguments.len()
                         } else if target_is_generic {
                             0
                         } else {
-                            domain_params.len()
+                            domain_parameters.len()
                         };
-                        if constraint_args.len() != expected_constraint_args
-                            || !domain_params.iter().all(|param| {
+                        if constraint_arguments.len() != expected_constraint_arguments
+                            || !domain_parameters.iter().all(|param| {
                                 matches!(
                                     param.kind,
                                     TypeParameterKind::Type
@@ -350,7 +351,7 @@ impl Encoder<'_> {
                                         | TypeParameterKind::Value { .. }
                                 )
                             })
-                            || (domain.alias.is_some() && !constraint_args.is_empty())
+                            || (domain.alias.is_some() && !constraint_arguments.is_empty())
                         {
                             return Err("member type requires a closed declared domain".into());
                         }
@@ -421,18 +422,18 @@ impl Encoder<'_> {
                             continue;
                         }
                         let domain_name = self.domain_name(domain)?;
-                        if constraint_args.is_empty() {
+                        if constraint_arguments.is_empty() {
                             domains.push(declared_domain(&domain_name));
                         } else {
-                            let mut parts = Vec::with_capacity(1 + constraint_args.len());
+                            let mut parts = Vec::with_capacity(1 + constraint_arguments.len());
                             parts.push(atom(Label::Name, &domain_name));
-                            for (arg_index, &arg) in constraint_args.iter().enumerate() {
-                                let param = if !index_args.is_empty() {
-                                    let index_handle = index_args[arg_index];
+                            for (arg_index, &arg) in constraint_arguments.iter().enumerate() {
+                                let param = if !index_arguments.is_empty() {
+                                    let index_handle = index_arguments[arg_index];
                                     match types.type_reference(index_handle) {
                                         TypeReferenceNode::Named(index_name) => {
                                             let target_name = index_name.as_str(&program.ast);
-                                            domain_params.iter().find(|candidate| {
+                                            domain_parameters.iter().find(|candidate| {
                                                 candidate.name.as_str(&program.ast) == target_name
                                             })
                                         }
@@ -442,7 +443,7 @@ impl Encoder<'_> {
                                         "member type requires a closed declared domain".to_owned()
                                     })?
                                 } else {
-                                    &domain_params[arg_index]
+                                    &domain_parameters[arg_index]
                                 };
                                 let encoded = match param.kind {
                                     TypeParameterKind::Type => self.reference(arg, depth + 1)?,
@@ -607,15 +608,16 @@ impl Encoder<'_> {
                             return self.reference(alias.expansion, depth + 1);
                         }
                         Ok(Item::Data(data)) if data.generic_instance.is_none() => {
-                            let data_params =
+                            let data_parameters =
                                 program.ast.items.type_parameters(data.type_parameters);
-                            let arg_handles = types.type_reference_handles(*arguments);
-                            let public_param_count = data_params
+                            let argument_handles = types.type_reference_handles(*arguments);
+                            let public_param_count = data_parameters
                                 .iter()
                                 .filter(|param| !matches!(param.kind, TypeParameterKind::SomeType))
                                 .count();
-                            let includes_some_openings = arg_handles.len() == data_params.len();
-                            let omits_some_openings = arg_handles.len() == public_param_count;
+                            let includes_some_openings =
+                                argument_handles.len() == data_parameters.len();
+                            let omits_some_openings = argument_handles.len() == public_param_count;
                             if (includes_some_openings || omits_some_openings)
                                 && (lifetime_arguments.is_empty()
                                     || lifetime_arguments.len() == data.lifetime_parameters.len())
@@ -627,7 +629,7 @@ impl Encoder<'_> {
                                     self.exact_toolchain,
                                 )?;
                                 let pool = &program.typed.type_pool;
-                                let carrier_args = pool
+                                let carrier_arguments = pool
                                     .row(carrier)
                                     .filter(|row| row.kind == TypeKind::GenericInstance)
                                     .map(|row| {
@@ -643,11 +645,11 @@ impl Encoder<'_> {
                                 }
                                 let mut arg_cursor = 0usize;
                                 let mut public_arg_index = 0usize;
-                                for param in data_params {
+                                for param in data_parameters {
                                     match param.kind {
                                         TypeParameterKind::SomeType => {
                                             if includes_some_openings {
-                                                let arg_handle = arg_handles[arg_cursor];
+                                                let arg_handle = argument_handles[arg_cursor];
                                                 arg_cursor += 1;
                                                 if !matches!(
                                                     types.type_reference(arg_handle),
@@ -662,7 +664,7 @@ impl Encoder<'_> {
                                             continue;
                                         }
                                         TypeParameterKind::Type => {
-                                            let arg_handle = arg_handles[arg_cursor];
+                                            let arg_handle = argument_handles[arg_cursor];
                                             arg_cursor += 1;
                                             if matches!(
                                                 types.type_reference(arg_handle),
@@ -678,7 +680,7 @@ impl Encoder<'_> {
                                         }
                                         TypeParameterKind::Const { .. }
                                         | TypeParameterKind::Value { .. } => {
-                                            let arg_handle = arg_handles[arg_cursor];
+                                            let arg_handle = argument_handles[arg_cursor];
                                             arg_cursor += 1;
                                             if matches!(
                                                 types.type_reference(arg_handle),
@@ -689,7 +691,7 @@ impl Encoder<'_> {
                                                         .into(),
                                                 );
                                             }
-                                            let arg_id = carrier_args
+                                            let arg_id = carrier_arguments
                                                 .and_then(|slice| slice.get(public_arg_index))
                                                 .copied()
                                                 .and_then(TypeId::new)
@@ -838,14 +840,17 @@ impl Encoder<'_> {
                         && t.data_first == c.data_first
                         && t.data_third == c.data_third =>
                 {
-                    let target_args = pool.arguments_slice(t.data_second, t.data_third);
-                    let carrier_args = pool.arguments_slice(c.data_second, c.data_third);
-                    target_args.iter().zip(carrier_args).all(|(&targ, &carg)| {
-                        targ == carg
-                            || TypeId::new(targ)
-                                .and_then(|id| pool.row(id))
-                                .is_some_and(|row| row.kind == TypeKind::GenericParam)
-                    })
+                    let target_arguments = pool.arguments_slice(t.data_second, t.data_third);
+                    let carrier_arguments = pool.arguments_slice(c.data_second, c.data_third);
+                    target_arguments
+                        .iter()
+                        .zip(carrier_arguments)
+                        .all(|(&targ, &carg)| {
+                            targ == carg
+                                || TypeId::new(targ)
+                                    .and_then(|id| pool.row(id))
+                                    .is_some_and(|row| row.kind == TypeKind::GenericParam)
+                        })
                 }
                 _ => false,
             }

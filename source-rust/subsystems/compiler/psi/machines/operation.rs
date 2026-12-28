@@ -70,9 +70,9 @@ pub enum StorageLocationQuery {
 }
 
 impl StorageLocationQuery {
-    pub fn admits_result(self, ty: semantic_vocabulary::ScalarType) -> bool {
+    pub fn admits_result(self, value_type: semantic_vocabulary::ScalarType) -> bool {
         use semantic_vocabulary::{IntegerSign, ScalarType};
-        let ScalarType::Integer(integer) = ty else {
+        let ScalarType::Integer(integer) = value_type else {
             return false;
         };
         match self {

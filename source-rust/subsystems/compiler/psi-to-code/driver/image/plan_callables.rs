@@ -369,7 +369,11 @@ pub fn inspect_private_body_demand(
     for body in bodies {
         demand.enqueue(body)?;
     }
-    Ok(demand.pending.into_iter().map(|i| i as usize).collect())
+    Ok(demand
+        .pending
+        .into_iter()
+        .map(|pending_index| pending_index as usize)
+        .collect())
 }
 
 fn plan_callback_target(

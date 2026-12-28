@@ -5,53 +5,56 @@
 
 use bytes_core.omg as byte_helpers;
 use bootstrap_subset.omg as subset;
-use dynamic_storage.omg as dyn;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use dynamic_storage.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg as clock_api;
-use {system}/virtual_memory/virtual_memory.omg as vm_api;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine retired_corpus_root(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "tests/omega/"
 }
 
 machine measurements_root(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "wiki/drafts/measurements/"
 }
 
 const MEASUREMENT_LINE_LIMIT: u64 = 300;
 
 data MeasurementListHolder [linear] {
-    list: |dyn|::StringList;
+    list: |dynamic_storage|::StringList;
 }
 
 data ScanState [linear] {
     has_file: bool8;
     current_file: |byte_helpers|::DynamicBytes;
     current_line: u64;
-    range_cache: |dyn|::StringMap;
-    all_ranges: |dyn|::U64List;
-    file_spans: |dyn|::U64List;
-    violations: |dyn|::StringList;
+    range_cache: |dynamic_storage|::StringMap;
+    all_ranges: |dynamic_storage|::U64List;
+    file_spans: |dynamic_storage|::U64List;
+    violations: |dynamic_storage|::StringList;
 }
 
 data CheckAddedOutcome [linear] {
-    range_cache: |dyn|::StringMap;
-    all_ranges: |dyn|::U64List;
-    file_spans: |dyn|::U64List;
-    violations: |dyn|::StringList;
+    range_cache: |dynamic_storage|::StringMap;
+    all_ranges: |dynamic_storage|::U64List;
+    file_spans: |dynamic_storage|::U64List;
+    violations: |dynamic_storage|::StringList;
 }
 
 machine is_test_filename(
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_helpers|::slice_equal(name, "test.rs") || |byte_helpers|::slice_equal(name, "tests.rs") || |byte_helpers|::slice_equal(name, "test.omg")
         || |byte_helpers|::slice_equal(name, "tests.omg") || |byte_helpers|::ends_with(name, "_test.rs") || |byte_helpers|::ends_with(name, "_tests.rs")
         || |byte_helpers|::ends_with(name, "_test.omg") || |byte_helpers|::ends_with(name, "_tests.omg")
@@ -60,7 +63,8 @@ machine is_test_filename(
 public machine is_product_rel_path(
     rel: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let has_test_dir: bool8 = check_dirs(rel, 0);
     let name: @[u8] = last_slash_component(rel);
     !has_test_dir && !is_test_filename(name)
@@ -71,7 +75,8 @@ public machine is_product_rel_path(
     ) -> bool8
         requires scan_position <= path.length
         reaches none
-        terminates by path.length - scan_position {
+        terminates by path.length - scan_position
+    {
         let slash: u64 = match |byte_helpers|::find_byte_from(path, 47, scan_position) {
             |byte_helpers|::FindOutcome::Found { index } -> index,
             |byte_helpers|::FindOutcome::NotFound -> path.length
@@ -91,7 +96,8 @@ public machine is_product_rel_path(
     machine last_slash_component<'a>(
         path: @'a [u8]
     ) -> @'a [u8]
-        reaches none {
+        reaches none
+    {
         let outcome: @'a [u8] = match |byte_helpers|::rfind_byte(path, 47) {
             |byte_helpers|::FindOutcome::NotFound -> path,
             |byte_helpers|::FindOutcome::Found { index } -> @path[(index + 1)..path.length]
@@ -103,14 +109,16 @@ public machine is_product_rel_path(
 machine is_rust_identifier_prefix_byte(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95 || byte >= 128
 }
 
 machine is_hex_digit(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102) || (byte >= 65 && byte <= 70)
 }
 
@@ -120,7 +128,8 @@ machine utf8_char_len_at(
 ) -> u64
     requires scan_position < bytes.length
     ensures result >= 1
-    reaches none {
+    reaches none
+{
     let lead: u8 = bytes[scan_position];
     let width: u64 = match lead < 128 {
         true -> 1,
@@ -147,7 +156,8 @@ machine push_masked_slice(
 ) -> |byte_helpers|::DynamicBytes
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |byte_helpers|::DynamicBytes = match slice.length == 0 {
         true -> move output,
         false -> {
@@ -169,8 +179,9 @@ machine push_masked_slice(
         requires remaining <= slice.length && index == slice.length - remaining
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory
-        terminates by remaining {
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
         let outcome: |byte_helpers|::DynamicBytes = match remaining > 0 {
             false -> move output,
             true -> {
@@ -178,7 +189,7 @@ machine push_masked_slice(
                     true -> 10,
                     false -> 32
                 };
-                let next_out: |byte_helpers|::DynamicBytes = |dyn|::append_byte_keep(move output, masked_byte);
+                let next_out: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move output, masked_byte);
                 step(move next_out, slice, index + 1, remaining - 1)
             }
         };
@@ -193,7 +204,8 @@ machine match_char_or_byte_literal_body(
 ) -> u64
     ensures result == 0 || (result > body_start && result <= source.length)
     terminates?
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match body_start < source.length {
         false -> 0,
         true -> {
@@ -235,7 +247,8 @@ machine match_char_or_byte_literal_body(
         requires body_start < source.length
         ensures result == 0 || (result > body_start && result <= source.length)
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match source.length >= 2 && body_start <= source.length - 2 {
             false -> 0,
             true -> {
@@ -272,7 +285,8 @@ machine match_char_or_byte_literal_body(
         requires scan_position <= source.length
         ensures result == 0 || (result > scan_position && result <= source.length)
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match scan_position < source.length && (is_hex_digit(source[scan_position]) || source[scan_position] == 95) {
             true -> scan_unicode_escape(source, scan_position + 1, has_hex || is_hex_digit(source[scan_position])),
             false ->
@@ -292,7 +306,8 @@ machine match_char_or_byte_literal(
     requires start_index < source.length
     ensures result == 0 || (result >= start_index && result <= source.length)
     terminates?
-    reaches none {
+    reaches none
+{
     let valid_prefix: bool8 = start_index == 0 || !is_rust_identifier_prefix_byte(source[start_index - 1]);
     let outcome: u64 = match source[start_index] == 98 && valid_prefix && source.length >= 2 && start_index <= source.length - 2 && source[start_index + 1] == 39 {
         true -> match_char_or_byte_literal_body(source, start_index + 2, true),
@@ -315,7 +330,8 @@ public machine mask_rust_comments_and_literals(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable prepared: |byte_helpers|::DynamicBytes = move output;
     |byte_helpers|::buffer_clear(@mutable prepared);
     let reserved: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_reserve(move prepared, source.length +| 1) {
@@ -332,7 +348,8 @@ public machine mask_rust_comments_and_literals(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |byte_helpers|::DynamicBytes = match byte_index < source.length {
             false -> move output_buffer_storage,
             true -> {
@@ -368,7 +385,8 @@ public machine mask_rust_comments_and_literals(
         requires scan_position <= source.length
         ensures result >= scan_position && result <= source.length
         reaches none
-        terminates by source.length - scan_position {
+        terminates by source.length - scan_position
+    {
         let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
@@ -386,7 +404,8 @@ public machine mask_rust_comments_and_literals(
         depth: u64
     ) -> u64
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match scan_position < source.length && depth > 0 {
             false -> scan_position,
             true ->
@@ -411,7 +430,8 @@ public machine mask_rust_comments_and_literals(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let valid_prefix: bool8 = byte_index == 0 || !is_rust_identifier_prefix_byte(source[byte_index - 1]);
         let buffer_step_zero: u8 = source[byte_index];
         let has_raw_prefix: bool8 = (valid_prefix && buffer_step_zero == 114) || (valid_prefix && (buffer_step_zero == 98 || buffer_step_zero == 99)
@@ -479,7 +499,8 @@ public machine mask_rust_comments_and_literals(
         r_index_view: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let hashes: u64 = count_hashes(source, r_index_view +| 1, 0);
         let quote_position: u64 = r_index_view +| 1 +| hashes;
         transition quote_position < source.length && source[quote_position] == 34 {
@@ -494,7 +515,8 @@ public machine mask_rust_comments_and_literals(
         accumulator: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         transition scan_position < source.length && source[scan_position] == 35 {
             true -> count_hashes(source, scan_position + 1, accumulator +| 1),
             false -> accumulator
@@ -507,7 +529,8 @@ public machine mask_rust_comments_and_literals(
         needed_hashes: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
@@ -525,7 +548,8 @@ public machine mask_rust_comments_and_literals(
         needed: u64
     ) -> bool8
         reaches none
-        terminates by needed {
+        terminates by needed
+    {
         let outcome: bool8 = match needed > 0 {
             false -> true,
             true ->
@@ -542,7 +566,8 @@ public machine mask_rust_comments_and_literals(
         scan_position: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
@@ -570,7 +595,8 @@ public machine find_test_module(
     search_offset: u64
 ) -> |byte_helpers|::FindOutcome
     reaches none
-    terminates? {
+    terminates?
+{
     // Returns Found { index: start_offset } if found; caller finds `{` via find_test_module_open_after.
     scan(text, search_offset)
 
@@ -579,7 +605,8 @@ public machine find_test_module(
         offset: u64
     ) -> |byte_helpers|::FindOutcome
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: |byte_helpers|::FindOutcome = match |byte_helpers|::find_subslice_from(text, "#[cfg(", offset) {
             |byte_helpers|::FindOutcome::NotFound -> |byte_helpers|::FindOutcome::NotFound,
             |byte_helpers|::FindOutcome::Found { index as start } -> {
@@ -599,7 +626,8 @@ public machine find_test_module_open_after(
     start: u64
 ) -> u64
     reaches none
-    terminates? {
+    terminates?
+{
     match_test_module_at(text, start)
 }
 
@@ -608,7 +636,8 @@ machine match_test_module_at(
     start: u64
 ) -> u64
     reaches none
-    terminates? {
+    terminates?
+{
     let after_cfg: u64 = start +| 6;
     let outcome: u64 = match after_cfg <= text.length {
         false -> 0,
@@ -638,7 +667,8 @@ machine match_test_module_at(
     ) -> u64
         ensures result <= text.length
         reaches none
-        terminates? {
+        terminates?
+    {
         let part_one: u64 = skip_ws(text, scan_position);
         let outcome: u64 = match |byte_helpers|::starts_with(@text[part_one..text.length], "#[") {
             false -> part_one,
@@ -657,7 +687,8 @@ machine match_test_module_at(
     ) -> u64
         ensures result <= text.length
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match scan_position < text.length {
             false -> text.length,
             true ->
@@ -675,7 +706,8 @@ machine match_test_module_at(
     ) -> u64
         ensures result <= text.length
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match scan_position < text.length {
             false -> text.length,
             true ->
@@ -692,7 +724,8 @@ machine match_test_module_at(
         scan_position: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let part_one: u64 = skip_ws_and_attrs(text, scan_position);
         let part_two: u64 = match |byte_helpers|::starts_with(@text[part_one..text.length], "pub") {
             false -> part_one,
@@ -713,7 +746,8 @@ machine match_test_module_at(
                 skip_ws(text, p_vis)
             }
         };
-        let outcome: u64 = match text.length >= 4 && part_two <= text.length - 4 && |byte_helpers|::starts_with(@text[part_two..text.length], "mod") && |byte_helpers|::is_ascii_whitespace(text[part_two + 3]) {
+        let outcome: u64 = match text.length >= 4 && part_two <= text.length - 4 && |byte_helpers|::starts_with(@text[part_two..text.length], "mod")
+                && |byte_helpers|::is_ascii_whitespace(text[part_two + 3]) {
             false -> 0,
             true -> {
                 let name_start: u64 = skip_ws(text, part_two + 3);
@@ -737,18 +771,19 @@ machine match_test_module_at(
 // Appends `(start_line, end_line)` pairs (1-based inclusive) into `out_ranges`.
 public machine test_module_line_ranges(
     text: @[u8],
-    out_ranges: |dyn|::U64List
-) -> |dyn|::U64List
+    out_ranges: |dynamic_storage|::U64List
+) -> |dynamic_storage|::U64List
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::U64List = match |byte_helpers|::buffer_allocate(text.length +| 1) {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::U64List = match |byte_helpers|::buffer_allocate(text.length +| 1) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move out_ranges,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
             let masked_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(text, move mask_storage);
             let masked_view: @[u8] = |pages|::as_slice::<u8>(@masked_storage.run);
-            let next_ranges: |dyn|::U64List = collect_ranges(
+            let next_ranges: |dynamic_storage|::U64List = collect_ranges(
                 @masked_view[0..|byte_helpers|::min_u64(masked_storage.length, masked_view.length)],
                 0,
                 move out_ranges
@@ -762,13 +797,14 @@ public machine test_module_line_ranges(
     machine collect_ranges(
         masked: @[u8],
         offset: u64,
-        ranges: |dyn|::U64List
-    ) -> |dyn|::U64List
+        ranges: |dynamic_storage|::U64List
+    ) -> |dynamic_storage|::U64List
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::U64List = match find_test_module(masked, offset) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::U64List = match find_test_module(masked, offset) {
             |byte_helpers|::FindOutcome::NotFound -> move ranges,
             |byte_helpers|::FindOutcome::Found { index as start } -> {
                 let open_after: u64 = find_test_module_open_after(masked, start);
@@ -779,13 +815,13 @@ public machine test_module_line_ranges(
                         let start_safe: u64 = |byte_helpers|::min_u64(start, masked.length);
                         let start_line: u64 = count_newlines(@masked[0..start_safe]) +| 1;
                         let end_line: u64 = count_newlines(@masked[0..close_position]) +| 1;
-                        let reusable_read_step_one: |dyn|::U64List = match |dyn|::u64_list_push(move ranges, start_line) {
-                            |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                            |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+                        let reusable_read_step_one: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move ranges, start_line) {
+                            |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+                            |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
                         };
-                        let reusable_read_step_two: |dyn|::U64List = match |dyn|::u64_list_push(move reusable_read_step_one, end_line) {
-                            |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                            |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+                        let reusable_read_step_two: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move reusable_read_step_one, end_line) {
+                            |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+                            |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
                         };
                         collect_ranges(masked, close_position, move reusable_read_step_two)
                     }
@@ -801,7 +837,8 @@ public machine test_module_line_ranges(
         depth: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match depth > 0 && scan_position < masked.length {
             false -> scan_position,
             true -> {
@@ -822,7 +859,8 @@ public machine test_module_line_ranges(
     machine count_newlines(
         slice: @[u8]
     ) -> u64
-        reaches none {
+        reaches none
+    {
         step(slice, 0, slice.length, 0)
 
         machine step(
@@ -833,7 +871,8 @@ public machine test_module_line_ranges(
         ) -> u64
             requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
             reaches none
-            terminates by rem_count {
+            terminates by rem_count
+        {
             let outcome: u64 = match rem_count > 0 {
                 false -> accumulator,
                 true -> {
@@ -850,26 +889,28 @@ public machine test_module_line_ranges(
 }
 
 public machine line_in_test_ranges(
-    ranges: @|dyn|::U64List,
+    ranges: @|dynamic_storage|::U64List,
     line_no: u64
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     step(ranges, 0, line_no)
 
     machine step(
-        ranges: @|dyn|::U64List,
+        ranges: @|dynamic_storage|::U64List,
         pair_index: u64,
         line_no: u64
     ) -> bool8
         reaches none
-        terminates? {
+        terminates?
+    {
         let base: u64 = pair_index *| 2;
         let outcome: bool8 = match (base +| 1) < ranges.count {
             false -> false,
             true -> {
-                let lo: u64 = |dyn|::u64_list_get(ranges, base);
-                let hi: u64 = |dyn|::u64_list_get(ranges, base +| 1);
+                let lo: u64 = |dynamic_storage|::u64_list_get(ranges, base);
+                let hi: u64 = |dynamic_storage|::u64_list_get(ranges, base +| 1);
                 match line_no >= lo && line_no <= hi {
                     true -> true,
                     false -> step(ranges, pair_index +| 1, line_no)
@@ -882,19 +923,20 @@ public machine line_in_test_ranges(
 
 public machine diff_hygiene_violations(
     statuses: @[u8],
-    paths: @|dyn|::StringList,
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    paths: @|dynamic_storage|::StringList,
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringList = match |dyn|::string_map_new() {
-        |dyn|::StringMapOutcome::Failed -> move violations,
-        |dyn|::StringMapOutcome::Ok { map as deleted_py } -> {
-            let filled_deleted: |dyn|::StringMap = collect_deleted_py(statuses, paths, 0, move deleted_py);
-            let next_v: |dyn|::StringList = check_added(statuses, paths, 0, @filled_deleted, move violations);
-            |dyn|::string_map_release(move filled_deleted);
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_new() {
+        |dynamic_storage|::StringMapOutcome::Failed -> move violations,
+        |dynamic_storage|::StringMapOutcome::Ok { map as deleted_py } -> {
+            let filled_deleted: |dynamic_storage|::StringMap = collect_deleted_py(statuses, paths, 0, move deleted_py);
+            let next_v: |dynamic_storage|::StringList = check_added(statuses, paths, 0, @filled_deleted, move violations);
+            |dynamic_storage|::string_map_release(move filled_deleted);
             move next_v
         }
     };
@@ -902,21 +944,22 @@ public machine diff_hygiene_violations(
 
     machine collect_deleted_py(
         statuses: @[u8],
-        paths: @|dyn|::StringList,
+        paths: @|dynamic_storage|::StringList,
         scan_position: u64,
-        map: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        map: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringMap = match scan_position < statuses.length && scan_position < paths.count {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringMap = match scan_position < statuses.length && scan_position < paths.count {
             false -> move map,
             true -> {
-                let path: @[u8] = |dyn|::string_list_item(paths, scan_position);
-                let next_map: |dyn|::StringMap = match statuses[scan_position] == 68 && |byte_helpers|::ends_with(path, ".py") {
+                let path: @[u8] = |dynamic_storage|::string_list_item(paths, scan_position);
+                let next_map: |dynamic_storage|::StringMap = match statuses[scan_position] == 68 && |byte_helpers|::ends_with(path, ".py") {
                     false -> move map,
-                    true -> |dyn|::string_map_set_keep(move map, path, 1)
+                    true -> |dynamic_storage|::string_map_set_keep(move map, path, 1)
                 };
                 collect_deleted_py(statuses, paths, scan_position + 1, move next_map)
             }
@@ -926,22 +969,23 @@ public machine diff_hygiene_violations(
 
     machine check_added(
         statuses: @[u8],
-        paths: @|dyn|::StringList,
+        paths: @|dynamic_storage|::StringList,
         scan_position: u64,
-        deleted_py: @|dyn|::StringMap,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        deleted_py: @|dynamic_storage|::StringMap,
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match scan_position < statuses.length && scan_position < paths.count {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match scan_position < statuses.length && scan_position < paths.count {
             false -> move violations,
             true -> {
-                let next_v: |dyn|::StringList = match statuses[scan_position] == 65 {
+                let next_v: |dynamic_storage|::StringList = match statuses[scan_position] == 65 {
                     false -> move violations,
                     true -> {
-                        check_one_added(|dyn|::string_list_item(paths, scan_position), deleted_py, move violations)
+                        check_one_added(|dynamic_storage|::string_list_item(paths, scan_position), deleted_py, move violations)
                     }
                 };
                 check_added(statuses, paths, scan_position + 1, deleted_py, move next_v)
@@ -952,13 +996,14 @@ public machine diff_hygiene_violations(
 
     machine check_one_added(
         path: @[u8],
-        deleted_py: @|dyn|::StringMap,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        deleted_py: @|dynamic_storage|::StringMap,
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::starts_with(path, retired_corpus_root()) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::starts_with(path, retired_corpus_root()) {
             true ->
                 emit_message(
                     path,
@@ -973,9 +1018,9 @@ public machine diff_hygiene_violations(
                             false -> move violations,
                             true -> {
                                 let original: @[u8] = @path[6..path.length];
-                                match |dyn|::string_map_lookup(deleted_py, original) {
-                                    |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> move violations,
-                                    |dyn|::MapLookupOutcome::NotFound ->
+                                match |dynamic_storage|::string_map_lookup(deleted_py, original) {
+                                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> move violations,
+                                    |dynamic_storage|::MapLookupOutcome::NotFound ->
                                         emit_message(
                                             path,
                                             ": Python repository tooling is retired; implement developer and CI tooling in Omega under `tools/xtask/`",
@@ -992,19 +1037,20 @@ public machine diff_hygiene_violations(
     machine emit_message(
         path: @[u8],
         suffix: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, suffix);
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, suffix);
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
@@ -1017,33 +1063,35 @@ public machine diff_hygiene_violations(
 public machine measurement_violations(
     repo_root: @[u8],
     statuses: @[u8],
-    paths: @|dyn|::StringList,
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    paths: @|dynamic_storage|::StringList,
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+{
     blocks? scan(repo_root, statuses, paths, 0, move violations)
 
     machine scan(
         repo_root: @[u8],
         statuses: @[u8],
-        paths: @|dyn|::StringList,
+        paths: @|dynamic_storage|::StringList,
         scan_position: u64,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match scan_position < statuses.length && scan_position < paths.count {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match scan_position < statuses.length && scan_position < paths.count {
             false -> move violations,
             true -> {
-                let path: @[u8] = |dyn|::string_list_item(paths, scan_position);
-                let next_v: |dyn|::StringList = match statuses[scan_position] == 65 && |byte_helpers|::starts_with(path, measurements_root()) {
+                let path: @[u8] = |dynamic_storage|::string_list_item(paths, scan_position);
+                let next_v: |dynamic_storage|::StringList = match statuses[scan_position] == 65 && |byte_helpers|::starts_with(path, measurements_root()) {
                     false -> move violations,
                     true ->
                         match !|byte_helpers|::ends_with(path, ".md") {
@@ -1065,18 +1113,19 @@ public machine measurement_violations(
     machine check_md_lines(
         repo_root: @[u8],
         path: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(path.length +| 8) {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(path.length +| 8) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as spec_storage } -> {
-                let spec0: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move spec_storage, "HEAD:");
-                let mut_spec: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move spec0, path);
+                let spec0: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move spec_storage, "HEAD:");
+                let mut_spec: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move spec0, path);
                 let git_outcome: MeasurementListHolder = match |byte_helpers|::buffer_allocate(4096) {
                     |byte_helpers|::BufferCreateOutcome::Failed -> {
                         |byte_helpers|::buffer_release(move mut_spec);
@@ -1090,8 +1139,8 @@ public machine measurement_violations(
                                 return_empty_fail(move violations)
                             },
                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                                let args: [@[u8]; 2] = ["show", |dyn|::buffer_view(@mut_spec)];
-                                let call_outcome: |dyn|::UnlimitedCommandResult = blocks? |dyn|::run_git_unlimited(
+                                let args: [@[u8]; 2] = ["show", |dynamic_storage|::buffer_view(@mut_spec)];
+                                let call_outcome: |dynamic_storage|::UnlimitedCommandResult = blocks? |dynamic_storage|::run_git_unlimited(
                                     repo_root,
                                     @args[..],
                                     move out_b,
@@ -1100,18 +1149,18 @@ public machine measurement_violations(
                                 |byte_helpers|::buffer_release(move mut_spec);
                                 match call_outcome.succeeded {
                                     false -> {
-                                        let error_text: @[u8] = |dyn|::buffer_view(@call_outcome.stderr);
-                                        let next_v: |dyn|::StringList = match error_text.length > 0 {
+                                        let error_text: @[u8] = |dynamic_storage|::buffer_view(@call_outcome.stderr);
+                                        let next_v: |dynamic_storage|::StringList = match error_text.length > 0 {
                                             true -> emit_line_slice(error_text, move violations),
                                             false -> emit_plain(path, ": git show failed", move violations)
                                         };
-                                        |dyn|::release_unlimited_command_result(move call_outcome);
+                                        |dynamic_storage|::release_unlimited_command_result(move call_outcome);
                                         return_ok_list(move next_v)
                                     },
                                     true -> {
-                                        let line_count: u64 = count_lines(|dyn|::buffer_view(@call_outcome.stdout), 0, 0);
-                                        |dyn|::release_unlimited_command_result(move call_outcome);
-                                        let next_v: |dyn|::StringList = match line_count > MEASUREMENT_LINE_LIMIT {
+                                        let line_count: u64 = count_lines(|dynamic_storage|::buffer_view(@call_outcome.stdout), 0, 0);
+                                        |dynamic_storage|::release_unlimited_command_result(move call_outcome);
+                                        let next_v: |dynamic_storage|::StringList = match line_count > MEASUREMENT_LINE_LIMIT {
                                             true -> emit_too_many_lines(path, line_count, move violations),
                                             false -> move violations
                                         };
@@ -1128,16 +1177,18 @@ public machine measurement_violations(
     }
 
     machine return_empty_fail(
-        violations: |dyn|::StringList
+        violations: |dynamic_storage|::StringList
     ) -> MeasurementListHolder
-        reaches none {
+        reaches none
+    {
         MeasurementListHolder { list: move violations }
     }
 
     machine return_ok_list(
-        violations: |dyn|::StringList
+        violations: |dynamic_storage|::StringList
     ) -> MeasurementListHolder
-        reaches none {
+        reaches none
+    {
         MeasurementListHolder { list: move violations }
     }
 
@@ -1147,11 +1198,12 @@ public machine measurement_violations(
         accumulator: u64
     ) -> u64
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match offset < text.length {
             false -> accumulator,
             true -> {
-                let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
+                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
                 match split.has_line {
                     false -> accumulator,
                     true -> count_lines(text, split.next_offset, accumulator +| 1)
@@ -1163,14 +1215,18 @@ public machine measurement_violations(
 
     machine emit_line_slice(
         message_buffer: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |dyn|::string_list_push(move violations, |byte_helpers|::trim_ascii_whitespace(message_buffer)) {
-            |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-            |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(
+                move violations,
+                |byte_helpers|::trim_ascii_whitespace(message_buffer)
+            ) {
+            |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+            |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
         };
         outcome
     }
@@ -1178,19 +1234,20 @@ public machine measurement_violations(
     machine emit_plain(
         path: @[u8],
         suffix: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, suffix);
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, suffix);
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
@@ -1202,17 +1259,18 @@ public machine measurement_violations(
     machine emit_too_many_lines(
         path: @[u8],
         lines: u64,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, ": ");
-                let message_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_one, lines);
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, ": ");
+                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_u64_keep(move message_step_one, lines);
                 let message_step_three: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(
                         move message_step_two,
                         " lines; a measurement summary is at most 300. Keep the numbers that decide something and link the raw data by a pinned commit"
@@ -1220,9 +1278,9 @@ public machine measurement_violations(
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
                     |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
                 };
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_three) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_three) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_three);
                 move next_v
@@ -1235,7 +1293,8 @@ public machine measurement_violations(
 public machine parse_hunk_new_start(
     header: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match |byte_helpers|::find_byte_from(header, 43, 0) {
         |byte_helpers|::FindOutcome::NotFound -> 0,
         |byte_helpers|::FindOutcome::Found { index as plus } -> {
@@ -1260,7 +1319,8 @@ public machine parse_hunk_new_start(
         requires scan_position <= header.length
         ensures result >= scan_position && result <= header.length
         reaches none
-        terminates by header.length - scan_position {
+        terminates by header.length - scan_position
+    {
         let selected_branch: bool8 = scan_position < header.length && |byte_helpers|::is_ascii_digit(header[scan_position]);
         transition selected_branch {
             true -> scan_digits(header, scan_position + 1),
@@ -1273,36 +1333,37 @@ public machine diff_anticheat_violations(
     has_root: bool8,
     repo_root: @[u8],
     unified_diff: @[u8],
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     // Cache test module ranges per file: `range_map` maps `file -> range_list_idx + 1`,
     // and we concatenate `(start_line, end_line)` pairs in `all_ranges` with `(start_pair, pair_count)` in `file_spans`.
-    let outcome: |dyn|::StringList = match |dyn|::string_map_new() {
-        |dyn|::StringMapOutcome::Failed -> move violations,
-        |dyn|::StringMapOutcome::Ok { map as range_cache } ->
-            match |dyn|::u64_list_new(64) {
-                |dyn|::U64ListOutcome::Failed -> {
-                    |dyn|::string_map_release(move range_cache);
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_new() {
+        |dynamic_storage|::StringMapOutcome::Failed -> move violations,
+        |dynamic_storage|::StringMapOutcome::Ok { map as range_cache } ->
+            match |dynamic_storage|::u64_list_new(64) {
+                |dynamic_storage|::U64ListOutcome::Failed -> {
+                    |dynamic_storage|::string_map_release(move range_cache);
                     move violations
                 },
-                |dyn|::U64ListOutcome::Ok { list as all_ranges } ->
-                    match |dyn|::u64_list_new(32) {
-                        |dyn|::U64ListOutcome::Failed -> {
-                            |dyn|::string_map_release(move range_cache);
-                            |dyn|::u64_list_release(move all_ranges);
+                |dynamic_storage|::U64ListOutcome::Ok { list as all_ranges } ->
+                    match |dynamic_storage|::u64_list_new(32) {
+                        |dynamic_storage|::U64ListOutcome::Failed -> {
+                            |dynamic_storage|::string_map_release(move range_cache);
+                            |dynamic_storage|::u64_list_release(move all_ranges);
                             move violations
                         },
-                        |dyn|::U64ListOutcome::Ok { list as file_spans } ->
+                        |dynamic_storage|::U64ListOutcome::Ok { list as file_spans } ->
                             match |byte_helpers|::buffer_allocate(4096) {
                                 |byte_helpers|::BufferCreateOutcome::Failed -> {
-                                    |dyn|::string_map_release(move range_cache);
-                                    |dyn|::u64_list_release(move all_ranges);
-                                    |dyn|::u64_list_release(move file_spans);
+                                    |dynamic_storage|::string_map_release(move range_cache);
+                                    |dynamic_storage|::u64_list_release(move all_ranges);
+                                    |dynamic_storage|::u64_list_release(move file_spans);
                                     move violations
                                 },
                                 |byte_helpers|::BufferCreateOutcome::Ok { buffer as current_file_storage } -> {
@@ -1320,9 +1381,9 @@ public machine diff_anticheat_violations(
                                         move violations
                                     );
                                     |byte_helpers|::buffer_release(move done.current_file);
-                                    |dyn|::string_map_release(move done.range_cache);
-                                    |dyn|::u64_list_release(move done.all_ranges);
-                                    |dyn|::u64_list_release(move done.file_spans);
+                                    |dynamic_storage|::string_map_release(move done.range_cache);
+                                    |dynamic_storage|::u64_list_release(move done.all_ranges);
+                                    |dynamic_storage|::u64_list_release(move done.file_spans);
                                     move done.violations
                                 }
                             }
@@ -1339,16 +1400,17 @@ public machine diff_anticheat_violations(
         has_file: bool8,
         current_file: |byte_helpers|::DynamicBytes,
         current_line: u64,
-        range_cache: |dyn|::StringMap,
-        all_ranges: |dyn|::U64List,
-        file_spans: |dyn|::U64List,
-        violations: |dyn|::StringList
+        range_cache: |dynamic_storage|::StringMap,
+        all_ranges: |dynamic_storage|::U64List,
+        file_spans: |dynamic_storage|::U64List,
+        violations: |dynamic_storage|::StringList
     ) -> ScanState
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: ScanState = match offset < diff.length {
             false ->
                 ScanState {
@@ -1361,7 +1423,7 @@ public machine diff_anticheat_violations(
                     violations: move violations
                 },
             true -> {
-                let split: |dyn|::LineSplit = |dyn|::next_line_split(diff, offset);
+                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(diff, offset);
                 match split.has_line {
                     false ->
                         ScanState {
@@ -1463,7 +1525,7 @@ public machine diff_anticheat_violations(
                                                         let added: @[u8] = @source_bytes[1..source_bytes.length];
                                                         let line_no: u64 = current_line;
                                                         let next_line: u64 = current_line +| 1;
-                                                        let file_slice: @[u8] = |dyn|::buffer_view(@current_file);
+                                                        let file_slice: @[u8] = |dynamic_storage|::buffer_view(@current_file);
                                                         match has_file && |byte_helpers|::ends_with(file_slice, ".rs") {
                                                             false ->
                                                                 blocks? scan_diff_lines(
@@ -1524,16 +1586,17 @@ public machine diff_anticheat_violations(
         file_path: @[u8],
         line_no: u64,
         added: @[u8],
-        range_cache: |dyn|::StringMap,
-        all_ranges: |dyn|::U64List,
-        file_spans: |dyn|::U64List,
-        violations: |dyn|::StringList
+        range_cache: |dynamic_storage|::StringMap,
+        all_ranges: |dynamic_storage|::U64List,
+        file_spans: |dynamic_storage|::U64List,
+        violations: |dynamic_storage|::StringList
     ) -> CheckAddedOutcome
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: CheckAddedOutcome = match |byte_helpers|::buffer_allocate(added.length +| 1) {
             |byte_helpers|::BufferCreateOutcome::Failed ->
                 CheckAddedOutcome {
@@ -1544,7 +1607,7 @@ public machine diff_anticheat_violations(
                 },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
                 let clean_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(added, move mask_storage);
-                let clean: @[u8] = |dyn|::buffer_view(@clean_storage);
+                let clean: @[u8] = |dynamic_storage|::buffer_view(@clean_storage);
                 let call_outcome: CheckAddedOutcome = blocks? scan_attributes_on_line(
                     has_root,
                     repo_root,
@@ -1571,16 +1634,17 @@ public machine diff_anticheat_violations(
         line_no: u64,
         clean: @[u8],
         scan_cursor_position: u64,
-        range_cache: |dyn|::StringMap,
-        all_ranges: |dyn|::U64List,
-        file_spans: |dyn|::U64List,
-        violations: |dyn|::StringList
+        range_cache: |dynamic_storage|::StringMap,
+        all_ranges: |dynamic_storage|::U64List,
+        file_spans: |dynamic_storage|::U64List,
+        violations: |dynamic_storage|::StringList
     ) -> CheckAddedOutcome
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: CheckAddedOutcome = match scan_cursor_position < clean.length {
             false -> CheckAddedOutcome {
                     range_cache: move range_cache,
@@ -1680,7 +1744,8 @@ public machine diff_anticheat_violations(
         scan_position: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let part_one: u64 = skip_ws_only(clean, scan_position);
         let part_two: u64 = match part_one < clean.length && clean[part_one] == 33 {
             true -> skip_ws_only(clean, part_one +| 1),
@@ -1698,7 +1763,8 @@ public machine diff_anticheat_violations(
     ) -> u64
         ensures result <= clean.length
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match scan_position < clean.length {
             false -> clean.length,
             true ->
@@ -1716,7 +1782,8 @@ public machine diff_anticheat_violations(
         depth: u64
     ) -> u64
         reaches none
-        terminates? {
+        terminates?
+    {
         let outcome: u64 = match depth > 0 && scan_position < clean.length {
             false ->
                 match depth == 0 {
@@ -1744,7 +1811,8 @@ public machine diff_anticheat_violations(
     ) -> |byte_helpers|::DynamicBytes
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         step(source_bytes, 0, source_bytes.length, move output_buffer_storage)
 
         machine step(
@@ -1756,15 +1824,16 @@ public machine diff_anticheat_violations(
             requires rem_count <= source_bytes.length && entry_slot_index == source_bytes.length - rem_count
             crashes? Trap
             crashes? Abort
-            reaches |vm_api|::OsPageMemory
-            terminates by rem_count {
+            reaches |virtual_memory|::OsPageMemory
+            terminates by rem_count
+        {
             let outcome: |byte_helpers|::DynamicBytes = match rem_count > 0 {
                 false -> move output_buffer_storage,
                 true -> {
                     let current_byte: u8 = source_bytes[entry_slot_index];
                     let next_out: |byte_helpers|::DynamicBytes = match |byte_helpers|::is_ascii_whitespace(current_byte) {
                         true -> move output_buffer_storage,
-                        false -> |dyn|::append_byte_keep(move output_buffer_storage, current_byte)
+                        false -> |dynamic_storage|::append_byte_keep(move output_buffer_storage, current_byte)
                     };
                     step(source_bytes, entry_slot_index + 1, rem_count - 1, move next_out)
                 }
@@ -1779,16 +1848,17 @@ public machine diff_anticheat_violations(
         file_path: @[u8],
         line_no: u64,
         payload_view: @[u8],
-        range_cache: |dyn|::StringMap,
-        all_ranges: |dyn|::U64List,
-        file_spans: |dyn|::U64List,
-        violations: |dyn|::StringList
+        range_cache: |dynamic_storage|::StringMap,
+        all_ranges: |dynamic_storage|::U64List,
+        file_spans: |dynamic_storage|::U64List,
+        violations: |dynamic_storage|::StringList
     ) -> CheckAddedOutcome
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: CheckAddedOutcome = match |byte_helpers|::buffer_allocate(payload_view.length +| 1) {
             |byte_helpers|::BufferCreateOutcome::Failed ->
                 CheckAddedOutcome {
@@ -1799,10 +1869,10 @@ public machine diff_anticheat_violations(
                 },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as normalized_buffer } -> {
                 let cleaned_storage: |byte_helpers|::DynamicBytes = strip_all_ascii_ws(payload_view, move normalized_buffer);
-                let attr: @[u8] = |dyn|::buffer_view(@cleaned_storage);
+                let attr: @[u8] = |dynamic_storage|::buffer_view(@cleaned_storage);
                 let call_outcome: CheckAddedOutcome = match |byte_helpers|::slice_equal(attr, "ignore") || |byte_helpers|::starts_with(attr, "ignore=") {
                     true -> {
-                        let next_v: |dyn|::StringList = emit_line_violation(
+                        let next_v: |dynamic_storage|::StringList = emit_line_violation(
                             file_path,
                             line_no,
                             "newly added `#[ignore]` skips a test; fix or delete the test instead of ignoring it",
@@ -1855,17 +1925,18 @@ public machine diff_anticheat_violations(
         line_no: u64,
         args: @[u8],
         scan_position: u64,
-        range_cache: |dyn|::StringMap,
-        all_ranges: |dyn|::U64List,
-        file_spans: |dyn|::U64List,
-        violations: |dyn|::StringList
+        range_cache: |dynamic_storage|::StringMap,
+        all_ranges: |dynamic_storage|::U64List,
+        file_spans: |dynamic_storage|::U64List,
+        violations: |dynamic_storage|::StringList
     ) -> CheckAddedOutcome
         requires scan_position <= args.length
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let comma: u64 = match |byte_helpers|::find_byte_from(args, 44, scan_position) {
             |byte_helpers|::FindOutcome::Found { index } -> index,
             |byte_helpers|::FindOutcome::NotFound -> args.length
@@ -1873,7 +1944,7 @@ public machine diff_anticheat_violations(
         let item: @[u8] = @args[scan_position..comma];
         let step_outcome: CheckAddedOutcome = match |byte_helpers|::slice_equal(item, "warnings") {
             true -> {
-                let next_v: |dyn|::StringList = emit_line_violation(
+                let next_v: |dynamic_storage|::StringList = emit_line_violation(
                     file_path,
                     line_no,
                     "newly added `allow(warnings)` hides compiler warnings; fix the underlying warning",
@@ -1889,7 +1960,7 @@ public machine diff_anticheat_violations(
             false ->
                 match |byte_helpers|::slice_equal(item, "clippy::all") {
                     true -> {
-                        let next_v: |dyn|::StringList = emit_line_violation(
+                        let next_v: |dynamic_storage|::StringList = emit_line_violation(
                             file_path,
                             line_no,
                             "newly added `allow(clippy::all)` silences all lint checks; fix the lint or narrow it",
@@ -1948,19 +2019,20 @@ public machine diff_anticheat_violations(
         repo_root: @[u8],
         file_path: @[u8],
         line_no: u64,
-        range_cache: |dyn|::StringMap,
-        all_ranges: |dyn|::U64List,
-        file_spans: |dyn|::U64List,
-        violations: |dyn|::StringList
+        range_cache: |dynamic_storage|::StringMap,
+        all_ranges: |dynamic_storage|::U64List,
+        file_spans: |dynamic_storage|::U64List,
+        violations: |dynamic_storage|::StringList
     ) -> CheckAddedOutcome
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: CheckAddedOutcome = match has_root {
             false -> {
-                let next_v: |dyn|::StringList = emit_line_violation(
+                let next_v: |dynamic_storage|::StringList = emit_line_violation(
                     file_path,
                     line_no,
                     "newly added `allow(dead_code)` in production code; delete unused code instead of silencing the warning",
@@ -1983,7 +2055,7 @@ public machine diff_anticheat_violations(
                     move violations
                 );
                 let in_test: bool8 = check_cached_line(@loaded.range_cache, @loaded.all_ranges, @loaded.file_spans, file_path, line_no);
-                let next_v: |dyn|::StringList = match in_test {
+                let next_v: |dynamic_storage|::StringList = match in_test {
                     true -> move loaded.violations,
                     false ->
                         emit_line_violation(
@@ -2005,37 +2077,39 @@ public machine diff_anticheat_violations(
     }
 
     machine check_cached_line(
-        range_cache: @|dyn|::StringMap,
-        all_ranges: @|dyn|::U64List,
-        file_spans: @|dyn|::U64List,
+        range_cache: @|dynamic_storage|::StringMap,
+        all_ranges: @|dynamic_storage|::U64List,
+        file_spans: @|dynamic_storage|::U64List,
         file_path: @[u8],
         line_no: u64
     ) -> bool8
         terminates?
-        reaches none {
-        let outcome: bool8 = match |dyn|::string_map_lookup(range_cache, file_path) {
-            |dyn|::MapLookupOutcome::NotFound -> false,
-            |dyn|::MapLookupOutcome::Found { entry_index as _, value as span_index } -> {
-                let base_u64: u64 = |dyn|::u64_list_get(file_spans, span_index *| 2);
-                let end_u64: u64 = |dyn|::u64_list_get(file_spans, (span_index *| 2) +| 1);
+        reaches none
+    {
+        let outcome: bool8 = match |dynamic_storage|::string_map_lookup(range_cache, file_path) {
+            |dynamic_storage|::MapLookupOutcome::NotFound -> false,
+            |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as span_index } -> {
+                let base_u64: u64 = |dynamic_storage|::u64_list_get(file_spans, span_index *| 2);
+                let end_u64: u64 = |dynamic_storage|::u64_list_get(file_spans, (span_index *| 2) +| 1);
                 check_range_slice(all_ranges, base_u64, end_u64, line_no)
             }
         };
         outcome
 
         machine check_range_slice(
-            all_ranges: @|dyn|::U64List,
+            all_ranges: @|dynamic_storage|::U64List,
             cursor: u64,
             end_u64: u64,
             line_no: u64
         ) -> bool8
             reaches none
-            terminates? {
+            terminates?
+        {
             let outcome: bool8 = match (cursor +| 1) < end_u64 && (cursor +| 1) < all_ranges.count {
                 false -> false,
                 true -> {
-                    let lo: u64 = |dyn|::u64_list_get(all_ranges, cursor);
-                    let hi: u64 = |dyn|::u64_list_get(all_ranges, cursor +| 1);
+                    let lo: u64 = |dynamic_storage|::u64_list_get(all_ranges, cursor);
+                    let hi: u64 = |dynamic_storage|::u64_list_get(all_ranges, cursor +| 1);
                     match line_no >= lo && line_no <= hi {
                         true -> true,
                         false -> check_range_slice(all_ranges, cursor +| 2, end_u64, line_no)
@@ -2049,30 +2123,31 @@ public machine diff_anticheat_violations(
     machine ensure_file_ranges_cached(
         repo_root: @[u8],
         file_path: @[u8],
-        range_cache: |dyn|::StringMap,
-        all_ranges: |dyn|::U64List,
-        file_spans: |dyn|::U64List,
-        violations: |dyn|::StringList
+        range_cache: |dynamic_storage|::StringMap,
+        all_ranges: |dynamic_storage|::U64List,
+        file_spans: |dynamic_storage|::U64List,
+        violations: |dynamic_storage|::StringList
     ) -> CheckAddedOutcome
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        let outcome: CheckAddedOutcome = match |dyn|::string_map_lookup(@range_cache, file_path) {
-            |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } ->
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: CheckAddedOutcome = match |dynamic_storage|::string_map_lookup(@range_cache, file_path) {
+            |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } ->
                 CheckAddedOutcome {
                     range_cache: move range_cache,
                     all_ranges: move all_ranges,
                     file_spans: move file_spans,
                     violations: move violations
                 },
-            |dyn|::MapLookupOutcome::NotFound -> {
+            |dynamic_storage|::MapLookupOutcome::NotFound -> {
                 let start_position: u64 = all_ranges.count;
-                let updated_ranges: |dyn|::U64List = match |byte_helpers|::buffer_allocate(repo_root.length +| file_path.length +| 4) {
+                let updated_ranges: |dynamic_storage|::U64List = match |byte_helpers|::buffer_allocate(repo_root.length +| file_path.length +| 4) {
                     |byte_helpers|::BufferCreateOutcome::Failed -> move all_ranges,
                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as path_storage } ->
-                        match |dyn|::path_join_posix(move path_storage, repo_root, file_path) {
+                        match |dynamic_storage|::path_join_posix(move path_storage, repo_root, file_path) {
                             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
                                 |byte_helpers|::buffer_release(move failed_item);
                                 move all_ranges
@@ -2084,18 +2159,21 @@ public machine diff_anticheat_violations(
                                         move all_ranges
                                     },
                                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } -> {
-                                        let read_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(
-                                            |dyn|::buffer_view(@joined),
+                                        let read_outcome: |dynamic_storage|::FileReadOutcome = blocks? |dynamic_storage|::read_entire_file_exact(
+                                            |dynamic_storage|::buffer_view(@joined),
                                             move text_storage
                                         );
                                         |byte_helpers|::buffer_release(move joined);
                                         match read_outcome {
-                                            |dyn|::FileReadOutcome::Failed { buffer as failed_item } -> {
+                                            |dynamic_storage|::FileReadOutcome::Failed { buffer as failed_item } -> {
                                                 |byte_helpers|::buffer_release(move failed_item);
                                                 move all_ranges
                                             },
-                                            |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                                let next_ranges: |dyn|::U64List = test_module_line_ranges(|dyn|::buffer_view(@ready), move all_ranges);
+                                            |dynamic_storage|::FileReadOutcome::Ok { buffer as ready } -> {
+                                                let next_ranges: |dynamic_storage|::U64List = test_module_line_ranges(
+                                                    |dynamic_storage|::buffer_view(@ready),
+                                                    move all_ranges
+                                                );
                                                 |byte_helpers|::buffer_release(move ready);
                                                 move next_ranges
                                             }
@@ -2106,15 +2184,15 @@ public machine diff_anticheat_violations(
                 };
                 let end_position: u64 = updated_ranges.count;
                 let span_index: u64 = file_spans.count / 2;
-                let segment_one: |dyn|::U64List = match |dyn|::u64_list_push(move file_spans, start_position) {
-                    |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let segment_one: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move file_spans, start_position) {
+                    |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
-                let segment_two: |dyn|::U64List = match |dyn|::u64_list_push(move segment_one, end_position) {
-                    |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let segment_two: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move segment_one, end_position) {
+                    |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
-                let next_cache: |dyn|::StringMap = |dyn|::string_map_set_keep(move range_cache, file_path, span_index);
+                let next_cache: |dynamic_storage|::StringMap = |dynamic_storage|::string_map_set_keep(move range_cache, file_path, span_index);
                 CheckAddedOutcome {
                     range_cache: move next_cache,
                     all_ranges: move updated_ranges,
@@ -2130,22 +2208,23 @@ public machine diff_anticheat_violations(
         file_path: @[u8],
         line_no: u64,
         detail: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(file_path.length +| detail.length +| 32) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(file_path.length +| detail.length +| 32) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, file_path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_byte_keep(move message_step_zero, 58);
-                let message_step_two: |byte_helpers|::DynamicBytes = |dyn|::append_u64_keep(move message_step_one, line_no);
-                let message_step_three: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_two, ": ");
-                let message_step_four: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_three, detail);
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_four) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, file_path);
+                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move message_step_zero, 58);
+                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_u64_keep(move message_step_one, line_no);
+                let message_step_three: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_two, ": ");
+                let message_step_four: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_three, detail);
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_four) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_four);
                 move next_v

@@ -10,14 +10,14 @@ use fmt/fmt.omg;
 use fmt/fmt_changed.omg as changed;
 use bootstrap_tools/gamma_invoke.omg;
 use host_ceiling/host_ceiling.omg;
-use host_ceiling/host_ceiling_linux.omg as hc_linux;
+use host_ceiling/host_ceiling_linux.omg;
 use foundation/json.omg;
 use main.omg as app;
-use bootstrap_tools/producer.omg as prod;
+use bootstrap_tools/producer.omg;
 use worktree/provenance.omg;
 use bootstrap_tools/rust_producer_omission.omg as omission;
 use bootstrap_tools/source_closure.omg as closure;
-use foundation/string_list.omg as slist;
+use foundation/string_list.omg;
 use worktree/worktree.omg;
 
 public trait Suite {
@@ -30,7 +30,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -42,7 +43,8 @@ machine require_true(
 public machine test_usage_text_uses_psi_not_terminal_psi()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let text: @[u8] = |app|::usage_text();
     let has_psi: bool8 = match |bytes|::find_subslice_from(text, "Psi", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
@@ -74,15 +76,16 @@ public machine test_usage_text_uses_psi_not_terminal_psi()
 public machine test_bytes_and_sha256_helpers()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|bytes|::slice_equal("omega", "omega"));
     require_true(!|bytes|::slice_equal("omega", "psi"));
     require_true(|bytes|::starts_with("EpsilonSourceClosureV2", "Epsilon"));
     require_true(|bytes|::ends_with("foo.omg", ".omg"));
-    let span_src_1: @[u8] = "  hello \r\n";
-    let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
-    let span_slice_1: @[u8] = @span_src_1[span_bounds_1.start..span_bounds_1.end];
-    require_true(|bytes|::slice_equal(span_slice_1, "hello"));
+    let trimmed_greeting_source: @[u8] = "  hello \r\n";
+    let trimmed_greeting_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(trimmed_greeting_source);
+    let trimmed_greeting_view: @[u8] = @trimmed_greeting_source[trimmed_greeting_bounds.start..trimmed_greeting_bounds.end];
+    require_true(|bytes|::slice_equal(trimmed_greeting_view, "hello"));
 
     let parsed_ok: bool8 = match |bytes|::parse_u64_decimal("4294967295") {
         |bytes|::U64ParseOutcome::Ok { value } -> value == 4294967295,
@@ -108,7 +111,8 @@ public machine test_bytes_and_sha256_helpers()
 public machine test_gamma_timeout_parsing()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let whole_ok: bool8 = match |gamma_invoke|::parse_timeout_milliseconds("120") {
         |gamma_invoke|::TimeoutParseOutcome::Ok { milliseconds } -> milliseconds == 120000,
         |gamma_invoke|::TimeoutParseOutcome::Invalid -> false
@@ -131,7 +135,8 @@ public machine test_gamma_timeout_parsing()
 public machine test_source_closure_rules()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|closure|::is_identity_hex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
     require_true(!|closure|::is_identity_hex("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef"));
     require_true(|closure|::is_canonical_decimal("0"));
@@ -146,7 +151,8 @@ public machine test_source_closure_rules()
 public machine test_omission_header_classification()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|omission|::is_closure_header("EpsilonSourceClosureV2"));
     require_true(|omission|::is_closure_header("DeltaSourceClosureV2"));
     require_true(|omission|::is_closure_header("GammaSourceClosureV2"));
@@ -157,7 +163,8 @@ public machine test_omission_header_classification()
 public machine test_source_closure_over_4096_bytes()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable large: [u8; 6000];
     fill_byte(@mutable large[..], 65u8, 0u64, 6000u64);
     require_true(|closure|::all_ascii_bytes(@large[..]));
@@ -190,7 +197,8 @@ public machine test_source_closure_over_4096_bytes()
     )
         requires index <= limit && limit <= target.length
         reaches none
-        terminates by limit - index {
+        terminates by limit - index
+    {
         match index < limit {
             false -> {},
             true -> {
@@ -204,27 +212,29 @@ public machine test_source_closure_over_4096_bytes()
 public machine test_cli_args_capacity_above_64()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
-    mutable spawn_arena: |slist|::SpawnArgArena;
+    crashes? Trap
+{
+    mutable spawn_arena: |string_list|::SpawnArgArena;
     populate_args(@mutable spawn_arena, 0u64, 120u64, 0u64);
     require_true(spawn_arena.count == 120u64);
-    require_true(|bytes|::slice_equal(|slist|::spawn_arg_at(@spawn_arena, 0u64), "arg0"));
-    require_true(|bytes|::slice_equal(|slist|::spawn_arg_at(@spawn_arena, 64u64), "arg64"));
-    require_true(|bytes|::slice_equal(|slist|::spawn_arg_at(@spawn_arena, 65u64), "arg65"));
-    require_true(|bytes|::slice_equal(|slist|::spawn_arg_at(@spawn_arena, 119u64), "arg119"));
-    require_true(|bytes|::slice_equal(|slist|::spawn_arg_at(@spawn_arena, 200u64), ""));
-    require_true(|slist|::compare_slices_lexicographical("alpha", "beta") < 0i32);
-    require_true(|slist|::compare_slices_lexicographical("same", "same") == 0i32);
+    require_true(|bytes|::slice_equal(|string_list|::spawn_arg_at(@spawn_arena, 0u64), "arg0"));
+    require_true(|bytes|::slice_equal(|string_list|::spawn_arg_at(@spawn_arena, 64u64), "arg64"));
+    require_true(|bytes|::slice_equal(|string_list|::spawn_arg_at(@spawn_arena, 65u64), "arg65"));
+    require_true(|bytes|::slice_equal(|string_list|::spawn_arg_at(@spawn_arena, 119u64), "arg119"));
+    require_true(|bytes|::slice_equal(|string_list|::spawn_arg_at(@spawn_arena, 200u64), ""));
+    require_true(|string_list|::compare_slices_lexicographical("alpha", "beta") < 0i32);
+    require_true(|string_list|::compare_slices_lexicographical("same", "same") == 0i32);
 
     machine populate_args(
-        arena: @mutable |slist|::SpawnArgArena,
+        arena: @mutable |string_list|::SpawnArgArena,
         index: u64,
         limit: u64,
         offset: u64
     )
         requires index <= limit && limit <= 127u64 && offset <= 32768u64
         reaches none
-        terminates by limit - index {
+        terminates by limit - index
+    {
         match index >= limit {
             true -> {
                 arena.count = limit;
@@ -269,7 +279,8 @@ public machine test_cli_args_capacity_above_64()
 public machine test_windows_unc_verbatim_path_normalization()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out_unc: [u8; 128];
     let unc_len: u64 = |bytes|::strip_windows_verbatim_to_slice("\\\\?\\UNC\\server\\share\\file.omg", @mutable out_unc[..]);
     require_true(|bytes|::slice_equal(@out_unc[0..unc_len], "\\\\server\\share\\file.omg"));
@@ -286,7 +297,8 @@ public machine test_windows_unc_verbatim_path_normalization()
 public machine test_gamma_timeout_float_edge_formats()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(expect_ms("+1", 1000u64));
     require_true(expect_ms("1.", 1000u64));
     require_true(expect_ms(".5", 500u64));
@@ -306,7 +318,8 @@ public machine test_gamma_timeout_float_edge_formats()
         text: @[u8],
         expected_ms: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match |gamma_invoke|::parse_timeout_milliseconds(text) {
             |gamma_invoke|::TimeoutParseOutcome::Ok { milliseconds } -> milliseconds == expected_ms,
             |gamma_invoke|::TimeoutParseOutcome::Invalid -> false
@@ -319,7 +332,8 @@ public machine test_gamma_timeout_float_edge_formats()
         expected_secs: u64,
         expected_nanos: u32
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match |gamma_invoke|::parse_timeout_duration(text) {
             |gamma_invoke|::TimeoutDurationOutcome::Ok { duration } -> duration.seconds == expected_secs && duration.subsec_nanos == expected_nanos,
             |gamma_invoke|::TimeoutDurationOutcome::Invalid -> false
@@ -330,7 +344,8 @@ public machine test_gamma_timeout_float_edge_formats()
     machine expect_invalid(
         text: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match |gamma_invoke|::parse_timeout_duration(text) {
             |gamma_invoke|::TimeoutDurationOutcome::Invalid -> true,
             |gamma_invoke|::TimeoutDurationOutcome::Ok { duration as _ } -> false
@@ -342,29 +357,31 @@ public machine test_gamma_timeout_float_edge_formats()
 public machine test_producer_optimized_validation()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_flags: [@[u8]; 2] = ["-C", "target-cpu=x86-64-v3"];
-    require_true(|prod|::optimized("1", @ok_flags[..]));
+    require_true(|producer|::optimized("1", @ok_flags[..]));
     let bad_split: [@[u8]; 2] = ["-C", "opt-level=0"];
-    require_true(!|prod|::optimized("1", @bad_split[..]));
+    require_true(!|producer|::optimized("1", @bad_split[..]));
     let bad_inline: [@[u8]; 1] = ["-Copt-level=0"];
-    require_true(!|prod|::optimized("1", @bad_inline[..]));
+    require_true(!|producer|::optimized("1", @bad_inline[..]));
     let bad_codegen: [@[u8]; 2] = ["--codegen", "opt-level=0"];
-    require_true(!|prod|::optimized("1", @bad_codegen[..]));
+    require_true(!|producer|::optimized("1", @bad_codegen[..]));
     let bad_codegen_eq: [@[u8]; 1] = ["--codegen=opt-level=0"];
-    require_true(!|prod|::optimized("1", @bad_codegen_eq[..]));
+    require_true(!|producer|::optimized("1", @bad_codegen_eq[..]));
     let bad_response: [@[u8]; 1] = ["@hidden-options"];
-    require_true(!|prod|::optimized("1", @bad_response[..]));
+    require_true(!|producer|::optimized("1", @bad_response[..]));
     let empty_flags: [@[u8]; 0] = [];
-    require_true(!|prod|::optimized("0", @empty_flags[..]));
-    require_true(|prod|::optimized_fingerprint_json("2", "{\"rustflags\":[\"-C\",\"target-cpu=native\"]}"));
-    require_true(!|prod|::optimized_fingerprint_json("2", "{\"rustflags\":[\"--codegen=opt-level=0\"]}"));
+    require_true(!|producer|::optimized("0", @empty_flags[..]));
+    require_true(|producer|::optimized_fingerprint_json("2", "{\"rustflags\":[\"-C\",\"target-cpu=native\"]}"));
+    require_true(!|producer|::optimized_fingerprint_json("2", "{\"rustflags\":[\"--codegen=opt-level=0\"]}"));
 }
 
 public machine test_json_cargo_artifact_extraction()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let exe_line: @[u8] = "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":\"omega\"},\"profile\":{\"opt_level\":\"3\"},\"filenames\":[\"C:\\\\out\\\\omega.exe\"],\"executable\":\"C:\\\\out\\\\omega.exe\"}";
     let rlib_line: @[u8] = "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"rlib\"],\"name\":\"compiler\"},\"profile\":{\"opt_level\":\"3\"},\"filenames\":[\"C:\\\\out\\\\libcompiler-abc.d\",\"C:\\\\out\\\\libcompiler-abc.rlib\"],\"executable\":null}";
     let other_line: @[u8] = "{\"reason\":\"build-script-executed\",\"package_id\":\"foo\"}";
@@ -380,7 +397,8 @@ public machine test_json_cargo_artifact_extraction()
         key: @[u8],
         expected: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let span: |json|::JsonSpan = |json|::find_object_field_raw(obj, key);
         transition span.found && span.start <= span.end && span.end <= obj.length {
             false -> false,
@@ -392,7 +410,8 @@ public machine test_json_cargo_artifact_extraction()
         obj: @[u8],
         expected: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let target_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "target");
         transition target_span.found && target_span.start <= target_span.end && target_span.end <= obj.length {
             false -> false,
@@ -405,7 +424,8 @@ public machine test_json_cargo_artifact_extraction()
         key: @[u8],
         expected: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let span: |json|::JsonSpan = |json|::find_object_field_raw(obj, key);
         let outcome: bool8 = match span.found && span.start <= span.end && span.end <= obj.length {
             false -> false,
@@ -427,7 +447,8 @@ public machine test_json_cargo_artifact_extraction()
         suffix: @[u8],
         expected: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let arr_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, key);
         let outcome: bool8 = match arr_span.found && arr_span.start <= arr_span.end && arr_span.end <= obj.length {
             false -> false,
@@ -454,7 +475,8 @@ public machine test_json_cargo_artifact_extraction()
 public machine test_capture_wait_budget()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|execution|::capture_wait_ms(20, 20, 1000, true) == 0);
     require_true(|execution|::capture_wait_ms(20, 45, 1000, true) == 25);
     require_true(|execution|::capture_wait_ms(20, 21, 1000000, true) == 1);
@@ -465,7 +487,8 @@ public machine test_capture_wait_budget()
 public machine test_host_ceiling_parsing_and_budget()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let budget: |host_ceiling|::OptionalCount = |host_ceiling|::expected_budget(
         |host_ceiling|::OptionalCount { has_value: true, value: 16u64 },
         2u64,
@@ -482,25 +505,26 @@ public machine test_host_ceiling_parsing_and_budget()
     );
     require_true(inherited_budget.has_value && inherited_budget.value == 8u64);
 
-    let cpu_max_two: |host_ceiling|::OptionalCount = |hc_linux|::parse_cpu_max_value("200000 100000\n");
+    let cpu_max_two: |host_ceiling|::OptionalCount = |host_ceiling_linux|::parse_cpu_max_value("200000 100000\n");
     require_true(cpu_max_two.has_value && cpu_max_two.value == 2u64);
-    let cpu_max_unlimited: |host_ceiling|::OptionalCount = |hc_linux|::parse_cpu_max_value("max 100000\n");
+    let cpu_max_unlimited: |host_ceiling|::OptionalCount = |host_ceiling_linux|::parse_cpu_max_value("max 100000\n");
     require_true(!cpu_max_unlimited.has_value);
 
-    let allowed_mask: |host_ceiling|::OptionalCount = |hc_linux|::parse_proc_status_cpus_allowed("Name:\tomega\nCpus_allowed:\t00000001,0000000f\n");
+    let allowed_mask: |host_ceiling|::OptionalCount = |host_ceiling_linux|::parse_proc_status_cpus_allowed("Name:\tomega\nCpus_allowed:\t00000001,0000000f\n");
     require_true(allowed_mask.has_value && allowed_mask.value == 5u64);
 
     mutable slice_buffer: [u8; 128];
-    let slice_len: u64 = |hc_linux|::extract_omega_slice_path("0::/user.slice/omega-host.slice/run.scope\n", @mutable slice_buffer[..]);
+    let slice_len: u64 = |host_ceiling_linux|::extract_omega_slice_path("0::/user.slice/omega-host.slice/run.scope\n", @mutable slice_buffer[..]);
     require_true(slice_len > 0u64);
-    let found_span: |bytes|::ByteSpan = |hc_linux|::extract_omega_slice_span("0::/user.slice/omega-host.slice/run.scope\n");
+    let found_span: |bytes|::ByteSpan = |host_ceiling_linux|::extract_omega_slice_span("0::/user.slice/omega-host.slice/run.scope\n");
     require_true(found_span.start == 3u64 && found_span.end == 31u64);
 }
 
 public machine test_doctor_semver_toolchain_and_mbx_version()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let parsed: |doctor|::SemverTriplet = |doctor|::parse_semver_triplet("rustc 1.84.2 (abc)");
     require_true(parsed.valid && parsed.major == 1u32 && parsed.minor == 84u32 && parsed.patch == 2u32);
     require_true(!|doctor|::parse_semver_triplet("not-a-version").valid);
@@ -517,7 +541,8 @@ public machine test_doctor_semver_toolchain_and_mbx_version()
 public machine test_fmt_chunking_bounds_and_limits()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|fmt|::validate_chunk_arg_utf8_no_nul("source/lib.rs"));
     mutable nul_arg: [u8; 3] = [97u8, 0u8, 98u8];
     require_true(!|fmt|::validate_chunk_arg_utf8_no_nul(@nul_arg[..]));
@@ -693,7 +718,8 @@ public machine test_fmt_chunking_bounds_and_limits()
     )
         requires index <= limit && limit <= target.length
         reaches none
-        terminates by limit - index {
+        terminates by limit - index
+    {
         match index < limit {
             false -> {},
             true -> {
@@ -707,7 +733,8 @@ public machine test_fmt_chunking_bounds_and_limits()
 public machine test_fmt_changed_ranges_above_512_hunks()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|changed|::is_checked_omega_path("source/library/system/console.omg"));
     require_true(!|changed|::is_checked_omega_path("source/library/system/tests/fixtures/bad.omg"));
     require_true(!|changed|::is_checked_omega_path("tools/xtask/main.omg"));
@@ -729,7 +756,8 @@ public machine test_fmt_changed_ranges_above_512_hunks()
     ) -> bool8
         requires hunk_index <= limit && limit <= 1000u64
         reaches none
-        terminates by limit - hunk_index {
+        terminates by limit - hunk_index
+    {
         let outcome: bool8 = match hunk_index >= limit {
             true -> true,
             false -> {
@@ -752,7 +780,8 @@ public machine test_fmt_changed_ranges_above_512_hunks()
     ) -> u64
         requires out_line.length >= 64u64
         ensures result <= out_line.length
-        reaches none {
+        reaches none
+    {
         let prefix_len: u64 = |bytes|::copy_bytes(out_line, "@@ -1,1 +");
         mutable digits: [u8; 24];
         let digits_len: u64 = |bytes|::format_u64(start_line, @mutable digits[..]);
@@ -765,7 +794,8 @@ public machine test_fmt_changed_ranges_above_512_hunks()
 public machine test_provenance_formatting_iso_and_transcript_parsers()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tok_buffer: [u8; 32];
     let len_k: u64 = |provenance|::format_tokens(1500u64, @mutable tok_buffer[..]);
     require_true(|bytes|::slice_equal(@tok_buffer[0..len_k], "1.5k"));
@@ -804,7 +834,8 @@ public machine test_provenance_formatting_iso_and_transcript_parsers()
 public machine test_worktree_and_codex_run_helpers()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_slot: bool8 = match |worktree|::worker_slot_index("worker-42") {
         |worktree|::SlotIndexOutcome::Ok { index } -> index == 42u64,
         |worktree|::SlotIndexOutcome::Invalid -> false
@@ -832,7 +863,8 @@ public machine test_worktree_and_codex_run_helpers()
 public machine test_claims_overlap_and_lease_maths()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|claims|::paths_overlap("tools/xtask/main.omg", "tools/xtask"));
     require_true(!|claims|::paths_overlap("tools/xtask", "tools/xtask_other"));
     require_true(|claims|::paths_overlap("source/library/system", "source/library/system/console/console.omg"));
@@ -852,7 +884,8 @@ public machine test_claims_overlap_and_lease_maths()
 public machine test_branch_cleanup_hours_protection_and_classification()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let parsed_hours: bool8 = match |branch_cleanup|::parse_nonnegative_hours_seconds("1.5") {
         |bytes|::I64ParseOutcome::Ok { value } -> value == 5400i64,
         |bytes|::I64ParseOutcome::Invalid -> false
@@ -889,7 +922,8 @@ public machine test_branch_cleanup_hours_protection_and_classification()
 public machine test_provenance_claude_selection_paths_and_boundaries()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|provenance|::path_has_component_prefix("/repo/.agents/worktree/worker-1", "/repo", false));
     require_true(!|provenance|::path_has_component_prefix("/repo-other/.agents/worktree/worker-1", "/repo", false));
     require_true(|provenance|::path_has_component_prefix("/repo/", "/repo", false));
@@ -908,7 +942,8 @@ public machine test_provenance_claude_selection_paths_and_boundaries()
 public machine test_worktree_pool_isolation_and_claims_expiry()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|worktree|::same_directory_path_lexical("C:\\Omega\\.agents\\worktree\\", "C:\\Omega\\.agents\\worktree", true));
     require_true(!|worktree|::same_directory_path_lexical("C:\\Omega\\.agents\\worktree", "C:\\Omega\\.agents\\worktree2", true));
     require_true(|worktree|::same_directory_path_lexical("/repo/.agents/worktree/", "/repo/.agents/worktree", false));
@@ -931,7 +966,8 @@ public machine test_worktree_pool_isolation_and_claims_expiry()
 public machine test_json_unicode_escape_and_array_iteration()
     satisfies Suite::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|json|::is_json_string_equal("\"A\\u0020\\u0042\"", "A B"));
     mutable euro_expected: [u8; 3] = [226u8, 130u8, 172u8];
     require_true(|json|::is_json_string_equal("\"\\u20ac\"", @euro_expected[..]));

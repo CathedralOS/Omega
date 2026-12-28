@@ -5,9 +5,9 @@ use super::{RECORD, TemporaryDirectory, fs, invoke, invoke_with, success};
 use std::path::Path;
 
 fn measured(options: &[&str]) -> (Vec<u8>, String) {
-    let mut args = vec!["source", "analyze", "--timings"];
-    args.extend_from_slice(options);
-    let output = invoke(&args);
+    let mut arguments = vec!["source", "analyze", "--timings"];
+    arguments.extend_from_slice(options);
+    let output = invoke(&arguments);
     let trace = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{trace}");
     (output.stdout, trace)

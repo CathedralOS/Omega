@@ -1,6 +1,6 @@
-use dominance.omg as dom;
+use dominance.omg;
 use cyclic_components.omg as cycles;
-use control_graph.omg as cg;
+use control_graph.omg;
 
 public trait ControlGraphTests {
     machine run()
@@ -36,21 +36,21 @@ public machine test_dominance_diamond_multi_root_and_invalid()
     let ordered: [u32; 4] = [0, 2, 1, 3];
     let single: [bool8; 4] = [true, false, false, false];
     let multiple: [bool8; 4] = [true, false, true, false];
-    mutable work: [|dom|::DominanceNode; 5];
-    mutable nodes: [|dom|::DominanceInterval; 4];
-    require_true(|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..], @mutable nodes[..]));
-    require_true(|dom|::dominates(nodes[0], nodes[3]) && !|dom|::dominates(nodes[1], nodes[3]));
-    require_true(nodes[3].depth == 2u32 && |dom|::has_parent(nodes[3]) && nodes[3].parent == 0u32);
+    mutable work: [|dominance|::DominanceNode; 5];
+    mutable nodes: [|dominance|::DominanceInterval; 4];
+    require_true(|dominance|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..], @mutable nodes[..]));
+    require_true(|dominance|::dominates(nodes[0], nodes[3]) && !|dominance|::dominates(nodes[1], nodes[3]));
+    require_true(nodes[3].depth == 2u32 && |dominance|::has_parent(nodes[3]) && nodes[3].parent == 0u32);
     require_true(nodes[0].traversal_end == 4u32 && nodes[3].traversal_start == 1u32);
     require_true(nodes[1].traversal_start == 2u32 && nodes[2].traversal_start == 3u32);
-    require_true(|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @multiple[..], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominates(nodes[0], nodes[3]) && nodes[3].depth == 1u32);
-    require_true(!|dom|::has_parent(nodes[3]) && nodes[3].parent == |dom|::NO_PARENT);
+    require_true(|dominance|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @multiple[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominates(nodes[0], nodes[3]) && nodes[3].depth == 1u32);
+    require_true(!|dominance|::has_parent(nodes[3]) && nodes[3].parent == |dominance|::NO_PARENT);
 
     // Visit the join before either predecessor. Only the next pass can
     // determine its parent, which is earlier than the join in this order.
     let deferred: [u32; 4] = [0, 3, 1, 2];
-    require_true(|dom|::dominance_forest(@offsets[..], @preds[..], @deferred[..], @single[..], @mutable work[..], @mutable nodes[..]));
+    require_true(|dominance|::dominance_forest(@offsets[..], @preds[..], @deferred[..], @single[..], @mutable work[..], @mutable nodes[..]));
     require_true(nodes[3].parent == 0u32 && nodes[3].depth == 2u32);
 
     // Validate even predecessor rows of an explicit root.
@@ -62,17 +62,17 @@ public machine test_dominance_diamond_multi_root_and_invalid()
     let no_roots: [bool8; 1] = [false];
     let descending: [u32; 3] = [0, 2, 1];
     let disconnected: [u32; 3] = [0, 0, 0];
-    require_true(|dom|::dominance_forest(@offsets[..1], @preds[..0], @ordered[..0], @single[..0], @mutable work[..1], @mutable nodes[..0]));
-    require_true(!|dom|::dominance_forest(@offsets[..2], @preds[..0], @foreign [..], @single[..1], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@foreign_offsets[..], @foreign [..], @ordered[..1], @single[..1], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@offsets[..2], @preds[..0], @ordered[..1], @no_roots[..], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@offsets[..3], @preds[..1], @duplicate[..], @single[..2], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@offsets[..3], @preds[..1], @reversed[..], @single[..2], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@descending[..], @preds[..1], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@disconnected[..], @preds[..0], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@offsets[..3], @ordered[1..2], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..4], @mutable nodes[..]));
-    require_true(!|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..], @mutable nodes[..3]));
+    require_true(|dominance|::dominance_forest(@offsets[..1], @preds[..0], @ordered[..0], @single[..0], @mutable work[..1], @mutable nodes[..0]));
+    require_true(!|dominance|::dominance_forest(@offsets[..2], @preds[..0], @foreign [..], @single[..1], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@foreign_offsets[..], @foreign [..], @ordered[..1], @single[..1], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@offsets[..2], @preds[..0], @ordered[..1], @no_roots[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@offsets[..3], @preds[..1], @duplicate[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@offsets[..3], @preds[..1], @reversed[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@descending[..], @preds[..1], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@disconnected[..], @preds[..0], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@offsets[..3], @ordered[1..2], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..4], @mutable nodes[..]));
+    require_true(!|dominance|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..], @mutable nodes[..3]));
 }
 
 public machine test_validation_and_cycles()
@@ -82,15 +82,19 @@ public machine test_validation_and_cycles()
     // Validation checks.
     let ids_ok: [u64; 3] = [10u64, 20u64, 30u64];
     let ids_dup: [u64; 3] = [10u64, 20u64, 20u64];
-    let succs_ok: [u64; 3] = [|cg|::bit_u64(1u64), |cg|::bit_u64(2u64), |cg|::bit_u64(1u64)];
-    let succs_unreach: [u64; 3] = [|cg|::bit_u64(1u64), 0u64, 0u64];
-    let succs_bad_tgt: [u64; 3] = [|cg|::bit_u64(5u64), 0u64, 0u64];
+    let succs_ok: [u64; 3] = [
+        |control_graph|::bit_u64(1u64),
+        |control_graph|::bit_u64(2u64),
+        |control_graph|::bit_u64(1u64)
+    ];
+    let succs_unreach: [u64; 3] = [|control_graph|::bit_u64(1u64), 0u64, 0u64];
+    let succs_bad_tgt: [u64; 3] = [|control_graph|::bit_u64(5u64), 0u64, 0u64];
 
-    require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_ok[..], 3u64) == |cg|::ERR_OK);
-    require_true(|cg|::validate_control_graph(@ids_dup[..], 10u64, @succs_ok[..], 3u64) == |cg|::ERR_DUPLICATE_BLOCK);
-    require_true(|cg|::validate_control_graph(@ids_ok[..], 99u64, @succs_ok[..], 3u64) == |cg|::ERR_MISSING_ENTRY);
-    require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_bad_tgt[..], 3u64) == |cg|::ERR_UNKNOWN_TARGET);
-    require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_unreach[..], 3u64) == |cg|::ERR_UNREACHABLE_BLOCK);
+    require_true(|control_graph|::validate_control_graph(@ids_ok[..], 10u64, @succs_ok[..], 3u64) == |control_graph|::ERR_OK);
+    require_true(|control_graph|::validate_control_graph(@ids_dup[..], 10u64, @succs_ok[..], 3u64) == |control_graph|::ERR_DUPLICATE_BLOCK);
+    require_true(|control_graph|::validate_control_graph(@ids_ok[..], 99u64, @succs_ok[..], 3u64) == |control_graph|::ERR_MISSING_ENTRY);
+    require_true(|control_graph|::validate_control_graph(@ids_ok[..], 10u64, @succs_bad_tgt[..], 3u64) == |control_graph|::ERR_UNKNOWN_TARGET);
+    require_true(|control_graph|::validate_control_graph(@ids_ok[..], 10u64, @succs_unreach[..], 3u64) == |control_graph|::ERR_UNREACHABLE_BLOCK);
 }
 
 public machine test_csr_transpose_reachability_and_postorder()
@@ -115,7 +119,7 @@ public machine test_csr_transpose_reachability_and_postorder()
     mutable incoming_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable write_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable incoming_slots: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    |cg|::csr_build_incoming(
+    |control_graph|::csr_build_incoming(
         @target_offsets[..],
         @target_slots[..],
         5u64,
@@ -133,13 +137,20 @@ public machine test_csr_transpose_reachability_and_postorder()
     // 2. Stack DFS reachability from block 0 reaches {0, 1, 2, 3} and leaves 4 unreached.
     mutable reached: [bool8; 5] = [false, false, false, false, false];
     mutable pending_stack: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let reached_count: u64 = |cg|::csr_reachable_from(@target_offsets[..], @target_slots[..], 5u64, 0u64, @mutable reached[..], @mutable pending_stack[..]);
+    let reached_count: u64 = |control_graph|::csr_reachable_from(
+        @target_offsets[..],
+        @target_slots[..],
+        5u64,
+        0u64,
+        @mutable reached[..],
+        @mutable pending_stack[..]
+    );
     require_true(reached_count == 4u64);
     require_true(reached[0u64] && reached[1u64] && reached[2u64] && reached[3u64] && !reached[4u64]);
     // Vertex 3 is still reachable via 2 even when 1 is excluded.
-    require_true(|cg|::csr_reachable_avoiding(@target_offsets[..], @target_slots[..], 5, 0, 1, @mutable reached[..], @mutable pending_stack[..]) == 3);
+    require_true(|control_graph|::csr_reachable_avoiding(@target_offsets[..], @target_slots[..], 5, 0, 1, @mutable reached[..], @mutable pending_stack[..]) == 3);
     require_true(reached[0] && !reached[1] && reached[2] && reached[3] && !reached[4]);
-    require_true(|cg|::csr_reachable_avoiding(@target_offsets[..], @target_slots[..], 5, 0, 0, @mutable reached[..], @mutable pending_stack[..]) == 0);
+    require_true(|control_graph|::csr_reachable_avoiding(@target_offsets[..], @target_slots[..], 5, 0, 0, @mutable reached[..], @mutable pending_stack[..]) == 0);
     require_true(!reached[0] && !reached[1] && !reached[2] && !reached[3] && !reached[4]);
 
     // 3. Iterative postorder DFS from block 0 finishes [3, 1, 2, 0] (entry 0 finishes last).
@@ -147,7 +158,7 @@ public machine test_csr_transpose_reachability_and_postorder()
     mutable stack_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable stack_edge_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable finished_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let order: |cg|::PostorderCycleResult = |cg|::csr_postorder_and_cycle_check(
+    let order: |control_graph|::PostorderCycleResult = |control_graph|::csr_postorder_and_cycle_check(
         @target_offsets[..],
         @target_slots[..],
         5u64,
@@ -174,7 +185,7 @@ public machine test_single_dfs_postorder_reachability_and_acyclic_fast_exit()
     mutable stack_edge_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable finished_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let dag_result: |cg|::PostorderCycleResult = |cg|::csr_postorder_and_cycle_check(
+    let dag_result: |control_graph|::PostorderCycleResult = |control_graph|::csr_postorder_and_cycle_check(
         @dag_offsets[..],
         @dag_slots[..],
         4u64,
@@ -191,7 +202,7 @@ public machine test_single_dfs_postorder_reachability_and_acyclic_fast_exit()
     // Cyclic graph with unreachable island 4: 0 -> [1], 1 -> [2], 2 -> [1], 3 -> [], 4 -> [].
     let cyc_offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 3u64, 3u64];
     let cyc_slots: [u64; 3] = [1u64, 2u64, 1u64];
-    let cyc_result: |cg|::PostorderCycleResult = |cg|::csr_postorder_and_cycle_check(
+    let cyc_result: |control_graph|::PostorderCycleResult = |control_graph|::csr_postorder_and_cycle_check(
         @cyc_offsets[..],
         @cyc_slots[..],
         5u64,
@@ -217,7 +228,7 @@ machine init_chain_adj_loop(
         false -> {},
         true -> {
             let next_mask: u64 = match node_index + 1u64 < 64u64 {
-                true -> |cg|::bit_u64(node_index + 1u64),
+                true -> |control_graph|::bit_u64(node_index + 1u64),
                 false -> 0u64
             };
             adj[node_index] = next_mask;
@@ -237,16 +248,16 @@ public machine test_reach_from_frontier_edge_cases()
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     init_chain_adj_loop(@mutable chain[..], 0u64);
-    require_true(|cg|::reach_from(@chain[..], 64u64, |cg|::bit_u64(0u64)) == 18446744073709551615u64);
-    require_true(|cg|::reach_from(@chain[..], 64u64, 0u64) == 0u64);
+    require_true(|control_graph|::reach_from(@chain[..], 64u64, |control_graph|::bit_u64(0u64)) == 18446744073709551615u64);
+    require_true(|control_graph|::reach_from(@chain[..], 64u64, 0u64) == 0u64);
 
     // 2. count == 0 preserves start_mask without reading adj_masks.
-    require_true(|cg|::reach_from(@chain[..], 0u64, 5u64) == 5u64);
+    require_true(|control_graph|::reach_from(@chain[..], 0u64, 5u64) == 5u64);
 
     // 3. Bits >= count in start_mask or adj_masks are preserved but never expanded.
-    let small: [u64; 2] = [|cg|::bit_u64(1u64), |cg|::bit_u64(5u64)];
-    let reached: u64 = |cg|::reach_from(@small[..], 2u64, |cg|::bit_u64(0u64) | |cg|::bit_u64(7u64));
-    require_true(reached == (|cg|::bit_u64(0u64) | |cg|::bit_u64(1u64) | |cg|::bit_u64(5u64) | |cg|::bit_u64(7u64)));
+    let small: [u64; 2] = [|control_graph|::bit_u64(1u64), |control_graph|::bit_u64(5u64)];
+    let reached: u64 = |control_graph|::reach_from(@small[..], 2u64, |control_graph|::bit_u64(0u64) | |control_graph|::bit_u64(7u64));
+    require_true(reached == (|control_graph|::bit_u64(0u64) | |control_graph|::bit_u64(1u64) | |control_graph|::bit_u64(5u64) | |control_graph|::bit_u64(7u64)));
 }
 
 public machine test_control_graph_entrypoints_wiring()
@@ -254,17 +265,17 @@ public machine test_control_graph_entrypoints_wiring()
     crashes? Trap
 {
     let adj: [u64; 2] = [2u64, 0u64];
-    require_true(|cg|::reach_from(@adj[..], 2u64, 1u64) == 3u64);
+    require_true(|control_graph|::reach_from(@adj[..], 2u64, 1u64) == 3u64);
 
-    let iv: |dom|::DominanceInterval = |dom|::empty_interval();
-    require_true(!|dom|::dominates(iv, iv));
-    let root_iv: |dom|::DominanceInterval = |dom|::DominanceInterval {
-        parent: |dom|::NO_PARENT,
+    let iv: |dominance|::DominanceInterval = |dominance|::empty_interval();
+    require_true(!|dominance|::dominates(iv, iv));
+    let root_iv: |dominance|::DominanceInterval = |dominance|::DominanceInterval {
+        parent: |dominance|::NO_PARENT,
         traversal_start: 0u32,
         traversal_end: 2u32,
         depth: 0u32
     };
-    require_true(|dom|::dominates(root_iv, root_iv));
+    require_true(|dominance|::dominates(root_iv, root_iv));
 }
 
 machine build_72_block_rpo_csr(
@@ -310,15 +321,15 @@ machine build_72_block_rpo_csr(
                                 false -> build_72_block_rpo_csr(offsets, preds, block + 1u64, edge_cursor),
                                 true -> {
                                     preds[edge_cursor] = primary;
-                                    let next_cur: u64 = edge_cursor + 1u64;
+                                    let next_current: u64 = edge_cursor + 1u64;
                                     let has_back_edge: bool8 = block == 10u64 || block == 20u64 || block == 30u64 || block == 40u64 || block == 50u64
                                         || block == 60u64;
                                     match has_back_edge {
                                         true -> {
-                                            preds[next_cur] = (block + 3u64) as u32;
-                                            build_72_block_rpo_csr(offsets, preds, block + 1u64, next_cur + 1u64)
+                                            preds[next_current] = (block + 3u64) as u32;
+                                            build_72_block_rpo_csr(offsets, preds, block + 1u64, next_current + 1u64)
                                         },
-                                        false -> build_72_block_rpo_csr(offsets, preds, block + 1u64, next_cur)
+                                        false -> build_72_block_rpo_csr(offsets, preds, block + 1u64, next_current)
                                     }
                                 }
                             }
@@ -360,37 +371,37 @@ public machine test_dominance_large_multi_entry_graph()
     mutable ordered: [u32; 72];
     mutable roots: [bool8; 72];
     rank_chain(@mutable ordered[..], @mutable roots[..], 0u64);
-    mutable work: [|dom|::DominanceNode; 73];
-    mutable nodes: [|dom|::DominanceInterval; 72];
-    require_true(|dom|::dominance_forest(@offsets[..], @preds[..edge_count], @ordered[..], @roots[..], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::has_parent(nodes[0]) && nodes[0].depth == 1u32);
+    mutable work: [|dominance|::DominanceNode; 73];
+    mutable nodes: [|dominance|::DominanceInterval; 72];
+    require_true(|dominance|::dominance_forest(@offsets[..], @preds[..edge_count], @ordered[..], @roots[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::has_parent(nodes[0]) && nodes[0].depth == 1u32);
     require_true(nodes[71].parent == 68u32 && nodes[71].depth == 70u32);
-    require_true(|dom|::dominates(nodes[0], nodes[71]) && |dom|::dominates(nodes[68], nodes[71]));
-    require_true(!|dom|::dominates(nodes[69], nodes[71]) && !|dom|::dominates(nodes[70], nodes[71]));
+    require_true(|dominance|::dominates(nodes[0], nodes[71]) && |dominance|::dominates(nodes[68], nodes[71]));
+    require_true(!|dominance|::dominates(nodes[69], nodes[71]) && !|dominance|::dominates(nodes[70], nodes[71]));
 
     // A second entry beyond the first 64 blocks must change the join.
     roots[70] = true;
-    require_true(|dom|::dominance_forest(@offsets[..], @preds[..edge_count], @ordered[..], @roots[..], @mutable work[..], @mutable nodes[..]));
-    require_true(!|dom|::has_parent(nodes[71]) && nodes[71].depth == 1u32);
-    require_true(!|dom|::dominates(nodes[68], nodes[71]) && nodes[69].parent == 68u32);
+    require_true(|dominance|::dominance_forest(@offsets[..], @preds[..edge_count], @ordered[..], @roots[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dominance|::has_parent(nodes[71]) && nodes[71].depth == 1u32);
+    require_true(!|dominance|::dominates(nodes[68], nodes[71]) && nodes[69].parent == 68u32);
 }
 
 public machine test_machine_block_index_pool_and_fail_closed()
     satisfies ControlGraphTests::run
     crashes? Trap
 {
-    mutable ranges: [|cg|::MachineBlockIndexRange; 3] = zero_value::<[|cg|::MachineBlockIndexRange; 3]>();
-    mutable entries: [|cg|::MachineBlockIndexEntry; 5] = zero_value::<[|cg|::MachineBlockIndexEntry; 5]>();
+    mutable ranges: [|control_graph|::MachineBlockIndexRange; 3] = zero_value::<[|control_graph|::MachineBlockIndexRange; 3]>();
+    mutable entries: [|control_graph|::MachineBlockIndexEntry; 5] = zero_value::<[|control_graph|::MachineBlockIndexEntry; 5]>();
 
-    require_true(|cg|::block_index_pool_init(@mutable ranges[..], 3u64));
-    require_true(!|cg|::block_index_pool_init(@mutable ranges[..], 4u64));
+    require_true(|control_graph|::block_index_pool_init(@mutable ranges[..], 3u64));
+    require_true(!|control_graph|::block_index_pool_init(@mutable ranges[..], 4u64));
 
-    let miss_unreg: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], 0u64, 0u64, 9u64);
+    let miss_unreg: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(@ranges[..], @entries[..], 0u64, 0u64, 9u64);
     require_true(!miss_unreg.registered && !miss_unreg.found);
 
     // Register unsorted block IDs [9, 1, 5] for machine 0, and [5, 20] for machine 2.
     let m0_ids: [u64; 3] = [9u64, 1u64, 5u64];
-    let first_register: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+    let block_index_pool_register_result: |control_graph|::BlockIndexRegisterOutcome = |control_graph|::block_index_pool_register(
         @mutable ranges[..],
         @mutable entries[..],
         0u64,
@@ -398,45 +409,87 @@ public machine test_machine_block_index_pool_and_fail_closed()
         @m0_ids[..],
         3u64
     );
-    require_true(first_register.ok && first_register.next_pool_len == 3u64);
+    require_true(block_index_pool_register_result.ok && block_index_pool_register_result.next_pool_len == 3u64);
 
     let m2_ids: [u64; 2] = [5u64, 20u64];
-    let r2: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+    let block_index_register_outcome: |control_graph|::BlockIndexRegisterOutcome = |control_graph|::block_index_pool_register(
         @mutable ranges[..],
         @mutable entries[..],
-        first_register.next_pool_len,
+        block_index_pool_register_result.next_pool_len,
         2u64,
         @m2_ids[..],
         2u64
     );
-    require_true(r2.ok && r2.next_pool_len == 5u64);
+    require_true(block_index_register_outcome.ok && block_index_register_outcome.next_pool_len == 5u64);
 
-    let q0_9: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 9u64);
-    let q0_1: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 1u64);
-    let q0_5: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 5u64);
-    let q0_20: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 20u64);
-    require_true(q0_9.registered && q0_9.found && q0_9.block_slot == 0u32);
-    require_true(q0_1.registered && q0_1.found && q0_1.block_slot == 1u32);
-    require_true(q0_5.registered && q0_5.found && q0_5.block_slot == 2u32);
-    require_true(q0_20.registered && !q0_20.found);
+    let block_index_lookup_outcome: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        block_index_register_outcome.next_pool_len,
+        0u64,
+        9u64
+    );
+    let block_index_lookup_outcome_2: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        block_index_register_outcome.next_pool_len,
+        0u64,
+        1u64
+    );
+    let block_index_lookup_outcome_3: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        block_index_register_outcome.next_pool_len,
+        0u64,
+        5u64
+    );
+    let block_index_lookup_outcome_4: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        block_index_register_outcome.next_pool_len,
+        0u64,
+        20u64
+    );
+    require_true(block_index_lookup_outcome.registered && block_index_lookup_outcome.found && block_index_lookup_outcome.block_slot == 0u32);
+    require_true(block_index_lookup_outcome_2.registered && block_index_lookup_outcome_2.found && block_index_lookup_outcome_2.block_slot == 1u32);
+    require_true(block_index_lookup_outcome_3.registered && block_index_lookup_outcome_3.found && block_index_lookup_outcome_3.block_slot == 2u32);
+    require_true(block_index_lookup_outcome_4.registered && !block_index_lookup_outcome_4.found);
 
-    let q1: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 1u64, 1u64);
-    require_true(!q1.registered && !q1.found);
+    let block_index_lookup_outcome_5: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        block_index_register_outcome.next_pool_len,
+        1u64,
+        1u64
+    );
+    require_true(!block_index_lookup_outcome_5.registered && !block_index_lookup_outcome_5.found);
 
-    let q2_20: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 2u64, 20u64);
-    require_true(q2_20.registered && q2_20.found && q2_20.block_slot == 1u32);
+    let block_index_lookup_outcome_6: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        block_index_register_outcome.next_pool_len,
+        2u64,
+        20u64
+    );
+    require_true(block_index_lookup_outcome_6.registered && block_index_lookup_outcome_6.found && block_index_lookup_outcome_6.block_slot == 1u32);
 
     // Fail-closed twins: pool overflow and out-of-range machine slot.
-    let overflow: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+    let overflow: |control_graph|::BlockIndexRegisterOutcome = |control_graph|::block_index_pool_register(
         @mutable ranges[..],
         @mutable entries[..],
-        r2.next_pool_len,
+        block_index_register_outcome.next_pool_len,
         1u64,
         @m2_ids[..],
         1u64
     );
     require_true(!overflow.ok && overflow.next_pool_len == 5u64);
-    let bad_slot: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 9u64, 5u64);
+    let bad_slot: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        block_index_register_outcome.next_pool_len,
+        9u64,
+        5u64
+    );
     require_true(!bad_slot.registered && !bad_slot.found);
 }
 
@@ -456,32 +509,40 @@ public machine test_csr_validate_control_graph_beyond_64_blocks()
     mutable pending: [u64; 80] = zero_value::<[u64; 80]>();
 
     // Positive: all 80 blocks reachable from entry block ID 100 (slot 0).
-    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
+    require_true(|control_graph|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |control_graph|::ERR_OK);
 
     // Negative twin 1: duplicate block ID fails with ERR_DUPLICATE_BLOCK.
     ids[50u64] = ids[49u64];
-    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_DUPLICATE_BLOCK);
+    require_true(|control_graph|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |control_graph|::ERR_DUPLICATE_BLOCK);
     ids[50u64] = 150u64;
 
     // Negative twin 2: missing entry ID fails with ERR_MISSING_ENTRY.
-    require_true(|cg|::csr_validate_control_graph(@ids[..], 999u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
+    require_true(|control_graph|::csr_validate_control_graph(@ids[..], 999u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |control_graph|::ERR_MISSING_ENTRY);
 
     // Negative twin 3: out-of-range target slot (80) fails with ERR_UNKNOWN_TARGET.
     targets[79u64] = 80u64;
-    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNKNOWN_TARGET);
+    require_true(|control_graph|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |control_graph|::ERR_UNKNOWN_TARGET);
     targets[79u64] = 40u64;
 
     // Negative twin 4: disconnected block 79 fails with ERR_UNREACHABLE_BLOCK (reusing dirty scratch!).
     offsets[79u64] = 78u64;
-    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNREACHABLE_BLOCK);
+    require_true(|control_graph|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |control_graph|::ERR_UNREACHABLE_BLOCK);
     offsets[79u64] = 79u64;
 
     // Negative twin 5: undersized scratch fails closed with ERR_MISSING_ENTRY.
     mutable tiny_reached: [bool8; 16] = zero_value::<[bool8; 16]>();
-    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable tiny_reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
+    require_true(|control_graph|::csr_validate_control_graph(
+        @ids[..],
+        100u64,
+        @offsets[..],
+        @targets[..],
+        80u64,
+        @mutable tiny_reached[..],
+        @mutable pending[..]
+    ) == |control_graph|::ERR_MISSING_ENTRY);
 
     // Re-verifying valid graph with reused scratch still returns ERR_OK.
-    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
+    require_true(|control_graph|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |control_graph|::ERR_OK);
 
     mutable marks: [u8; 80];
     mutable cursors: [u64; 80];
@@ -537,13 +598,13 @@ public machine test_block_index_pool_heapsort_and_isolation()
     satisfies ControlGraphTests::run
     crashes? Trap
 {
-    mutable ranges: [|cg|::MachineBlockIndexRange; 3] = zero_value::<[|cg|::MachineBlockIndexRange; 3]>();
-    mutable entries: [|cg|::MachineBlockIndexEntry; 100] = zero_value::<[|cg|::MachineBlockIndexEntry; 100]>();
-    require_true(|cg|::block_index_pool_init(@mutable ranges[..], 3u64));
+    mutable ranges: [|control_graph|::MachineBlockIndexRange; 3] = zero_value::<[|control_graph|::MachineBlockIndexRange; 3]>();
+    mutable entries: [|control_graph|::MachineBlockIndexEntry; 100] = zero_value::<[|control_graph|::MachineBlockIndexEntry; 100]>();
+    require_true(|control_graph|::block_index_pool_init(@mutable ranges[..], 3u64));
 
     // Machine 0: 4 sentinel block IDs [400, 100, 300, 200].
     let m0_ids: [u64; 4] = [400u64, 100u64, 300u64, 200u64];
-    let first_register: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+    let block_index_pool_register_result: |control_graph|::BlockIndexRegisterOutcome = |control_graph|::block_index_pool_register(
         @mutable ranges[..],
         @mutable entries[..],
         0u64,
@@ -551,44 +612,56 @@ public machine test_block_index_pool_heapsort_and_isolation()
         @m0_ids[..],
         4u64
     );
-    require_true(first_register.ok && first_register.next_pool_len == 4u64);
+    require_true(block_index_pool_register_result.ok && block_index_pool_register_result.next_pool_len == 4u64);
 
     // Machine 1: 64 unsorted block IDs via coprime bijection (i * 37 + 13) % 64.
     mutable m1_ids: [u64; 64] = zero_value::<[u64; 64]>();
     fill_unsorted_64(@mutable m1_ids[..], 0u64);
-    let second_register: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+    let block_index_pool_register_result_2: |control_graph|::BlockIndexRegisterOutcome = |control_graph|::block_index_pool_register(
         @mutable ranges[..],
         @mutable entries[..],
-        first_register.next_pool_len,
+        block_index_pool_register_result.next_pool_len,
         1u64,
         @m1_ids[..],
         64u64
     );
-    require_true(second_register.ok && second_register.next_pool_len == 68u64);
+    require_true(block_index_pool_register_result_2.ok && block_index_pool_register_result_2.next_pool_len == 68u64);
 
     // Machine 2: 32 already-sorted block IDs (O(n) fast path).
     mutable m2_ids: [u64; 32] = zero_value::<[u64; 32]>();
     fill_sorted_32(@mutable m2_ids[..], 0u64);
-    let r2: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+    let block_index_register_outcome: |control_graph|::BlockIndexRegisterOutcome = |control_graph|::block_index_pool_register(
         @mutable ranges[..],
         @mutable entries[..],
-        second_register.next_pool_len,
+        block_index_pool_register_result_2.next_pool_len,
         2u64,
         @m2_ids[..],
         32u64
     );
-    require_true(r2.ok && r2.next_pool_len == 100u64);
+    require_true(block_index_register_outcome.ok && block_index_register_outcome.next_pool_len == 100u64);
 
     // Verify Machine 0 untouched.
-    let q0_100: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], 100u64, 0u64, 100u64);
-    let q0_400: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], 100u64, 0u64, 400u64);
-    require_true(q0_100.registered && q0_100.found && q0_100.block_slot == 1u32);
-    require_true(q0_400.registered && q0_400.found && q0_400.block_slot == 0u32);
+    let block_index_lookup_outcome: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        100u64,
+        0u64,
+        100u64
+    );
+    let block_index_lookup_outcome_2: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+        @ranges[..],
+        @entries[..],
+        100u64,
+        0u64,
+        400u64
+    );
+    require_true(block_index_lookup_outcome.registered && block_index_lookup_outcome.found && block_index_lookup_outcome.block_slot == 1u32);
+    require_true(block_index_lookup_outcome_2.registered && block_index_lookup_outcome_2.found && block_index_lookup_outcome_2.block_slot == 0u32);
 
     // Verify all 64 unsorted entries of Machine 1 are strictly sorted in entries[4..68) and look up exact slots.
     verify_entries_sorted(@entries[..], 4u64, 68u64, 5u64);
     verify_lookup_64(@ranges[..], @entries[..], @m1_ids[..], 0u64);
-    let miss_m1: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], 100u64, 1u64, 1005u64);
+    let miss_m1: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(@ranges[..], @entries[..], 100u64, 1u64, 1005u64);
     require_true(miss_m1.registered && !miss_m1.found);
 
     // Verify all 32 sorted entries of Machine 2 look up exact slots.
@@ -628,7 +701,7 @@ public machine test_block_index_pool_heapsort_and_isolation()
     }
 
     machine verify_entries_sorted(
-        entries: @[|cg|::MachineBlockIndexEntry],
+        entries: @[|control_graph|::MachineBlockIndexEntry],
         start: u64,
         end: u64,
         index: u64
@@ -647,8 +720,8 @@ public machine test_block_index_pool_heapsort_and_isolation()
     }
 
     machine verify_lookup_64(
-        ranges: @[|cg|::MachineBlockIndexRange],
-        entries: @[|cg|::MachineBlockIndexEntry],
+        ranges: @[|control_graph|::MachineBlockIndexRange],
+        entries: @[|control_graph|::MachineBlockIndexEntry],
         m1_ids: @[u64],
         slot: u64
     )
@@ -659,7 +732,7 @@ public machine test_block_index_pool_heapsort_and_isolation()
         match slot < 64u64 {
             false -> {},
             true -> {
-                let quotient: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(ranges, entries, 100u64, 1u64, m1_ids[slot]);
+                let quotient: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(ranges, entries, 100u64, 1u64, m1_ids[slot]);
                 require_true(quotient.registered && quotient.found && (quotient.block_slot as u64) == slot);
                 verify_lookup_64(ranges, entries, m1_ids, slot + 1u64)
             }
@@ -667,8 +740,8 @@ public machine test_block_index_pool_heapsort_and_isolation()
     }
 
     machine verify_lookup_32(
-        ranges: @[|cg|::MachineBlockIndexRange],
-        entries: @[|cg|::MachineBlockIndexEntry],
+        ranges: @[|control_graph|::MachineBlockIndexRange],
+        entries: @[|control_graph|::MachineBlockIndexEntry],
         slot: u64
     )
         requires entries.length >= 100u64 && slot <= 32u64
@@ -678,7 +751,13 @@ public machine test_block_index_pool_heapsort_and_isolation()
         match slot < 32u64 {
             false -> {},
             true -> {
-                let quotient: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(ranges, entries, 100u64, 2u64, 5000u64 + slot * 7u64);
+                let quotient: |control_graph|::BlockIndexLookupOutcome = |control_graph|::block_index_pool_lookup(
+                    ranges,
+                    entries,
+                    100u64,
+                    2u64,
+                    5000u64 + slot * 7u64
+                );
                 require_true(quotient.registered && quotient.found && (quotient.block_slot as u64) == slot);
                 verify_lookup_32(ranges, entries, slot + 1u64)
             }

@@ -15,11 +15,11 @@ use {lowered_program_names}/lowered_types.omg as lowered;
 use {lowered_program_names}/publication_facts.omg as facts;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait StaticCandidateTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -31,8 +31,9 @@ machine add_provider(
     scope: u32,
     name: @[u8]
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_CONFORMANCE, scope, name);
     let symbol: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_MACHINE, owner, "read");
     |fixtures|::require_ok(symbol > 0);
@@ -80,24 +81,27 @@ machine matches(
 
 public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()
     satisfies StaticCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Root);
 }
 
 public machine test_publish_provider_from_an_imported_product_file()
     satisfies StaticCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Local);
 }
 
 public machine test_dependency_provider_preserves_the_declaring_package()
     satisfies StaticCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Dependency);
 }
@@ -112,8 +116,9 @@ machine check_selection(
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs,
     location: Location
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
     mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
     mutable program: |ir|::LoweredProgram = |handoff|::make_program();
@@ -133,8 +138,9 @@ machine check_selection_in_tables(
     program: @mutable |ir|::LoweredProgram,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     |fixtures|::build_constant_add_program(resolved, typed, program);
     let imported: bool8 = !(location in Location::Root);
     let scope: u32 = match imported {
@@ -177,9 +183,9 @@ machine check_selection_in_tables(
     let member: u32 = |types|::boundary_applications_get(typed, 0).symbol;
     _ = |ir|::append_inst(program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
     let result: u32 = |ir|::append_inst(program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
-    mutable blk0: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
-    blk0.term_val_a = result;
-    |fixtures|::require_ok(|ir|::set_blocks_at(program, 0, blk0));
+    mutable entry_block_record: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
+    entry_block_record.term_val_a = result;
+    |fixtures|::require_ok(|ir|::set_blocks_at(program, 0, entry_block_record));
     add_provider(resolved, typed, program, member, scope, "Other");
     add_provider(resolved, typed, program, member, scope, "Actual");
     |ir|::record_boundary_provider_selection(program, member, 3);
@@ -238,7 +244,8 @@ machine check_selected_publication(
     published: @|stage|::CanonicalPsiCustodyPublishResult,
     location: Location
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_semantic_round_trip(bufs, published.result);
     |fixtures|::require_ok(bufs.workspace.input.candidate_count == 1);
     |fixtures|::require_ok(bufs.workspace.input.boundary_machine_count == 1);
@@ -339,8 +346,9 @@ machine check_selected_publication(
 
 public machine test_application_publication_discharges_provider_and_native_bindings_fail_closed()
     satisfies StaticCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
     mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
@@ -359,12 +367,12 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     |fixtures|::require_ok(|lowered|::set_declaration(@mutable program.types, entry_slot, entry_decl));
     let unit_fn: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, |types|::TYPE_UNIT);
     |types|::sym_types_set(@mutable typed, entry_slot, unit_fn);
-    mutable m0: |ir|::LoweredMachine = |ir|::machines_at(@program, 0);
-    m0.return_type = |types|::TYPE_UNIT;
-    |fixtures|::require_ok(|ir|::set_machines_at(@mutable program, 0, m0));
-    mutable blk0: |ir|::LoweredBlock = |ir|::blocks_at(@program, 0);
-    blk0.term_val_a = 0u32;
-    |fixtures|::require_ok(|ir|::set_blocks_at(@mutable program, 0, blk0));
+    mutable entry_machine: |ir|::LoweredMachine = |ir|::machines_at(@program, 0);
+    entry_machine.return_type = |types|::TYPE_UNIT;
+    |fixtures|::require_ok(|ir|::set_machines_at(@mutable program, 0, entry_machine));
+    mutable entry_block_record: |ir|::LoweredBlock = |ir|::blocks_at(@program, 0);
+    entry_block_record.term_val_a = 0u32;
+    |fixtures|::require_ok(|ir|::set_blocks_at(@mutable program, 0, entry_block_record));
 
     let host_io_file: u32 = |symbols|::intern_name(@mutable resolved.names, "host_io.omg");
     |fixtures|::require_ok(resolved.module_filename.length > 0u64);
@@ -463,14 +471,15 @@ public machine test_application_publication_discharges_provider_and_native_bindi
 
 public trait NativeBindingTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_native_names_and_instantiated_parameter_carriers()
     satisfies NativeBindingTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
     mutable program: |ir|::LoweredProgram = |handoff|::make_program();
     |types|::init_typed_side_table(@mutable typed);

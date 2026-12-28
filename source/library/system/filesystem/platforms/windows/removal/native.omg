@@ -1,4 +1,4 @@
-use filesystem/platforms/windows/raw/native.omg as win_io;
+use filesystem/platforms/windows/raw/native.omg as windows_native_io;
 use filesystem/platforms/windows/raw/private_handles.omg as private_handle;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
@@ -16,14 +16,16 @@ use {omega}/language/core/authority/filesystem_authority.omg as authority;
 domain[u16; 4096]::WindowsNativeComponent requires self [4095] == 0;
 
 data WindowsNativeUnicodeString<'scope>
-    requires length > 0 && length <= 8190 && length % 2 == 0 && capacity == 8192 {
+    requires length > 0 && length <= 8190 && length % 2 == 0 && capacity == 8192
+{
     length: u16;
     capacity: u16;
     padding: u32;
     buffer: @'scope [u16; 4096] in WindowsNativeComponent;
 }
 data WindowsNativeObjectAttributes<'scope>
-    requires length == 48 && (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && attributes == 4096 && security == 0 && quality == 0 {
+    requires length == 48 && (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && attributes == 4096 && security == 0 && quality == 0
+{
     length: u32;
     padding: u32;
     root: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent;
@@ -45,7 +47,7 @@ boundary trait WindowsFilesystemRemovalIo {
         output: @mutable i64,
         access: u32,
         attributes: @WindowsNativeObjectAttributes<'scope>,
-        status: @mutable |win_io|::WindowsFilesystemIoStatus,
+        status: @mutable |windows_native_io|::WindowsFilesystemIoStatus,
         sharing: u32,
         options: u32
     ) -> i32

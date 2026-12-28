@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_segment_homes/` 1:1.
 
 use fixed_precolored_split_requirements.omg as fpsr;
-use {precolored_segment_placement}/segment_placement.omg as sp;
+use {precolored_segment_placement}/segment_placement.omg;
 
 public const HOME_OK: u8 = 0u8;
 public const HOME_ERR_PRESSURE: u8 = 1u8;
@@ -53,22 +53,22 @@ public machine domains_interfere(
 
 machine count_unassigned_degree(
     domains: @[HomeDomain],
-    dom_len: u64,
+    dom_length: u64,
     assigned_flags: @[bool8],
-    target_idx: u64,
-    other_idx: u64,
+    target_index: u64,
+    other_index: u64,
     accumulator: u64
 ) -> u64
-    requires other_idx <= dom_len && accumulator <= other_idx
-    terminates by dom_len - other_idx
+    requires other_index <= dom_length && accumulator <= other_index
+    terminates by dom_length - other_index
 {
-    let outcome: u64 = match (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || target_idx >= domains.length) {
+    let outcome: u64 = match (other_index >= dom_length || other_index >= domains.length || other_index >= assigned_flags.length || target_index >= domains.length) {
         true -> accumulator,
         false -> {
-            let inc: bool8 = other_idx != target_idx && !assigned_flags[other_idx] && domains_interfere(domains[target_idx], domains[other_idx]);
+            let inc: bool8 = other_index != target_index && !assigned_flags[other_index] && domains_interfere(domains[target_index], domains[other_index]);
             match (inc) {
-                true -> count_unassigned_degree(domains, dom_len, assigned_flags, target_idx, other_idx + 1u64, accumulator + 1u64),
-                false -> count_unassigned_degree(domains, dom_len, assigned_flags, target_idx, other_idx + 1u64, accumulator)
+                true -> count_unassigned_degree(domains, dom_length, assigned_flags, target_index, other_index + 1u64, accumulator + 1u64),
+                false -> count_unassigned_degree(domains, dom_length, assigned_flags, target_index, other_index + 1u64, accumulator)
             }
         }
     };
@@ -77,38 +77,48 @@ machine count_unassigned_degree(
 
 machine count_viable_views(
     domains: @[HomeDomain],
-    dom_len: u64,
+    dom_length: u64,
     assigned_flags: @[bool8],
     assigned_views: @[u16],
-    cand_pool: @[u16],
+    candidate_pool: @[u16],
     view_masks: @[u64],
-    dom_idx: u64,
+    dom_index: u64,
     c_offset: u64,
     accumulator: u64
 ) -> u64
-    requires c_offset <= cand_pool.length && accumulator <= c_offset
-    terminates by cand_pool.length - c_offset
+    requires c_offset <= candidate_pool.length && accumulator <= c_offset
+    terminates by candidate_pool.length - c_offset
 {
-    let outcome: u64 = match (dom_idx >= domains.length) {
+    let outcome: u64 = match (dom_index >= domains.length) {
         true -> accumulator,
         false -> {
-            let depth: HomeDomain = domains[dom_idx];
-            match (c_offset >= depth.cands_len || depth.cands_start > cand_pool.length || c_offset >= cand_pool.length - depth.cands_start) {
+            let depth: HomeDomain = domains[dom_index];
+            match (c_offset >= depth.cands_len || depth.cands_start > candidate_pool.length || c_offset >= candidate_pool.length - depth.cands_start) {
                 true -> accumulator,
                 false -> {
-                    let value: u16 = cand_pool[depth.cands_start + c_offset];
-                    match (view_conflicts_assigned(domains, dom_len, assigned_flags, assigned_views, view_masks, dom_idx, value, 0u64)) {
+                    let value: u16 = candidate_pool[depth.cands_start + c_offset];
+                    match (view_conflicts_assigned(domains, dom_length, assigned_flags, assigned_views, view_masks, dom_index, value, 0u64)) {
                         true ->
-                            count_viable_views(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, dom_idx, c_offset + 1u64, accumulator),
+                            count_viable_views(
+                                domains,
+                                dom_length,
+                                assigned_flags,
+                                assigned_views,
+                                candidate_pool,
+                                view_masks,
+                                dom_index,
+                                c_offset + 1u64,
+                                accumulator
+                            ),
                         false ->
                             count_viable_views(
                                 domains,
-                                dom_len,
+                                dom_length,
                                 assigned_flags,
                                 assigned_views,
-                                cand_pool,
+                                candidate_pool,
                                 view_masks,
-                                dom_idx,
+                                dom_index,
                                 c_offset + 1u64,
                                 accumulator + 1u64
                             )
@@ -138,29 +148,26 @@ machine footprints_overlap(
 
 machine view_conflicts_assigned(
     domains: @[HomeDomain],
-    dom_len: u64,
+    dom_length: u64,
     assigned_flags: @[bool8],
     assigned_views: @[u16],
     view_masks: @[u64],
-    dom_idx: u64,
+    dom_index: u64,
     view: u16,
-    other_idx: u64
+    other_index: u64
 ) -> bool8
-    requires other_idx <= dom_len
-    terminates by dom_len - other_idx
+    requires other_index <= dom_length
+    terminates by dom_length - other_index
 {
-    let outcome: bool8 = match (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || other_idx >= assigned_views.length
-            || dom_idx >= domains.length) {
+    let outcome: bool8 = match (other_index >= dom_length || other_index >= domains.length || other_index >= assigned_flags.length || other_index >= assigned_views.length
+            || dom_index >= domains.length) {
         true -> false,
         false -> {
-            let clash: bool8 = other_idx != dom_idx && assigned_flags[other_idx] && domains_interfere(domains[dom_idx], domains[other_idx]) && footprints_overlap(
-                view_masks,
-                view,
-                assigned_views[other_idx]
-            );
+            let clash: bool8 = other_index != dom_index && assigned_flags[other_index] && domains_interfere(domains[dom_index], domains[other_index])
+                && footprints_overlap(view_masks, view, assigned_views[other_index]);
             match (clash) {
                 true -> true,
-                false -> view_conflicts_assigned(domains, dom_len, assigned_flags, assigned_views, view_masks, dom_idx, view, other_idx + 1u64)
+                false -> view_conflicts_assigned(domains, dom_length, assigned_flags, assigned_views, view_masks, dom_index, view, other_index + 1u64)
             }
         }
     };
@@ -168,35 +175,35 @@ machine view_conflicts_assigned(
 }
 
 machine is_better_selection(
-    cand_viable: u64,
-    cand_degree: u64,
-    cand: HomeDomain,
+    candidate_viable: u64,
+    candidate_degree: u64,
+    candidate: HomeDomain,
     best: SelectBest
 ) -> bool8 {
     let outcome: bool8 = match (!best.found) {
         true -> true,
         false -> {
-            match (cand_viable != best.viable_len) {
+            match (candidate_viable != best.viable_len) {
                 true -> {
-                    cand_viable < best.viable_len
+                    candidate_viable < best.viable_len
                 },
                 false -> {
-                    match (cand_degree != best.degree) {
+                    match (candidate_degree != best.degree) {
                         true -> {
-                            cand_degree > best.degree
+                            candidate_degree > best.degree
                         },
                         false -> {
-                            match (cand.start != best.first_point) {
+                            match (candidate.start != best.first_point) {
                                 true -> {
-                                    cand.start < best.first_point
+                                    candidate.start < best.first_point
                                 },
                                 false -> {
-                                    match (cand.virtual_register != best.vreg) {
+                                    match (candidate.virtual_register != best.vreg) {
                                         true -> {
-                                            cand.virtual_register < best.vreg
+                                            candidate.virtual_register < best.vreg
                                         },
                                         false -> {
-                                            cand.first_segment < best.first_seg
+                                            candidate.first_segment < best.first_seg
                                         }
                                     }
                                 }
@@ -212,34 +219,34 @@ machine is_better_selection(
 
 machine select_next_domain_loop(
     domains: @[HomeDomain],
-    dom_len: u64,
+    dom_length: u64,
     assigned_flags: @[bool8],
     assigned_views: @[u16],
-    cand_pool: @[u16],
+    candidate_pool: @[u16],
     view_masks: @[u64],
     index: u64,
     best: SelectBest
 ) -> SelectBest
-    requires index <= dom_len
-    terminates by dom_len - index
+    requires index <= dom_length
+    terminates by dom_length - index
 {
-    let outcome: SelectBest = match (index >= dom_len || index >= domains.length || index >= assigned_flags.length) {
+    let outcome: SelectBest = match (index >= dom_length || index >= domains.length || index >= assigned_flags.length) {
         true -> best,
         false -> {
             match (assigned_flags[index]) {
-                true -> select_next_domain_loop(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, index + 1u64, best),
+                true -> select_next_domain_loop(domains, dom_length, assigned_flags, assigned_views, candidate_pool, view_masks, index + 1u64, best),
                 false -> {
                     let depth: HomeDomain = domains[index];
-                    let vlen: u64 = count_viable_views(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, index, 0u64, 0u64);
-                    let deg: u64 = count_unassigned_degree(domains, dom_len, assigned_flags, index, 0u64, 0u64);
+                    let vlen: u64 = count_viable_views(domains, dom_length, assigned_flags, assigned_views, candidate_pool, view_masks, index, 0u64, 0u64);
+                    let deg: u64 = count_unassigned_degree(domains, dom_length, assigned_flags, index, 0u64, 0u64);
                     match (is_better_selection(vlen, deg, depth, best)) {
                         true ->
                             select_next_domain_loop(
                                 domains,
-                                dom_len,
+                                dom_length,
                                 assigned_flags,
                                 assigned_views,
-                                cand_pool,
+                                candidate_pool,
                                 view_masks,
                                 index + 1u64,
                                 SelectBest {
@@ -252,7 +259,7 @@ machine select_next_domain_loop(
                                     first_seg: depth.first_segment
                                 }
                             ),
-                        false -> select_next_domain_loop(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, index + 1u64, best)
+                        false -> select_next_domain_loop(domains, dom_length, assigned_flags, assigned_views, candidate_pool, view_masks, index + 1u64, best)
                     }
                 }
             }
@@ -263,29 +270,30 @@ machine select_next_domain_loop(
 
 machine count_guaranteed_affinities(
     edges: @[AffinityEdge],
-    edge_len: u64,
+    edge_length: u64,
     index: u64,
-    dom_idx: u64,
+    dom_index: u64,
     view: u16,
     assigned_flags: @[bool8],
     assigned_views: @[u16],
     accumulator: u64
 ) -> u64
-    requires index <= edge_len && accumulator <= index
-    terminates by edge_len - index
+    requires index <= edge_length && accumulator <= index
+    terminates by edge_length - index
 {
-    let outcome: u64 = match (index >= edge_len || index >= edges.length) {
+    let outcome: u64 = match (index >= edge_length || index >= edges.length) {
         true -> accumulator,
         false -> {
             let edge: AffinityEdge = edges[index];
-            let has_partner: bool8 = edge.lower == dom_idx || edge.upper == dom_idx;
+            let has_partner: bool8 = edge.lower == dom_index || edge.upper == dom_index;
             match (!has_partner) {
-                true -> count_guaranteed_affinities(edges, edge_len, index + 1u64, dom_idx, view, assigned_flags, assigned_views, accumulator),
+                true -> count_guaranteed_affinities(edges, edge_length, index + 1u64, dom_index, view, assigned_flags, assigned_views, accumulator),
                 false -> {
-                    let partner: u64 = other_endpoint(edge, dom_idx);
+                    let partner: u64 = other_endpoint(edge, dom_index);
                     match (partner < assigned_flags.length && partner < assigned_views.length && assigned_flags[partner] && assigned_views[partner] == view) {
-                        true -> count_guaranteed_affinities(edges, edge_len, index + 1u64, dom_idx, view, assigned_flags, assigned_views, accumulator + 1u64),
-                        false -> count_guaranteed_affinities(edges, edge_len, index + 1u64, dom_idx, view, assigned_flags, assigned_views, accumulator)
+                        true ->
+                            count_guaranteed_affinities(edges, edge_length, index + 1u64, dom_index, view, assigned_flags, assigned_views, accumulator + 1u64),
+                        false -> count_guaranteed_affinities(edges, edge_length, index + 1u64, dom_index, view, assigned_flags, assigned_views, accumulator)
                     }
                 }
             }
@@ -296,9 +304,9 @@ machine count_guaranteed_affinities(
 
 machine other_endpoint(
     edge: AffinityEdge,
-    dom_idx: u64
+    dom_index: u64
 ) -> u64 {
-    transition (edge.lower == dom_idx) {
+    transition (edge.lower == dom_index) {
         true -> edge.upper,
         false -> edge.lower
     }
@@ -306,41 +314,62 @@ machine other_endpoint(
 
 machine neighbor_would_strand(
     domains: @[HomeDomain],
-    dom_len: u64,
+    dom_length: u64,
     assigned_flags: @[bool8],
     assigned_views: @[u16],
-    cand_pool: @[u16],
+    candidate_pool: @[u16],
     view_masks: @[u64],
-    dom_idx: u64,
-    cand_view: u16,
-    other_idx: u64
+    dom_index: u64,
+    candidate_view: u16,
+    other_index: u64
 ) -> bool8
-    requires other_idx <= dom_len
-    terminates by dom_len - other_idx
+    requires other_index <= dom_length
+    terminates by dom_length - other_index
 {
-    let outcome: bool8 = match (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || dom_idx >= domains.length) {
+    let outcome: bool8 = match (other_index >= dom_length || other_index >= domains.length || other_index >= assigned_flags.length || dom_index >= domains.length) {
         true -> false,
         false -> {
-            let check_other: bool8 = other_idx != dom_idx && !assigned_flags[other_idx] && domains_interfere(domains[dom_idx], domains[other_idx]);
+            let check_other: bool8 = other_index != dom_index && !assigned_flags[other_index] && domains_interfere(domains[dom_index], domains[other_index]);
             match (!check_other) {
-                true -> neighbor_would_strand(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, dom_idx, cand_view, other_idx + 1u64),
+                true ->
+                    neighbor_would_strand(
+                        domains,
+                        dom_length,
+                        assigned_flags,
+                        assigned_views,
+                        candidate_pool,
+                        view_masks,
+                        dom_index,
+                        candidate_view,
+                        other_index + 1u64
+                    ),
                 false -> {
                     let remaining: u64 = count_viable_excluding_view(
                         domains,
-                        dom_len,
+                        dom_length,
                         assigned_flags,
                         assigned_views,
-                        cand_pool,
+                        candidate_pool,
                         view_masks,
-                        other_idx,
-                        cand_view,
+                        other_index,
+                        candidate_view,
                         0u64,
                         0u64
                     );
                     match (remaining == 0u64) {
                         true -> true,
                         false ->
-                            neighbor_would_strand(domains, dom_len, assigned_flags, assigned_views, cand_pool, view_masks, dom_idx, cand_view, other_idx + 1u64)
+                            neighbor_would_strand(
+                                domains,
+                                dom_length,
+                                assigned_flags,
+                                assigned_views,
+                                candidate_pool,
+                                view_masks,
+                                dom_index,
+                                candidate_view,
+                                other_index + 1u64
+                            )
                     }
                 }
             }
@@ -351,34 +380,34 @@ machine neighbor_would_strand(
 
 machine count_viable_excluding_view(
     domains: @[HomeDomain],
-    dom_len: u64,
+    dom_length: u64,
     assigned_flags: @[bool8],
     assigned_views: @[u16],
-    cand_pool: @[u16],
+    candidate_pool: @[u16],
     view_masks: @[u64],
-    dom_idx: u64,
+    dom_index: u64,
     excluded_view: u16,
     c_offset: u64,
     accumulator: u64
 ) -> u64
-    requires c_offset <= cand_pool.length && accumulator <= c_offset
-    terminates by cand_pool.length - c_offset
+    requires c_offset <= candidate_pool.length && accumulator <= c_offset
+    terminates by candidate_pool.length - c_offset
 {
-    let outcome: u64 = match (dom_idx >= domains.length) {
+    let outcome: u64 = match (dom_index >= domains.length) {
         true -> accumulator,
         false -> {
-            let depth: HomeDomain = domains[dom_idx];
-            match (c_offset >= depth.cands_len || depth.cands_start > cand_pool.length || c_offset >= cand_pool.length - depth.cands_start) {
+            let depth: HomeDomain = domains[dom_index];
+            match (c_offset >= depth.cands_len || depth.cands_start > candidate_pool.length || c_offset >= candidate_pool.length - depth.cands_start) {
                 true -> accumulator,
                 false -> {
-                    let value: u16 = cand_pool[depth.cands_start + c_offset];
+                    let value: u16 = candidate_pool[depth.cands_start + c_offset];
                     let blocked: bool8 = footprints_overlap(view_masks, value, excluded_view) || view_conflicts_assigned(
                         domains,
-                        dom_len,
+                        dom_length,
                         assigned_flags,
                         assigned_views,
                         view_masks,
-                        dom_idx,
+                        dom_index,
                         value,
                         0u64
                     );
@@ -386,12 +415,12 @@ machine count_viable_excluding_view(
                         true ->
                             count_viable_excluding_view(
                                 domains,
-                                dom_len,
+                                dom_length,
                                 assigned_flags,
                                 assigned_views,
-                                cand_pool,
+                                candidate_pool,
                                 view_masks,
-                                dom_idx,
+                                dom_index,
                                 excluded_view,
                                 c_offset + 1u64,
                                 accumulator
@@ -399,12 +428,12 @@ machine count_viable_excluding_view(
                         false ->
                             count_viable_excluding_view(
                                 domains,
-                                dom_len,
+                                dom_length,
                                 assigned_flags,
                                 assigned_views,
-                                cand_pool,
+                                candidate_pool,
                                 view_masks,
-                                dom_idx,
+                                dom_index,
                                 excluded_view,
                                 c_offset + 1u64,
                                 accumulator + 1u64
@@ -445,68 +474,68 @@ machine is_better_view_choice(
 
 machine choose_best_view_loop(
     domains: @[HomeDomain],
-    dom_len: u64,
+    dom_length: u64,
     assigned_flags: @[bool8],
     assigned_views: @[u16],
-    cand_pool: @[u16],
+    candidate_pool: @[u16],
     view_masks: @[u64],
     edges: @[AffinityEdge],
-    edge_len: u64,
-    dom_idx: u64,
+    edge_length: u64,
+    dom_index: u64,
     c_offset: u64,
     best: ViewChoice
 ) -> ViewChoice
-    requires c_offset <= cand_pool.length
-    terminates by cand_pool.length - c_offset
+    requires c_offset <= candidate_pool.length
+    terminates by candidate_pool.length - c_offset
 {
-    let outcome: ViewChoice = match (dom_idx >= domains.length) {
+    let outcome: ViewChoice = match (dom_index >= domains.length) {
         true -> best,
         false -> {
-            let depth: HomeDomain = domains[dom_idx];
-            match (c_offset >= depth.cands_len || depth.cands_start > cand_pool.length || c_offset >= cand_pool.length - depth.cands_start) {
+            let depth: HomeDomain = domains[dom_index];
+            match (c_offset >= depth.cands_len || depth.cands_start > candidate_pool.length || c_offset >= candidate_pool.length - depth.cands_start) {
                 true -> best,
                 false -> {
-                    let value: u16 = cand_pool[depth.cands_start + c_offset];
-                    match (view_conflicts_assigned(domains, dom_len, assigned_flags, assigned_views, view_masks, dom_idx, value, 0u64)) {
+                    let value: u16 = candidate_pool[depth.cands_start + c_offset];
+                    match (view_conflicts_assigned(domains, dom_length, assigned_flags, assigned_views, view_masks, dom_index, value, 0u64)) {
                         true ->
                             choose_best_view_loop(
                                 domains,
-                                dom_len,
+                                dom_length,
                                 assigned_flags,
                                 assigned_views,
-                                cand_pool,
+                                candidate_pool,
                                 view_masks,
                                 edges,
-                                edge_len,
-                                dom_idx,
+                                edge_length,
+                                dom_index,
                                 c_offset + 1u64,
                                 best
                             ),
                         false -> {
                             let non_strand: bool8 = !neighbor_would_strand(
                                 domains,
-                                dom_len,
+                                dom_length,
                                 assigned_flags,
                                 assigned_views,
-                                cand_pool,
+                                candidate_pool,
                                 view_masks,
-                                dom_idx,
+                                dom_index,
                                 value,
                                 0u64
                             );
-                            let guar: u64 = count_guaranteed_affinities(edges, edge_len, 0u64, dom_idx, value, assigned_flags, assigned_views, 0u64);
+                            let guar: u64 = count_guaranteed_affinities(edges, edge_length, 0u64, dom_index, value, assigned_flags, assigned_views, 0u64);
                             match (is_better_view_choice(non_strand, guar, best)) {
                                 true ->
                                     choose_best_view_loop(
                                         domains,
-                                        dom_len,
+                                        dom_length,
                                         assigned_flags,
                                         assigned_views,
-                                        cand_pool,
+                                        candidate_pool,
                                         view_masks,
                                         edges,
-                                        edge_len,
-                                        dom_idx,
+                                        edge_length,
+                                        dom_index,
                                         c_offset + 1u64,
                                         ViewChoice {
                                             found: true,
@@ -518,14 +547,14 @@ machine choose_best_view_loop(
                                 false ->
                                     choose_best_view_loop(
                                         domains,
-                                        dom_len,
+                                        dom_length,
                                         assigned_flags,
                                         assigned_views,
-                                        cand_pool,
+                                        candidate_pool,
                                         view_masks,
                                         edges,
-                                        edge_len,
-                                        dom_idx,
+                                        edge_length,
+                                        dom_index,
                                         c_offset + 1u64,
                                         best
                                     )
@@ -558,11 +587,11 @@ machine clear_flags_loop(
 
 machine assign_domains_loop(
     domains: @[HomeDomain],
-    dom_len: u64,
-    cand_pool: @[u16],
+    dom_length: u64,
+    candidate_pool: @[u16],
     view_masks: @[u64],
     edges: @[AffinityEdge],
-    edge_len: u64,
+    edge_length: u64,
     assigned_flags: @mutable [bool8],
     assigned_views: @mutable [u16],
     remaining: u64
@@ -574,10 +603,10 @@ machine assign_domains_loop(
         false -> {
             let sel: SelectBest = select_next_domain_loop(
                 domains,
-                dom_len,
+                dom_length,
                 assigned_flags,
                 assigned_views,
-                cand_pool,
+                candidate_pool,
                 view_masks,
                 0u64,
                 SelectBest {
@@ -595,13 +624,13 @@ machine assign_domains_loop(
                 false -> {
                     let choice: ViewChoice = choose_best_view_loop(
                         domains,
-                        dom_len,
+                        dom_length,
                         assigned_flags,
                         assigned_views,
-                        cand_pool,
+                        candidate_pool,
                         view_masks,
                         edges,
-                        edge_len,
+                        edge_length,
                         sel.domain_idx,
                         0u64,
                         ViewChoice {
@@ -623,7 +652,17 @@ machine assign_domains_loop(
                         false -> {
                             assigned_flags[sel.domain_idx] = true;
                             assigned_views[sel.domain_idx] = choice.view;
-                            assign_domains_loop(domains, dom_len, cand_pool, view_masks, edges, edge_len, assigned_flags, assigned_views, remaining - 1u64)
+                            assign_domains_loop(
+                                domains,
+                                dom_length,
+                                candidate_pool,
+                                view_masks,
+                                edges,
+                                edge_length,
+                                assigned_flags,
+                                assigned_views,
+                                remaining - 1u64
+                            )
                         }
                     }
                 }
@@ -634,22 +673,22 @@ machine assign_domains_loop(
 }
 
 machine validate_domain_candidates_loop(
-    cand_pool: @[u16],
-    cands_start: u64,
-    cands_len: u64,
-    view_masks_len: u64,
+    candidate_pool: @[u16],
+    candidates_start: u64,
+    candidates_length: u64,
+    view_masks_length: u64,
     offset: u64
 ) -> bool8
-    requires cands_start <= cand_pool.length && cands_len <= cand_pool.length - cands_start && offset <= cands_len
-    terminates by cands_len - offset
+    requires candidates_start <= candidate_pool.length && candidates_length <= candidate_pool.length - candidates_start && offset <= candidates_length
+    terminates by candidates_length - offset
 {
-    let outcome: bool8 = match (offset >= cands_len) {
+    let outcome: bool8 = match (offset >= candidates_length) {
         true -> true,
         false -> {
-            let value: u64 = cand_pool[cands_start + offset] as u64;
-            match (value >= view_masks_len) {
+            let value: u64 = candidate_pool[candidates_start + offset] as u64;
+            match (value >= view_masks_length) {
                 true -> false,
-                false -> validate_domain_candidates_loop(cand_pool, cands_start, cands_len, view_masks_len, offset + 1u64)
+                false -> validate_domain_candidates_loop(candidate_pool, candidates_start, candidates_length, view_masks_length, offset + 1u64)
             }
         }
     };
@@ -658,32 +697,32 @@ machine validate_domain_candidates_loop(
 
 machine validate_domains_loop(
     domains: @[HomeDomain],
-    dom_len: u64,
-    cand_pool: @[u16],
-    view_masks_len: u64,
+    dom_length: u64,
+    candidate_pool: @[u16],
+    view_masks_length: u64,
     index: u64
 ) -> AssignResult
-    requires dom_len <= domains.length && index <= dom_len
-    terminates by dom_len - index
+    requires dom_length <= domains.length && index <= dom_length
+    terminates by dom_length - index
 {
-    let outcome: AssignResult = match (index >= dom_len) {
+    let outcome: AssignResult = match (index >= dom_length) {
         true -> AssignResult { status: HOME_OK, error_register: 0u32, error_segment: 0u32 },
         false -> {
             let depth: HomeDomain = domains[index];
-            match (depth.start >= depth.end || depth.cands_len == 0u64 || depth.cands_start > cand_pool.length || depth.cands_len > cand_pool.length - depth.cands_start) {
+            match (depth.start >= depth.end || depth.cands_len == 0u64 || depth.cands_start > candidate_pool.length || depth.cands_len > candidate_pool.length - depth.cands_start) {
                 true -> AssignResult {
                         status: HOME_ERR_EMPTY_DOMAIN,
                         error_register: depth.virtual_register,
                         error_segment: depth.first_segment
                     },
                 false -> {
-                    match (!validate_domain_candidates_loop(cand_pool, depth.cands_start, depth.cands_len, view_masks_len, 0u64)) {
+                    match (!validate_domain_candidates_loop(candidate_pool, depth.cands_start, depth.cands_len, view_masks_length, 0u64)) {
                         true -> AssignResult {
                                 status: HOME_ERR_INVALID_INPUT,
                                 error_register: depth.virtual_register,
                                 error_segment: depth.first_segment
                             },
-                        false -> validate_domains_loop(domains, dom_len, cand_pool, view_masks_len, index + 1u64)
+                        false -> validate_domains_loop(domains, dom_length, candidate_pool, view_masks_length, index + 1u64)
                     }
                 }
             }
@@ -694,20 +733,20 @@ machine validate_domains_loop(
 
 machine validate_edges_loop(
     edges: @[AffinityEdge],
-    edge_len: u64,
-    dom_len: u64,
+    edge_length: u64,
+    dom_length: u64,
     index: u64
 ) -> bool8
-    requires edge_len <= edges.length && index <= edge_len
-    terminates by edge_len - index
+    requires edge_length <= edges.length && index <= edge_length
+    terminates by edge_length - index
 {
-    let outcome: bool8 = match (index >= edge_len) {
+    let outcome: bool8 = match (index >= edge_length) {
         true -> true,
         false -> {
             let edge: AffinityEdge = edges[index];
-            match (edge.lower >= dom_len || edge.upper >= dom_len || edge.lower == edge.upper) {
+            match (edge.lower >= dom_length || edge.upper >= dom_length || edge.lower == edge.upper) {
                 true -> false,
-                false -> validate_edges_loop(edges, edge_len, dom_len, index + 1u64)
+                false -> validate_edges_loop(edges, edge_length, dom_length, index + 1u64)
             }
         }
     };
@@ -934,11 +973,11 @@ public machine segment_placement_domains_conflict(
     left: u32,
     right: u32
 ) -> bool8 {
-    |sp|::domains_conflict(domain_conflict_masks, left, right)
+    |segment_placement|::domains_conflict(domain_conflict_masks, left, right)
 }
 
 public machine segment_placement_lowest_view(
     bits: u64
 ) -> u16 {
-    |sp|::lowest_view(bits)
+    |segment_placement|::lowest_view(bits)
 }

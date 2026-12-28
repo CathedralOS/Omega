@@ -2,7 +2,7 @@
 // unless a checked operation or immutable projection justifies substitution.
 use engine/check_workspace.omg as flow;
 use proofs/bounds/arithmetic/branch_bounds.omg as branches;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_search}/translation.omg as graph;
@@ -22,13 +22,13 @@ public data Problem [copy] {
 }
 
 public machine instruction(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     value: u32
-) -> |ir|::LoweredInst {
-    let id: u64 = value as u64;
-    transition id > 0u64 && id <= program.insts.length && id <= (program.inst_count as u64) {
-        true -> |ir|::insts_at(program, id - 1u64),
-        false -> |ir|::LoweredInst { .. }
+) -> |lowered_program|::LoweredInst {
+    let value_id: u64 = value as u64;
+    transition value_id > 0u64 && value_id <= program.insts.length && value_id <= (program.inst_count as u64) {
+        true -> |lowered_program|::insts_at(program, value_id - 1u64),
+        false -> |lowered_program|::LoweredInst { .. }
     }
 }
 
@@ -67,7 +67,7 @@ machine project(
 }
 
 public machine parameter(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     problem: @mutable Problem,
     cells: @mutable [|graph|::Cell],
     local: u32,
@@ -76,17 +76,17 @@ public machine parameter(
     length: bool8
 ) -> |graph|::Endpoint {
     let owner: u64 = (problem.machine_id as u64) -| 1u64;
-    let id: u64 = local as u64;
+    let local_id: u64 = local as u64;
     let outcome: |graph|::Endpoint = match {
-        problem.machine_id == 0u32 || owner >= program.machines.length || id == 0u64 || id > program.locals.length || id >(program.local_count as u64) ->
+        problem.machine_id == 0u32 || owner >= program.machines.length || local_id == 0u64 || local_id > program.locals.length || local_id >(program.local_count as u64) ->
             |graph|::point(|graph|::INVALID),
         _ -> {
-            let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
+            let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
             let start: u64 = machine_row.param_start as u64;
-            let row: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1u64);
+            let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_id - 1u64);
             let width: u32 = problem.width;
             match {
-                id <= start || id > start + (machine_row.param_count as u64) || !row.is_param || row.is_mutable -> |graph|::point(|graph|::INVALID),
+                local_id <= start || local_id > start + (machine_row.param_count as u64) || !row.is_param || row.is_mutable -> |graph|::point(|graph|::INVALID),
                 !length && field == 0u32 && row.type_id != problem.carrier -> |graph|::point(|graph|::INVALID),
                 (length && problem.carrier != |types|::TYPE_U64) || (field == 0u32 && inner != 0u32) -> |graph|::point(|graph|::INVALID),
                 _ -> {
@@ -106,7 +106,7 @@ public machine parameter(
 }
 
 public machine identity_source(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     problem: @mutable Problem,
     cells: @mutable [|graph|::Cell],
@@ -115,7 +115,7 @@ public machine identity_source(
     let outcome: |graph|::Endpoint = match identity == 0u64 || identity > program.result_field_identity_count || identity > program.result_field_identities.length {
         true -> |graph|::point(|graph|::INVALID),
         false -> {
-            let goal: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, identity - 1u64);
+            let goal: |lowered_program|::ResultFieldIdentity = |lowered_program|::result_field_identities_at(program, identity - 1u64);
             let local: u64 = goal.parameter as u64;
             let depth: u64 = |fields|::length_identity_depth(goal);
             match {
@@ -123,7 +123,7 @@ public machine identity_source(
                     |graph|::point(|graph|::INVALID),
                 depth == 0u64 -> parameter(program, problem, cells, goal.parameter, 0u32, 0u32, false),
                 _ -> {
-                    let kind: u8 = |types|::type_kind(@facts.pool, |ir|::locals_at(program, local - 1u64).type_id);
+                    let kind: u8 = |types|::type_kind(@facts.pool, |lowered_program|::locals_at(program, local - 1u64).type_id);
                     let first: u32 = |fields|::length_identity_offset_at(goal, 0u64);
                     match (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && first < 4294967295u32 && depth <= 8u64 {
                         false -> |graph|::point(|graph|::INVALID),
@@ -142,7 +142,7 @@ public machine identity_source(
         problem: @mutable Problem,
         cells: @mutable [|graph|::Cell],
         current: |graph|::Endpoint,
-        goal: |ir|::ResultFieldIdentity,
+        goal: |lowered_program|::ResultFieldIdentity,
         step: u64,
         depth: u64
     ) -> |graph|::Endpoint
@@ -169,25 +169,25 @@ public machine identity_source(
 // A field read is reusable only through an immutable by-value receiver.
 // Reading through a reference retains the unique SSA identity instead.
 machine field_read(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     value: u32
 ) -> bool8 {
-    let row: |ir|::LoweredInst = instruction(program, value);
-    let receiver: |ir|::LoweredInst = instruction(program, row.arg_a);
+    let row: |lowered_program|::LoweredInst = instruction(program, value);
+    let receiver: |lowered_program|::LoweredInst = instruction(program, row.arg_a);
     let kind: u8 = |types|::type_kind(@facts.pool, receiver.type_id);
-    row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 && row.arg_a > 0u32 && row.arg_a < value && (kind == |types|::TY_KIND_DATA
+    row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 && row.arg_a > 0u32 && row.arg_a < value && (kind == |types|::TY_KIND_DATA
         || kind == |types|::TY_KIND_GENERIC_INSTANCE)
 }
 
 machine root_value(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     value: u32
 ) -> u32
     terminates by value
 {
-    let row: |ir|::LoweredInst = instruction(program, value);
+    let row: |lowered_program|::LoweredInst = instruction(program, value);
     let selected_branch: bool8 = row.arg_a < value && field_read(program, facts, value);
     transition selected_branch {
         true -> root_value(program, facts, row.arg_a),
@@ -196,13 +196,13 @@ machine root_value(
 }
 
 machine child_of(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     value: u32,
     parent: u32
 ) -> u32
     terminates by value
 {
-    let row: |ir|::LoweredInst = instruction(program, value);
+    let row: |lowered_program|::LoweredInst = instruction(program, value);
     transition {
         row.arg_a == parent -> value,
         row.arg_a < value && row.arg_a > parent -> child_of(program, row.arg_a, parent),
@@ -211,7 +211,7 @@ machine child_of(
 }
 
 machine path(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     problem: @mutable Problem,
     cells: @mutable [|graph|::Cell],
     base: |graph|::Endpoint,
@@ -227,7 +227,7 @@ machine path(
         remaining == 0u64 -> |graph|::point(|graph|::INVALID),
         _ -> {
             let child: u32 = child_of(program, value, parent);
-            let row: |ir|::LoweredInst = instruction(program, child);
+            let row: |lowered_program|::LoweredInst = instruction(program, child);
             match child > parent && row.arg_b < 4294967295u32 {
                 false -> |graph|::point(|graph|::INVALID),
                 true -> {
@@ -241,7 +241,7 @@ machine path(
 }
 
 machine subject(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     problem: @mutable Problem,
     cells: @mutable [|graph|::Cell],
@@ -251,7 +251,10 @@ machine subject(
     let root: u32 = root_value(program, facts, value);
     let local: u32 = |branches|::loaded_local(program, root);
     let slot: u64 = (local as u64) -| 1u64;
-    let immutable: bool8 = local > 0u32 && slot < program.locals.length && |ir|::locals_at(program, slot).is_param && !|ir|::locals_at(program, slot).is_mutable;
+    let immutable: bool8 = local > 0u32 && slot < program.locals.length && |lowered_program|::locals_at(program, slot).is_param && !|lowered_program|::locals_at(
+        program,
+        slot
+    ).is_mutable;
     let key: |graph|::TermKey = match immutable {
         true -> |graph|::TermKey { origin: |bindings|::PARAMETER, root: local, .. },
         false -> |graph|::TermKey { origin: |bindings|::SSA, root: root, .. }
@@ -262,7 +265,7 @@ machine subject(
 }
 
 public machine operand(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
@@ -275,23 +278,23 @@ public machine operand(
 ) -> |graph|::Endpoint
     terminates by value
 {
-    let row: |ir|::LoweredInst = instruction(program, value);
+    let row: |lowered_program|::LoweredInst = instruction(program, value);
     let slot: u64 = (value as u64) -| 1u64;
     let carrier: u32 = problem.carrier;
     let outcome: |graph|::Endpoint = match {
         value == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) -> |graph|::point(|graph|::INVALID),
         length && carrier != |types|::TYPE_U64 -> |graph|::point(|graph|::INVALID),
         !length && row.type_id != carrier -> |graph|::point(|graph|::INVALID),
-        !length && row.op == |ir|::OP_CONST_UINT -> |graph|::shift(literal(problem, cells, row.imm_u64), displacement, false),
-        !length && row.op == |ir|::OP_COLLECTION_LENGTH && row.arg_a < value ->
+        !length && row.op == |lowered_program|::OP_CONST_UINT -> |graph|::shift(literal(problem, cells, row.imm_u64), displacement, false),
+        !length && row.op == |lowered_program|::OP_COLLECTION_LENGTH && row.arg_a < value ->
             operand(program, facts, verdict, workspace, problem, cells, row.arg_a, true, modular, displacement),
-        !length && (row.op == |ir|::OP_ADD || row.op == |ir|::OP_SUB) && row.arg_a < value && row.arg_b < value -> {
-            let right: |ir|::LoweredInst = instruction(program, row.arg_b);
+        !length && (row.op == |lowered_program|::OP_ADD || row.op == |lowered_program|::OP_SUB) && row.arg_a < value && row.arg_b < value -> {
+            let right: |lowered_program|::LoweredInst = instruction(program, row.arg_b);
             let exact: bool8 = row.imm_u64 == 0u64 && slot < |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(
                 verdict,
                 slot
             );
-            let wrapping: bool8 = row.imm_u64 == 1u64 && (modular || (carrier == |types|::TYPE_U64 && row.op == |ir|::OP_ADD && |guards|::established_no_wrap_fits_sum(
+            let wrapping: bool8 = row.imm_u64 == 1u64 && (modular || (carrier == |types|::TYPE_U64 && row.op == |lowered_program|::OP_ADD && |guards|::established_no_wrap_fits_sum(
                 program,
                 workspace,
                 problem.block,
@@ -299,12 +302,12 @@ public machine operand(
                 row.arg_b,
                 true
             )));
-            match right.op == |ir|::OP_CONST_UINT && right.type_id == carrier && right.imm_u64 <= 9223372036854775807u64 && (exact || wrapping) {
+            match right.op == |lowered_program|::OP_CONST_UINT && right.type_id == carrier && right.imm_u64 <= 9223372036854775807u64 && (exact || wrapping) {
                 true -> {
                     let sum: |graph|::Endpoint = |graph|::shift(
                         |graph|::Endpoint { subject: 0u32, offset: displacement },
                         right.imm_u64 as i64,
-                        row.op == |ir|::OP_SUB
+                        row.op == |lowered_program|::OP_SUB
                     );
                     match sum.subject == |graph|::INVALID {
                         true -> sum,

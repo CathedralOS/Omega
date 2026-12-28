@@ -8,16 +8,16 @@
 // - `context_test.omg`, `parse_test.omg`: Psi + native verification suites.
 
 use context.omg as ctx;
-use operators/field_conditions.omg as fc;
+use operators/field_conditions.omg;
 use parse/state.omg as expr_state;
 use parse/match_expr.omg as expr_match;
-use parse.omg as prs;
-use patterns/row_publication.omg as rp;
+use parse.omg;
+use patterns/row_publication.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types/types.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 
 // context.omg
 
@@ -86,13 +86,13 @@ public machine advance(
     stack: @mutable |expr_state|::ExpressionStack,
     step: |expr_state|::Step
 ) -> |expr_state|::Step {
-    |prs|::advance(source, stream, generation, table, types, stack, step)
+    |parse|::advance(source, stream, generation, table, types, stack, step)
 }
 
 public machine push_value(
     lists: @mutable |expr_state|::ExpressionLists,
-    pending: @mutable [|rel|::PageHandle],
-    value: |rel|::PageHandle
+    pending: @mutable [|relocation|::PageHandle],
+    value: |relocation|::PageHandle
 ) -> bool8 {
     |expr_state|::push_value(lists, pending, value)
 }
@@ -108,11 +108,11 @@ public machine starts_positional_arm(
 
 public machine build_field_conditions(
     table: @mutable |values|::ExpressionTable,
-    saved: |rel|::PageHandle,
-    fields: |rel|::PageHandleSpan,
-    result: @mutable |rel|::PageHandle
+    saved: |relocation|::PageHandle,
+    fields: |relocation|::PageHandleSpan,
+    result: @mutable |relocation|::PageHandle
 ) -> bool8 {
-    |fc|::build(table, saved, fields, result)
+    |field_conditions|::build(table, saved, fields, result)
 }
 
 // patterns/row_publication.omg
@@ -123,6 +123,6 @@ public machine row_publication_placement(
     pending: u64,
     base: u64,
     offset: u64
-) -> |rp|::Placement {
-    |rp|::placement(capacity, published, pending, base, offset)
+) -> |row_publication|::Placement {
+    |row_publication|::placement(capacity, published, pending, base, offset)
 }

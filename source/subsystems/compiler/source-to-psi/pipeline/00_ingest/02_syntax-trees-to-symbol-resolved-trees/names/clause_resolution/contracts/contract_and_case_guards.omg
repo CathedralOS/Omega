@@ -71,12 +71,12 @@ machine collect_case_worklist_step(
             match stack_len == 0u64 {
                 true -> out_len,
                 false -> {
-                    let top_idx: u64 = stack_len - 1u64;
-                    let expr_idx: u64 = stack[top_idx];
-                    match expr_idx < exprs.length {
-                        false -> collect_case_worklist_step(exprs, stack, top_idx, out, out_len, budget - 1u64),
+                    let top_index: u64 = stack_len - 1u64;
+                    let expression_index: u64 = stack[top_index];
+                    match expression_index < exprs.length {
+                        false -> collect_case_worklist_step(exprs, stack, top_index, out, out_len, budget - 1u64),
                         true -> {
-                            let node: ClauseExprNode = exprs[expr_idx];
+                            let node: ClauseExprNode = exprs[expression_index];
                             match node.kind {
                                 ClauseExprKind::Membership -> {
                                     let next_out: u64 = match node.case_symbol != CLAUSE_SYMBOL_INVALID {
@@ -94,21 +94,21 @@ machine collect_case_worklist_step(
                                             }
                                         }
                                     };
-                                    collect_case_worklist_step(exprs, stack, top_idx, out, next_out, budget - 1u64)
+                                    collect_case_worklist_step(exprs, stack, top_index, out, next_out, budget - 1u64)
                                 },
                                 ClauseExprKind::BinaryAnd -> {
-                                    stack[top_idx] = node.right;
-                                    let second_param: u64 = top_idx + 1u64;
-                                    let p2: u64 = match second_param < stack.length {
+                                    stack[top_index] = node.right;
+                                    let next_stack_length: u64 = top_index + 1u64;
+                                    let p2: u64 = match next_stack_length < stack.length {
                                         true -> {
-                                            stack[second_param] = node.left_or_receiver;
-                                            second_param + 1u64
+                                            stack[next_stack_length] = node.left_or_receiver;
+                                            next_stack_length + 1u64
                                         },
-                                        false -> second_param
+                                        false -> next_stack_length
                                     };
                                     collect_case_worklist_step(exprs, stack, p2, out, out_len, budget - 1u64)
                                 },
-                                _ -> collect_case_worklist_step(exprs, stack, top_idx, out, out_len, budget - 1u64)
+                                _ -> collect_case_worklist_step(exprs, stack, top_index, out, out_len, budget - 1u64)
                             }
                         }
                     }
@@ -170,11 +170,11 @@ machine same_case_subject_step(
                                 ClauseExprKind::Name -> {
                                     match range_value.kind {
                                         ClauseExprKind::Name -> {
-                                            let valid_syms: bool8 = match left_bound.head_symbol != CLAUSE_SYMBOL_INVALID {
+                                            let valid_symbols: bool8 = match left_bound.head_symbol != CLAUSE_SYMBOL_INVALID {
                                                 true -> left_bound.resolved_symbol != CLAUSE_SYMBOL_INVALID,
                                                 false -> false
                                             };
-                                            let same_syms: bool8 = match left_bound.head_symbol == range_value.head_symbol {
+                                            let same_symbols: bool8 = match left_bound.head_symbol == range_value.head_symbol {
                                                 true -> left_bound.resolved_symbol == range_value.resolved_symbol,
                                                 false -> false
                                             };
@@ -187,10 +187,10 @@ machine same_case_subject_step(
                                                 },
                                                 false -> false
                                             };
-                                            match valid_syms {
+                                            match valid_symbols {
                                                 false -> false,
                                                 true -> {
-                                                    match same_syms {
+                                                    match same_symbols {
                                                         true -> same_path,
                                                         false -> false
                                                     }

@@ -237,12 +237,12 @@ public machine projected(
 
 machine matches_bound(
     mask: u8,
-    ty: |scalar|::ScalarType,
+    scalar_type: |scalar|::ScalarType,
     relation: u8,
     bits: u64,
     upper: bool8
 ) -> bool8 {
-    let literal: |ranges|::ScalarInterval = |evidence|::literal_range(bits, ty);
+    let literal: |ranges|::ScalarInterval = |evidence|::literal_range(bits, scalar_type);
     let value: |ranges|::ScalarInterval = |evidence|::byte_range(mask);
     mask != 0 && literal.valid && match upper {
         true -> |ranges|::satisfy(value, literal, false, relation),

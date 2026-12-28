@@ -154,7 +154,7 @@ machine active_case(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     receiver: u64,
     root: u64,
     key: @[u8]
@@ -162,7 +162,7 @@ machine active_case(
     let outcome: Selection = match |catalog|::find_field(semantic, identities, records, receiver, key) {
         |catalog|::NamedField::Found { value } -> {
             let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, value.header.identity as u64);
-            let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, path);
+            let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, root, path);
             match {
                 root == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> Selection::InvalidPlan,
                 !active.found || active.case_id == 0 -> Selection::InvalidCase,
@@ -186,7 +186,7 @@ machine decode(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     selected: |catalog|::CaseLookup,
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     root: u64,
     path: |storage|::PathKey,
     output: @mutable [u8]
@@ -207,14 +207,14 @@ machine decode(
                     match |catalog|::find_case_field(semantic, identities, selected, key) {
                         |catalog|::NamedField::Found { value } -> {
                             let field: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
-                            let stored: |storage|::PlaceLookupResult = |storage|::byte_field_get(vm, root, field);
+                            let stored: |storage|::PlaceLookupResult = |storage|::byte_field_get(interpreter, root, field);
                             match {
                                 !stored.found || !shared_view(@value) -> Destination::InvalidPayload,
                                 stored.binding.access != |tags|::ACCESS_SHARED_BORROW && stored.binding.access != |tags|::ACCESS_OWNED ->
                                     Destination::InvalidPayload,
                                 stored.binding.kind == |storage|::PLACE_BYTES_SEMANTIC -> retain(variant, semantic, stored.binding, output),
-                                stored.binding.kind == |storage|::PLACE_BYTES_ARENA && vm.byte_arena_used <= vm.byte_arena.length ->
-                                    retain(variant, |storage|::committed_arena(vm), stored.binding, output),
+                                stored.binding.kind == |storage|::PLACE_BYTES_ARENA && interpreter.byte_arena_used <= interpreter.byte_arena.length ->
+                                    retain(variant, |storage|::committed_arena(interpreter), stored.binding, output),
                                 _ -> Destination::InvalidPayload
                             }
                         },

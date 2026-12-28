@@ -736,9 +736,9 @@ impl Denotation {
         self.arena.insert_pair(first, second)
     }
     /// `(λ (x : ty). x) term`: the kernel checks `term` against `ty` and infers `ty`.
-    pub(super) fn ascribe(&mut self, ty: TermHandle, term: TermHandle) -> TermHandle {
+    pub(super) fn ascribe(&mut self, value_type: TermHandle, term: TermHandle) -> TermHandle {
         let bound = self.var(0);
-        let identity = self.lam(ty, bound);
+        let identity = self.lam(value_type, bound);
         self.app(identity, term)
     }
     pub(super) fn fst(&mut self, pair: TermHandle) -> TermHandle {
@@ -755,8 +755,8 @@ impl Denotation {
         self.arena.insert(Term::Id { ty, left, right })
     }
     #[inline]
-    pub(super) fn refl(&mut self, ty: TermHandle, value: TermHandle) -> TermHandle {
-        self.arena.insert_refl(ty, value)
+    pub(super) fn refl(&mut self, value_type: TermHandle, value: TermHandle) -> TermHandle {
+        self.arena.insert_refl(value_type, value)
     }
     pub(super) fn empty_elim(&mut self, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
         self.arena.insert(Term::EmptyElim { ty, scrutinee })
@@ -782,8 +782,8 @@ impl Denotation {
     }
 
     #[inline]
-    pub(super) fn constant(&mut self, decl: u32) -> TermHandle {
-        self.arena.insert_constant(decl)
+    pub(super) fn constant(&mut self, declaration: u32) -> TermHandle {
+        self.arena.insert_constant(declaration)
     }
 
     pub(super) fn record_closed_math_value(&mut self, pos: u32, value: BigInt) {
@@ -1080,14 +1080,14 @@ impl Denotation {
             .ensure_compare_laws(&mut self.arena, &mut self.declarations)
             .ok_or(BoundedDenotationError::DepthLimitExceeded)
     }
-    pub(super) fn is_integer_compare_bool(&self, decl: u32) -> bool {
+    pub(super) fn is_integer_compare_bool(&self, declaration: u32) -> bool {
         self.tables
             .integer_theory
             .compare_ops()
             .is_some_and(|compare_ops| {
-                decl == compare_ops.int_le_bool
-                    || decl == compare_ops.int_lt_bool
-                    || decl == compare_ops.int_eq_bool
+                declaration == compare_ops.int_le_bool
+                    || declaration == compare_ops.int_lt_bool
+                    || declaration == compare_ops.int_eq_bool
             })
     }
     pub(super) fn integer_div_ops(
@@ -1293,8 +1293,8 @@ impl Denotation {
     }
     pub(super) fn integer_order_type(&mut self) -> Result<TermHandle, BoundedDenotationError> {
         let int = self.integer_constant()?;
-        let pred_ty = self.pi(int, self.type_zero);
-        Ok(self.pi(int, pred_ty))
+        let pred_type = self.pi(int, self.type_zero);
+        Ok(self.pi(int, pred_type))
     }
     pub(super) fn integer_less_than(&mut self) -> Result<u32, BoundedDenotationError> {
         self.interned_slot(
@@ -1310,10 +1310,10 @@ impl Denotation {
     }
     pub(super) fn binary_op_position(
         &mut self,
-        op: BinaryOp,
+        operation: BinaryOp,
     ) -> Result<u32, BoundedDenotationError> {
         self.interned_slot(
-            |denotation| &mut denotation.tables.binary_ops[op.slot()],
+            |denotation| &mut denotation.tables.binary_ops[operation.slot()],
             |denotation| {
                 let int = denotation.integer_constant()?;
                 let inner = denotation.pi(int, int);
@@ -1323,11 +1323,11 @@ impl Denotation {
     }
     pub(super) fn binary_terms(
         &mut self,
-        op: BinaryOp,
+        operation: BinaryOp,
         left_term: TermHandle,
         right_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let operation_declaration_index = self.binary_op_position(op)?;
+        let operation_declaration_index = self.binary_op_position(operation)?;
         let operation_term = self.constant(operation_declaration_index);
         Ok(self
             .arena
@@ -1360,7 +1360,7 @@ impl Denotation {
         if self.tables.integer_theory.core().is_none() {
             return Ok(None);
         }
-        let decl_pos = match law {
+        let declaration_position = match law {
             L::EqToLe => self.ensure_integer_order_laws()?.1.int_eq_to_le,
             L::LtToLe => self.ensure_integer_order_laws()?.1.int_lt_to_le,
             L::LeTrans => self.ensure_integer_order_laws()?.1.int_le_trans,
@@ -1415,7 +1415,7 @@ impl Denotation {
             #[cfg(test)]
             L::DivBound { .. } | L::IntegerComparison { .. } => return Ok(None),
         };
-        Ok(Some(decl_pos))
+        Ok(Some(declaration_position))
     }
 
     pub(super) fn law(
@@ -1764,12 +1764,12 @@ impl Denotation {
             (false, true) => CoreLaw::LeSubstLeft,
             (false, false) => CoreLaw::LeSubstRight,
         };
-        let args = if left_side {
+        let arguments = if left_side {
             [from, to, other, eq, order]
         } else {
             [other, from, to, eq, order]
         };
-        self.law(law, &args)
+        self.law(law, &arguments)
     }
 
     pub(super) fn ord_trans(
@@ -1807,22 +1807,25 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         self.law(CoreLaw::LtToLe, &[a, b, lt])
     }
-    pub(super) fn le_refl(&mut self, a: TermHandle) -> Result<TermHandle, BoundedDenotationError> {
+    pub(super) fn le_refl(
+        &mut self,
+        term_handle: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let int = self.integer_constant()?;
-        let refl_proof = self.refl(int, a);
-        self.le_of_eq(a, a, refl_proof)
+        let refl_proof = self.refl(int, term_handle);
+        self.le_of_eq(term_handle, term_handle, refl_proof)
     }
     pub(super) fn irreflexive(
         &mut self,
-        v: TermHandle,
+        term_handle: TermHandle,
         ev: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        self.law(CoreLaw::LtIrrefl, &[v, ev])
+        self.law(CoreLaw::LtIrrefl, &[term_handle, ev])
     }
 
     pub(super) fn id_elim(
         &mut self,
-        ty: TermHandle,
+        value_type: TermHandle,
         from: TermHandle,
         endpoint: TermHandle,
         proof: TermHandle,
@@ -1830,9 +1833,9 @@ impl Denotation {
         body: TermHandle,
     ) -> TermHandle {
         let bound = self.var(0);
-        let identity = self.id(ty, from, bound);
+        let identity = self.id(value_type, from, bound);
         let inner = self.lam(identity, body);
-        let motive = self.lam(ty, inner);
+        let motive = self.lam(value_type, inner);
         self.arena.insert(Term::IdElim {
             motive,
             base,
@@ -1843,20 +1846,20 @@ impl Denotation {
 
     pub(super) fn symmetry(
         &mut self,
-        ty: TermHandle,
+        value_type: TermHandle,
         from: TermHandle,
         to: TermHandle,
         proof: TermHandle,
     ) -> TermHandle {
         let flipped = self.var(1);
-        let body = self.id(ty, flipped, from);
-        let base = self.refl(ty, from);
-        self.id_elim(ty, from, to, proof, base, body)
+        let body = self.id(value_type, flipped, from);
+        let base = self.refl(value_type, from);
+        self.id_elim(value_type, from, to, proof, base, body)
     }
 
     pub(super) fn transitivity(
         &mut self,
-        ty: TermHandle,
+        value_type: TermHandle,
         left: TermHandle,
         mid: TermHandle,
         right: TermHandle,
@@ -1864,8 +1867,8 @@ impl Denotation {
         second: TermHandle,
     ) -> TermHandle {
         let ep = self.var(1);
-        let body = self.id(ty, left, ep);
-        self.id_elim(ty, mid, right, second, first, body)
+        let body = self.id(value_type, left, ep);
+        self.id_elim(value_type, mid, right, second, first, body)
     }
 
     pub(super) fn tagged_sum(&mut self, zero: TermHandle, one: TermHandle) -> TermHandle {
@@ -2183,7 +2186,7 @@ impl Denotation {
         contract: numerics::float_semantics::FloatSemanticContractIdentity,
         format: IeeeFloatFormat,
         meaning_arg_formats: &[IeeeFloatFormat],
-        arg_terms: &[TermHandle],
+        argument_terms: &[TermHandle],
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         use numerics::float_semantics::{FloatSemanticName, FloatSemanticOperation};
         let Some(operation) = FloatSemanticOperation::for_contract_identity(&contract) else {
@@ -2196,7 +2199,7 @@ impl Denotation {
                     IeeeFloatFormat::Binary64 => ia.fmt_64,
                 })
             };
-        let Some(term) = (match (operation.name, arg_terms) {
+        let Some(term) = (match (operation.name, argument_terms) {
             (FloatSemanticName::Fixed("negate"), &[first_arg]) => {
                 let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
                 let op_fn = self.constant(basic.ieee_negate);
@@ -2411,7 +2414,7 @@ impl Denotation {
                     operands,
                 } => {
                     let mut meaning_arg_formats = Vec::with_capacity(operands.len());
-                    let mut arg_terms = Vec::with_capacity(operands.len());
+                    let mut argument_terms = Vec::with_capacity(operands.len());
                     for operand in operands {
                         match operand {
                             Operand::Format(_) => {}
@@ -2421,13 +2424,13 @@ impl Denotation {
                                     return Ok(None);
                                 };
                                 meaning_arg_formats.push(arg_format);
-                                arg_terms.push(arg_term);
+                                argument_terms.push(arg_term);
                             }
                             Operand::Integer(term) => {
                                 if term.scalar_type().as_integer().is_none() {
                                     return Ok(None);
                                 }
-                                arg_terms.push(self.fixed_scalar_term(term)?);
+                                argument_terms.push(self.fixed_scalar_term(term)?);
                             }
                         }
                     }
@@ -2435,7 +2438,7 @@ impl Denotation {
                         *contract,
                         *format,
                         &meaning_arg_formats,
-                        &arg_terms,
+                        &argument_terms,
                     )?
                     else {
                         return Ok(None);
@@ -2454,8 +2457,8 @@ impl Denotation {
         if left_format != right_format {
             return Ok(None);
         }
-        let ty = self.meaning_carrier(left_format)?;
-        Ok(Some(self.id(ty, left, right)))
+        let value_type = self.meaning_carrier(left_format)?;
+        Ok(Some(self.id(value_type, left, right)))
     }
 
     pub(super) fn ieee_equal_comparison_format(&self, declaration: u32) -> Option<IeeeFloatFormat> {
@@ -2485,7 +2488,7 @@ impl Denotation {
             return Ok(decl_pos);
         }
         let (_, ieee) = self.ensure_ieee_ops()?;
-        let rel_decl = match canonical_kind {
+        let rel_declaration = match canonical_kind {
             IeeeFloatComparisonKind::Equal => ieee.ieee_eq,
             IeeeFloatComparisonKind::LessThan => ieee.ieee_lt,
             IeeeFloatComparisonKind::LessOrEqual => ieee.ieee_le,
@@ -2497,13 +2500,13 @@ impl Denotation {
                 ));
             }
         };
-        let ty = self.meaning_carrier(format)?;
-        let tail = self.pi(ty, self.two);
-        let comp_ty = self.pi(ty, tail);
-        let body = self.constant(rel_decl);
+        let value_type = self.meaning_carrier(format)?;
+        let tail = self.pi(value_type, self.two);
+        let comp_type = self.pi(value_type, tail);
+        let body = self.constant(rel_declaration);
         let decl_pos = self.position()?;
         self.declarations
-            .push(Declaration::definition(0, comp_ty, body));
+            .push(Declaration::definition(0, comp_type, body));
         self.tables
             .comparisons
             .insert((format, canonical_kind), decl_pos);
@@ -2518,8 +2521,10 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let _ = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::Equal)?;
         let (_, _, ieee) = self.ensure_ieee_order_laws()?;
-        let sym = self.constant(ieee.ieee_eq_sym_eq);
-        Ok(self.arena.apply_arguments(sym, &[left, right]))
+        let float_equality_symmetry = self.constant(ieee.ieee_eq_sym_eq);
+        Ok(self
+            .arena
+            .apply_arguments(float_equality_symmetry, &[left, right]))
     }
 
     /// Derives `ProofRule::IeeeFloatOrderChain` directly from checked

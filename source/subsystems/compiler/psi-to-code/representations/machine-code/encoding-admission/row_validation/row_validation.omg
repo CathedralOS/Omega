@@ -1,5 +1,5 @@
 use {post_allocation_machine}/addressing.omg as memory;
-use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg;
 use {post_allocation_machine}/program.omg;
 
 public const STATUS_OK: u64 = 0u64;
@@ -93,7 +93,7 @@ public machine validate_size(
 }
 
 public machine admits_address_operation(
-    inst: |ii|::SelectedInstructionKindDesc,
+    inst: |instruction_introspection|::SelectedInstructionKindDesc,
     addr: |memory|::PhysicalAddressOperation
 ) -> bool8 {
     let outcome: bool8 = match |memory|::resolve(inst) {
@@ -101,7 +101,7 @@ public machine admits_address_operation(
         |memory|::Resolution::Valid { address } ->
             address.kind != |memory|::AddressKind::Absent && address.kind == addr.kind && address.base_operand == addr.base_operand && address.index_operand == addr.index_operand
                 && address.byte_offset == addr.byte_offset && address.byte_size == addr.byte_size && address.scale == addr.scale && address.mem_on_left == addr.mem_on_left
-                && |ii|::same_frame_slot(address.slot, addr.slot) && address.form.bytes == addr.form.bytes && address.form.write == addr.form.write
+                && |instruction_introspection|::same_frame_slot(address.slot, addr.slot) && address.form.bytes == addr.form.bytes && address.form.write == addr.form.write
                 && |program|::digest32_eq(@address.contract, @addr.contract)
     };
     outcome
@@ -148,11 +148,11 @@ machine external_operands_match_loop(
     let outcome: bool8 = match index >= operands.length {
         true -> true,
         false -> {
-            let slot_idx: u64 = find_operand_view(slots, operands[index]);
-            match slot_idx < slots.length {
+            let slot_index: u64 = find_operand_view(slots, operands[index]);
+            match slot_index < slots.length {
                 false -> false,
                 true ->
-                    match slots[slot_idx].view_id == actual_views[index] {
+                    match slots[slot_index].view_id == actual_views[index] {
                         false -> false,
                         true -> external_operands_match_loop(slots, operands, actual_views, index + 1u64)
                     }
@@ -206,8 +206,12 @@ public machine admit_decoded_parts(
     decoded_summary: DecodedFootprintSummary,
     retained_summary: DecodedFootprintSummary
 ) -> u64 {
-    let ops_ok: bool8 = external_operands_match(slots, effect_read_ops, decoded_reads) && external_operands_match(slots, effect_write_ops, decoded_writes);
-    let outcome: u64 = match ops_ok {
+    let external_operands_match_effects: bool8 = external_operands_match(slots, effect_read_ops, decoded_reads) && external_operands_match(
+        slots,
+        effect_write_ops,
+        decoded_writes
+    );
+    let outcome: u64 = match external_operands_match_effects {
         false -> ERR_OPERAND_FOOTPRINT_MISMATCH,
         true ->
             match decoded_summary.encoded_effects_hash != machine_effects_hash {

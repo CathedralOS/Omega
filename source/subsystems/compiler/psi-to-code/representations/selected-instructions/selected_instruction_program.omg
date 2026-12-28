@@ -333,11 +333,11 @@ public machine selected_program_has_opcode(
     si_instructions: @[SelectedInstructionEntry],
     opcode: u8
 ) -> bool8 {
-    let bounded_len: u64 = match program.instruction_count <= si_instructions.length {
+    let bounded_length: u64 = match program.instruction_count <= si_instructions.length {
         true -> program.instruction_count,
         false -> si_instructions.length
     };
-    scan_instructions(si_instructions, opcode, 0u64, bounded_len)
+    scan_instructions(si_instructions, opcode, 0u64, bounded_length)
 
     machine scan_instructions(
         instructions: @[SelectedInstructionEntry],
@@ -365,11 +365,11 @@ public machine selected_program_count_opcode(
     si_instructions: @[SelectedInstructionEntry],
     opcode: u8
 ) -> u64 {
-    let bounded_len: u64 = match program.instruction_count <= si_instructions.length {
+    let bounded_length: u64 = match program.instruction_count <= si_instructions.length {
         true -> program.instruction_count,
         false -> si_instructions.length
     };
-    count_instructions(si_instructions, opcode, 0u64, bounded_len, 0u64)
+    count_instructions(si_instructions, opcode, 0u64, bounded_length, 0u64)
 
     machine count_instructions(
         instructions: @[SelectedInstructionEntry],

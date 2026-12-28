@@ -157,8 +157,8 @@ public machine cmp_ne(
     left: @|simd|::Lanes<u32, 16>,
     right: @|simd|::Lanes<u32, 16>
 ) -> |mask|::Mask<u32, 16> {
-    let eq: |mask|::Mask<u32, 16> = cmp_eq(left, right);
-    |mask|::not_u32x16(@eq)
+    let equal_mask: |mask|::Mask<u32, 16> = cmp_eq(left, right);
+    |mask|::not_u32x16(@equal_mask)
 }
 
 public machine cmp_gt(
@@ -185,8 +185,8 @@ public machine cmp_ge(
 ) -> |mask|::Mask<u32, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let lt: |mask|::Mask<u32, 16> = cmp_gt(right, left);
-    |mask|::not_u32x16(@lt)
+    let less_than_mask: |mask|::Mask<u32, 16> = cmp_gt(right, left);
+    |mask|::not_u32x16(@less_than_mask)
 }
 
 public machine cmp_le(
@@ -195,8 +195,8 @@ public machine cmp_le(
 ) -> |mask|::Mask<u32, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let gt: |mask|::Mask<u32, 16> = cmp_gt(left, right);
-    |mask|::not_u32x16(@gt)
+    let greater_than_mask: |mask|::Mask<u32, 16> = cmp_gt(left, right);
+    |mask|::not_u32x16(@greater_than_mask)
 }
 
 public machine min(
@@ -224,8 +224,8 @@ public machine clamp(
 ) -> |simd|::Lanes<u32, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let bounded_lo: |simd|::Lanes<u32, 16> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<u32, 16> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine select(

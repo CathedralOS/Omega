@@ -1,8 +1,8 @@
 // Unified package entrypoints for `psi/semantics/descriptors/dataflow/transfer`.
 // Wires `overlap_tracker.omg` and `transfer_policy.omg` behind a single package facade.
 
-use overlap_tracker.omg as ot;
-use transfer_policy.omg as tp;
+use overlap_tracker.omg;
+use transfer_policy.omg;
 
 // --- overlap_tracker.omg ---
 
@@ -12,7 +12,7 @@ public machine loc_contains_slices(
     inner_root: u64,
     inner_segs: @[u64]
 ) -> bool8 {
-    |ot|::loc_contains_slices(outer_root, outer_segs, inner_root, inner_segs)
+    |overlap_tracker|::loc_contains_slices(outer_root, outer_segs, inner_root, inner_segs)
 }
 
 public machine loc_equal_slices(
@@ -21,53 +21,55 @@ public machine loc_equal_slices(
     b_root: u64,
     b_segs: @[u64]
 ) -> bool8 {
-    |ot|::loc_equal_slices(a_root, a_segs, b_root, b_segs)
+    |overlap_tracker|::loc_equal_slices(a_root, a_segs, b_root, b_segs)
 }
 
 public machine overlap_tracker_check_and_insert_spans(
-    entries: @mutable [|ot|::WriteDestinationSpan],
+    entries: @mutable [|overlap_tracker|::WriteDestinationSpan],
     count: u64,
     segs: @[u64],
-    location: |ot|::LocationSpan,
+    location: |overlap_tracker|::LocationSpan,
     strong: bool8,
     parameter: u64
-) -> |ot|::InsertOutcome
+) -> |overlap_tracker|::InsertOutcome
     requires count <= entries.length
-    ensures result.count <= entries.length {
-    |ot|::overlap_tracker_check_and_insert_spans(entries, count, segs, location, strong, parameter)
+    ensures result.count <= entries.length
+{
+    |overlap_tracker|::overlap_tracker_check_and_insert_spans(entries, count, segs, location, strong, parameter)
 }
 
 public machine compact_sorted_locations_spans_in_place(
-    locations: @mutable [|ot|::LocationSpan],
+    locations: @mutable [|overlap_tracker|::LocationSpan],
     item_count: u64,
     segs: @[u64]
 ) -> u64
     requires item_count <= locations.length
-    ensures result <= item_count {
-    |ot|::compact_sorted_locations_spans_in_place(locations, item_count, segs)
+    ensures result <= item_count
+{
+    |overlap_tracker|::compact_sorted_locations_spans_in_place(locations, item_count, segs)
 }
 
 public machine sort_and_dedup_last_wins_spans(
-    updates: @mutable [|ot|::KeyedUpdateSpanRow],
+    updates: @mutable [|overlap_tracker|::KeyedUpdateSpanRow],
     segs: @[u64]
-) -> |ot|::UpdateBatch {
-    |ot|::sort_and_dedup_last_wins_spans(updates, segs)
+) -> |overlap_tracker|::UpdateBatch {
+    |overlap_tracker|::sort_and_dedup_last_wins_spans(updates, segs)
 }
 
 public machine retain_changed_assignments_spans(
-    slots: @[|ot|::KeyedUpdateSpanRow],
-    assigned: @mutable [|ot|::KeyedUpdateSpanRow],
+    slots: @[|overlap_tracker|::KeyedUpdateSpanRow],
+    assigned: @mutable [|overlap_tracker|::KeyedUpdateSpanRow],
     segs: @[u64]
-) -> |ot|::UpdateBatch {
-    |ot|::retain_changed_assignments_spans(slots, assigned, segs)
+) -> |overlap_tracker|::UpdateBatch {
+    |overlap_tracker|::retain_changed_assignments_spans(slots, assigned, segs)
 }
 
 // --- transfer_policy.omg ---
 
 public machine can_keep_exact_storage(
-    flags: |tp|::ProjectionFlags
+    flags: |transfer_policy|::ProjectionFlags
 ) -> bool8 {
-    |tp|::can_keep_exact_storage(flags)
+    |transfer_policy|::can_keep_exact_storage(flags)
 }
 
 public machine is_initialized_parameter(
@@ -75,13 +77,13 @@ public machine is_initialized_parameter(
     is_write_only_borrow: bool8,
     is_descriptor: bool8
 ) -> bool8 {
-    |tp|::is_initialized_parameter(is_parameter, is_write_only_borrow, is_descriptor)
+    |transfer_policy|::is_initialized_parameter(is_parameter, is_write_only_borrow, is_descriptor)
 }
 
 public machine substitution_key_kind(
     origin_kind: u64
 ) -> u64 {
-    |tp|::substitution_key_kind(origin_kind)
+    |transfer_policy|::substitution_key_kind(origin_kind)
 }
 
 public machine should_invalidate_unknown_contents(
@@ -89,15 +91,16 @@ public machine should_invalidate_unknown_contents(
     ends_with_unknown_contents: bool8,
     actual_contains_location: bool8
 ) -> bool8 {
-    |tp|::should_invalidate_unknown_contents(value_is_known, ends_with_unknown_contents, actual_contains_location)
+    |transfer_policy|::should_invalidate_unknown_contents(value_is_known, ends_with_unknown_contents, actual_contains_location)
 }
 
 public machine validate_cleanup_sequence(
-    calls: @[|tp|::CleanupCallMeta],
+    calls: @[|transfer_policy|::CleanupCallMeta],
     target_edge: u64
-) -> |tp|::CleanupValidationResult
-    requires target_edge != 0u64 {
-    |tp|::validate_cleanup_sequence(calls, target_edge)
+) -> |transfer_policy|::CleanupValidationResult
+    requires target_edge != 0u64
+{
+    |transfer_policy|::validate_cleanup_sequence(calls, target_edge)
 }
 
 public machine classify_unresolved_indirect_write(
@@ -106,7 +109,7 @@ public machine classify_unresolved_indirect_write(
     destination_tracked_slots_resolved: bool8,
     destination_tracked_slot_count: u64
 ) -> u8 {
-    |tp|::classify_unresolved_indirect_write(
+    |transfer_policy|::classify_unresolved_indirect_write(
         has_resolved_indirect_storage,
         slot_kind_tracks_views,
         destination_tracked_slots_resolved,

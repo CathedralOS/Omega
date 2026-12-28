@@ -232,11 +232,12 @@ mod tests {
         assert_eq!(win64.vector_offset, 80);
         assert_eq!(win64.vector_offset % 16, 0);
 
-        let a64 = FixedControlLayout::for_target(TargetProfile::MacosArm64.native_target());
-        assert_eq!(a64.worker_context, 176);
-        assert_eq!(a64.backing_length, 352);
-        assert_eq!(a64.control_bytes, 432);
-        assert_eq!(a64.vector_offset, 104);
-        assert_eq!(a64.fp_control_offset, 168);
+        let aarch64_layout =
+            FixedControlLayout::for_target(TargetProfile::MacosArm64.native_target());
+        assert_eq!(aarch64_layout.worker_context, 176);
+        assert_eq!(aarch64_layout.backing_length, 352);
+        assert_eq!(aarch64_layout.control_bytes, 432);
+        assert_eq!(aarch64_layout.vector_offset, 104);
+        assert_eq!(aarch64_layout.fp_control_offset, 168);
     }
 }

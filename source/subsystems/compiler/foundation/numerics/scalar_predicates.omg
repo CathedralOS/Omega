@@ -527,8 +527,8 @@ public machine evaluate_predicate_nodes_with_scratch(
                                     false ->
                                         match sval.kind == SCALAR_INTEGER && cur_val.kind == SCALAR_INTEGER {
                                             true -> {
-                                                let cmp: EvalScalarResult = pred_op_compare_i64(sop, sval.int_val, cur_val.int_val);
-                                                match cmp.some {
+                                                let scalar_evaluation: EvalScalarResult = pred_op_compare_i64(sop, sval.int_val, cur_val.int_val);
+                                                match scalar_evaluation.some {
                                                     true ->
                                                         step_loop(
                                                             nodes,
@@ -543,7 +543,7 @@ public machine evaluate_predicate_nodes_with_scratch(
                                                             active,
                                                             ap,
                                                             true,
-                                                            cmp.value,
+                                                            scalar_evaluation.value,
                                                             fuel + 1u64,
                                                             max_steps
                                                         ),

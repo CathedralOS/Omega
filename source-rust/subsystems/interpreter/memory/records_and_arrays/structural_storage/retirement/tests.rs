@@ -257,27 +257,27 @@ fn published_alias_or_projection_on_either_root_prevents_a_local_move() {
             .unwrap();
         (place, id)
     };
-    let (src, from) = bind(1);
-    let (dst, to) = bind(2);
+    let (source, from) = bind(1);
+    let (destination, to) = bind(2);
     // Newly issued temporaries have no published rows yet.
-    assert!(execution.exclusive_move_roots(src, from, dst, to));
+    assert!(execution.exclusive_move_roots(source, from, destination, to));
     execution.settle_storage_transfers();
-    assert!(execution.exclusive_move_roots(src, from, dst, to));
+    assert!(execution.exclusive_move_roots(source, from, destination, to));
     for id in [from, to] {
         for path in [&[][..], &[1][..]] {
             let mut loan = StorageLoans::default();
             loan.place_ref(&place(id, path));
             execution.storage_lifetimes.frame(1, loan);
-            assert!(!execution.exclusive_move_roots(src, from, dst, to));
+            assert!(!execution.exclusive_move_roots(source, from, destination, to));
             execution
                 .storage_lifetimes
                 .frame(1, StorageLoans::default());
-            assert!(execution.exclusive_move_roots(src, from, dst, to));
+            assert!(execution.exclusive_move_roots(source, from, destination, to));
         }
     }
     // Once published, a missing owner must force the checked store.
     execution.storage_lifetimes.allocations.remove(&from);
-    assert!(!execution.exclusive_move_roots(src, from, dst, to));
+    assert!(!execution.exclusive_move_roots(source, from, destination, to));
 }
 
 #[test]

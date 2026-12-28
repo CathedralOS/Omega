@@ -1,10 +1,10 @@
 use affine_transform.omg as affine;
 use c_integer_word.omg as cword;
 use c_string_length_and_parsing.omg as cstr;
-use integer_division.omg as idiv;
+use integer_division.omg;
 use scalar_codec_and_native_word.omg as scnw;
-use scalar_record.omg as srec;
-use numerics.omg as num_ep;
+use scalar_record.omg;
+use numerics.omg;
 
 public trait InterpreterHostNumericsTests {
     machine run()
@@ -124,14 +124,14 @@ public machine test_affine_transform_admission_and_effect_dispatch()
     require_true(|affine|::handle_affine_transform_effect(admitted.admitted, host_missing_input).status == |affine|::AFFINE_ERR_HOST_UNAVAILABLE);
 
     // Wrong argument count or non-Binary64 operand is refused.
-    let bad_arg_count_input: |affine|::AffineEffectInput = |affine|::AffineEffectInput {
+    let bad_argument_count_input: |affine|::AffineEffectInput = |affine|::AffineEffectInput {
         argument_count: 5u64,
         arguments: effect_ok_input.arguments,
         structural_argument_count: 0u64,
         result_signature_digest: 888u64,
         host_available: true
     };
-    require_true(|affine|::handle_affine_transform_effect(admitted.admitted, bad_arg_count_input).status == |affine|::AFFINE_ERR_INVALID_OPERANDS);
+    require_true(|affine|::handle_affine_transform_effect(admitted.admitted, bad_argument_count_input).status == |affine|::AFFINE_ERR_INVALID_OPERANDS);
 }
 
 public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
@@ -144,17 +144,17 @@ public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
     let lib_kernel32: [u8; 12] = [
         107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
     ];
-    let sym_abs: [u8; 3] = [97u8, 98u8, 115u8];
-    let sym_toupper: [u8; 7] = [116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
-    let sym_labs: [u8; 4] = [108u8, 97u8, 98u8, 115u8];
-    let sym_tolower: [u8; 7] = [116u8, 111u8, 108u8, 111u8, 119u8, 101u8, 114u8];
+    let symbol_absolute: [u8; 3] = [97u8, 98u8, 115u8];
+    let symbol_toupper: [u8; 7] = [116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
+    let symbol_labs: [u8; 4] = [108u8, 97u8, 98u8, 115u8];
+    let symbol_tolower: [u8; 7] = [116u8, 111u8, 108u8, 111u8, 119u8, 101u8, 114u8];
 
     // Mirrors `windows_x64_and_arm64_match_msvcrt_int_functions_and_reject_other_exports`.
-    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_abs[..]) == |cword|::C_INT_FUNC_ABS);
-    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_toupper[..]) == |cword|::C_INT_FUNC_TOUPPER);
-    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_kernel32[..], @sym_abs[..]) == |cword|::C_INT_FUNC_NONE);
-    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_labs[..]) == |cword|::C_INT_FUNC_NONE);
-    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @sym_tolower[..]) == |cword|::C_INT_FUNC_NONE);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @symbol_absolute[..]) == |cword|::C_INT_FUNC_ABS);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @symbol_toupper[..]) == |cword|::C_INT_FUNC_TOUPPER);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_kernel32[..], @symbol_absolute[..]) == |cword|::C_INT_FUNC_NONE);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @symbol_labs[..]) == |cword|::C_INT_FUNC_NONE);
+    require_true(|cword|::matches_c_integer_word_locator(|cword|::PLATFORM_LOCATOR_PE_BY_NAME, @lib_msvcrt[..], @symbol_tolower[..]) == |cword|::C_INT_FUNC_NONE);
 
     // Mirrors `toupper_maps_only_ascii_lowercase_and_refuses_values_c_leaves_undefined`.
     let upper_f: |cword|::CIntegerWordEvalOutcome = |cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 102i64);
@@ -170,8 +170,8 @@ public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
     require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, -2i64).status == |cword|::C_INT_ERR_TOUPPER_OUT_OF_DOMAIN);
     require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_TOUPPER, 256i64).status == |cword|::C_INT_ERR_TOUPPER_OUT_OF_DOMAIN);
 
-    let abs_neg7: |cword|::CIntegerWordEvalOutcome = |cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, -7i64);
-    require_true(abs_neg7.status == |cword|::C_INT_STATUS_OK_SCALAR && abs_neg7.value == 7i64);
+    let absolute_neg7: |cword|::CIntegerWordEvalOutcome = |cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, -7i64);
+    require_true(absolute_neg7.status == |cword|::C_INT_STATUS_OK_SCALAR && absolute_neg7.value == 7i64);
     require_true(|cword|::evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, |cword|::I32_MIN_VALUE).status == |cword|::C_INT_ERR_ABS_UNREPRESENTABLE);
 
     // Admit structural one-scalar record envelope for `abs` returning Unit (explicitly discarding return register).
@@ -200,7 +200,7 @@ public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
         result_envelope_contains_record: false,
         exact_foreign_call_admitted: true
     };
-    let admitted_envelope: |cword|::CIntegerWordAdmissionOutcome = |cword|::admit_c_integer_word(envelope_admission, @lib_msvcrt[..], @sym_abs[..]);
+    let admitted_envelope: |cword|::CIntegerWordAdmissionOutcome = |cword|::admit_c_integer_word(envelope_admission, @lib_msvcrt[..], @symbol_absolute[..]);
     require_true(admitted_envelope.status == |cword|::C_INT_STATUS_ADMITTED);
     require_true(|cword|::c_integer_word_requires_argument_zero_storage(admitted_envelope.admitted));
 
@@ -253,7 +253,7 @@ public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
         result_envelope_contains_record: false,
         exact_foreign_call_admitted: true
     };
-    let admitted_scalar: |cword|::CIntegerWordAdmissionOutcome = |cword|::admit_c_integer_word(scalar_admission, @lib_msvcrt[..], @sym_toupper[..]);
+    let admitted_scalar: |cword|::CIntegerWordAdmissionOutcome = |cword|::admit_c_integer_word(scalar_admission, @lib_msvcrt[..], @symbol_toupper[..]);
     require_true(admitted_scalar.status == |cword|::C_INT_STATUS_ADMITTED);
     require_true(!|cword|::c_integer_word_requires_argument_zero_storage(admitted_scalar.admitted));
 
@@ -289,16 +289,16 @@ public machine test_integer_division_lldiv_admission_and_semantics()
         97u8, 112u8, 105u8, 45u8, 109u8, 115u8, 45u8, 119u8, 105u8, 110u8, 45u8, 99u8, 114u8, 116u8, 45u8, 117u8, 116u8, 105u8, 108u8, 105u8, 116u8, 121u8,
         45u8, 108u8, 49u8, 45u8, 49u8, 45u8, 48u8, 46u8, 100u8, 108u8, 108u8
     ];
-    let sym_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
-    let sym_div: [u8; 3] = [100u8, 105u8, 118u8];
+    let symbol_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
+    let symbol_div: [u8; 3] = [100u8, 105u8, 118u8];
 
-    require_true(|idiv|::matches_lldiv_locator(|idiv|::LLDIV_LOCATOR_PE_BY_NAME, @lib_win_crt[..], @sym_lldiv[..]));
-    require_true(!|idiv|::matches_lldiv_locator(|idiv|::LLDIV_LOCATOR_PE_BY_NAME, @lib_win_crt[..], @sym_div[..]));
-    require_true(|idiv|::matches_lldiv_locator(|idiv|::LLDIV_LOCATOR_ELF_LIBC, @lib_win_crt[..], @sym_lldiv[..]));
+    require_true(|integer_division|::matches_lldiv_locator(|integer_division|::LLDIV_LOCATOR_PE_BY_NAME, @lib_win_crt[..], @symbol_lldiv[..]));
+    require_true(!|integer_division|::matches_lldiv_locator(|integer_division|::LLDIV_LOCATOR_PE_BY_NAME, @lib_win_crt[..], @symbol_div[..]));
+    require_true(|integer_division|::matches_lldiv_locator(|integer_division|::LLDIV_LOCATOR_ELF_LIBC, @lib_win_crt[..], @symbol_lldiv[..]));
 
-    let admitted: |idiv|::IntegerDivisionAdmissionOutcome = |idiv|::admit_integer_division(
-        |idiv|::IntegerDivisionAdmissionInput {
-            locator_kind: |idiv|::LLDIV_LOCATOR_ELF_LIBC,
+    let admitted: |integer_division|::IntegerDivisionAdmissionOutcome = |integer_division|::admit_integer_division(
+        |integer_division|::IntegerDivisionAdmissionInput {
+            locator_kind: |integer_division|::LLDIV_LOCATOR_ELF_LIBC,
             c_word_record_admitted: true,
             structural_type_id: 91u64,
             result_signature_digest: 404u64,
@@ -306,14 +306,14 @@ public machine test_integer_division_lldiv_admission_and_semantics()
             remainder_field_id: 20u64
         },
         @lib_win_crt[..],
-        @sym_lldiv[..]
+        @symbol_lldiv[..]
     );
-    require_true(admitted.status == |idiv|::LLDIV_STATUS_ADMITTED);
+    require_true(admitted.status == |integer_division|::LLDIV_STATUS_ADMITTED);
 
     // -23 / 5 == -4, remainder -3 (C99 truncation toward zero).
-    let effect_ok: |idiv|::IntegerDivisionEffectOutcome = |idiv|::handle_integer_division_effect(
+    let effect_ok: |integer_division|::IntegerDivisionEffectOutcome = |integer_division|::handle_integer_division_effect(
         admitted.admitted,
-        |idiv|::IntegerDivisionEffectInput {
+        |integer_division|::IntegerDivisionEffectInput {
             scalar_argument_count: 2u64,
             left_is_signed_i64: true,
             left_value: -23i64,
@@ -324,16 +324,16 @@ public machine test_integer_division_lldiv_admission_and_semantics()
             host_available: true
         }
     );
-    require_true(effect_ok.status == |idiv|::LLDIV_STATUS_OK);
+    require_true(effect_ok.status == |integer_division|::LLDIV_STATUS_OK);
     require_true(effect_ok.quotient_field_id == 10u64 && effect_ok.quotient_value == -4i64);
     require_true(effect_ok.remainder_field_id == 20u64 && effect_ok.remainder_value == -3i64);
 
     // Division by zero and i64::MIN / -1 are refused cleanly.
-    require_true(!|idiv|::evaluate_host_integer_division(10i64, 0i64).defined);
-    require_true(!|idiv|::evaluate_host_integer_division(|idiv|::I64_MIN_VALUE, -1i64).defined);
-    let effect_div_zero: |idiv|::IntegerDivisionEffectOutcome = |idiv|::handle_integer_division_effect(
+    require_true(!|integer_division|::evaluate_host_integer_division(10i64, 0i64).defined);
+    require_true(!|integer_division|::evaluate_host_integer_division(|integer_division|::I64_MIN_VALUE, -1i64).defined);
+    let effect_div_zero: |integer_division|::IntegerDivisionEffectOutcome = |integer_division|::handle_integer_division_effect(
         admitted.admitted,
-        |idiv|::IntegerDivisionEffectInput {
+        |integer_division|::IntegerDivisionEffectInput {
             scalar_argument_count: 2u64,
             left_is_signed_i64: true,
             left_value: 10i64,
@@ -344,7 +344,7 @@ public machine test_integer_division_lldiv_admission_and_semantics()
             host_available: true
         }
     );
-    require_true(effect_div_zero.status == |idiv|::LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED);
+    require_true(effect_div_zero.status == |integer_division|::LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED);
 }
 
 machine check_boolean_bytes(
@@ -390,9 +390,9 @@ public machine test_boolean_codec_reads_value_bits_and_writes_truth()
     require_true(flag.ok && flag.value.bool_value);
     let padding: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@original[..], bit, bit);
     require_true(padding.ok && !padding.value.bool_value);
-    mutable out: [u8; 16];
-    require_true(|scnw|::encode_scalar_bytes(flag.value, byte, byte, @mutable out[..]).ok);
-    require_true(out[0] == 1u8 && original[0] == 128u8);
+    mutable output: [u8; 16];
+    require_true(|scnw|::encode_scalar_bytes(flag.value, byte, byte, @mutable output[..]).ok);
+    require_true(output[0] == 1u8 && original[0] == 128u8);
     check_boolean_bytes(byte, 0u16);
 
     mutable partial: |scnw|::ScalarCarrierSpec = bit;
@@ -403,19 +403,19 @@ public machine test_boolean_codec_reads_value_bits_and_writes_truth()
     let high_value: [u8; 2] = [0u8, 16u8];
     let set: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@high_value[..], partial, partial);
     require_true(set.ok && set.value.bool_value);
-    let encoded: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(set.value, partial, partial, @mutable out[..]);
-    require_true(encoded.ok && encoded.byte_extent == 2u64 && out[0] == 1u8 && out[1] == 0u8);
-    require_true(|scnw|::encode_scalar_bytes(clear.value, partial, partial, @mutable out[..]).ok && out[0] == 0u8 && out[1] == 0u8);
+    let encoded: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(set.value, partial, partial, @mutable output[..]);
+    require_true(encoded.ok && encoded.byte_extent == 2u64 && output[0] == 1u8 && output[1] == 0u8);
+    require_true(|scnw|::encode_scalar_bytes(clear.value, partial, partial, @mutable output[..]).ok && output[0] == 0u8 && output[1] == 0u8);
 
     mutable wide: |scnw|::ScalarCarrierSpec = bit;
     wide.bit_width = 128u16;
-    out[15] = 128u8;
-    let top: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..], wide, wide);
+    output[15] = 128u8;
+    let top: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@output[..], wide, wide);
     require_true(top.ok && top.value.bool_value);
     require_true(!|scnw|::decode_scalar_bytes(@original[..], partial, partial).ok);
     require_true(!|scnw|::decode_scalar_bytes(@high_value[..], byte, byte).ok);
     require_true(!|scnw|::decode_scalar_bytes(@original[..], byte, bit).ok);
-    require_true(!|scnw|::encode_scalar_bytes(flag.value, byte, bit, @mutable out[..]).ok);
+    require_true(!|scnw|::encode_scalar_bytes(flag.value, byte, bit, @mutable output[..]).ok);
     mutable invalid: |scnw|::ScalarCarrierSpec = byte;
     invalid.is_signed = true;
     require_true(!|scnw|::decode_scalar_bytes(@original[..], byte, invalid).ok);
@@ -513,10 +513,10 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
         bit_width: 64u16
     };
 
-    mutable out: [u8; 16] = zero_value::<[u8; 16]>();
+    mutable output: [u8; 16] = zero_value::<[u8; 16]>();
     let ff_one: [u8; 1] = [255u8];
     let ff_two: [u8; 2] = [255u8, 255u8];
-    let neg_one_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+    let neg_one_value: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_INT,
         bool_value: false,
         float32_bits: 0u32,
@@ -528,18 +528,18 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
 
     // 1. Symbolic widths refused before byte conversion (`scalar_codec.rs:184`).
     require_true(!|scnw|::closed_scalar_extent(symbolic_i).ok);
-    require_true(!|scnw|::encode_scalar_bytes(neg_one_val, symbolic_i, i8_spec, @mutable out[..]).ok);
-    require_true(!|scnw|::encode_scalar_bytes(neg_one_val, i16_spec, symbolic_i, @mutable out[..]).ok);
+    require_true(!|scnw|::encode_scalar_bytes(neg_one_value, symbolic_i, i8_spec, @mutable output[..]).ok);
+    require_true(!|scnw|::encode_scalar_bytes(neg_one_value, i16_spec, symbolic_i, @mutable output[..]).ok);
     require_true(!|scnw|::decode_scalar_bytes(@ff_one[..], i8_spec, symbolic_i).ok);
     require_true(!|scnw|::decode_scalar_bytes(@ff_one[..], symbolic_i, i16_spec).ok);
 
     // 2. Signed i16 logical <-> i8 storage roundtrip (`scalar_codec.rs:220`).
-    let enc_neg1: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(neg_one_val, i16_spec, i8_spec, @mutable out[..]);
-    require_true(enc_neg1.ok && enc_neg1.byte_extent == 1u64 && out[0u64] == 255u8);
-    let dec_neg1: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..1u64], i8_spec, i16_spec);
+    let enc_neg1: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(neg_one_value, i16_spec, i8_spec, @mutable output[..]);
+    require_true(enc_neg1.ok && enc_neg1.byte_extent == 1u64 && output[0u64] == 255u8);
+    let dec_neg1: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@output[..1u64], i8_spec, i16_spec);
     require_true(dec_neg1.ok && dec_neg1.value.int_is_signed && dec_neg1.value.int_low == 18446744073709551615u64 && dec_neg1.value.int_high == 18446744073709551615u64);
 
-    let neg128_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+    let neg128_value: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_INT,
         bool_value: false,
         float32_bits: 0u32,
@@ -548,13 +548,13 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
         int_low: 18446744073709551488u64, // -128 two's complement low word
         int_high: 18446744073709551615u64
     };
-    let enc_neg128: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(neg128_val, i16_spec, i8_spec, @mutable out[..]);
-    require_true(enc_neg128.ok && out[0u64] == 128u8);
-    let dec_neg128: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..1u64], i8_spec, i16_spec);
-    require_true(dec_neg128.ok && dec_neg128.value.int_low == neg128_val.int_low && dec_neg128.value.int_high == neg128_val.int_high);
+    let enc_neg128: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(neg128_value, i16_spec, i8_spec, @mutable output[..]);
+    require_true(enc_neg128.ok && output[0u64] == 128u8);
+    let dec_neg128: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@output[..1u64], i8_spec, i16_spec);
+    require_true(dec_neg128.ok && dec_neg128.value.int_low == neg128_value.int_low && dec_neg128.value.int_high == neg128_value.int_high);
 
     // 128 out of range for signed i8 storage; mismatched widths rejected.
-    let pos128_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+    let pos128_value: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_INT,
         bool_value: false,
         float32_bits: 0u32,
@@ -563,13 +563,13 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
         int_low: 128u64,
         int_high: 0u64
     };
-    require_true(!|scnw|::encode_scalar_bytes(pos128_val, i16_spec, i8_spec, @mutable out[..]).ok);
-    require_true(!|scnw|::encode_scalar_bytes(neg_one_val, i16_spec, u8_spec, @mutable out[..]).ok);
+    require_true(!|scnw|::encode_scalar_bytes(pos128_value, i16_spec, i8_spec, @mutable output[..]).ok);
+    require_true(!|scnw|::encode_scalar_bytes(neg_one_value, i16_spec, u8_spec, @mutable output[..]).ok);
     require_true(!|scnw|::decode_scalar_bytes(@ff_two[..], i16_spec, i8_spec).ok);
     require_true(!|scnw|::decode_scalar_bytes(@ff_one[..0u64], i8_spec, i16_spec).ok);
 
     // 128-bit roundtrip.
-    let wide_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+    let wide_value: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_INT,
         bool_value: false,
         float32_bits: 0u32,
@@ -578,22 +578,22 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
         int_low: 11400714819323198485u64,
         int_high: 18446744073709551614u64
     };
-    let enc_128: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(wide_val, i128_spec, i128_spec, @mutable out[..]);
+    let enc_128: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(wide_value, i128_spec, i128_spec, @mutable output[..]);
     require_true(enc_128.ok && enc_128.byte_extent == 16u64);
-    let dec_128: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..], i128_spec, i128_spec);
-    require_true(dec_128.ok && dec_128.value.int_low == wide_val.int_low && dec_128.value.int_high == wide_val.int_high);
+    let dec_128: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@output[..], i128_spec, i128_spec);
+    require_true(dec_128.ok && dec_128.value.int_low == wide_value.int_low && dec_128.value.int_high == wide_value.int_high);
 
     // 3. Non-whole bytes and addresses refused by storage codec; boundary extent admits address (`scalar_codec.rs:250`).
     require_true(!|scnw|::closed_scalar_extent(seven_bit).ok);
     require_true(!|scnw|::closed_scalar_extent(addr64).ok);
     require_true(|scnw|::is_host_address_carrier(addr64));
-    let addr_ext: |scnw|::CodecExtentResult = |scnw|::boundary_scalar_extent(addr64);
-    require_true(addr_ext.ok && addr_ext.byte_extent == 8u64);
-    require_true(!|scnw|::encode_scalar_bytes(pos128_val, i64_spec, addr64, @mutable out[..]).ok);
+    let address_ext: |scnw|::CodecExtentResult = |scnw|::boundary_scalar_extent(addr64);
+    require_true(address_ext.ok && address_ext.byte_extent == 8u64);
+    require_true(!|scnw|::encode_scalar_bytes(pos128_value, i64_spec, addr64, @mutable output[..]).ok);
     require_true(!|scnw|::decode_scalar_bytes(@ff_one[..], addr64, i64_spec).ok);
 
     // Boolean and IEEE scalar round trips.
-    let true_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+    let true_value: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_BOOL,
         bool_value: true,
         float32_bits: 0u32,
@@ -602,10 +602,10 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
         int_low: 0u64,
         int_high: 0u64
     };
-    require_true(|scnw|::encode_scalar_bytes(true_val, bool_spec, bool_spec, @mutable out[..]).ok && out[0u64] == 1u8);
-    require_true(|scnw|::decode_scalar_bytes(@out[..1u64], bool_spec, bool_spec).value.bool_value);
+    require_true(|scnw|::encode_scalar_bytes(true_value, bool_spec, bool_spec, @mutable output[..]).ok && output[0u64] == 1u8);
+    require_true(|scnw|::decode_scalar_bytes(@output[..1u64], bool_spec, bool_spec).value.bool_value);
 
-    let f32_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+    let f32_value: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_F32,
         bool_value: false,
         float32_bits: 1065353216u32,
@@ -614,10 +614,10 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
         int_low: 0u64,
         int_high: 0u64
     };
-    require_true(|scnw|::encode_scalar_bytes(f32_val, f32_spec, f32_spec, @mutable out[..]).ok);
-    require_true(|scnw|::decode_scalar_bytes(@out[..4u64], f32_spec, f32_spec).value.float32_bits == 1065353216u32);
+    require_true(|scnw|::encode_scalar_bytes(f32_value, f32_spec, f32_spec, @mutable output[..]).ok);
+    require_true(|scnw|::decode_scalar_bytes(@output[..4u64], f32_spec, f32_spec).value.float32_bits == 1065353216u32);
 
-    let f64_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+    let f64_value: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
         kind: |scnw|::CODEC_SCALAR_F64,
         bool_value: false,
         float32_bits: 0u32,
@@ -626,8 +626,8 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
         int_low: 0u64,
         int_high: 0u64
     };
-    require_true(|scnw|::encode_scalar_bytes(f64_val, f64_spec, f64_spec, @mutable out[..]).ok);
-    require_true(|scnw|::decode_scalar_bytes(@out[..8u64], f64_spec, f64_spec).value.float64_bits == 4607182418800017408u64);
+    require_true(|scnw|::encode_scalar_bytes(f64_value, f64_spec, f64_spec, @mutable output[..]).ok);
+    require_true(|scnw|::decode_scalar_bytes(@output[..8u64], f64_spec, f64_spec).value.float64_bits == 4607182418800017408u64);
 }
 
 public machine test_native_word_scalar_payload_path_unwrapping_and_cycle_rejection()
@@ -698,7 +698,7 @@ public machine test_native_word_scalar_payload_path_unwrapping_and_cycle_rejecti
             scalar_type_tag: 42u32
         }
     ];
-    let decls: [|scnw|::NativeWordTypeDecl; 7] = [
+    let declarations: [|scnw|::NativeWordTypeDecl; 7] = [
         |scnw|::NativeWordTypeDecl {
             type_id: 1u64,
             shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
@@ -751,33 +751,33 @@ public machine test_native_word_scalar_payload_path_unwrapping_and_cycle_rejecti
     ];
 
     mutable marks: [u8; 7];
-    mutable out_path: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable output_path: [u64; 8] = zero_value::<[u64; 8]>();
     let nested: |scnw|::ScalarPayloadPathResult = |scnw|::resolve_scalar_payload_path(
-        @decls[..],
+        @declarations[..],
         @fields[..],
         1u64,
         42u32,
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable marks[..]
     );
-    require_true(nested.status == |scnw|::PAYLOAD_PATH_OK && nested.path_len == 2u64 && out_path[0u64] == 10u64 && out_path[1u64] == 20u64);
+    require_true(nested.status == |scnw|::PAYLOAD_PATH_OK && nested.path_len == 2u64 && output_path[0u64] == 10u64 && output_path[1u64] == 20u64);
 
     let prim: |scnw|::ScalarPayloadPathResult = |scnw|::resolve_scalar_payload_path(
-        @decls[..],
+        @declarations[..],
         @fields[..],
         6u64,
         42u32,
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable marks[..]
     );
     require_true(prim.status == |scnw|::PAYLOAD_PATH_OK && prim.path_len == 0u64);
 
-    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], @fields[..], 1u64, 99u32, @mutable out_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_SCALAR_MISMATCH);
-    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], @fields[..], 3u64, 42u32, @mutable out_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_CYCLIC);
-    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], @fields[..], 4u64, 42u32, @mutable out_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
-    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], @fields[..], 5u64, 42u32, @mutable out_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
-    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], @fields[..], 7u64, 42u32, @mutable out_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
-    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], @fields[..], 99u64, 42u32, @mutable out_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_TYPE_ABSENT);
+    require_true(|scnw|::resolve_scalar_payload_path(@declarations[..], @fields[..], 1u64, 99u32, @mutable output_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_SCALAR_MISMATCH);
+    require_true(|scnw|::resolve_scalar_payload_path(@declarations[..], @fields[..], 3u64, 42u32, @mutable output_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_CYCLIC);
+    require_true(|scnw|::resolve_scalar_payload_path(@declarations[..], @fields[..], 4u64, 42u32, @mutable output_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
+    require_true(|scnw|::resolve_scalar_payload_path(@declarations[..], @fields[..], 5u64, 42u32, @mutable output_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
+    require_true(|scnw|::resolve_scalar_payload_path(@declarations[..], @fields[..], 7u64, 42u32, @mutable output_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
+    require_true(|scnw|::resolve_scalar_payload_path(@declarations[..], @fields[..], 99u64, 42u32, @mutable output_path[..], @mutable marks[..]).status == |scnw|::PAYLOAD_PATH_ERR_TYPE_ABSENT);
 }
 
 public machine test_c_string_length_admission_original_storage_and_effect_dispatch()
@@ -785,7 +785,7 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
     crashes? Trap
 {
     let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8];
-    let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
+    let strlen_symbol: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
     let u_strlen: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
     let glibc_225: [u8; 11] = [
         71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 46u8, 53u8
@@ -798,9 +798,21 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
         109u8, 115u8, 118u8, 99u8, 114u8, 116u8, 46u8, 100u8, 108u8, 108u8
     ];
     let empty: [u8; 0] = [];
-    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_X64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_sym[..], @glibc_225[..]));
-    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_ARM64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_sym[..], @glibc_217[..]));
-    require_true(!|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_X64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_sym[..], @glibc_217[..]));
+    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_X64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_symbol[..], @glibc_225[..]));
+    require_true(|cstr|::matches_c_string_length_locator(
+        |cstr|::TARGET_LINUX_ARM64,
+        |cstr|::LOCATOR_ELF_VERSIONED,
+        @libc[..],
+        @strlen_symbol[..],
+        @glibc_217[..]
+    ));
+    require_true(!|cstr|::matches_c_string_length_locator(
+        |cstr|::TARGET_LINUX_X64,
+        |cstr|::LOCATOR_ELF_VERSIONED,
+        @libc[..],
+        @strlen_symbol[..],
+        @glibc_217[..]
+    ));
     require_true(|cstr|::matches_c_string_length_locator(
         |cstr|::TARGET_MACOS_ARM64,
         |cstr|::LOCATOR_MACHO_DYLIB_SYMBOL,
@@ -808,7 +820,7 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
         @u_strlen[..],
         @empty[..]
     ));
-    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_WINDOWS_X64, |cstr|::LOCATOR_PE_BY_NAME, @msvcrt[..], @strlen_sym[..], @empty[..]));
+    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_WINDOWS_X64, |cstr|::LOCATOR_PE_BY_NAME, @msvcrt[..], @strlen_symbol[..], @empty[..]));
 
     // Admission: byte scalar loan mode (no layout required, original=true) vs byte array layout mode.
     let layouts: [|cstr|::NativeLayoutEntry; 3] = [
@@ -833,8 +845,8 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
     };
     let loan_adm: |cstr|::CStringLengthAdmissionOutcome = |cstr|::admit_c_string_length_import(byte_loan_in, @layouts[..]);
     require_true(loan_adm.status == |cstr|::CSTR_STATUS_OK && !loan_adm.admitted.has_input_layout);
-    let loan_reqs: |cstr|::StorageRequirementsSpec = |cstr|::c_string_length_storage_requirements(loan_adm.admitted);
-    require_true(loan_reqs.original && loan_reqs.argument_count == 1u64 && loan_reqs.argument_0 == 0u64);
+    let loan_requests: |cstr|::StorageRequirementsSpec = |cstr|::c_string_length_storage_requirements(loan_adm.admitted);
+    require_true(loan_requests.original && loan_requests.argument_count == 1u64 && loan_requests.argument_0 == 0u64);
 
     // Reject non-byte scalar, missing layout, ambiguous layout.
     mutable bad_in: |cstr|::CStringLengthAdmissionInput = byte_loan_in;
@@ -852,7 +864,7 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
 
     // Original storage: fast path on ascending cells starting at Field(7)/FixedIndex(2) -> "hi\0" (length 2),
     // with an unrelated Field(9)/FixedIndex(2) cell interleaved.
-    let segs: [|cstr|::PathSegment; 10] = [
+    let segments: [|cstr|::PathSegment; 10] = [
         |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 7u64 },
         |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: 2u64 },
         |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 7u64 },
@@ -897,7 +909,7 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
         1u64,
         1u64,
         0u64,
-        @segs[..],
+        @segments[..],
         0u64,
         2u64,
         @sorted_cells[..],
@@ -912,7 +924,7 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
         1u64,
         1u64,
         0u64,
-        @segs[..],
+        @segments[..],
         0u64,
         2u64,
         @sorted_cells[..],
@@ -927,10 +939,10 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
         structural_argument_count: 1u64,
         byte_buffer_count: 0u64
     };
-    let empty_cap: [u8; 0] = [];
-    let eff_ok: |cstr|::CStringLengthEffectOutcome = |cstr|::handle_c_string_length_effect(@mutable loan_state, eff_in, @empty_cap[..], 0u64);
+    let empty_capacity: [u8; 0] = [];
+    let eff_ok: |cstr|::CStringLengthEffectOutcome = |cstr|::handle_c_string_length_effect(@mutable loan_state, eff_in, @empty_capacity[..], 0u64);
     require_true(eff_ok.status == |cstr|::CSTR_STATUS_OK && eff_ok.length == 2u64 && !loan_state.has_original_length);
-    require_true(|cstr|::handle_c_string_length_effect(@mutable loan_state, eff_in, @empty_cap[..], 0u64).status == |cstr|::CSTR_ERR_MISSING_ORIGINAL_LENGTH);
+    require_true(|cstr|::handle_c_string_length_effect(@mutable loan_state, eff_in, @empty_capacity[..], 0u64).status == |cstr|::CSTR_ERR_MISSING_ORIGINAL_LENGTH);
 
     // Unsorted fallback path: cells arrive out of order (4, 2, 3) -> sorts and returns length 2.
     let unsorted_cells: [|cstr|::OriginalScalarCell; 3] = [
@@ -954,7 +966,7 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
         }
     ];
     let unsorted_res: |cstr|::TerminatedLengthOutcome = |cstr|::terminated_length_from_original_cells(
-        @segs[..],
+        @segments[..],
         0u64,
         2u64,
         @unsorted_cells[..],
@@ -978,15 +990,15 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
             byte_value: 0u8
         }
     ];
-    require_true(|cstr|::terminated_length_from_original_cells(@segs[..], 0u64, 2u64, @gap_cells[..], 2u64, @mutable scratch[..]).status == |cstr|::CSTR_ERR_UNREADABLE_BYTE);
-    require_true(|cstr|::terminated_length_from_original_cells(@segs[..], 8u64, 2u64, @sorted_cells[..], 4u64, @mutable scratch[..]).status == |cstr|::CSTR_ERR_NOT_ARRAY_ELEMENT);
+    require_true(|cstr|::terminated_length_from_original_cells(@segments[..], 0u64, 2u64, @gap_cells[..], 2u64, @mutable scratch[..]).status == |cstr|::CSTR_ERR_UNREADABLE_BYTE);
+    require_true(|cstr|::terminated_length_from_original_cells(@segments[..], 8u64, 2u64, @sorted_cells[..], 4u64, @mutable scratch[..]).status == |cstr|::CSTR_ERR_NOT_ARRAY_ELEMENT);
 
     // Captured byte-array layout effect path.
-    mutable arr_state: |cstr|::CStringLengthImport = array_adm.admitted;
-    let cap_str: [u8; 5] = [97u8, 98u8, 99u8, 0u8, 100u8];
-    let arr_eff: |cstr|::CStringLengthEffectOutcome = |cstr|::handle_c_string_length_effect(@mutable arr_state, eff_in, @cap_str[..], 5u64);
-    require_true(arr_eff.status == |cstr|::CSTR_STATUS_OK && arr_eff.length == 3u64);
-    require_true(|cstr|::handle_c_string_length_effect(@mutable arr_state, eff_in, @cap_str[..], 3u64).status == |cstr|::CSTR_ERR_MISSING_NUL);
+    mutable array_state: |cstr|::CStringLengthImport = array_adm.admitted;
+    let capacity_str: [u8; 5] = [97u8, 98u8, 99u8, 0u8, 100u8];
+    let array_eff: |cstr|::CStringLengthEffectOutcome = |cstr|::handle_c_string_length_effect(@mutable array_state, eff_in, @capacity_str[..], 5u64);
+    require_true(array_eff.status == |cstr|::CSTR_STATUS_OK && array_eff.length == 3u64);
+    require_true(|cstr|::handle_c_string_length_effect(@mutable array_state, eff_in, @capacity_str[..], 3u64).status == |cstr|::CSTR_ERR_MISSING_NUL);
 }
 
 public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch()
@@ -994,7 +1006,7 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
     crashes? Trap
 {
     let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8];
-    let strtol_sym: [u8; 6] = [115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
+    let strtol_symbol: [u8; 6] = [115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
     let u_strtol: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
     let glibc_225: [u8; 11] = [
         71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 46u8, 53u8
@@ -1041,7 +1053,7 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
         |cstr|::TARGET_LINUX_X64,
         |cstr|::LOCATOR_ELF_VERSIONED,
         @libc[..],
-        @strtol_sym[..],
+        @strtol_symbol[..],
         @glibc_225[..]
     ));
 
@@ -1080,8 +1092,8 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
     };
     let adm: |cstr|::IntegerParsingAdmissionOutcome = |cstr|::admit_integer_parsing_import(good_in, @layouts[..]);
     require_true(adm.status == |cstr|::STRTOL_STATUS_OK && adm.admitted.has_input_layout && adm.admitted.input_layout_id == 100u64 && adm.admitted.output_layout_id == 200u64);
-    let reqs: |cstr|::StorageRequirementsSpec = |cstr|::integer_parsing_storage_requirements();
-    require_true(!reqs.original && reqs.argument_count == 2u64 && reqs.argument_0 == 0u64 && reqs.argument_1 == 1u64);
+    let requests: |cstr|::StorageRequirementsSpec = |cstr|::integer_parsing_storage_requirements();
+    require_true(!requests.original && requests.argument_count == 2u64 && requests.argument_0 == 0u64 && requests.argument_1 == 1u64);
 
     // Reject mutable reference output from shared input, missing output layout, and invalid output plan.
     mutable bad_mut: |cstr|::IntegerParsingAdmissionInput = good_in;
@@ -1110,8 +1122,9 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
         output_plan_valid: true
     };
     let capacity: [u8; 5] = [45u8, 52u8, 50u8, 120u8, 0u8];
-    let ok_res: |cstr|::IntegerParsingEffectOutcome = |cstr|::handle_integer_parsing_effect(adm.admitted, eff, @capacity[..], 5u64, true, -42i64, 3u64);
-    require_true(ok_res.status == |cstr|::STRTOL_STATUS_OK && ok_res.parsed_value == -42i64 && ok_res.endpoint_byte_offset == 3u64 && ok_res.output_access == |cstr|::ACCESS_SHARED_BORROW);
+    let success_result: |cstr|::IntegerParsingEffectOutcome = |cstr|::handle_integer_parsing_effect(adm.admitted, eff, @capacity[..], 5u64, true, -42i64, 3u64);
+    require_true(success_result.status == |cstr|::STRTOL_STATUS_OK && success_result.parsed_value == -42i64 && success_result.endpoint_byte_offset == 3u64
+        && success_result.output_access == |cstr|::ACCESS_SHARED_BORROW);
     // Offset past NUL is rejected.
     require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, eff, @capacity[..], 5u64, true, -42i64, 5u64).status == |cstr|::STRTOL_ERR_INVALID_ENDPOINT);
     // Out-of-i32 base rejected.
@@ -1124,36 +1137,36 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
     satisfies InterpreterHostNumericsTests::run
     crashes? Trap
 {
-    let signed64: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
-        kind: |srec|::SCALAR_KIND_INTEGER,
+    let signed64: |scalar_record|::WordScalarSpec = |scalar_record|::WordScalarSpec {
+        kind: |scalar_record|::SCALAR_KIND_INTEGER,
         has_known_width: true,
         bit_width: 64u16,
         is_signed: true,
         is_address: false
     };
-    let unsigned64: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
-        kind: |srec|::SCALAR_KIND_INTEGER,
+    let unsigned64: |scalar_record|::WordScalarSpec = |scalar_record|::WordScalarSpec {
+        kind: |scalar_record|::SCALAR_KIND_INTEGER,
         has_known_width: true,
         bit_width: 64u16,
         is_signed: false,
         is_address: false
     };
-    let addr64: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
-        kind: |srec|::SCALAR_KIND_INTEGER,
+    let addr64: |scalar_record|::WordScalarSpec = |scalar_record|::WordScalarSpec {
+        kind: |scalar_record|::SCALAR_KIND_INTEGER,
         has_known_width: true,
         bit_width: 64u16,
         is_signed: false,
         is_address: true
     };
-    let param_int: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
-        kind: |srec|::SCALAR_KIND_INTEGER,
+    let parameter_integer: |scalar_record|::WordScalarSpec = |scalar_record|::WordScalarSpec {
+        kind: |scalar_record|::SCALAR_KIND_INTEGER,
         has_known_width: false,
         bit_width: 0u16,
         is_signed: true,
         is_address: false
     };
-    let f64_spec: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
-        kind: |srec|::SCALAR_KIND_F64,
+    let f64_spec: |scalar_record|::WordScalarSpec = |scalar_record|::WordScalarSpec {
+        kind: |scalar_record|::SCALAR_KIND_F64,
         has_known_width: true,
         bit_width: 64u16,
         is_signed: true,
@@ -1161,68 +1174,68 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
     };
 
     // Mirrors `scalar_record.rs` unit tests.
-    require_true(|srec|::c_word_class(signed64) == |srec|::WORD_CLASS_INTEGER);
-    require_true(|srec|::c_word_class(unsigned64) == |srec|::WORD_CLASS_INTEGER);
-    require_true(|srec|::c_word_class(f64_spec) == |srec|::WORD_CLASS_FLOAT);
-    require_true(|srec|::c_word_class(addr64) == |srec|::WORD_CLASS_INVALID);
-    require_true(|srec|::c_word_class(param_int) == |srec|::WORD_CLASS_INVALID);
+    require_true(|scalar_record|::c_word_class(signed64) == |scalar_record|::WORD_CLASS_INTEGER);
+    require_true(|scalar_record|::c_word_class(unsigned64) == |scalar_record|::WORD_CLASS_INTEGER);
+    require_true(|scalar_record|::c_word_class(f64_spec) == |scalar_record|::WORD_CLASS_FLOAT);
+    require_true(|scalar_record|::c_word_class(addr64) == |scalar_record|::WORD_CLASS_INVALID);
+    require_true(|scalar_record|::c_word_class(parameter_integer) == |scalar_record|::WORD_CLASS_INVALID);
 
-    let no_store: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
-        kind: |srec|::FIELD_STORAGE_NONE,
+    let no_store: |scalar_record|::AuthoredScalarFieldStorage = |scalar_record|::AuthoredScalarFieldStorage {
+        kind: |scalar_record|::FIELD_STORAGE_NONE,
         byte_offset: 0u64,
         has_stored_scalar: false,
         stored_scalar: signed64
     };
-    let signed_store_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
-        kind: |srec|::FIELD_STORAGE_SCALAR,
+    let signed_store_8: |scalar_record|::AuthoredScalarFieldStorage = |scalar_record|::AuthoredScalarFieldStorage {
+        kind: |scalar_record|::FIELD_STORAGE_SCALAR,
         byte_offset: 8u64,
         has_stored_scalar: true,
         stored_scalar: signed64
     };
-    let unsigned_store_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
-        kind: |srec|::FIELD_STORAGE_SCALAR,
+    let unsigned_store_8: |scalar_record|::AuthoredScalarFieldStorage = |scalar_record|::AuthoredScalarFieldStorage {
+        kind: |scalar_record|::FIELD_STORAGE_SCALAR,
         byte_offset: 8u64,
         has_stored_scalar: true,
         stored_scalar: unsigned64
     };
-    let direct_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
-        kind: |srec|::FIELD_STORAGE_DIRECT,
+    let direct_8: |scalar_record|::AuthoredScalarFieldStorage = |scalar_record|::AuthoredScalarFieldStorage {
+        kind: |scalar_record|::FIELD_STORAGE_DIRECT,
         byte_offset: 8u64,
         has_stored_scalar: false,
         stored_scalar: signed64
     };
-    let repeated_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
-        kind: |srec|::FIELD_STORAGE_REPEATED,
+    let repeated_8: |scalar_record|::AuthoredScalarFieldStorage = |scalar_record|::AuthoredScalarFieldStorage {
+        kind: |scalar_record|::FIELD_STORAGE_REPEATED,
         byte_offset: 8u64,
         has_stored_scalar: false,
         stored_scalar: signed64
     };
-    require_true(|srec|::has_authored_c_scalar_storage(no_store, 0u64, signed64));
-    require_true(|srec|::has_authored_c_scalar_storage(signed_store_8, 8u64, signed64));
-    require_true(|srec|::has_authored_c_scalar_storage(direct_8, 8u64, signed64));
-    require_true(!|srec|::has_authored_c_scalar_storage(unsigned_store_8, 8u64, signed64));
-    require_true(!|srec|::has_authored_c_scalar_storage(signed_store_8, 0u64, signed64));
-    require_true(!|srec|::has_authored_c_scalar_storage(repeated_8, 8u64, signed64));
-    require_true(!|srec|::has_authored_c_scalar_storage(unsigned_store_8, 8u64, f64_spec));
+    require_true(|scalar_record|::has_authored_c_scalar_storage(no_store, 0u64, signed64));
+    require_true(|scalar_record|::has_authored_c_scalar_storage(signed_store_8, 8u64, signed64));
+    require_true(|scalar_record|::has_authored_c_scalar_storage(direct_8, 8u64, signed64));
+    require_true(!|scalar_record|::has_authored_c_scalar_storage(unsigned_store_8, 8u64, signed64));
+    require_true(!|scalar_record|::has_authored_c_scalar_storage(signed_store_8, 0u64, signed64));
+    require_true(!|scalar_record|::has_authored_c_scalar_storage(repeated_8, 8u64, signed64));
+    require_true(!|scalar_record|::has_authored_c_scalar_storage(unsigned_store_8, 8u64, f64_spec));
 
     // Full `admit_c_word_record` for a 2-field (i64, f64) record returned from (i64, f64).
-    let expected_params: [|srec|::WordScalarSpec; 2] = [signed64, f64_spec];
-    let expected_fields: [|srec|::WordScalarSpec; 2] = [signed64, f64_spec];
-    let f64_store_8: |srec|::AuthoredScalarFieldStorage = |srec|::AuthoredScalarFieldStorage {
-        kind: |srec|::FIELD_STORAGE_SCALAR,
+    let expected_parameters: [|scalar_record|::WordScalarSpec; 2] = [signed64, f64_spec];
+    let expected_fields: [|scalar_record|::WordScalarSpec; 2] = [signed64, f64_spec];
+    let f64_store_8: |scalar_record|::AuthoredScalarFieldStorage = |scalar_record|::AuthoredScalarFieldStorage {
+        kind: |scalar_record|::FIELD_STORAGE_SCALAR,
         byte_offset: 8u64,
         has_stored_scalar: true,
         stored_scalar: f64_spec
     };
-    let rec_fields: [|srec|::RecordFieldDecl; 2] = [
-        |srec|::RecordFieldDecl {
+    let record_fields: [|scalar_record|::RecordFieldDecl; 2] = [
+        |scalar_record|::RecordFieldDecl {
             field_id: 101u64,
             is_erased: false,
             is_scalar_or_ieee_float: true,
             field_scalar: signed64,
             storage: no_store
         },
-        |srec|::RecordFieldDecl {
+        |scalar_record|::RecordFieldDecl {
             field_id: 202u64,
             is_erased: false,
             is_scalar_or_ieee_float: true,
@@ -1231,15 +1244,15 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
         }
     ];
     let app_roots: [u16; 2] = [0u16, 1u16];
-    let native_params: [|srec|::NativeParamEntry; 2] = [
-        |srec|::NativeParamEntry {
+    let native_parameters: [|scalar_record|::NativeParamEntry; 2] = [
+        |scalar_record|::NativeParamEntry {
             native_ordinal: 0u32,
             origin_is_semantic_formal: true,
             formal_ordinal: 0u32,
             shape_is_semantic: true,
             semantic_shape_root: 0u16
         },
-        |srec|::NativeParamEntry {
+        |scalar_record|::NativeParamEntry {
             native_ordinal: 1u32,
             origin_is_semantic_formal: true,
             formal_ordinal: 1u32,
@@ -1247,37 +1260,37 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
             semantic_shape_root: 1u16
         }
     ];
-    let shapes: [|srec|::ValueGraphShape; 3] = [
-        |srec|::ValueGraphShape {
-            value_class: |srec|::BOUNDARY_VALUE_INTEGER,
+    let shapes: [|scalar_record|::ValueGraphShape; 3] = [
+        |scalar_record|::ValueGraphShape {
+            value_class: |scalar_record|::BOUNDARY_VALUE_INTEGER,
             byte_size: 8u16,
             alignment: 8u16,
             first_field: 0u16,
             field_count: 0u16
         },
-        |srec|::ValueGraphShape {
-            value_class: |srec|::BOUNDARY_VALUE_FLOAT,
+        |scalar_record|::ValueGraphShape {
+            value_class: |scalar_record|::BOUNDARY_VALUE_FLOAT,
             byte_size: 8u16,
             alignment: 8u16,
             first_field: 0u16,
             field_count: 0u16
         },
-        |srec|::ValueGraphShape {
-            value_class: |srec|::BOUNDARY_VALUE_RECORD,
+        |scalar_record|::ValueGraphShape {
+            value_class: |scalar_record|::BOUNDARY_VALUE_RECORD,
             byte_size: 16u16,
             alignment: 8u16,
             first_field: 0u16,
             field_count: 2u16
         }
     ];
-    let gfields: [|srec|::ValueGraphField; 2] = [
-        |srec|::ValueGraphField { byte_offset: 0u16, shape_index: 0u16 },
-        |srec|::ValueGraphField { byte_offset: 8u16, shape_index: 1u16 }
+    let gfields: [|scalar_record|::ValueGraphField; 2] = [
+        |scalar_record|::ValueGraphField { byte_offset: 0u16, shape_index: 0u16 },
+        |scalar_record|::ValueGraphField { byte_offset: 8u16, shape_index: 1u16 }
     ];
-    let good_in: |srec|::ScalarRecordAdmissionInput = |srec|::ScalarRecordAdmissionInput {
+    let good_in: |scalar_record|::ScalarRecordAdmissionInput = |scalar_record|::ScalarRecordAdmissionInput {
         result_is_structural: true,
         result_structural_type_id: 77u64,
-        result_multiplicity: |srec|::MULTIPLICITY_AFFINE,
+        result_multiplicity: |scalar_record|::MULTIPLICITY_AFFINE,
         result_qualification_count: 0u64,
         result_projected_qualification_count: 0u64,
         decl_structural_parameter_count: 0u64,
@@ -1285,7 +1298,7 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
         result_type_found: true,
         result_shape_is_record: true,
         result_has_quotient_carrier: false,
-        record_storage_kind: |srec|::RECORD_STORAGE_ORDINARY,
+        record_storage_kind: |scalar_record|::RECORD_STORAGE_ORDINARY,
         has_application: true,
         application_plan_matches_binding: true,
         application_commitment_nonzero: true,
@@ -1298,109 +1311,109 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
         abi_classification_succeeded: true,
         exact_foreign_call_admitted: true
     };
-    mutable out_ids: [u64; 4] = zero_value::<[u64; 4]>();
-    let ok: |srec|::ScalarRecordAdmissionOutcome = |srec|::admit_c_word_record(
+    mutable output_ids: [u64; 4] = zero_value::<[u64; 4]>();
+    let ok: |scalar_record|::ScalarRecordAdmissionOutcome = |scalar_record|::admit_c_word_record(
         good_in,
-        @expected_params[..],
-        @expected_params[..],
-        @rec_fields[..],
+        @expected_parameters[..],
+        @expected_parameters[..],
+        @record_fields[..],
         @expected_fields[..],
         @app_roots[..],
-        @native_params[..],
+        @native_parameters[..],
         @shapes[..],
         @gfields[..],
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
-    require_true(ok.status == |srec|::SCALAR_REC_STATUS_OK && ok.structural_type_id == 77u64 && ok.field_count == 2u64 && out_ids[0u64] == 101u64
-        && out_ids[1u64] == 202u64);
+    require_true(ok.status == |scalar_record|::SCALAR_REC_STATUS_OK && ok.structural_type_id == 77u64 && ok.field_count == 2u64 && output_ids[0u64] == 101u64
+        && output_ids[1u64] == 202u64);
 
     // Reject unresolved TargetLayout, AccessView, missing locator, and swapped native parameters.
-    mutable bad_tl: |srec|::ScalarRecordAdmissionInput = good_in;
-    bad_tl.record_storage_kind = |srec|::RECORD_STORAGE_TARGET_LAYOUT;
-    require_true(|srec|::admit_c_word_record(
+    mutable bad_tl: |scalar_record|::ScalarRecordAdmissionInput = good_in;
+    bad_tl.record_storage_kind = |scalar_record|::RECORD_STORAGE_TARGET_LAYOUT;
+    require_true(|scalar_record|::admit_c_word_record(
         bad_tl,
-        @expected_params[..],
-        @expected_params[..],
-        @rec_fields[..],
+        @expected_parameters[..],
+        @expected_parameters[..],
+        @record_fields[..],
         @expected_fields[..],
         @app_roots[..],
-        @native_params[..],
+        @native_parameters[..],
         @shapes[..],
         @gfields[..],
-        @mutable out_ids[..]
-    ).status == |srec|::SCALAR_REC_ERR_UNRESOLVED_TARGET_LAYOUT);
-    mutable bad_loc: |srec|::ScalarRecordAdmissionInput = good_in;
+        @mutable output_ids[..]
+    ).status == |scalar_record|::SCALAR_REC_ERR_UNRESOLVED_TARGET_LAYOUT);
+    mutable bad_loc: |scalar_record|::ScalarRecordAdmissionInput = good_in;
     bad_loc.binding_has_locator = false;
-    require_true(|srec|::admit_c_word_record(
+    require_true(|scalar_record|::admit_c_word_record(
         bad_loc,
-        @expected_params[..],
-        @expected_params[..],
-        @rec_fields[..],
+        @expected_parameters[..],
+        @expected_parameters[..],
+        @record_fields[..],
         @expected_fields[..],
         @app_roots[..],
-        @native_params[..],
+        @native_parameters[..],
         @shapes[..],
         @gfields[..],
-        @mutable out_ids[..]
-    ).status == |srec|::SCALAR_REC_ERR_APPLICATION_MISMATCH);
-    let swapped_gfields: [|srec|::ValueGraphField; 2] = [
-        |srec|::ValueGraphField { byte_offset: 0u16, shape_index: 1u16 },
-        |srec|::ValueGraphField { byte_offset: 8u16, shape_index: 0u16 }
+        @mutable output_ids[..]
+    ).status == |scalar_record|::SCALAR_REC_ERR_APPLICATION_MISMATCH);
+    let swapped_gfields: [|scalar_record|::ValueGraphField; 2] = [
+        |scalar_record|::ValueGraphField { byte_offset: 0u16, shape_index: 1u16 },
+        |scalar_record|::ValueGraphField { byte_offset: 8u16, shape_index: 0u16 }
     ];
-    require_true(|srec|::admit_c_word_record(
+    require_true(|scalar_record|::admit_c_word_record(
         good_in,
-        @expected_params[..],
-        @expected_params[..],
-        @rec_fields[..],
+        @expected_parameters[..],
+        @expected_parameters[..],
+        @record_fields[..],
         @expected_fields[..],
         @app_roots[..],
-        @native_params[..],
+        @native_parameters[..],
         @shapes[..],
         @swapped_gfields[..],
-        @mutable out_ids[..]
-    ).status == |srec|::SCALAR_REC_ERR_NATIVE_FIELD_GEOMETRY);
+        @mutable output_ids[..]
+    ).status == |scalar_record|::SCALAR_REC_ERR_NATIVE_FIELD_GEOMETRY);
 }
 
 public machine test_wired_all_numerics_entrypoints()
     satisfies InterpreterHostNumericsTests::run
     crashes? Trap
 {
-    let aff: |affine|::AffineTransformImport = |num_ep|::num_empty_affine_import();
+    let aff: |affine|::AffineTransformImport = |numerics|::num_empty_affine_import();
     require_true(aff.structural_type_id == 0u64);
-    let abs_out: |cword|::CIntegerWordEvalOutcome = |num_ep|::num_evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, -9i64);
-    require_true(abs_out.status == |cword|::C_INT_STATUS_OK_SCALAR && abs_out.value == 9i64);
-    let cstr_imp: |cstr|::CStringLengthImport = |num_ep|::num_empty_c_string_length_import();
+    let absolute_output: |cword|::CIntegerWordEvalOutcome = |numerics|::num_evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, -9i64);
+    require_true(absolute_output.status == |cword|::C_INT_STATUS_OK_SCALAR && absolute_output.value == 9i64);
+    let cstr_imp: |cstr|::CStringLengthImport = |numerics|::num_empty_c_string_length_import();
     require_true(!cstr_imp.has_input_layout && cstr_imp.input_layout_id == 0u64);
-    let div_ok: |idiv|::IntegerDivisionEvalOutcome = |num_ep|::num_evaluate_host_integer_division(17i64, 5i64);
+    let div_ok: |integer_division|::IntegerDivisionEvalOutcome = |numerics|::num_evaluate_host_integer_division(17i64, 5i64);
     require_true(div_ok.defined && div_ok.quotient == 3i64 && div_ok.remainder == 2i64);
-    let div_zero: |idiv|::IntegerDivisionEvalOutcome = |num_ep|::num_evaluate_host_integer_division(17i64, 0i64);
+    let div_zero: |integer_division|::IntegerDivisionEvalOutcome = |numerics|::num_evaluate_host_integer_division(17i64, 0i64);
     require_true(!div_zero.defined);
-    let ext: |scnw|::CodecExtentResult = |num_ep|::num_closed_scalar_extent(|scnw|::ScalarCarrierSpec {
+    let extent: |scnw|::CodecExtentResult = |numerics|::num_closed_scalar_extent(|scnw|::ScalarCarrierSpec {
         kind: |scnw|::CODEC_SCALAR_INT,
         is_closed: true,
         is_address: false,
         is_signed: false,
         bit_width: 64u16
     });
-    require_true(ext.ok && ext.byte_extent == 8u64);
-    let wc: u8 = |num_ep|::num_c_word_class(|srec|::WordScalarSpec {
-        kind: |srec|::SCALAR_KIND_INTEGER,
+    require_true(extent.ok && extent.byte_extent == 8u64);
+    let wc: u8 = |numerics|::num_c_word_class(|scalar_record|::WordScalarSpec {
+        kind: |scalar_record|::SCALAR_KIND_INTEGER,
         has_known_width: true,
         bit_width: 64u16,
         is_signed: false,
         is_address: false
     });
-    require_true(wc == |srec|::WORD_CLASS_INTEGER);
+    require_true(wc == |scalar_record|::WORD_CLASS_INTEGER);
 }
 
 machine build_deep_payload_chain(
-    decls: @mutable [|scnw|::NativeWordTypeDecl],
+    declarations: @mutable [|scnw|::NativeWordTypeDecl],
     fields: @mutable [|scnw|::NativeWordFieldDecl],
     dirty_marks: @mutable [u8],
     chain_cursor: u64,
     chain_depth: u64
 )
-    requires chain_depth == 80u64 && decls.length >= 80u64 && fields.length >= 80u64 && dirty_marks.length >= 80u64 && chain_cursor <= chain_depth
+    requires chain_depth == 80u64 && declarations.length >= 80u64 && fields.length >= 80u64 && dirty_marks.length >= 80u64 && chain_cursor <= chain_depth
     terminates by chain_depth - chain_cursor
 {
     match chain_cursor < chain_depth {
@@ -1408,7 +1421,7 @@ machine build_deep_payload_chain(
         true -> {
             let type_id: u64 = 1000u64 + chain_cursor;
             let field_id: u64 = 5000u64 + chain_cursor;
-            decls[chain_cursor] = |scnw|::NativeWordTypeDecl {
+            declarations[chain_cursor] = |scnw|::NativeWordTypeDecl {
                 type_id: type_id,
                 shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
                 primitive_scalar_tag: 0u32,
@@ -1434,7 +1447,7 @@ machine build_deep_payload_chain(
                 }
             };
             dirty_marks[chain_cursor] = 1u8;
-            build_deep_payload_chain(decls, fields, dirty_marks, chain_cursor + 1u64, chain_depth)
+            build_deep_payload_chain(declarations, fields, dirty_marks, chain_cursor + 1u64, chain_depth)
         }
     };
 }
@@ -1443,42 +1456,42 @@ public machine test_resolve_scalar_payload_path_deep_chain()
     satisfies InterpreterHostNumericsTests::run
     crashes? Trap
 {
-    mutable decls: [|scnw|::NativeWordTypeDecl; 80];
+    mutable declarations: [|scnw|::NativeWordTypeDecl; 80];
     mutable fields: [|scnw|::NativeWordFieldDecl; 80];
     mutable visited_marks: [u8; 80];
-    mutable out_path: [u64; 80];
-    build_deep_payload_chain(@mutable decls[..], @mutable fields[..], @mutable visited_marks[..], 0u64, 80u64);
+    mutable output_path: [u64; 80];
+    build_deep_payload_chain(@mutable declarations[..], @mutable fields[..], @mutable visited_marks[..], 0u64, 80u64);
 
     // An 80-deep wrapper chain resolves through facade even with dirty `visited_marks`.
-    let deep_ok: |scnw|::ScalarPayloadPathResult = |num_ep|::num_resolve_scalar_payload_path(
-        @decls[..],
+    let deep_ok: |scnw|::ScalarPayloadPathResult = |numerics|::num_resolve_scalar_payload_path(
+        @declarations[..],
         @fields[..],
         1000u64,
         42u32,
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable visited_marks[..]
     );
-    require_true(deep_ok.status == |scnw|::PAYLOAD_PATH_OK && deep_ok.path_len == 80u64 && out_path[0u64] == 5000u64 && out_path[79u64] == 5079u64);
+    require_true(deep_ok.status == |scnw|::PAYLOAD_PATH_OK && deep_ok.path_len == 80u64 && output_path[0u64] == 5000u64 && output_path[79u64] == 5079u64);
 
     // Undersized `visited_marks` (79 bytes for 80 decls) fails closed.
-    let short_marks: |scnw|::ScalarPayloadPathResult = |num_ep|::num_resolve_scalar_payload_path(
-        @decls[..],
+    let short_marks: |scnw|::ScalarPayloadPathResult = |numerics|::num_resolve_scalar_payload_path(
+        @declarations[..],
         @fields[..],
         1000u64,
         42u32,
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable visited_marks[0u64..79u64]
     );
     require_true(short_marks.status == |scnw|::PAYLOAD_PATH_ERR_CAPACITY && short_marks.path_len == 0u64);
 
     // A chain that consumes every available declaration can still end in an absent type.
     visited_marks[79u64] = 77u8;
-    let missing: |scnw|::ScalarPayloadPathResult = |num_ep|::num_resolve_scalar_payload_path(
-        @decls[0u64..79u64],
+    let missing: |scnw|::ScalarPayloadPathResult = |numerics|::num_resolve_scalar_payload_path(
+        @declarations[0u64..79u64],
         @fields[..],
         1000u64,
         42u32,
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable visited_marks[..]
     );
     require_true(missing.status == |scnw|::PAYLOAD_PATH_ERR_TYPE_ABSENT && missing.path_len == 0u64 && visited_marks[79u64] == 77u8);
@@ -1486,44 +1499,44 @@ public machine test_resolve_scalar_payload_path_deep_chain()
     // Follow the last field back to an already visited declaration.
     fields[79u64].field_kind = |scnw|::PAYLOAD_FIELD_STRUCTURAL;
     fields[79u64].child_type_id = 1010u64;
-    let deep_cycle: |scnw|::ScalarPayloadPathResult = |num_ep|::num_resolve_scalar_payload_path(
-        @decls[..],
+    let deep_cycle: |scnw|::ScalarPayloadPathResult = |numerics|::num_resolve_scalar_payload_path(
+        @declarations[..],
         @fields[..],
         1000u64,
         42u32,
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable visited_marks[..]
     );
     require_true(deep_cycle.status == |scnw|::PAYLOAD_PATH_ERR_CYCLIC && deep_cycle.path_len == 0u64);
 }
 
 machine fill_rev_cstr_cells_loop(
-    segs: @mutable [|cstr|::PathSegment],
+    segments: @mutable [|cstr|::PathSegment],
     cells: @mutable [|cstr|::OriginalScalarCell],
     count: u64,
     index: u64
 )
-    requires index <= count && count <= 64u64 && segs.length >= 128u64 && count <= cells.length
+    requires index <= count && count <= 64u64 && segments.length >= 128u64 && count <= cells.length
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
             let rev: u64 = count - 1u64 - index;
-            let seg_pos: u64 = index * 2u64;
-            segs[seg_pos] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 1u64 };
-            segs[seg_pos + 1u64] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: rev };
-            let byte_val: u8 = match rev == 63u64 {
+            let segment_position: u64 = index * 2u64;
+            segments[segment_position] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 1u64 };
+            segments[segment_position + 1u64] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: rev };
+            let byte_value: u8 = match rev == 63u64 {
                 true -> 0u8,
                 false -> 65u8
             };
             cells[index] = |cstr|::OriginalScalarCell {
-                path_start: seg_pos,
+                path_start: segment_position,
                 path_len: 2u64,
                 is_unsigned_8bit: true,
-                byte_value: byte_val
+                byte_value: byte_value
             };
-            fill_rev_cstr_cells_loop(segs, cells, count, index + 1u64)
+            fill_rev_cstr_cells_loop(segments, cells, count, index + 1u64)
         }
     };
 }
@@ -1533,26 +1546,26 @@ public machine test_c_string_length_reverse_ordered_64_cells_heapsort()
     crashes? Trap
 {
     // 64 cells stored in reverse element-index order (63..0), with NUL at index 63 -> length 63.
-    mutable segs: [|cstr|::PathSegment; 128];
+    mutable segments: [|cstr|::PathSegment; 128];
     mutable cells: [|cstr|::OriginalScalarCell; 64];
-    fill_rev_cstr_cells_loop(@mutable segs[..], @mutable cells[..], 64u64, 0u64);
+    fill_rev_cstr_cells_loop(@mutable segments[..], @mutable cells[..], 64u64, 0u64);
     mutable scratch: [|cstr|::IndexedByteCell; 64];
 
     // Start path is cell 63's path (index 0).
-    let ok_res: |cstr|::TerminatedLengthOutcome = |cstr|::terminated_length_from_original_cells(
-        @segs[..],
+    let success_result: |cstr|::TerminatedLengthOutcome = |cstr|::terminated_length_from_original_cells(
+        @segments[..],
         126u64,
         2u64,
         @cells[..],
         64u64,
         @mutable scratch[..]
     );
-    require_true(ok_res.status == |cstr|::CSTR_STATUS_OK && ok_res.length == 63u64);
+    require_true(success_result.status == |cstr|::CSTR_STATUS_OK && success_result.length == 63u64);
 
     // Replacing the NUL terminator at index 63 with 'B' must fail closed with CSTR_ERR_MISSING_NUL.
     cells[0u64].byte_value = 66u8;
     let missing_nul: |cstr|::TerminatedLengthOutcome = |cstr|::terminated_length_from_original_cells(
-        @segs[..],
+        @segments[..],
         126u64,
         2u64,
         @cells[..],

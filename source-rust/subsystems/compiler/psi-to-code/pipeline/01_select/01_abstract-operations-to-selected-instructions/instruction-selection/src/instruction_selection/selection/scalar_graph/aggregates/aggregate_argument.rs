@@ -410,7 +410,7 @@ pub(crate) fn transport(
             let pointer_offset = source_offset
                 .checked_sub(pointer_byte_offset)
                 .ok_or_else(SelectedInstructionError::custody)?;
-            let src_ptr = if pointer_offset == 0 {
+            let source_pointer = if pointer_offset == 0 {
                 base_ptr
             } else {
                 let shifted =
@@ -423,13 +423,18 @@ pub(crate) fn transport(
                 )?;
                 shifted
             };
-            let (slot, out_addr) = outgoing.ok_or_else(SelectedInstructionError::custody)?;
-            let dst_ptr = if stack_offset == 0 {
-                out_addr
+            let (slot, out_address) = outgoing.ok_or_else(SelectedInstructionError::custody)?;
+            let destination_pointer = if stack_offset == 0 {
+                out_address
             } else {
                 let shifted =
                     super::super::structural::transport_register(builder, place, stack_offset)?;
-                builder.emit_address_offset(stack_offset, out_addr, shifted, Default::default())?;
+                builder.emit_address_offset(
+                    stack_offset,
+                    out_address,
+                    shifted,
+                    Default::default(),
+                )?;
                 shifted
             };
             let count = super::super::structural::transport_register(builder, place, 0)?;
@@ -447,7 +452,7 @@ pub(crate) fn transport(
             );
             let operands = crate::instruction_selection::selection::extent_copy::bulk_operands(
                 instruction,
-                [src_ptr, dst_ptr, count],
+                [source_pointer, destination_pointer, count],
                 copy_bytes_key,
                 builder.catalog,
                 &mut builder.registers,
@@ -511,7 +516,7 @@ pub(crate) fn transport(
             && stack_offset.is_none()
             && register.is_some()
         {
-            if let Some((src_ptr, src_disp)) = prepared_pointer {
+            if let Some((source_pointer, src_disp)) = prepared_pointer {
                 let load128_key = builder
                     .constraints
                     .packed_load_128
@@ -548,7 +553,7 @@ pub(crate) fn transport(
                         byte_offset: src_disp,
                     },
                     load128_key,
-                    &[src_ptr, value],
+                    &[source_pointer, value],
                     Default::default(),
                 )?;
                 registers.push(value);
@@ -590,7 +595,7 @@ pub(crate) fn transport(
         }
         if byte_size == 32
             && let Some((load256_key, store256_key)) = vector256_stack_keys
-            && let Some((src_ptr, src_disp)) = prepared_pointer
+            && let Some((source_pointer, src_disp)) = prepared_pointer
             && let Some(stack_offset) = stack_offset
         {
             let value =
@@ -625,12 +630,12 @@ pub(crate) fn transport(
                     byte_offset: src_disp,
                 },
                 load256_key,
-                &[src_ptr, value],
+                &[source_pointer, value],
                 Default::default(),
             )?;
             let (slot, address) = outgoing.ok_or_else(|| SelectedInstructionError::custody())?;
             let pointer_provenance = super::super::structural::provenance_for(builder, operation);
-            let (address, dst_disp) = super::super::structural::displaced_memory_pointer(
+            let (address, destination_disp) = super::super::structural::displaced_memory_pointer(
                 builder,
                 place,
                 address,
@@ -648,7 +653,7 @@ pub(crate) fn transport(
             )?;
             builder.emit(
                 selected_instructions::SelectedInstructionKind::PackedStore256 {
-                    byte_offset: dst_disp,
+                    byte_offset: destination_disp,
                 },
                 store256_key,
                 &[address, value],
@@ -658,7 +663,7 @@ pub(crate) fn transport(
         }
         if byte_size == 16
             && let Some((load128_key, store128_key)) = vector128_stack_keys
-            && let Some((src_ptr, src_disp)) = prepared_pointer
+            && let Some((source_pointer, src_disp)) = prepared_pointer
             && let Some(stack_offset) = stack_offset
         {
             let value =
@@ -693,12 +698,12 @@ pub(crate) fn transport(
                     byte_offset: src_disp,
                 },
                 load128_key,
-                &[src_ptr, value],
+                &[source_pointer, value],
                 Default::default(),
             )?;
             let (slot, address) = outgoing.ok_or_else(|| SelectedInstructionError::custody())?;
             let pointer_provenance = super::super::structural::provenance_for(builder, operation);
-            let (address, dst_disp) = super::super::structural::displaced_memory_pointer(
+            let (address, destination_disp) = super::super::structural::displaced_memory_pointer(
                 builder,
                 place,
                 address,
@@ -716,7 +721,7 @@ pub(crate) fn transport(
             )?;
             builder.emit(
                 selected_instructions::SelectedInstructionKind::PackedStore128 {
-                    byte_offset: dst_disp,
+                    byte_offset: destination_disp,
                 },
                 store128_key,
                 &[address, value],

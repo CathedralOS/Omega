@@ -164,7 +164,7 @@ fn name_pool_and_parent_name_index_preserve_forward_reverse_and_overload_order()
         let name_id = index.names.intern(&name);
         assert_eq!(index.names.lookup(&name), Some(name_id));
         assert_eq!(index.names.intern(&name), name_id);
-        let sym = index.insert_symbol(
+        let symbol = index.insert_symbol(
             SideTableSymbolKind::Data,
             Some(module),
             name_id,
@@ -174,11 +174,11 @@ fn name_pool_and_parent_name_index_preserve_forward_reverse_and_overload_order()
         );
         assert_eq!(
             index.find_direct_child_in_namespace(module, name_id, NS_TYPE),
-            Some(sym)
+            Some(symbol)
         );
         assert_eq!(
             index.find_public_direct_child_in_namespace(module, name_id, NS_TYPE),
-            (i % 2 == 0).then_some(sym)
+            (i % 2 == 0).then_some(symbol)
         );
     }
 
@@ -223,11 +223,11 @@ fn name_pool_and_parent_name_index_preserve_forward_reverse_and_overload_order()
     );
 
     // Overload selection by arity must resolve unique match and reject ties.
-    let fn_name = index.names.intern("overloaded");
+    let function_name = index.names.intern("overloaded");
     let m1 = index.insert_symbol(
         SideTableSymbolKind::Machine,
         Some(module),
-        fn_name,
+        function_name,
         SourceId(1),
         true,
         None,
@@ -236,7 +236,7 @@ fn name_pool_and_parent_name_index_preserve_forward_reverse_and_overload_order()
     let m2 = index.insert_symbol(
         SideTableSymbolKind::Machine,
         Some(module),
-        fn_name,
+        function_name,
         SourceId(1),
         true,
         None,

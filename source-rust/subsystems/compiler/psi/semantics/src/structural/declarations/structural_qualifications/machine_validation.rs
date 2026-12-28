@@ -1434,7 +1434,7 @@ fn argument_memberships(
         }
         && !field_qual.value_type.qualifications.is_empty()
     {
-        let value_decl = terminal_psi::ValueDeclaration {
+        let value_declaration = terminal_psi::ValueDeclaration {
             id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
             scalar_type: field_qual.value_type.scalar_type,
             qualifications: field_qual.value_type.qualifications,
@@ -1444,7 +1444,7 @@ fn argument_memberships(
             module.types.structural_domains.iter(),
             &module.types.scalar_qualifications,
             carrier,
-            &value_decl,
+            &value_declaration,
         ) else {
             return malformed(
                 places.machine(),

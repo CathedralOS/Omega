@@ -327,7 +327,10 @@ fn selected_call_inlining_produces_identical_executables_across_processes() {
     let _ = std::fs::remove_dir_all(&directory);
     assert_eq!(first.len(), second.len());
     assert_eq!(
-        first.iter().zip(&second).position(|(a, b)| a != b),
+        first
+            .iter()
+            .zip(&second)
+            .position(|(first_byte, second_byte)| first_byte != second_byte),
         None,
         "first differing executable byte"
     );
@@ -530,13 +533,15 @@ fn multi_target_multi_root_project_passes_stage_validators_and_agrees_with_psi_o
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        let native_exe = outputs
+        let native_executable = outputs
             .path()
             .join("linux_x86_64/scalar_contract_route_exit");
-        let native = Command::new(&native_exe)
+        let native = Command::new(&native_executable)
             .stdin(std::process::Stdio::null())
             .output()
-            .unwrap_or_else(|err| panic!("failed to run {}: {err}", native_exe.display()));
+            .unwrap_or_else(|error| {
+                panic!("failed to run {}: {error}", native_executable.display())
+            });
         assert_eq!(
             native.status.code(),
             psi.status.code(),

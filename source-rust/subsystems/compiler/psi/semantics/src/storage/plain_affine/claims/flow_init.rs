@@ -57,11 +57,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         let entry_by_place: Option<arena::FlatFnvMap<u64, Vec<usize>>> = if entry_claims.len() > 8 {
             let mut map: arena::FlatFnvMap<u64, Vec<usize>> =
                 arena::FlatFnvMap::with_capacity(entry_claims.len());
-            for (row_idx, row) in entry_claims.iter().enumerate() {
+            for (row_index, row) in entry_claims.iter().enumerate() {
                 if let Some(bucket) = map.get_mut(row.input.get()) {
-                    bucket.push(row_idx);
+                    bucket.push(row_index);
                 } else {
-                    map.insert(row.input.get(), vec![row_idx]);
+                    map.insert(row.input.get(), vec![row_index]);
                 }
             }
             Some(map)
@@ -76,8 +76,8 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     .map(|indices| {
                         indices
                             .iter()
-                            .map(|&row_idx| {
-                                let row = &entry_claims[row_idx];
+                            .map(|&row_index| {
+                                let row = &entry_claims[row_index];
                                 Binding {
                                     claim: row.claim,
                                     path: row.path.clone(),
@@ -117,11 +117,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             if mode != Mode::Publish && machine.block_entry_claims.len() > 8 {
                 let mut map: arena::FlatFnvMap<u64, Vec<usize>> =
                     arena::FlatFnvMap::with_capacity(machine.block_entry_claims.len());
-                for (row_idx, row) in machine.block_entry_claims.iter().enumerate() {
+                for (row_index, row) in machine.block_entry_claims.iter().enumerate() {
                     if let Some(bucket) = map.get_mut(row.input.get()) {
-                        bucket.push(row_idx);
+                        bucket.push(row_index);
                     } else {
-                        map.insert(row.input.get(), vec![row_idx]);
+                        map.insert(row.input.get(), vec![row_index]);
                     }
                 }
                 Some(map)
@@ -153,8 +153,8 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             .map(|indices| {
                                 indices
                                     .iter()
-                                    .map(|&row_idx| {
-                                        let row = &machine.block_entry_claims[row_idx];
+                                    .map(|&row_index| {
+                                        let row = &machine.block_entry_claims[row_index];
                                         Binding {
                                             claim: row.claim,
                                             path: row.path.clone(),

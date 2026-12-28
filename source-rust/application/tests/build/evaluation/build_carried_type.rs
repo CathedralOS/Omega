@@ -45,7 +45,7 @@ machine build(builder: @mutable BuildPlan) {
     );
     let root = scratch.path().join("consumer");
     let compile = |arguments: &[&str], observation| {
-        let main = format!(
+        let main_source = format!(
             r#"use {{packet_api}}/main.omg as packet_api;
                    machine main() crashes? Trap {{
                        let observed: u32 = {observation};
@@ -54,7 +54,7 @@ machine build(builder: @mutable BuildPlan) {
                        machine wrong() crashes Trap {{ crash Trap; }}
                    }}"#
         );
-        project::write(&root, &[("main.omg", &main)]);
+        project::write(&root, &[("main.omg", &main_source)]);
         Command::new(env!("CARGO_BIN_EXE_omega"))
             .current_dir(&root)
             .args(arguments)

@@ -385,42 +385,52 @@ mod tests {
 
     #[test]
     fn block_domain_at_handles_sorted_hits_gaps_and_unsorted_fallback() {
-        let b0 = BlockPointDomain {
+        let first_domain = BlockPointDomain {
             block: SelectedBlockId(0),
             source_block: BlockId::new(1).unwrap(),
             start: LiveRangePoint(0),
             end: LiveRangePoint(4),
         };
-        let b1 = BlockPointDomain {
+        let second_domain = BlockPointDomain {
             block: SelectedBlockId(1),
             source_block: BlockId::new(2).unwrap(),
             start: LiveRangePoint(6),
             end: LiveRangePoint(10),
         };
-        let sorted = ranges_with_domains(vec![b0, b1]);
+        let sorted = ranges_with_domains(vec![first_domain, second_domain]);
         assert_eq!(
-            sorted.block_domain_at(LiveRangePoint(0)).map(|d| d.block),
+            sorted
+                .block_domain_at(LiveRangePoint(0))
+                .map(|domain| domain.block),
             Some(SelectedBlockId(0))
         );
         assert_eq!(
-            sorted.block_domain_at(LiveRangePoint(3)).map(|d| d.block),
+            sorted
+                .block_domain_at(LiveRangePoint(3))
+                .map(|domain| domain.block),
             Some(SelectedBlockId(0))
         );
         assert_eq!(sorted.block_domain_at(LiveRangePoint(4)), None);
         assert_eq!(sorted.block_domain_at(LiveRangePoint(5)), None);
         assert_eq!(
-            sorted.block_domain_at(LiveRangePoint(6)).map(|d| d.block),
+            sorted
+                .block_domain_at(LiveRangePoint(6))
+                .map(|domain| domain.block),
             Some(SelectedBlockId(1))
         );
         assert_eq!(sorted.block_domain_at(LiveRangePoint(10)), None);
 
-        let unsorted = ranges_with_domains(vec![b1, b0]);
+        let unsorted = ranges_with_domains(vec![second_domain, first_domain]);
         assert_eq!(
-            unsorted.block_domain_at(LiveRangePoint(2)).map(|d| d.block),
+            unsorted
+                .block_domain_at(LiveRangePoint(2))
+                .map(|domain| domain.block),
             Some(SelectedBlockId(0))
         );
         assert_eq!(
-            unsorted.block_domain_at(LiveRangePoint(8)).map(|d| d.block),
+            unsorted
+                .block_domain_at(LiveRangePoint(8))
+                .map(|domain| domain.block),
             Some(SelectedBlockId(1))
         );
         assert_eq!(unsorted.block_domain_at(LiveRangePoint(5)), None);

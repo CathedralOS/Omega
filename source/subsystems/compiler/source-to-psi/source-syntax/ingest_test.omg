@@ -1,11 +1,11 @@
 // Exercise Stage 01 with the same Stage 00 stream as source_syntax::parse_text.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {omega_source_text}/source_text.omg as src;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {omega_source_text}/source_text.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as signatures;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/owner.omg;
@@ -15,13 +15,13 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted;
 use {source_parser_token_input}/token_input.omg as input;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_contracts}/effects_and_clauses.omg as clauses;
 use {stage01_parameters_and_properties}/type_and_binding_properties.omg as props;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -260,7 +260,7 @@ machine parse_import(
     crashes? Trap
 {
     let first: |input|::ParserCursor = lex(source, stream);
-    mutable members: [|ids|::Identifier; 1];
+    mutable members: [|identifiers|::Identifier; 1];
     |imports|::parse_use_item(source, stream, |input|::cursor_advance(stream, first), @mutable members[..], 0u32, 1u32)
 }
 
@@ -511,26 +511,26 @@ public machine test_parse_text_refuses_retired_and_public_roots()
         },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
-            let mod_res: |syntax|::ParseResult = |syntax|::parse_text("module legacy", @mutable text);
+            let module_result: |syntax|::ParseResult = |syntax|::parse_text("module legacy", @mutable text);
             check(
-                match mod_res {
+                match module_result {
                     |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
                     _ -> false
                 }
             );
             check(text.roots.count == 0);
 
-            let tgt_res: |syntax|::ParseResult = |syntax|::parse_text("target linux_x86_64", @mutable text);
+            let target_result: |syntax|::ParseResult = |syntax|::parse_text("target linux_x86_64", @mutable text);
             check(
-                match tgt_res {
+                match target_result {
                     |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
                     _ -> false
                 }
             );
 
-            let breq_res: |syntax|::ParseResult = |syntax|::parse_text("boundary requirement Foo", @mutable text);
+            let breq_result: |syntax|::ParseResult = |syntax|::parse_text("boundary requirement Foo", @mutable text);
             check(
-                match breq_res {
+                match breq_result {
                     |syntax|::ParseResult::Parse { error } -> error.start == 9 && error.end == 20,
                     _ -> false
                 }
@@ -565,7 +565,7 @@ public machine test_data_members_fill_across_declarations()
             mutable source: [u8; 10240];
             let declarations: u64 = |trees|::DATA_MEMBER_CAPACITY / 8;
             let full: u64 = variants(@mutable source[..], 0, declarations);
-            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data Extra { value: u8; }");
+            let extra: u64 = |source_text|::append_bytes(@mutable source[..], full, "data Extra { value: u8; }");
             check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
             check(file.roots.count == 0 && file.roots.tables.data_member_count == 0);
             check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
@@ -612,9 +612,9 @@ public machine test_data_members_fill_across_declarations()
             terminates by remaining
             requires remaining != 0
         {
-            let prefix: u64 = |src|::append_bytes(output, start, "data D");
-            let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
-            let next: u64 = |src|::append_bytes(output, name, " { case A; case B; case C; case D; case E; case F; case G; case H; } ");
+            let prefix: u64 = |source_text|::append_bytes(output, start, "data D");
+            let name: u64 = |source_text|::append_u64_decimal(output, prefix, remaining);
+            let next: u64 = |source_text|::append_bytes(output, name, " { case A; case B; case C; case D; case E; case F; case G; case H; } ");
             variants(output, next, remaining - 1)
         }
     }
@@ -696,14 +696,14 @@ public machine test_capability_field_spans_and_qualified_types()
                 _ -> check(false)
             };
             match |trees|::tables_capability_members_get(@file.roots.tables, 0) {
-                |decl|::CapabilityMember::Field { name, type_reference } -> {
+                |declarations|::CapabilityMember::Field { name, type_reference } -> {
                     check(name.source_span.span.start == 15 && name.source_span.span.end == 20);
                     check(type_reference.arena_index == 1 && type_reference.generation == 1);
                 },
                 _ -> check(false)
             };
             match |trees|::tables_capability_members_get(@file.roots.tables, 1) {
-                |decl|::CapabilityMember::Field { name, type_reference } -> {
+                |declarations|::CapabilityMember::Field { name, type_reference } -> {
                     check(type_reference.arena_index == 3 && |types|::tref_nodes_get(@file.roots.tables.type_references, 2) in |types|::TypeReferenceNode::FixedArray);
                 },
                 _ -> check(false)
@@ -784,16 +784,16 @@ public machine test_capability_state_member_boundaries()
         check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
         check(file.roots.tables.capability_member_count == 3 && file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 3);
         match |trees|::tables_capability_members_get(@file.roots.tables, 0) {
-            |decl|::CapabilityMember::State { name, contracts,.. } -> {
+            |declarations|::CapabilityMember::State { name, contracts,.. } -> {
                 check(name.source_span.span.start == 27 && contracts.start.arena_index == 1 && contracts.count == 2);
             },
             _ -> check(false)
         };
         match |trees|::tables_capability_members_get(@file.roots.tables, 1) {
-            |decl|::CapabilityMember::State { contracts,.. } -> check(contracts.start.arena_index == 3 && contracts.count == 1),
+            |declarations|::CapabilityMember::State { contracts,.. } -> check(contracts.start.arena_index == 3 && contracts.count == 1),
             _ -> check(false)
         };
-        check(|trees|::tables_capability_members_get(@file.roots.tables, 2) in |decl|::CapabilityMember::Field);
+        check(|trees|::tables_capability_members_get(@file.roots.tables, 2) in |declarations|::CapabilityMember::Field);
         check(|signatures|::clause_items_get(@file.roots.clauses, 0).kind in |signatures|::ClauseKind::Requires);
         check(|signatures|::clause_items_get(@file.roots.clauses, 1).kind in |signatures|::ClauseKind::Ensures);
         check(|signatures|::clause_items_get(@file.roots.clauses, 2).kind in |signatures|::ClauseKind::Requires);
@@ -814,7 +814,7 @@ public machine test_capability_signatures_and_contract_facts()
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.tables.capability_member_count == 4);
             match |trees|::tables_capability_members_get(@file.roots.tables, 1) {
-                |decl|::CapabilityMember::State { parameters, return_type, contracts,.. } -> {
+                |declarations|::CapabilityMember::State { parameters, return_type, contracts,.. } -> {
                     check(parameters.start.arena_index == 1 && parameters.start.generation == 1 && parameters.count == 1);
                     check(return_type.arena_index == 3 && return_type.generation == 1 && contracts.count == 2);
                 },
@@ -901,10 +901,10 @@ public machine test_root_constants_fill_the_file_and_rewind()
             let capacity: u64 = |parser|::ROOT_ITEM_CAPACITY;
             let full: u64 = write_constants(@mutable source[..], 0, capacity);
             // Even at capacity a dangling modifier is a syntax error.
-            let dangling: u64 = |src|::append_bytes(@mutable source[..], full, "public");
+            let dangling: u64 = |source_text|::append_bytes(@mutable source[..], full, "public");
             check(|syntax|::parse_text(@source[..dangling], @mutable file) in |syntax|::ParseResult::Parse);
             check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
-            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const extra:u8=0;");
+            let extra: u64 = |source_text|::append_bytes(@mutable source[..], full, "const extra:u8=0;");
             check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.count == capacity + 1 && file.roots.items.length > capacity);
             check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
@@ -939,9 +939,9 @@ public machine test_root_constants_fill_the_file_and_rewind()
             terminates by remaining
             requires remaining != 0
         {
-            let prefix: u64 = |src|::append_bytes(output, start, "const N");
-            let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
-            let next: u64 = |src|::append_bytes(output, name, ":u8=0;");
+            let prefix: u64 = |source_text|::append_bytes(output, start, "const N");
+            let name: u64 = |source_text|::append_u64_decimal(output, prefix, remaining);
+            let next: u64 = |source_text|::append_bytes(output, name, ":u8=0;");
             write_constants(output, next, remaining - 1)
         }
     }
@@ -964,7 +964,7 @@ public machine test_parameters_fill_across_machine_bodies()
             let pairs: u64 = capacity / 32;
             check(pairs >= 1 && capacity >= 16 && pairs * 32 == capacity);
             let full: u64 = write_machines(@mutable source[..], 0, pairs);
-            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra(x:u8) {}");
+            let extra: u64 = |source_text|::append_bytes(@mutable source[..], full, "machine extra(x:u8) {}");
             check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
             check(file.roots.count == 0 && file.roots.parameters.used == 0);
             check(file.roots.tables.type_references.count == 0 && file.roots.tables.nested_machines.used == 0);
@@ -1002,9 +1002,9 @@ public machine test_parameters_fill_across_machine_bodies()
             terminates by remaining
             requires remaining != 0
         {
-            let prefix: u64 = |src|::append_bytes(output, start, "machine f");
-            let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
-            let next: u64 = |src|::append_bytes(
+            let prefix: u64 = |source_text|::append_bytes(output, start, "machine f");
+            let name: u64 = |source_text|::append_u64_decimal(output, prefix, remaining);
+            let next: u64 = |source_text|::append_bytes(
                 output,
                 name,
                 "(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) { machine child(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) {} } "
@@ -1038,7 +1038,7 @@ public machine test_policy_signature_pages_across_declarations()
             check(file.roots.tables.type_references.constraint_count == constraints);
             check(|types|::tref_constraints_get(@file.roots.tables.type_references, constraints - 1).name.path.start.generation == 1);
             check((file.roots.tables.generics.type_count as u64) == parameters);
-            check(|decl|::gen_types_get(@file.roots.tables.generics, parameters - 1).name.source_gen == 1);
+            check(|declarations|::gen_types_get(@file.roots.tables.generics, parameters - 1).name.source_gen == 1);
             check((file.roots.clauses.used as u64) == clauses && (file.roots.clauses.fact_count as u64) == clauses);
             check((|signatures|::clause_items_get(@file.roots.clauses, clauses - 1).facts.start.arena_index as u64) == clauses);
 
@@ -1116,13 +1116,13 @@ machine parse_signature_at_cursor(
 ) -> |machines|::MachineResult
     crashes? Trap
 {
-    let outcome: |machines|::MachineResult = match |refs|::stack_create() {
-        |refs|::StackCreateOutcome::Failed -> |machines|::MachineResult::Incomplete,
-        |refs|::StackCreateOutcome::Ok { stack as created_ref } -> {
-            mutable reference_stack: |refs|::Stack = move created_ref;
+    let outcome: |machines|::MachineResult = match |references|::stack_create() {
+        |references|::StackCreateOutcome::Failed -> |machines|::MachineResult::Incomplete,
+        |references|::StackCreateOutcome::Ok { stack as created_ref } -> {
+            mutable reference_stack: |references|::Stack = move created_ref;
             match |body|::sequence_stack_create() {
                 |body|::SequenceStackCreateOutcome::Failed -> {
-                    |refs|::stack_release(move reference_stack);
+                    |references|::stack_release(move reference_stack);
                     |machines|::MachineResult::Incomplete
                 },
                 |body|::SequenceStackCreateOutcome::Ok { stack as created_seq } -> {
@@ -1139,13 +1139,13 @@ machine parse_signature_at_cursor(
                         false,
                         false,
                         false,
-                        |ids|::ident_missing(),
+                        |identifiers|::ident_missing(),
                         1u32,
-                        |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable file.roots.members),
+                        |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable file.roots.members),
                         0u32
                     );
                     |body|::sequence_stack_release(move sequence_stack);
-                    |refs|::stack_release(move reference_stack);
+                    |references|::stack_release(move reference_stack);
                     parsed
                 }
             }
@@ -1170,7 +1170,7 @@ public machine test_domain_carriers_and_indices()
             match |parser|::root_items_get(@file.roots, 0) {
                 |parser|::Root::Domain { declaration } -> {
                     check(declaration.is_public && declaration.target_type.arena_index == 1u32);
-                    check(declaration.name.kind == |ids|::IDENT_KIND_OWNED && declaration.name.source_span.span.start == 29);
+                    check(declaration.name.kind == |identifiers|::IDENT_KIND_OWNED && declaration.name.source_span.span.start == 29);
                     check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..8], "C::Point"));
                 },
                 _ -> check(false)
@@ -1178,7 +1178,7 @@ public machine test_domain_carriers_and_indices()
             match |parser|::root_items_get(@file.roots, 1) {
                 |parser|::Root::Domain { declaration } -> {
                     check(!declaration.is_public && declaration.generics.type_parameters.count == 2u32);
-                    check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && |ids|::ident_is_source_backed(declaration.name));
+                    check(declaration.carrier.kind == |identifiers|::IDENT_KIND_MISSING && |identifiers|::ident_is_source_backed(declaration.name));
                     check(declaration.index_arguments.count == 1u32 && declaration.index_arguments.start.arena_index == 1u32);
                     check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 3u32);
                 },
@@ -1186,7 +1186,7 @@ public machine test_domain_carriers_and_indices()
             };
             match |parser|::root_items_get(@file.roots, 2) {
                 |parser|::Root::Domain { declaration } -> {
-                    check(|ids|::ident_is_source_backed(declaration.carrier));
+                    check(|identifiers|::ident_is_source_backed(declaration.carrier));
                     check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[8..16], "T::Bound"));
                 },
                 _ -> check(false)
@@ -1258,7 +1258,7 @@ public machine test_import_components_fill_independently_of_root_count()
             let member_capacity: u64 = |parser|::ROOT_MEMBER_CAPACITY;
             let import_count: u64 = member_capacity / 8;
             let full: u64 = imports_source(@mutable source[..], 0, import_count);
-            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "use extra.omg;");
+            let extra: u64 = |source_text|::append_bytes(@mutable source[..], full, "use extra.omg;");
             check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Complete);
             check((file.roots.used as u64) == member_capacity + 2 && file.roots.import_count == import_count + 1 && file.roots.members.length > member_capacity);
             check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
@@ -1296,9 +1296,9 @@ public machine test_import_components_fill_independently_of_root_count()
             terminates by remaining
             requires remaining != 0
         {
-            let prefix: u64 = |src|::append_bytes(out, offset, "use a/b/c/d/e/f/g/module");
-            let name: u64 = |src|::append_u64_decimal(out, prefix, remaining);
-            imports_source(out, |src|::append_bytes(out, name, ".omg; "), remaining - 1)
+            let prefix: u64 = |source_text|::append_bytes(out, offset, "use a/b/c/d/e/f/g/module");
+            let name: u64 = |source_text|::append_u64_decimal(out, prefix, remaining);
+            imports_source(out, |source_text|::append_bytes(out, name, ".omg; "), remaining - 1)
         }
     }
 }
@@ -1314,11 +1314,11 @@ public machine test_provider_calls_share_file_storage_across_bodies()
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             mutable source: [u8; 20000];
-            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use p.omg; machine a() {");
+            let first: u64 = |source_text|::append_bytes(@mutable source[..], 0, "use p.omg; machine a() {");
             let middle: u64 = calls(@mutable source[..], first, 260);
-            let second: u64 = |src|::append_bytes(@mutable source[..], middle, "} machine b() {");
+            let second: u64 = |source_text|::append_bytes(@mutable source[..], middle, "} machine b() {");
             let end: u64 = calls(@mutable source[..], second, 260);
-            let size: u64 = |src|::append_bytes(@mutable source[..], end, "}");
+            let size: u64 = |source_text|::append_bytes(@mutable source[..], end, "}");
             check(|syntax|::parse_text(@source[..size], @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.statements.count == 520 && |flow|::stmt_handles_get(@file.roots.tables.statements, 519).arena_index == 520);
             check(file.roots.tables.expressions.static_count == 520 && file.roots.tables.expressions.path_count == 2080);
@@ -1352,7 +1352,7 @@ public machine test_provider_calls_share_file_storage_across_bodies()
             terminates by remaining
             requires remaining != 0
         {
-            let next: u64 = |src|::append_bytes(out, offset, "Build::bind::<|p|::T>(|p|::x);");
+            let next: u64 = |source_text|::append_bytes(out, offset, "Build::bind::<|p|::T>(|p|::x);");
             calls(out, next, remaining - 1)
         }
     }
@@ -1542,20 +1542,20 @@ public machine test_dynamic_root_items_members_imports_and_machine_page_growth()
     // 1 trait with 655 machine signatures (> MACHINE_PAGE_CAPACITY = 640),
     // and 615 const declarations => 826 top-level items (> ROOT_ITEM_CAPACITY = 768).
     mutable source: [u8; 40960];
-    mutable len: u64 = 0u64;
-    append_imports(@mutable source[..], @mutable len, 0u64, 210u64);
-    append_test_bytes(@mutable source[..], @mutable len, "trait LargeOps {\n");
-    append_trait_machines(@mutable source[..], @mutable len, 0u64, 655u64);
-    append_test_bytes(@mutable source[..], @mutable len, "}\n");
-    append_consts(@mutable source[..], @mutable len, 0u64, 615u64);
-    check(len <= source.length);
+    mutable length: u64 = 0u64;
+    append_imports(@mutable source[..], @mutable length, 0u64, 210u64);
+    append_test_bytes(@mutable source[..], @mutable length, "trait LargeOps {\n");
+    append_trait_machines(@mutable source[..], @mutable length, 0u64, 655u64);
+    append_test_bytes(@mutable source[..], @mutable length, "}\n");
+    append_consts(@mutable source[..], @mutable length, 0u64, 615u64);
+    check(length <= source.length);
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-            let result: |syntax|::ParseResult = |syntax|::parse_text(@source[..len], @mutable file);
+            let result: |syntax|::ParseResult = |syntax|::parse_text(@source[..length], @mutable file);
             check(result in |syntax|::ParseResult::Complete);
             check(file.roots.import_count == 210u64);
             check(file.roots.used >= 1050u32);

@@ -7,7 +7,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 
 // Power-of-two slot table sized so up to `MAX_ABSTRACT_OPERATIONS` distinct
 // wire ValueIds (including redundant literals) fit at <= 50% load factor.
@@ -95,7 +95,7 @@ machine bind(
     previous: u64
 ) -> u64 {
     let count: u64 = map.count;
-    let outcome: u64 = match id == 0u64 || previous > count || (previous == 0u64 && count >= |ir|::MAX_ABSTRACT_VREGS - 1u64) {
+    let outcome: u64 = match id == 0u64 || previous > count || (previous == 0u64 && count >= |abstract_operation_program|::MAX_ABSTRACT_VREGS - 1u64) {
         true -> 0u64,
         false -> {
             let existing: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @slots[..], id);
@@ -246,18 +246,18 @@ machine mark_writes(
     slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
-    ops: @[|body|::ScalarOperation],
+    operations: @[|body|::ScalarOperation],
     index: u64
 )
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    match index < ops.length {
+    match index < operations.length {
         false -> {},
         true -> {
-            match ops[index].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
+            match operations[index].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
                 true -> {
-                    let register: u64 = input_register(map, @slots[..], ops[index]);
+                    let register: u64 = input_register(map, @slots[..], operations[index]);
                     match register > 0 && register <= 64 {
                         true -> {
                             map.written = map.written | (1u64 << (register - 1));
@@ -267,9 +267,9 @@ machine mark_writes(
                 },
                 false -> {}
             };
-            let span: |inputs|::Span = ops[index].record_arguments;
+            let span: |inputs|::Span = operations[index].record_arguments;
             invalidate_inputs(map, slots, records, record_rows, span.first as u64, span.count as u64);
-            mark_writes(map, slots, records, record_rows, ops, index + 1)
+            mark_writes(map, slots, records, record_rows, operations, index + 1)
         }
     };
 }
@@ -440,14 +440,14 @@ machine insert_prior_integer_fast(
     const_slots: @mutable [IntegerConstSlot],
     epoch: u32,
     value: |body|::ScalarOperation,
-    reg: u64,
+    register_number: u64,
     probe_index: u64,
     remaining_probes: u64
 ) -> bool8
     requires const_slots.length == INTEGER_CONST_PROBE_SLOTS && probe_index < INTEGER_CONST_PROBE_SLOTS
     terminates by remaining_probes
 {
-    let outcome: bool8 = match remaining_probes == 0u64 || reg > 4294967295u64 {
+    let outcome: bool8 = match remaining_probes == 0u64 || register_number > 4294967295u64 {
         true -> false,
         false -> {
             let slot: IntegerConstSlot = const_slots[probe_index];
@@ -455,7 +455,7 @@ machine insert_prior_integer_fast(
                 slot.epoch != epoch -> {
                     const_slots[probe_index] = IntegerConstSlot {
                         epoch: epoch,
-                        reg: reg as u32,
+                        reg: register_number as u32,
                         constant: value.constant,
                         constant_high: value.constant_high,
                         scalar_type: value.result.scalar_type
@@ -468,7 +468,7 @@ machine insert_prior_integer_fast(
                         const_slots,
                         epoch,
                         value,
-                        reg,
+                        register_number,
                         (probe_index + 1u64) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
                         remaining_probes - 1u64
                     )
@@ -514,23 +514,23 @@ machine block_results(
     const_overflow: bool8,
     record_results: @|body|::RecordResultPool,
     rr_rows: @[|inputs|::RecordResult],
-    ops: @mutable [|body|::ScalarOperation],
+    operations: @mutable [|body|::ScalarOperation],
     index: u64,
     kept: u64
 ) -> u64
-    requires kept <= index, index <= ops.length
-    terminates by ops.length - index
+    requires kept <= index, index <= operations.length
+    terminates by operations.length - index
 {
     let outcome: u64 = match {
-        index >= ops.length -> kept,
+        index >= operations.length -> kept,
         // All uses were resolved to checked calls during inspection.
         // Descriptor values have no remaining register representation.
-        ops[index].kind == |body|::SELECT_MACHINE -> {
-            ops[index] = |body|::ScalarOperation { .. };
-            block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, rr_rows, ops, index + 1, kept)
+        operations[index].kind == |body|::SELECT_MACHINE -> {
+            operations[index] = |body|::ScalarOperation { .. };
+            block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, rr_rows, operations, index + 1, kept)
         },
         _ -> {
-            mutable operation: |body|::ScalarOperation = ops[index];
+            mutable operation: |body|::ScalarOperation = operations[index];
             let use_const_table: bool8 = const_slots.length == INTEGER_CONST_PROBE_SLOTS && !const_overflow;
             let previous: u64 = match {
                 operation.obligation != 0 || operation.result.id == 0 -> 0,
@@ -544,7 +544,7 @@ machine block_results(
                                 hash_integer_constant(operation) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
                                 INTEGER_CONST_PROBE_SLOTS
                             ),
-                        false -> prior_integer(@ops[..kept], operation, 0)
+                        false -> prior_integer(@operations[..kept], operation, 0)
                     },
                 operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> unchanged_register(map, @slots[..], operation),
                 _ -> 0
@@ -552,12 +552,12 @@ machine block_results(
             let wire: u64 = operation.result.id;
             // Reserve a consecutive register range for the fields of a
             // returned record. Its place ordinal is never a wire ValueId.
-            let rec_res: |inputs|::RecordResult = |body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
-            let record: bool8 = rec_res.place != 0;
-            let count: u64 = rec_res.count;
+            let rec_result: |inputs|::RecordResult = |body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
+            let record: bool8 = rec_result.place != 0;
+            let count: u64 = rec_result.count;
             let last: u64 = map.count;
             let register: u64 = match {
-                record && wire == 0 && count > 0 && last < |ir|::MAX_ABSTRACT_VREGS && count < |ir|::MAX_ABSTRACT_VREGS - last -> {
+                record && wire == 0 && count > 0 && last < |abstract_operation_program|::MAX_ABSTRACT_VREGS && count < |abstract_operation_program|::MAX_ABSTRACT_VREGS - last -> {
                     map.count = last + count;
                     last + 1
                 },
@@ -567,8 +567,8 @@ machine block_results(
             match {
                 (wire != 0 || record) && register == 0 -> 18446744073709551615u64,
                 previous != 0 -> {
-                    ops[index] = |body|::ScalarOperation { .. };
-                    block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, rr_rows, ops, index + 1, kept)
+                    operations[index] = |body|::ScalarOperation { .. };
+                    block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, rr_rows, operations, index + 1, kept)
                 },
                 _ -> {
                     operation.result.id = register;
@@ -596,12 +596,24 @@ machine block_results(
                     };
                     match kept < index {
                         true -> {
-                            ops[index] = |body|::ScalarOperation { .. };
+                            operations[index] = |body|::ScalarOperation { .. };
                         },
                         false -> {}
                     };
-                    ops[kept] = operation;
-                    block_results(map, slots, const_slots, const_epoch, next_table_count, next_overflow, record_results, rr_rows, ops, index + 1, kept + 1)
+                    operations[kept] = operation;
+                    block_results(
+                        map,
+                        slots,
+                        const_slots,
+                        const_epoch,
+                        next_table_count,
+                        next_overflow,
+                        record_results,
+                        rr_rows,
+                        operations,
+                        index + 1,
+                        kept + 1
+                    )
                 }
             }
         }
@@ -616,21 +628,21 @@ machine results(
     record_results: @|body|::RecordResultPool,
     rr_rows: @[|inputs|::RecordResult],
     blocks: @mutable [|body|::ScalarBlock],
-    ops: @mutable [|body|::ScalarOperation],
+    operations: @mutable [|body|::ScalarOperation],
     index: u64,
     first: u64
 ) -> bool8
     requires index <=
-    blocks.length, first <= ops.length
+    blocks.length, first <= operations.length
     terminates by
     blocks.length - index
 {
     let outcome: bool8 = match index < blocks.length {
-        false -> first == ops.length,
+        false -> first == operations.length,
         true -> {
             let count: u64 = blocks[index].op_count;
             match {
-                blocks[index].first_op != first || count > ops.length - first -> false,
+                blocks[index].first_op != first || count > operations.length - first -> false,
                 _ -> {
                     let block_epoch: u32 = match const_slots.length == INTEGER_CONST_PROBE_SLOTS {
                         true -> advance_const_epoch(map, const_slots),
@@ -645,14 +657,14 @@ machine results(
                         false,
                         record_results,
                         rr_rows,
-                        @mutable ops[first..first + count],
+                        @mutable operations[first..first + count],
                         0,
                         0
                     );
                     blocks[index].op_count = kept;
                     match kept <= count {
                         false -> false,
-                        true -> results(map, slots, const_slots, record_results, rr_rows, blocks, ops, index + 1, first + count)
+                        true -> results(map, slots, const_slots, record_results, rr_rows, blocks, operations, index + 1, first + count)
                     }
                 }
             }
@@ -677,18 +689,18 @@ machine operands(
     slots: @[|direct_probe|::DirectProbeSlotU64U32],
     runtime_indices: @mutable |body|::RuntimeIndexPool,
     rt_rows: @mutable [|body|::RuntimeIndex],
-    ops: @mutable [|body|::ScalarOperation],
+    operations: @mutable [|body|::ScalarOperation],
     args: @mutable [u64],
     base: u64,
     entry_index: u64
 ) -> bool8
-    requires entry_index <= ops.length
-    terminates by ops.length - entry_index
+    requires entry_index <= operations.length
+    terminates by operations.length - entry_index
 {
-    let outcome: bool8 = match entry_index < ops.length {
+    let outcome: bool8 = match entry_index < operations.length {
         false -> arguments(map, slots, args, 0),
         true -> {
-            let operation: |body|::ScalarOperation = ops[entry_index];
+            let operation: |body|::ScalarOperation = operations[entry_index];
             let local: bool8 = |body|::local_record_operation(operation.kind) == true;
             let use_left: bool8 = !local && operation.left != 0;
             let use_right: bool8 = (!local || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
@@ -701,45 +713,45 @@ machine operands(
                 true -> lookup(map, slots, operation.right),
                 false -> operation.right
             };
-            mutable rt_idx: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);
-            let old_val: u64 = rt_idx.value;
-            let old_outer_val: u64 = rt_idx.outer_value;
-            let old_end: u64 = rt_idx.end;
-            let old_meas: u64 = rt_idx.measurement;
-            let index: u64 = optional_operand(map, slots, old_val);
-            let outer_index: u64 = optional_operand(map, slots, old_outer_val);
+            mutable rt_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);
+            let old_value: u64 = rt_index.value;
+            let old_outer_value: u64 = rt_index.outer_value;
+            let old_end: u64 = rt_index.end;
+            let old_meas: u64 = rt_index.measurement;
+            let index: u64 = optional_operand(map, slots, old_value);
+            let outer_index: u64 = optional_operand(map, slots, old_outer_value);
             let end: u64 = optional_operand(map, slots, old_end);
             let measurement: u64 = optional_operand(map, slots, old_meas);
-            rt_idx.measurement = measurement;
-            rt_idx.value = index;
-            rt_idx.outer_value = outer_index;
-            rt_idx.end = end;
+            rt_index.measurement = measurement;
+            rt_index.value = index;
+            rt_index.outer_value = outer_index;
+            rt_index.end = end;
             let rt_ok: bool8 = operation.runtime_index_slot == 0 || |body|::alloc_runtime_index(
                 runtime_indices,
                 rt_rows,
-                @mutable ops[entry_index].runtime_index_slot,
-                rt_idx
+                @mutable operations[entry_index].runtime_index_slot,
+                rt_index
             );
-            ops[entry_index].left = left;
-            ops[entry_index].right = right;
+            operations[entry_index].left = left;
+            operations[entry_index].right = right;
             let start: u64 = operation.argument_start -| base;
             let limit: u64 = start +| operation.argument_count;
             let kept: u64 = limit -| 1;
             match {
-                !rt_ok || (old_end != 0 && end == 0) || (old_meas != 0 && measurement == 0) || (old_val != 0 && index == 0) || (old_outer_val != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
+                !rt_ok || (old_end != 0 && end == 0) || (old_meas != 0 && measurement == 0) || (old_value != 0 && index == 0) || (old_outer_value != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
                     false,
-                operation.callable_argument == 0 -> operands(map, slots, runtime_indices, rt_rows, ops, args, base, entry_index + 1),
+                operation.callable_argument == 0 -> operands(map, slots, runtime_indices, rt_rows, operations, args, base, entry_index + 1),
                 !|body|::direct_call(operation.kind) || operation.argument_start < base || start >= limit || limit > args.length || kept >= limit || operation.callable_argument > limit - start ->
                     false,
                 _ -> {
                     // Argument spans follow wire order. Finish this prefix
                     // without translating the vacated slot or moving later spans.
                     shift(@mutable args[start..limit], operation.callable_argument);
-                    ops[entry_index].argument_count = operation.argument_count -| 1;
-                    ops[entry_index].callable_argument = 0;
+                    operations[entry_index].argument_count = operation.argument_count -| 1;
+                    operations[entry_index].callable_argument = 0;
                     match arguments(map, slots, @mutable args[..kept], 0) {
                         false -> false,
-                        true -> operands(map, slots, runtime_indices, rt_rows, ops, @mutable args[limit..], base +| limit, entry_index + 1)
+                        true -> operands(map, slots, runtime_indices, rt_rows, operations, @mutable args[limit..], base +| limit, entry_index + 1)
                     }
                 }
             }
@@ -904,7 +916,7 @@ public machine compact_with_scratch(
     // Incoming record fields have registers but no wire ValueIds.
     reset_registers(map, slots, arity(@blocks.records, record_rows, records));
     let outcome: u64 = match {
-        map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> 0,
+        map.count > |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS -> 0,
         !record_parameters(map, slots, @blocks.records, record_rows, records.first as u64, records.count as u64, 0) -> 0,
         first > block_rows.length || count > block_rows.length - first || !runtime_parameters(map, slots, params, callable_parameter) -> 0,
         _ -> {
@@ -914,7 +926,7 @@ public machine compact_with_scratch(
                 !results(map, slots, const_slots, @blocks.record_results, rr_rows, @mutable block_rows[first..first + count], ops, 0, 0) -> 0,
                 !operands(map, @slots[..], @mutable blocks.runtime_indices, rt_rows, ops, args, first_argument, 0) || !exits(map, @slots[..], block_rows, first, count) ->
                     0,
-                map.count >= |ir|::MAX_ABSTRACT_VREGS -> 0,
+                map.count >= |abstract_operation_program|::MAX_ABSTRACT_VREGS -> 0,
                 _ -> map.count + 1
             }
         }

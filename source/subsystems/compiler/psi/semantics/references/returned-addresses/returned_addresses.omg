@@ -132,14 +132,14 @@ machine clamp_u64(
 }
 
 machine path_eq(
-    a_len: u64,
+    left_length: u64,
     left_slice: @[u64],
-    b_len: u64,
+    right_length: u64,
     bytes: @[u64]
 ) -> bool8 {
-    transition a_len != b_len || a_len > left_slice.length || a_len > bytes.length {
+    transition left_length != right_length || left_length > left_slice.length || left_length > bytes.length {
         true -> false,
-        false -> cmp(left_slice, bytes, a_len, 0)
+        false -> cmp(left_slice, bytes, left_length, 0)
     }
 
     machine cmp(
@@ -228,22 +228,22 @@ machine return_inputs_eq(
 // Projects `suffix[0..suffix_len]` onto a `ReturnedStorage`.
 public machine project_storage(
     base: ReturnedStorage,
-    suffix_len: u64,
+    suffix_length: u64,
     suffix: @[u64]
 ) -> ReturnedStorage {
     let outcome: ReturnedStorage = match {
         base.kind == STORAGE_OPAQUE || base.kind == STORAGE_LOCAL -> base,
         base.kind == STORAGE_BORROWED -> {
             mutable out: ReturnedStorage = base;
-            match base.path_len > MAX_PATH_LEN || suffix_len > MAX_PATH_LEN || suffix_len > suffix.length || base.path_len > MAX_PATH_LEN - suffix_len {
+            match base.path_len > MAX_PATH_LEN || suffix_length > MAX_PATH_LEN || suffix_length > suffix.length || base.path_len > MAX_PATH_LEN - suffix_length {
                 true -> {
                     out.kind = STORAGE_OPAQUE;
                     out.exact = false;
                     out
                 },
                 false -> {
-                    append_path(@mutable out.path[..], base.path_len, suffix, suffix_len, 0);
-                    out.path_len = base.path_len + suffix_len;
+                    append_path(@mutable out.path[..], base.path_len, suffix, suffix_length, 0);
+                    out.path_len = base.path_len + suffix_length;
                     out
                 }
             }
@@ -283,17 +283,17 @@ machine join_storage_input(
     destination: @mutable [StorageInput],
     count: @mutable u64,
     ordinal: u64,
-    path_len: u64,
+    path_length: u64,
     path: @[u64]
 ) -> bool8 {
     let total_count: u64 = $count;
-    let outcome: bool8 = match total_count > destination.length || path_len > MAX_PATH_LEN || path_len > path.length {
+    let outcome: bool8 = match total_count > destination.length || path_length > MAX_PATH_LEN || path_length > path.length {
         true -> false,
         false -> {
             mutable cand: StorageInput;
             cand.ordinal = ordinal;
-            cand.path_len = path_len;
-            copy_path(@mutable cand.path[..], path, path_len, 0);
+            cand.path_len = path_length;
+            copy_path(@mutable cand.path[..], path, path_length, 0);
             match has_entry(@destination[..], total_count, cand, 0) {
                 true -> true,
                 false ->
@@ -453,9 +453,9 @@ public machine normalize_body(
         {
             let outcome: bool8 = match index < count {
                 true -> {
-                    let prev_def: AddressDefinition = defs[index - 1];
+                    let previous_definition: AddressDefinition = defs[index - 1];
                     let curr_def: AddressDefinition = defs[index];
-                    match prev_def.value_id <= curr_def.value_id {
+                    match previous_definition.value_id <= curr_def.value_id {
                         true -> walk(defs, count, index + 1),
                         false -> false
                     }
@@ -491,11 +491,11 @@ public machine normalize_body(
             let tail_count: u64 = heap_count - root_index;
             match tail_count > root_index + 1u64 {
                 true -> {
-                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                    let left: u64 = heap_count - rem_after_left;
-                    let best: u64 = match rem_after_left > 1u64 {
+                    let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left: u64 = heap_count - remaining_after_left;
+                    let best: u64 = match remaining_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_count - (rem_after_left - 1u64);
+                            let right: u64 = heap_count - (remaining_after_left - 1u64);
                             match defs[left].value_id < defs[right].value_id {
                                 true -> right,
                                 false -> left
@@ -1000,7 +1000,7 @@ machine trace_local_value(
     {
         match top_in > 0 && steps < 128 {
             true -> {
-                let stack_len: u64 = stack.length;
+                let stack_length: u64 = stack.length;
                 mutable top: u64 = top_in - 1;
                 let vid: u64 = stack[top];
                 let dslot: u64 = find_def_slot(body, vid);
@@ -1008,13 +1008,13 @@ machine trace_local_value(
                     true -> {
                         out.opaque = true;
                         out.exact = false;
-                        let next_top: u64 = clamp_u64(top, stack_len);
+                        let next_top: u64 = clamp_u64(top, stack_length);
                         walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                     },
                     false ->
                         match visited[dslot] {
                             true -> {
-                                let next_top: u64 = clamp_u64(top, stack_len);
+                                let next_top: u64 = clamp_u64(top, stack_length);
                                 walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                             },
                             false -> {
@@ -1093,7 +1093,7 @@ machine trace_local_value(
                                         out.exact = false;
                                     }
                                 };
-                                let next_top: u64 = clamp_u64(top, stack_len);
+                                let next_top: u64 = clamp_u64(top, stack_length);
                                 walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                             }
                         }
@@ -1593,16 +1593,16 @@ public machine resolve_returned_actuals_slice(
                     let def: AddressDefinition = body.definitions[index];
                     match def.kind == DEF_CALL {
                         true -> {
-                            let cur_ec: u64 = $ec;
-                            match cur_ec < edges.length {
+                            let current_ec: u64 = $ec;
+                            match current_ec < edges.length {
                                 true -> {
-                                    edges[cur_ec] = AddressCallEdge { callee_id: def.call.callee_id, caller_id: body.machine_id };
-                                    $ec = cur_ec + 1u64;
-                                    let cur_top: u64 = $dtop;
-                                    match cur_top < discover.length {
+                                    edges[current_ec] = AddressCallEdge { callee_id: def.call.callee_id, caller_id: body.machine_id };
+                                    $ec = current_ec + 1u64;
+                                    let current_top: u64 = $dtop;
+                                    match current_top < discover.length {
                                         true -> {
-                                            discover[cur_top] = def.call.callee_id;
-                                            $dtop = cur_top + 1u64;
+                                            discover[current_top] = def.call.callee_id;
+                                            $dtop = current_top + 1u64;
                                         },
                                         false -> {
                                             $overflowed = true;
@@ -1649,11 +1649,11 @@ public machine resolve_returned_actuals_slice(
                     match cslot < bodies.length && !active[cslot] && find_summary_slot_slice(summary_header, summaries, slots, mid) >= summaries.length {
                         true -> {
                             active[cslot] = true;
-                            let ac_cur: u64 = $active_count;
-                            match ac_cur < active_slots.length {
+                            let ac_current: u64 = $active_count;
+                            match ac_current < active_slots.length {
                                 true -> {
-                                    active_slots[ac_cur] = cslot;
-                                    $active_count = ac_cur + 1u64;
+                                    active_slots[ac_current] = cslot;
+                                    $active_count = ac_current + 1u64;
                                 },
                                 false -> {
                                     $overflowed = true;

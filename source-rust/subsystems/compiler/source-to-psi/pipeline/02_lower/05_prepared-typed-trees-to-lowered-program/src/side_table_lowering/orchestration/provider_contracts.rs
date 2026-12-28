@@ -880,7 +880,7 @@ pub(in crate::side_table_lowering) fn attach_provider_policies(
                     .iter()
                     .any(|row| row.id == abi_id)
                 {
-                    let boundary_decl = elaboration
+                    let boundary_declaration = elaboration
                         .module
                         .boundary_machine(boundary_id)
                         .ok_or("calling policy method lost its lowered boundary")?
@@ -888,7 +888,7 @@ pub(in crate::side_table_lowering) fn attach_provider_policies(
                     let abi_storage = native_services::build_calling_abi_storage_from_boundary(
                         &mut elaboration.module,
                         &mut identities,
-                        &boundary_decl,
+                        &boundary_declaration,
                     )?;
                     let requirement_identity = identities.intern(method.requirement_name);
                     elaboration.module.interfaces.calling_abi_signatures.push(

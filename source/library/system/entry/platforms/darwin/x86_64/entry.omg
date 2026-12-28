@@ -57,30 +57,38 @@ machine macos_x86_64_entry_plan(
 
     machine physical_indices(
         signature: |abi|::BoundarySignature,
-        argc: u64,
-        argv: u64,
-        envp: u64,
+        argument_count: u64,
+        argument_vector: u64,
+        environment_vector: u64,
         apple: u64,
         result: u64
     ) -> |abi|::BoundaryPlanResult {
-        transition argc < 256 && argv < 256 && envp < 256 && apple < 256 && result < 256 && argc < signature.shape_count && argv < signature.shape_count
-                && envp < signature.shape_count && apple < signature.shape_count && result < signature.shape_count {
-            true -> physical_shapes(signature.shapes[argc], signature.shapes[argv], signature.shapes[envp], signature.shapes[apple], signature.shapes[result]),
+        transition argument_count < 256 && argument_vector < 256 && environment_vector < 256 && apple < 256 && result < 256 && argument_count < signature.shape_count
+                && argument_vector < signature.shape_count && environment_vector < signature.shape_count && apple < signature.shape_count && result < signature.shape_count {
+            true ->
+                physical_shapes(
+                    signature.shapes[argument_count],
+                    signature.shapes[argument_vector],
+                    signature.shapes[environment_vector],
+                    signature.shapes[apple],
+                    signature.shapes[result]
+                ),
             _ -> reject()
         }
     }
 
     machine physical_shapes(
-        argc: |abi|::ValueShape,
-        argv: |abi|::ValueShape,
-        envp: |abi|::ValueShape,
+        argument_count: |abi|::ValueShape,
+        argument_vector: |abi|::ValueShape,
+        environment_vector: |abi|::ValueShape,
         apple: |abi|::ValueShape,
         result: |abi|::ValueShape
     ) -> |abi|::BoundaryPlanResult {
-        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@argc, 4) && |shapes|::hosted_entry_integer_shape(@argv, 8) && |shapes|::hosted_entry_integer_shape(
-            @envp,
-            8
-        ) && |shapes|::hosted_entry_integer_shape(@apple, 8) && |shapes|::hosted_entry_integer_shape(@result, 4);
+        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@argument_count, 4) && |shapes|::hosted_entry_integer_shape(@argument_vector, 8)
+            && |shapes|::hosted_entry_integer_shape(@environment_vector, 8) && |shapes|::hosted_entry_integer_shape(@apple, 8) && |shapes|::hosted_entry_integer_shape(
+            @result,
+            4
+        );
         transition valid {
             true -> build_physical(),
             _ -> reject()

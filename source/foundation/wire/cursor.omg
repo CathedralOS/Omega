@@ -3,7 +3,7 @@
 // advance `offset` only after every required byte is present; `counted` divides
 // remaining bytes by minimum element width without multiplying an untrusted count.
 
-use codec_bytes.omg as cb;
+use codec_bytes.omg;
 
 public const TAKE_OK: u8 = 0;
 public const TAKE_TRUNCATED: u8 = 1;
@@ -140,7 +140,7 @@ public machine cursor_u16(
             cursor.offset = start + 2u64;
             ReadU16Result {
                 ok: true,
-                value: |cb|::u16_from_le_bytes(encoded[start], encoded[start + 1u64])
+                value: |codec_bytes|::u16_from_le_bytes(encoded[start], encoded[start + 1u64])
             }
         },
         _ -> ReadU16Result { ok: false, value: 0u16 }
@@ -158,7 +158,7 @@ public machine cursor_u32(
             cursor.offset = start + 4u64;
             ReadU32Result {
                 ok: true,
-                value: |cb|::u32_from_le_bytes(encoded[start], encoded[start + 1u64], encoded[start + 2u64], encoded[start + 3u64])
+                value: |codec_bytes|::u32_from_le_bytes(encoded[start], encoded[start + 1u64], encoded[start + 2u64], encoded[start + 3u64])
             }
         },
         _ -> ReadU32Result { ok: false, value: 0u32 }
@@ -176,7 +176,7 @@ public machine cursor_u64(
             cursor.offset = start + 8u64;
             ReadU64Result {
                 ok: true,
-                value: |cb|::u64_from_le_bytes(
+                value: |codec_bytes|::u64_from_le_bytes(
                     encoded[start],
                     encoded[start + 1u64],
                     encoded[start + 2u64],
@@ -201,7 +201,7 @@ public machine cursor_u128(
     let outcome: ReadU128Result = match encoded.length >= 16u64 && start <= encoded.length - 16u64 {
         true -> {
             cursor.offset = start + 16u64;
-            let lo: u64 = |cb|::u64_from_le_bytes(
+            let low_word: u64 = |codec_bytes|::u64_from_le_bytes(
                 encoded[start],
                 encoded[start + 1u64],
                 encoded[start + 2u64],
@@ -211,7 +211,7 @@ public machine cursor_u128(
                 encoded[start + 6u64],
                 encoded[start + 7u64]
             );
-            let hi: u64 = |cb|::u64_from_le_bytes(
+            let high_word: u64 = |codec_bytes|::u64_from_le_bytes(
                 encoded[start + 8u64],
                 encoded[start + 9u64],
                 encoded[start + 10u64],
@@ -221,7 +221,7 @@ public machine cursor_u128(
                 encoded[start + 14u64],
                 encoded[start + 15u64]
             );
-            ReadU128Result { ok: true, lo: lo, hi: hi }
+            ReadU128Result { ok: true, lo: low_word, hi: high_word }
         },
         _ -> ReadU128Result { ok: false, lo: 0u64, hi: 0u64 }
     };
@@ -234,7 +234,10 @@ public machine cursor_i32(
 ) -> ReadI32Result {
     let read_result: ReadU32Result = cursor_u32(encoded, cursor);
     let outcome: ReadI32Result = match read_result.ok {
-        true -> ReadI32Result { ok: true, value: |cb|::i32_from_u32_bits(read_result.value) },
+        true -> ReadI32Result {
+                ok: true,
+                value: |codec_bytes|::i32_from_u32_bits(read_result.value)
+            },
         _ -> ReadI32Result { ok: false, value: 0i32 }
     };
     outcome
@@ -246,7 +249,10 @@ public machine cursor_i64(
 ) -> ReadI64Result {
     let read_result: ReadU64Result = cursor_u64(encoded, cursor);
     let outcome: ReadI64Result = match read_result.ok {
-        true -> ReadI64Result { ok: true, value: |cb|::i64_from_u64_bits(read_result.value) },
+        true -> ReadI64Result {
+                ok: true,
+                value: |codec_bytes|::i64_from_u64_bits(read_result.value)
+            },
         _ -> ReadI64Result { ok: false, value: 0i64 }
     };
     outcome
@@ -261,7 +267,7 @@ public machine cursor_i128(
         true -> ReadI128Result {
                 ok: true,
                 lo: read_result.lo,
-                hi: |cb|::i64_from_u64_bits(read_result.hi)
+                hi: |codec_bytes|::i64_from_u64_bits(read_result.hi)
             },
         _ -> ReadI128Result { ok: false, lo: 0u64, hi: 0i64 }
     };
@@ -301,8 +307,8 @@ public machine cursor_counted(
                                     _ -> ReadU64Result { ok: false, value: 0u64 }
                                 },
                             _ -> {
-                                let max_count: u64 = cursor_remaining(encoded, cursor) / width;
-                                match count <= max_count {
+                                let maximum_count: u64 = cursor_remaining(encoded, cursor) / width;
+                                match count <= maximum_count {
                                     true -> ReadU64Result { ok: true, value: count },
                                     _ -> ReadU64Result { ok: false, value: 0u64 }
                                 }

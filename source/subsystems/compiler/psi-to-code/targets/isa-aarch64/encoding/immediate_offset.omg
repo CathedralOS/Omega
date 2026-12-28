@@ -41,35 +41,35 @@ machine extended_opcode(
 }
 
 machine append_wide_offset_bytes(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     opcode: u32,
     destination: u8,
     base: u8,
     amount: u64
 ) -> AppendBytesResult
-    requires position <= out.length && destination < 32u8 && base < 32u8 && amount <= 4294967295u64
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && destination < 32u8 && base < 32u8 && amount <= 4294967295u64
+    ensures result.next_len <= output_bytes.length
 {
-    let ext_op: u32 = extended_opcode(opcode);
-    let outcome: AppendBytesResult = match ext_op == 0u32 {
+    let ext_operation: u32 = extended_opcode(opcode);
+    let outcome: AppendBytesResult = match ext_operation == 0u32 {
         true -> AppendBytesResult { ok: false, next_len: position },
         false -> {
             let dest: u32 = destination as u32;
             let low: u32 = (amount & 65535u64) as u32;
             let high: u32 = ((amount >> 16u64) & 65535u64) as u32;
             let first_result: AppendBytesResult = match low == 0u32 {
-                true -> append_word(out, position, MOVZ_X_LSL16 | (high << 5u32) | dest),
+                true -> append_word(output_bytes, position, MOVZ_X_LSL16 | (high << 5u32) | dest),
                 false -> {
-                    let movz_result: AppendBytesResult = append_word(out, position, MOVZ_X | (low << 5u32) | dest);
+                    let movz_result: AppendBytesResult = append_word(output_bytes, position, MOVZ_X | (low << 5u32) | dest);
                     match movz_result.ok {
-                        true -> append_word(out, movz_result.next_len, MOVK_X_LSL16 | (high << 5u32) | dest),
+                        true -> append_word(output_bytes, movz_result.next_len, MOVK_X_LSL16 | (high << 5u32) | dest),
                         false -> movz_result
                     }
                 }
             };
             match first_result.ok {
-                true -> append_word(out, first_result.next_len, ext_op | (dest << 16u32) | ((base as u32) << 5u32) | dest),
+                true -> append_word(output_bytes, first_result.next_len, ext_operation | (dest << 16u32) | ((base as u32) << 5u32) | dest),
                 false -> first_result
             }
         }
@@ -225,15 +225,15 @@ public machine append_page_step_bytes(
     outcome
 
     machine walk(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         opcode: u32,
         destination: u8,
         source: u8,
         remaining: u64
     ) -> AppendBytesResult
-        requires position <= out.length && destination < 32u8 && source < 32u8
-        ensures result.next_len <= out.length
+        requires position <= output_bytes.length && destination < 32u8 && source < 32u8
+        ensures result.next_len <= output_bytes.length
         terminates by remaining
     {
         let outcome: AppendBytesResult = match remaining == 0u64 {
@@ -244,9 +244,9 @@ public machine append_page_step_bytes(
                     false -> IMMEDIATE_LIMIT
                 };
                 let width: u32 = step_word(opcode, true, chunk, destination, source);
-                let range_value: AppendBytesResult = append_word(out, position, width);
+                let range_value: AppendBytesResult = append_word(output_bytes, position, width);
                 match range_value.ok {
-                    true -> walk(out, range_value.next_len, opcode, destination, destination, remaining - chunk),
+                    true -> walk(output_bytes, range_value.next_len, opcode, destination, destination, remaining - chunk),
                     false -> range_value
                 }
             }
@@ -347,18 +347,18 @@ public machine encode_aligned_frame_address(
     let outcome: AppendBytesResult = match alignment >= 32u16 && shift >= 5u32 && shift <= 15u32 && (frame_offset % 16u32) == 0u32 {
         true -> {
             let rounded: u64 = (frame_offset as u64) + ((alignment - 1u16) as u64);
-            let second_value: AppendBytesResult = append_address_bytes(out, 0u64, destination, 31u8, rounded);
-            match second_value.ok {
+            let after_address_bytes: AppendBytesResult = append_address_bytes(out, 0u64, destination, 31u8, rounded);
+            match after_address_bytes.ok {
                 true -> {
                     let and_word: u32 = 2453667840u32 // 0x9240_0000
                         | ((64u32 - shift) << 16u32) | ((63u32 - shift) << 10u32) | ((destination as u32) << 5u32) | (destination as u32);
-                    let r2: AppendBytesResult = append_word(out, second_value.next_len, and_word);
-                    match r2.ok {
-                        true -> append_offset_step_bytes(out, r2.next_len, ADD_IMMEDIATE, destination, destination, member_offset as u64),
-                        false -> r2
+                    let after_word: AppendBytesResult = append_word(out, after_address_bytes.next_len, and_word);
+                    match after_word.ok {
+                        true -> append_offset_step_bytes(out, after_word.next_len, ADD_IMMEDIATE, destination, destination, member_offset as u64),
+                        false -> after_word
                     }
                 },
-                false -> second_value
+                false -> after_address_bytes
             }
         },
         false -> AppendBytesResult { ok: false, next_len: 0u64 }
@@ -456,20 +456,20 @@ public machine append_canonical_materialization(
                 }
             );
             let use_movn: bool8 = nf < nz;
-            let skip_val: u16 = match use_movn {
+            let skip_value: u16 = match use_movn {
                 true -> 65535u16,
                 false -> 0u16
             };
-            let first: u8 = match c0 != skip_val {
+            let first: u8 = match c0 != skip_value {
                 true -> 0u8,
                 false -> {
-                    match c1 != skip_val {
+                    match c1 != skip_value {
                         true -> 1u8,
                         false -> {
-                            match c2 != skip_val {
+                            match c2 != skip_value {
                                 true -> 2u8,
                                 false -> {
-                                    match c3 != skip_val {
+                                    match c3 != skip_value {
                                         true -> 3u8,
                                         false -> 0u8
                                     }
@@ -484,39 +484,39 @@ public machine append_canonical_materialization(
                 true -> word_movn(rd, ~first_chunk, first),
                 false -> word_movz(rd, first_chunk, first)
             };
-            let first_value: AppendBytesResult = append_word(out, position, head_word);
-            match first_value.ok {
-                true -> emit_tail(out, first_value.next_len, rd, @chunks[..], skip_val, first + 1u8),
-                false -> first_value
+            let after_word: AppendBytesResult = append_word(out, position, head_word);
+            match after_word.ok {
+                true -> emit_tail(out, after_word.next_len, rd, @chunks[..], skip_value, first + 1u8),
+                false -> after_word
             }
         }
     };
     outcome
 
     machine emit_tail(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         rd: u8,
         chunks: @[u16],
-        skip_val: u16,
+        skip_value: u16,
         shift: u8
     ) -> AppendBytesResult
-        requires chunks.length >= 4u64 && position <= out.length && rd < 32u8 && shift <= 4u8
-        ensures result.next_len <= out.length
+        requires chunks.length >= 4u64 && position <= output_bytes.length && rd < 32u8 && shift <= 4u8
+        ensures result.next_len <= output_bytes.length
         terminates by 4u8 - shift
     {
         let outcome: AppendBytesResult = match shift < 4u8 {
             true -> {
                 let count: u16 = chunks[shift as u64];
-                match count != skip_val {
+                match count != skip_value {
                     true -> {
-                        let range_value: AppendBytesResult = append_word(out, position, word_movk(rd, count, shift));
+                        let range_value: AppendBytesResult = append_word(output_bytes, position, word_movk(rd, count, shift));
                         match range_value.ok {
-                            true -> emit_tail(out, range_value.next_len, rd, chunks, skip_val, shift + 1u8),
+                            true -> emit_tail(output_bytes, range_value.next_len, rd, chunks, skip_value, shift + 1u8),
                             false -> range_value
                         }
                     },
-                    false -> emit_tail(out, position, rd, chunks, skip_val, shift + 1u8)
+                    false -> emit_tail(output_bytes, position, rd, chunks, skip_value, shift + 1u8)
                 }
             },
             false -> AppendBytesResult { ok: true, next_len: position }

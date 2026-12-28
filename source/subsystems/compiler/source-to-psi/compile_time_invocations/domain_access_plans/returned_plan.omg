@@ -662,7 +662,7 @@ machine decode_callable_node(
                             mutable declaration_span: |reflection|::ByteSpan = |reflection|::empty_byte_span();
                             mutable callable_span: |reflection|::ByteSpan = |reflection|::empty_byte_span();
                             mutable revision_span: |reflection|::ByteSpan = |reflection|::empty_byte_span();
-                            let status_decl: u8 = read_bytes_field(
+                            let status_declaration: u8 = read_bytes_field(
                                 nodes,
                                 fields,
                                 byte_pool,
@@ -671,8 +671,8 @@ machine decode_callable_node(
                                 @NAME_DECLARATION_IDENTITY[..],
                                 @mutable declaration_span
                             );
-                            let status_call: u8 = match status_decl != PLAN_STATUS_OK {
-                                true -> status_decl,
+                            let status_call: u8 = match status_declaration != PLAN_STATUS_OK {
+                                true -> status_declaration,
                                 false ->
                                     read_bytes_field(
                                         nodes,
@@ -1116,7 +1116,7 @@ machine verify_described_field_correspondence(
                 true -> status_name,
                 false -> read_bytes_field(nodes, fields, byte_pool, payload_start, payload_length, @NAME_QUALIFIED_TYPE[..], @mutable qualified_type)
             };
-            let status_pos: u8 = match status_type != PLAN_STATUS_OK {
+            let status_position: u8 = match status_type != PLAN_STATUS_OK {
                 true -> status_type,
                 false ->
                     read_word_field(
@@ -1130,8 +1130,8 @@ machine verify_described_field_correspondence(
                         @mutable position_overflow
                     )
             };
-            let status_has_stable: u8 = match status_pos != PLAN_STATUS_OK {
-                true -> status_pos,
+            let status_has_stable: u8 = match status_position != PLAN_STATUS_OK {
+                true -> status_position,
                 false -> read_bool_field(nodes, fields, byte_pool, payload_start, payload_length, @NAME_HAS_STABLE_NUMBER[..], @mutable has_stable_number)
             };
             let status_stable: u8 = match status_has_stable != PLAN_STATUS_OK {
@@ -2404,11 +2404,11 @@ machine decode_external_read_kind(
 ) -> u8
     reaches none
 {
-    let read_pos: u64 = read_node_index as u64;
-    let outcome: u8 = match read_pos < nodes.length && nodes[read_pos].kind == |reflection|::VALUE_KIND_CASE {
+    let read_position: u64 = read_node_index as u64;
+    let outcome: u8 = match read_position < nodes.length && nodes[read_position].kind == |reflection|::VALUE_KIND_CASE {
         false -> PLAN_ERR_NOT_CASE,
         true -> {
-            let read_case: |reflection|::ValueNode = nodes[read_pos];
+            let read_case: |reflection|::ValueNode = nodes[read_position];
             let is_none: bool8 = |reflection|::byte_span_equals_slice(byte_pool, read_case.tag, @NAME_NONE_VARIANT[..]);
             let is_read: bool8 = |reflection|::byte_span_equals_slice(byte_pool, read_case.tag, @NAME_READ_VARIANT[..]);
             let is_take: bool8 = |reflection|::byte_span_equals_slice(byte_pool, read_case.tag, @NAME_TAKE_VARIANT[..]);
@@ -2752,15 +2752,15 @@ machine decode_one_rule_set_entry(
     ensures result.row_count <= output_rows.length
     ensures result.next_caller_pool_count <= caller_pool.length
 {
-    let row_pos: u64 = row_node_index as u64;
-    let outcome: DecodeRuleSetOutcome = match row_pos < nodes.length && nodes[row_pos].kind == |reflection|::VALUE_KIND_STRUCT {
+    let row_position: u64 = row_node_index as u64;
+    let outcome: DecodeRuleSetOutcome = match row_position < nodes.length && nodes[row_position].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> DecodeRuleSetOutcome {
                 status: PLAN_ERR_NOT_RECORD,
                 row_count: row_cursor,
                 next_caller_pool_count: pool_cursor
             },
         true -> {
-            let row_node: |reflection|::ValueNode = nodes[row_pos];
+            let row_node: |reflection|::ValueNode = nodes[row_position];
             match row_node.payload_start <= fields.length && row_node.payload_length <= fields.length - row_node.payload_start {
                 false -> DecodeRuleSetOutcome {
                         status: PLAN_ERR_ROSTER_MISMATCH,
@@ -2967,14 +2967,14 @@ machine decode_one_observation_entry(
     requires output_cursor <= output_observations.length
     ensures result.observation_count <= output_observations.length
 {
-    let row_pos: u64 = row_node_index as u64;
-    let outcome: DecodeObservationsOutcome = match row_pos < nodes.length && nodes[row_pos].kind == |reflection|::VALUE_KIND_STRUCT {
+    let row_position: u64 = row_node_index as u64;
+    let outcome: DecodeObservationsOutcome = match row_position < nodes.length && nodes[row_position].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> DecodeObservationsOutcome {
                 status: PLAN_ERR_NOT_RECORD,
                 observation_count: output_cursor
             },
         true -> {
-            let row_node: |reflection|::ValueNode = nodes[row_pos];
+            let row_node: |reflection|::ValueNode = nodes[row_position];
             match row_node.payload_start <= fields.length && row_node.payload_length <= fields.length - row_node.payload_start {
                 false -> DecodeObservationsOutcome {
                         status: PLAN_ERR_ROSTER_MISMATCH,
@@ -3129,12 +3129,12 @@ machine decode_reach_services_loop(
     let outcome: DecodeReachOutcome = match active_offset < active_count {
         false -> DecodeReachOutcome { status: PLAN_STATUS_OK, service_count: output_cursor },
         true -> {
-            let service_pos: u64 = array_elements[active_start + active_offset] as u64;
-            match service_pos < nodes.length && nodes[service_pos].kind == |reflection|::VALUE_KIND_INT {
+            let service_position: u64 = array_elements[active_start + active_offset] as u64;
+            match service_position < nodes.length && nodes[service_position].kind == |reflection|::VALUE_KIND_INT {
                 false -> DecodeReachOutcome { status: PLAN_ERR_NOT_WORD, service_count: output_cursor },
                 true -> {
-                    let service_id: u64 = nodes[service_pos].int_value;
-                    match service_id == 0u64 || nodes[service_pos].int_overflow {
+                    let service_id: u64 = nodes[service_position].int_value;
+                    match service_id == 0u64 || nodes[service_position].int_overflow {
                         true -> DecodeReachOutcome {
                                 status: PLAN_ERR_REACH_SERVICE_ID,
                                 service_count: output_cursor
@@ -4103,15 +4103,15 @@ machine decode_one_consumer_rule(
     ensures result.row_count <= consumers.length
     ensures result.next_caller_pool_count <= caller_pool.length
 {
-    let entry_pos: u64 = entry_node_index as u64;
-    let outcome: DecodeRuleSetOutcome = match entry_pos < nodes.length && nodes[entry_pos].kind == |reflection|::VALUE_KIND_STRUCT {
+    let entry_position: u64 = entry_node_index as u64;
+    let outcome: DecodeRuleSetOutcome = match entry_position < nodes.length && nodes[entry_position].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> DecodeRuleSetOutcome {
                 status: PLAN_ERR_NOT_RECORD,
                 row_count: row_count,
                 next_caller_pool_count: pool_count
             },
         true -> {
-            let rule_node: |reflection|::ValueNode = nodes[entry_pos];
+            let rule_node: |reflection|::ValueNode = nodes[entry_position];
             match rule_node.payload_start <= fields.length && rule_node.payload_length <= fields.length - rule_node.payload_start {
                 false -> DecodeRuleSetOutcome {
                         status: PLAN_ERR_ROSTER_MISMATCH,
@@ -4319,11 +4319,11 @@ machine decode_auto_cleanup(
     requires pool_count <= caller_pool.length
     ensures result.next_caller_pool_count <= caller_pool.length
 {
-    let cleanup_pos: u64 = cleanup_node_index as u64;
-    let outcome: DecodeCleanupOutcome = match cleanup_pos < nodes.length && nodes[cleanup_pos].kind == |reflection|::VALUE_KIND_CASE {
+    let cleanup_position: u64 = cleanup_node_index as u64;
+    let outcome: DecodeCleanupOutcome = match cleanup_position < nodes.length && nodes[cleanup_position].kind == |reflection|::VALUE_KIND_CASE {
         false -> cleanup_outcome_none(PLAN_ERR_NOT_CASE, pool_count),
         true -> {
-            let cleanup_node: |reflection|::ValueNode = nodes[cleanup_pos];
+            let cleanup_node: |reflection|::ValueNode = nodes[cleanup_position];
             match cleanup_node.payload_start <= fields.length && cleanup_node.payload_length <= fields.length - cleanup_node.payload_start {
                 false -> cleanup_outcome_none(PLAN_ERR_ROSTER_MISMATCH, pool_count),
                 true -> {
@@ -4716,11 +4716,11 @@ machine validate_and_decode_plan_node(
     reaches none
     requires member_count <= sorted_members.length
 {
-    let plan_pos: u64 = receipt.result_node as u64;
+    let plan_position: u64 = receipt.result_node as u64;
     let outcome: NormalizedAccessPlan = match true {
         _ if !receipt.is_materialized -> empty_normalized_access_plan(PLAN_ERR_NOT_MATERIALIZED),
-        _ if plan_pos < nodes.length && nodes[plan_pos].kind == |reflection|::VALUE_KIND_STRUCT -> {
-            let plan_node: |reflection|::ValueNode = nodes[plan_pos];
+        _ if plan_position < nodes.length && nodes[plan_position].kind == |reflection|::VALUE_KIND_STRUCT -> {
+            let plan_node: |reflection|::ValueNode = nodes[plan_position];
             match plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start {
                 false -> empty_normalized_access_plan(PLAN_ERR_ROSTER_MISMATCH),
                 true ->
@@ -4808,10 +4808,10 @@ public machine normalize_for_schema(
     let outcome: NormalizedAccessPlan = match header_status != PLAN_STATUS_OK {
         true -> empty_normalized_access_plan(header_status),
         false -> {
-            let schema_arg: UniqueTypeSchemaArgOutcome = find_unique_type_schema_arg_loop(call_arguments, 0u64, false, 0u32);
+            let schema_argument: UniqueTypeSchemaArgOutcome = find_unique_type_schema_arg_loop(call_arguments, 0u64, false, 0u32);
             match true {
-                _ if schema_arg.status != PLAN_STATUS_OK -> empty_normalized_access_plan(schema_arg.status),
-                _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, schema_arg.schema_value_node, schema_value_node, PLAN_EQUALITY_MAX_DEPTH) ->
+                _ if schema_argument.status != PLAN_STATUS_OK -> empty_normalized_access_plan(schema_argument.status),
+                _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, schema_argument.schema_value_node, schema_value_node, PLAN_EQUALITY_MAX_DEPTH) ->
                     empty_normalized_access_plan(PLAN_ERR_SCHEMA_ARG_MISMATCH),
                 _ if schema_header.fields_start <= schema_fields_pool.length && schema_header.fields_length <= schema_fields_pool.length - schema_header.fields_start && schema_header.fields_length <= sorted_members.length -> {
                     let member_count: u64 = schema_header.fields_length;
@@ -4934,11 +4934,11 @@ machine decode_issuance_section(
     requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
 {
     let issuance_lookup: FieldLookupOutcome = lookup_named_field(fields, byte_pool, plan_node.payload_start, plan_node.payload_length, @NAME_ISSUANCE[..]);
-    let issuance_pos: u64 = issuance_lookup.value_node as u64;
+    let issuance_position: u64 = issuance_lookup.value_node as u64;
     let outcome: DecodeIssuanceOutcome = match true {
         _ if issuance_lookup.status != PLAN_STATUS_OK -> failed_issuance(issuance_lookup.status),
-        _ if issuance_pos < nodes.length && nodes[issuance_pos].kind == |reflection|::VALUE_KIND_CASE -> {
-            let issuance_node: |reflection|::ValueNode = nodes[issuance_pos];
+        _ if issuance_position < nodes.length && nodes[issuance_position].kind == |reflection|::VALUE_KIND_CASE -> {
+            let issuance_node: |reflection|::ValueNode = nodes[issuance_position];
             match issuance_node.payload_start <= fields.length && issuance_node.payload_length <= fields.length - issuance_node.payload_start {
                 false -> failed_issuance(PLAN_ERR_ROSTER_MISMATCH),
                 true -> {
@@ -5170,11 +5170,11 @@ machine decode_plan_reach_section(
     ensures result.service_count <= reach_services.length
 {
     let reach_lookup: FieldLookupOutcome = lookup_named_field(fields, byte_pool, plan_node.payload_start, plan_node.payload_length, @NAME_REACH[..]);
-    let reach_pos: u64 = reach_lookup.value_node as u64;
+    let reach_position: u64 = reach_lookup.value_node as u64;
     let outcome: DecodeReachOutcome = match true {
         _ if reach_lookup.status != PLAN_STATUS_OK -> DecodeReachOutcome { status: reach_lookup.status, service_count: 0u64 },
-        _ if reach_pos < nodes.length && nodes[reach_pos].kind == |reflection|::VALUE_KIND_STRUCT -> {
-            let reach_node: |reflection|::ValueNode = nodes[reach_pos];
+        _ if reach_position < nodes.length && nodes[reach_position].kind == |reflection|::VALUE_KIND_STRUCT -> {
+            let reach_node: |reflection|::ValueNode = nodes[reach_position];
             match reach_node.payload_start <= fields.length && reach_node.payload_length <= fields.length - reach_node.payload_start {
                 false -> DecodeReachOutcome { status: PLAN_ERR_ROSTER_MISMATCH, service_count: 0u64 },
                 true -> {

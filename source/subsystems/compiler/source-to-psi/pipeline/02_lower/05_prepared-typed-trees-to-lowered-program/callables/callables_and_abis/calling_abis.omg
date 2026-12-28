@@ -259,18 +259,18 @@ machine publish_boundaries_loop(
                 skipped_identity_builder: skipped_identities
             },
         true -> {
-            let app: BoundaryCallingRow = incoming[index];
-            match !u64_contains_loop(known_boundaries, known_boundaries.length, app.boundary_id, 0u64) {
+            let boundary_calling_row: BoundaryCallingRow = incoming[index];
+            match !u64_contains_loop(known_boundaries, known_boundaries.length, boundary_calling_row.boundary_id, 0u64) {
                 true -> PublishCallingResult {
                         status: ABI_FOREIGN,
                         published_count: pub_count,
                         skipped_identity_builder: skipped_identities
                     },
                 false -> {
-                    let position: u64 = find_published_boundary_loop(@published[..], pub_count, app.boundary_id, 0u64);
+                    let position: u64 = find_published_boundary_loop(@published[..], pub_count, boundary_calling_row.boundary_id, 0u64);
                     match position < pub_count {
                         true ->
-                            match published[position].abi_id != app.abi_id {
+                            match published[position].abi_id != boundary_calling_row.abi_id {
                                 true -> PublishCallingResult {
                                         status: ABI_FOREIGN,
                                         published_count: pub_count,
@@ -286,7 +286,7 @@ machine publish_boundaries_loop(
                                         skipped_identity_builder: skipped_identities
                                     },
                                 true -> {
-                                    published[pub_count] = app;
+                                    published[pub_count] = boundary_calling_row;
                                     publish_boundaries_loop(known_boundaries, incoming, index + 1u64, published, pub_count + 1u64, skipped_identities)
                                 }
                             }
@@ -636,15 +636,15 @@ machine publish_boundaries_indexed_loop(
                 skipped_identity_builder: skipped_identities
             },
         true -> {
-            let app: BoundaryCallingRow = incoming[index];
-            match !known_boundary_contains_indexed(known_boundaries, known_slots, app.boundary_id) {
+            let boundary_calling_row: BoundaryCallingRow = incoming[index];
+            match !known_boundary_contains_indexed(known_boundaries, known_slots, boundary_calling_row.boundary_id) {
                 true -> PublishCallingResult {
                         status: ABI_FOREIGN,
                         published_count: pub_count,
                         skipped_identity_builder: skipped_identities
                     },
                 false -> {
-                    let step: PublishSlotOutcome = published_boundary_check_or_insert(published, pub_count, published_slots, app);
+                    let step: PublishSlotOutcome = published_boundary_check_or_insert(published, pub_count, published_slots, boundary_calling_row);
                     match step.status != ABI_OK {
                         true -> PublishCallingResult {
                                 status: step.status,
@@ -1113,9 +1113,9 @@ machine lower_bound_u64_range(
             let remaining: u64 = span - half;
             match half < span && half < end_bound - lo && remaining >= 1u64 {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match owners[mid] < candidate_owner {
-                        true -> lower_bound_u64_range(owners, end_bound, mid + 1u64, remaining - 1u64, candidate_owner),
+                    let midpoint: u64 = lo + half;
+                    match owners[midpoint] < candidate_owner {
+                        true -> lower_bound_u64_range(owners, end_bound, midpoint + 1u64, remaining - 1u64, candidate_owner),
                         false -> lower_bound_u64_range(owners, end_bound, lo, half, candidate_owner)
                     }
                 },

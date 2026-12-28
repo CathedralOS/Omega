@@ -1,9 +1,9 @@
 // Functional tests for PSI effect-contract boolean/set dependency algebras and write-frame operations.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use effect_contracts.omg as ec;
-use write_frames.omg as wf;
-use commitment.omg as cm;
+use {wire}/hashes/digest_encoder.omg;
+use effect_contracts.omg;
+use write_frames.omg;
+use commitment.omg;
 
 public data TestBufs {
     p1: [u32; 8];
@@ -11,20 +11,20 @@ public data TestBufs {
     c1: [u32; 8];
     c2: [u32; 8];
     sel: [u8; 8];
-    paths: [|wf|::WritePath; 8];
-    paths2: [|wf|::WritePath; 8];
-    mappings: [|wf|::WriteFrameBinderMapping; 8];
-    mappings2: [|wf|::WriteFrameBinderMapping; 8];
+    paths: [|write_frames|::WritePath; 8];
+    paths2: [|write_frames|::WritePath; 8];
+    mappings: [|write_frames|::WriteFrameBinderMapping; 8];
+    mappings2: [|write_frames|::WriteFrameBinderMapping; 8];
     binder_opaque: [u8; 4];
     binder_start: [u64; 4];
     binder_end: [u64; 4];
-    callee_paths: [|wf|::WritePath; 8];
-    out_paths: [|wf|::WritePath; 8];
-    enc: |dde|::DomainDigestEncoder;
+    callee_paths: [|write_frames|::WritePath; 8];
+    out_paths: [|write_frames|::WritePath; 8];
+    enc: |digest_encoder|::DomainDigestEncoder;
     param_pool: [u32; 8];
-    pwe: [|cm|::PortableWriteEntry; 4];
-    pwm: [|cm|::PortableWriteFrameMapping; 4];
-    steps: [|cm|::PortableFieldStep; 4];
+    pwe: [|commitment|::PortableWriteEntry; 4];
+    pwm: [|commitment|::PortableWriteFrameMapping; 4];
+    steps: [|commitment|::PortableFieldStep; 4];
     text_pool: [u8; 32];
 }
 
@@ -60,8 +60,8 @@ machine require_true(
 machine mk_path1(
     formal: u32,
     f0: u32
-) -> |wf|::WritePath {
-    |wf|::WritePath {
+) -> |write_frames|::WritePath {
+    |write_frames|::WritePath {
         formal: formal,
         depth: 1u8,
         f0: f0,
@@ -75,8 +75,8 @@ machine mk_path2(
     formal: u32,
     f0: u32,
     f1: u32
-) -> |wf|::WritePath {
-    |wf|::WritePath {
+) -> |write_frames|::WritePath {
+    |write_frames|::WritePath {
         formal: formal,
         depth: 2u8,
         f0: f0,
@@ -87,30 +87,30 @@ machine mk_path2(
 }
 
 public machine test_overlap_at_exact_capacity(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.p1[0u64] = 1u32;
-    bufs.p1[1u64] = 3u32;
-    bufs.p2[0u64] = 1u32;
-    bufs.p2[1u64] = 2u32;
-    let full: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..2u64], 2u64, false, @bufs.p2[..], 2u64);
-    require_true(full.overflow && bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 3u32);
-    let joined: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..3u64], 2u64, false, @bufs.p2[..], 2u64);
+    buffers.p1[0u64] = 1u32;
+    buffers.p1[1u64] = 3u32;
+    buffers.p2[0u64] = 1u32;
+    buffers.p2[1u64] = 2u32;
+    let full: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_join(false, @mutable buffers.p1[..2u64], 2u64, false, @buffers.p2[..], 2u64);
+    require_true(full.overflow && buffers.p1[0u64] == 1u32 && buffers.p1[1u64] == 3u32);
+    let joined: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_join(false, @mutable buffers.p1[..3u64], 2u64, false, @buffers.p2[..], 2u64);
     require_true(!joined.overflow && !joined.concrete && joined.param_count == 3u64);
-    require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 2u32 && bufs.p1[2u64] == 3u32);
-    let duplicate: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..3u64], 3u64, 2u32);
+    require_true(buffers.p1[0u64] == 1u32 && buffers.p1[1u64] == 2u32 && buffers.p1[2u64] == 3u32);
+    let duplicate: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(false, @mutable buffers.p1[..3u64], 3u64, 2u32);
     require_true(!duplicate.overflow && duplicate.param_count == 3u64);
-    let missing: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..3u64], 3u64, 0u32);
+    let missing: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(false, @mutable buffers.p1[..3u64], 3u64, 0u32);
     require_true(missing.overflow);
-    let absorbed: |ec|::BoolDepResult = |ec|::bool_dep_join(true, @mutable bufs.p1[..0u64], 0u64, false, @bufs.p2[..], 2u64);
+    let absorbed: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_join(true, @mutable buffers.p1[..0u64], 0u64, false, @buffers.p2[..], 2u64);
     require_true(!absorbed.overflow && absorbed.concrete && absorbed.param_count == 0u64)
 }
 
 public machine test_join_forwarded_reach(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
@@ -120,15 +120,15 @@ public machine test_join_forwarded_reach(
     let sources: [u32; 3] = [0u32, 2u32, 3u32];
     let targets: [u32; 3] = [4u32, 0u32, 4u32];
     let items: [u32; 3] = [2u32, 3u32, 3u32];
-    mutable selections: [|ec|::SetSelection; 2];
-    selections[1u64] = |ec|::SetSelection { first: 1u64, count: 3u64 };
-    bufs.c1[0u64] = 0u32;
-    bufs.c1[1u64] = 1u32;
-    bufs.p1[0u64] = 4u32;
-    let joined: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
-        @mutable bufs.c1[..4u64],
+    mutable selections: [|effect_contracts|::SetSelection; 2];
+    selections[1u64] = |effect_contracts|::SetSelection { first: 1u64, count: 3u64 };
+    buffers.c1[0u64] = 0u32;
+    buffers.c1[1u64] = 1u32;
+    buffers.p1[0u64] = 4u32;
+    let joined: |effect_contracts|::ForwardedSetResult = |effect_contracts|::set_dep_join_forwarded(
+        @mutable buffers.c1[..4u64],
         2u64,
-        @mutable bufs.p1[..2u64],
+        @mutable buffers.p1[..2u64],
         1u64,
         @concrete[..],
         @parameters[..],
@@ -137,13 +137,13 @@ public machine test_join_forwarded_reach(
         @selections[..],
         @items[..]
     );
-    require_true(joined.status == |ec|::EC_OK && joined.concrete_count == 4u64 && joined.parameter_count == 2u64);
-    require_true(bufs.c1[0u64] == 0u32 && bufs.c1[1u64] == 1u32 && bufs.c1[2u64] == 2u32 && bufs.c1[3u64] == 3u32);
-    require_true(bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 4u32);
-    let repeated: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
-        @mutable bufs.c1[..4u64],
+    require_true(joined.status == |effect_contracts|::EC_OK && joined.concrete_count == 4u64 && joined.parameter_count == 2u64);
+    require_true(buffers.c1[0u64] == 0u32 && buffers.c1[1u64] == 1u32 && buffers.c1[2u64] == 2u32 && buffers.c1[3u64] == 3u32);
+    require_true(buffers.p1[0u64] == 0u32 && buffers.p1[1u64] == 4u32);
+    let repeated: |effect_contracts|::ForwardedSetResult = |effect_contracts|::set_dep_join_forwarded(
+        @mutable buffers.c1[..4u64],
         4u64,
-        @mutable bufs.p1[..2u64],
+        @mutable buffers.p1[..2u64],
         2u64,
         @concrete[..],
         @parameters[..],
@@ -152,11 +152,11 @@ public machine test_join_forwarded_reach(
         @selections[..],
         @items[..]
     );
-    require_true(repeated.status == |ec|::EC_OK && repeated.concrete_count == 4u64 && repeated.parameter_count == 2u64);
-    let short: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
-        @mutable bufs.c1[..4u64],
+    require_true(repeated.status == |effect_contracts|::EC_OK && repeated.concrete_count == 4u64 && repeated.parameter_count == 2u64);
+    let short: |effect_contracts|::ForwardedSetResult = |effect_contracts|::set_dep_join_forwarded(
+        @mutable buffers.c1[..4u64],
         4u64,
-        @mutable bufs.p1[..1u64],
+        @mutable buffers.p1[..1u64],
         1u64,
         @concrete[..],
         @parameters[..],
@@ -165,12 +165,12 @@ public machine test_join_forwarded_reach(
         @selections[..],
         @items[..]
     );
-    require_true(short.status == |ec|::EC_ERR_CAPACITY && short.concrete_count == 0u64 && short.parameter_count == 0u64);
-    selections[1u64] = |ec|::SetSelection { .. };
-    let missing: |ec|::ForwardedSetResult = |ec|::set_dep_join_forwarded(
-        @mutable bufs.c1[..4u64],
+    require_true(short.status == |effect_contracts|::EC_ERR_CAPACITY && short.concrete_count == 0u64 && short.parameter_count == 0u64);
+    selections[1u64] = |effect_contracts|::SetSelection { .. };
+    let missing: |effect_contracts|::ForwardedSetResult = |effect_contracts|::set_dep_join_forwarded(
+        @mutable buffers.c1[..4u64],
         0u64,
-        @mutable bufs.p1[..2u64],
+        @mutable buffers.p1[..2u64],
         0u64,
         @concrete[..],
         @parameters[..],
@@ -179,11 +179,11 @@ public machine test_join_forwarded_reach(
         @selections[..],
         @items[..]
     );
-    require_true(missing.status == |ec|::EC_ERR_SELECTION && missing.concrete_count == 0u64 && missing.parameter_count == 0u64)
+    require_true(missing.status == |effect_contracts|::EC_ERR_SELECTION && missing.concrete_count == 0u64 && missing.parameter_count == 0u64)
 }
 
 public machine test_set_evaluation_with_shared_selections(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
@@ -191,58 +191,94 @@ public machine test_set_evaluation_with_shared_selections(
     let concrete: [u32; 3] = [3u32, 1u32, 3u32];
     let parameters: [u32; 4] = [2u32, 0u32, 2u32, 1u32];
     let items: [u32; 5] = [3u32, 2u32, 2u32, 0u32, 3u32];
-    let selections: [|ec|::SetSelection; 3] = [
-        |ec|::SetSelection { first: 1u64, count: 3u64 },
-        |ec|::SetSelection { first: 6u64, count: 0u64 },
-        |ec|::SetSelection { first: 4u64, count: 2u64 }
+    let selections: [|effect_contracts|::SetSelection; 3] = [
+        |effect_contracts|::SetSelection { first: 1u64, count: 3u64 },
+        |effect_contracts|::SetSelection { first: 6u64, count: 0u64 },
+        |effect_contracts|::SetSelection { first: 4u64, count: 2u64 }
     ];
-    let result: |ec|::SetEvaluation = |ec|::set_dep_evaluate(@concrete[..], @parameters[..], @selections[..], @items[..], @mutable bufs.c1[..4u64]);
-    require_true(result.status == |ec|::EC_OK && result.count == 4u64);
-    require_true(bufs.c1[0u64] == 0u32 && bufs.c1[1u64] == 1u32 && bufs.c1[2u64] == 2u32 && bufs.c1[3u64] == 3u32);
+    let result: |effect_contracts|::SetEvaluation = |effect_contracts|::set_dep_evaluate(
+        @concrete[..],
+        @parameters[..],
+        @selections[..],
+        @items[..],
+        @mutable buffers.c1[..4u64]
+    );
+    require_true(result.status == |effect_contracts|::EC_OK && result.count == 4u64);
+    require_true(buffers.c1[0u64] == 0u32 && buffers.c1[1u64] == 1u32 && buffers.c1[2u64] == 2u32 && buffers.c1[3u64] == 3u32);
 
-    let short: |ec|::SetEvaluation = |ec|::set_dep_evaluate(@concrete[..], @parameters[..], @selections[..], @items[..], @mutable bufs.c1[..3u64]);
-    require_true(short.status == |ec|::EC_ERR_CAPACITY && short.count == 0u64);
-    let empty: |ec|::SetEvaluation = |ec|::set_dep_evaluate(@concrete[..0u64], @parameters[3u64..], @selections[..], @items[..], @mutable bufs.c1[..0u64]);
-    require_true(empty.status == |ec|::EC_OK && empty.count == 0u64)
+    let short: |effect_contracts|::SetEvaluation = |effect_contracts|::set_dep_evaluate(
+        @concrete[..],
+        @parameters[..],
+        @selections[..],
+        @items[..],
+        @mutable buffers.c1[..3u64]
+    );
+    require_true(short.status == |effect_contracts|::EC_ERR_CAPACITY && short.count == 0u64);
+    let empty: |effect_contracts|::SetEvaluation = |effect_contracts|::set_dep_evaluate(
+        @concrete[..0u64],
+        @parameters[3u64..],
+        @selections[..],
+        @items[..],
+        @mutable buffers.c1[..0u64]
+    );
+    require_true(empty.status == |effect_contracts|::EC_OK && empty.count == 0u64)
 }
 
 public machine test_set_evaluation_rejects_unresolved_selections(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
     let concrete: [u32; 1] = [8u32];
     let parameters: [u32; 2] = [0u32, 1u32];
-    mutable selections: [|ec|::SetSelection; 2];
-    selections[0u64] = |ec|::SetSelection { first: 1u64, count: 1u64 };
-    let missing: |ec|::SetEvaluation = |ec|::set_dep_evaluate(@concrete[..], @parameters[..], @selections[..], @concrete[..], @mutable bufs.c1[..1u64]);
-    require_true(missing.status == |ec|::EC_ERR_SELECTION && missing.count == 0u64);
-    let outside: |ec|::SetEvaluation = |ec|::set_dep_evaluate(@concrete[..], @parameters[..], @selections[..1u64], @concrete[..], @mutable bufs.c1[..1u64]);
-    require_true(outside.status == |ec|::EC_ERR_OUT_OF_TELESCOPE && outside.count == 0u64);
-    selections[1u64] = |ec|::SetSelection { first: 2u64, count: 1u64 };
-    let invalid: |ec|::SetEvaluation = |ec|::set_dep_evaluate(@concrete[..], @parameters[..], @selections[..], @concrete[..], @mutable bufs.c1[..1u64]);
-    require_true(invalid.status == |ec|::EC_ERR_SELECTION && invalid.count == 0u64)
+    mutable selections: [|effect_contracts|::SetSelection; 2];
+    selections[0u64] = |effect_contracts|::SetSelection { first: 1u64, count: 1u64 };
+    let missing: |effect_contracts|::SetEvaluation = |effect_contracts|::set_dep_evaluate(
+        @concrete[..],
+        @parameters[..],
+        @selections[..],
+        @concrete[..],
+        @mutable buffers.c1[..1u64]
+    );
+    require_true(missing.status == |effect_contracts|::EC_ERR_SELECTION && missing.count == 0u64);
+    let outside: |effect_contracts|::SetEvaluation = |effect_contracts|::set_dep_evaluate(
+        @concrete[..],
+        @parameters[..],
+        @selections[..1u64],
+        @concrete[..],
+        @mutable buffers.c1[..1u64]
+    );
+    require_true(outside.status == |effect_contracts|::EC_ERR_OUT_OF_TELESCOPE && outside.count == 0u64);
+    selections[1u64] = |effect_contracts|::SetSelection { first: 2u64, count: 1u64 };
+    let invalid: |effect_contracts|::SetEvaluation = |effect_contracts|::set_dep_evaluate(
+        @concrete[..],
+        @parameters[..],
+        @selections[..],
+        @concrete[..],
+        @mutable buffers.c1[..1u64]
+    );
+    require_true(invalid.status == |effect_contracts|::EC_ERR_SELECTION && invalid.count == 0u64)
 }
 
 public machine test_set_join_reuses_duplicate_slots(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.c1[0u64] = 1u32;
-    bufs.c1[1u64] = 3u32;
-    bufs.c1[2u64] = 5u32;
-    bufs.p1[0u64] = 2u32;
-    bufs.p1[1u64] = 0u32;
-    bufs.p1[2u64] = 2u32;
+    buffers.c1[0u64] = 1u32;
+    buffers.c1[1u64] = 3u32;
+    buffers.c1[2u64] = 5u32;
+    buffers.p1[0u64] = 2u32;
+    buffers.p1[1u64] = 0u32;
+    buffers.p1[2u64] = 2u32;
     let concrete: [u32; 4] = [0u32, 1u32, 4u32, 5u32];
     let parameters: [u32; 4] = [2u32, 1u32, 1u32, 0u32];
-    let joined: |ec|::SetDepResult = |ec|::set_dep_join(
-        @mutable bufs.c1[..5u64],
+    let joined: |effect_contracts|::SetDepResult = |effect_contracts|::set_dep_join(
+        @mutable buffers.c1[..5u64],
         3u64,
-        @mutable bufs.p1[..3u64],
+        @mutable buffers.p1[..3u64],
         3u64,
         @concrete[..],
         4u64,
@@ -250,12 +286,12 @@ public machine test_set_join_reuses_duplicate_slots(
         4u64
     );
     require_true(!joined.overflow && joined.concrete_count == 5u64 && joined.param_count == 3u64);
-    require_true(bufs.c1[0u64] == 0u32 && bufs.c1[1u64] == 1u32 && bufs.c1[2u64] == 3u32 && bufs.c1[3u64] == 4u32 && bufs.c1[4u64] == 5u32);
-    require_true(bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 1u32 && bufs.p1[2u64] == 2u32);
-    let full: |ec|::SetDepResult = |ec|::set_dep_join(
-        @mutable bufs.c1[..5u64],
+    require_true(buffers.c1[0u64] == 0u32 && buffers.c1[1u64] == 1u32 && buffers.c1[2u64] == 3u32 && buffers.c1[3u64] == 4u32 && buffers.c1[4u64] == 5u32);
+    require_true(buffers.p1[0u64] == 0u32 && buffers.p1[1u64] == 1u32 && buffers.p1[2u64] == 2u32);
+    let full: |effect_contracts|::SetDepResult = |effect_contracts|::set_dep_join(
+        @mutable buffers.c1[..5u64],
         5u64,
-        @mutable bufs.p1[..2u64],
+        @mutable buffers.p1[..2u64],
         2u64,
         @concrete[..],
         4u64,
@@ -267,108 +303,115 @@ public machine test_set_join_reuses_duplicate_slots(
 
 // Test 1: Boolean & set dependency join, absorption, evaluation, and telescope validation.
 public machine test_bool_and_set_dependency_algebra_and_telescope_validation(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.p1[0u64] = 3u32;
-    bufs.p1[1u64] = 1u32;
-    bufs.p1[2u64] = 3u32;
-    let n1: |ec|::BoolDepResult = |ec|::bool_dep_normalize(false, @mutable bufs.p1[..], 3u64);
-    require_true(!n1.concrete && n1.param_count == 2u64);
-    require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 3u32);
-    require_true(|ec|::bool_dep_is_normalized(false, @bufs.p1[..], 2u64));
+    buffers.p1[0u64] = 3u32;
+    buffers.p1[1u64] = 1u32;
+    buffers.p1[2u64] = 3u32;
+    let boolean_dependency_result: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_normalize(false, @mutable buffers.p1[..], 3u64);
+    require_true(!boolean_dependency_result.concrete && boolean_dependency_result.param_count == 2u64);
+    require_true(buffers.p1[0u64] == 1u32 && buffers.p1[1u64] == 3u32);
+    require_true(|effect_contracts|::bool_dep_is_normalized(false, @buffers.p1[..], 2u64));
 
     // Join with [2, 1] -> [1, 2, 3], then subset no-op [1, 3], then disjoint append [5, 8]
-    bufs.p2[0u64] = 2u32;
-    bufs.p2[1u64] = 1u32;
-    let j1: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 2u64, false, @bufs.p2[..], 2u64);
-    require_true(!j1.concrete && j1.param_count == 3u64);
-    require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 2u32 && bufs.p1[2u64] == 3u32);
-    bufs.p2[0u64] = 1u32;
-    bufs.p2[1u64] = 3u32;
-    let j_sub: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 3u64, false, @bufs.p2[..], 2u64);
+    buffers.p2[0u64] = 2u32;
+    buffers.p2[1u64] = 1u32;
+    let boolean_dependency_result_2: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_join(
+        false,
+        @mutable buffers.p1[..],
+        2u64,
+        false,
+        @buffers.p2[..],
+        2u64
+    );
+    require_true(!boolean_dependency_result_2.concrete && boolean_dependency_result_2.param_count == 3u64);
+    require_true(buffers.p1[0u64] == 1u32 && buffers.p1[1u64] == 2u32 && buffers.p1[2u64] == 3u32);
+    buffers.p2[0u64] = 1u32;
+    buffers.p2[1u64] = 3u32;
+    let j_sub: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_join(false, @mutable buffers.p1[..], 3u64, false, @buffers.p2[..], 2u64);
     require_true(!j_sub.concrete && j_sub.param_count == 3u64);
-    bufs.p2[0u64] = 5u32;
-    bufs.p2[1u64] = 8u32;
-    let j_disj: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 3u64, false, @bufs.p2[..], 2u64);
-    require_true(!j_disj.concrete && j_disj.param_count == 5u64 && bufs.p1[3u64] == 5u32 && bufs.p1[4u64] == 8u32);
+    buffers.p2[0u64] = 5u32;
+    buffers.p2[1u64] = 8u32;
+    let j_disj: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_join(false, @mutable buffers.p1[..], 3u64, false, @buffers.p2[..], 2u64);
+    require_true(!j_disj.concrete && j_disj.param_count == 5u64 && buffers.p1[3u64] == 5u32 && buffers.p1[4u64] == 8u32);
     // Reset p1 to [1, 2, 3] for telescope check below
     let n_reset: u64 = 3u64;
     require_true(n_reset == 3u64);
 
     // Telescope check: max param 3 requires telescope_len >= 4
-    require_true(|ec|::validate_published_bool_dep(false, @bufs.p1[..], 3u64, 4u64) == |ec|::EC_OK);
-    require_true(|ec|::validate_published_bool_dep(false, @bufs.p1[..], 3u64, 3u64) == |ec|::EC_ERR_OUT_OF_TELESCOPE);
+    require_true(|effect_contracts|::validate_published_bool_dep(false, @buffers.p1[..], 3u64, 4u64) == |effect_contracts|::EC_OK);
+    require_true(|effect_contracts|::validate_published_bool_dep(false, @buffers.p1[..], 3u64, 3u64) == |effect_contracts|::EC_ERR_OUT_OF_TELESCOPE);
 
     // Evaluate with selected[2] = 1 -> true
-    bufs.sel[0u64] = 0u8;
-    bufs.sel[1u64] = 0u8;
-    bufs.sel[2u64] = 1u8;
-    bufs.sel[3u64] = 0u8;
-    require_true(|ec|::bool_dep_evaluate(false, @bufs.p1[..], 3u64, @bufs.sel[..]));
-    bufs.sel[2u64] = 0u8;
-    require_true(!|ec|::bool_dep_evaluate(false, @bufs.p1[..], 3u64, @bufs.sel[..]));
+    buffers.sel[0u64] = 0u8;
+    buffers.sel[1u64] = 0u8;
+    buffers.sel[2u64] = 1u8;
+    buffers.sel[3u64] = 0u8;
+    require_true(|effect_contracts|::bool_dep_evaluate(false, @buffers.p1[..], 3u64, @buffers.sel[..]));
+    buffers.sel[2u64] = 0u8;
+    require_true(!|effect_contracts|::bool_dep_evaluate(false, @buffers.p1[..], 3u64, @buffers.sel[..]));
 
     // `true` absorbs all binder projections
-    let j_abs: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..], 3u64, true, @bufs.p2[..], 0u64);
+    let j_abs: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_join(false, @mutable buffers.p1[..], 3u64, true, @buffers.p2[..], 0u64);
     require_true(j_abs.concrete && j_abs.param_count == 0u64);
 
     // Set dependency normalization + validation
-    bufs.c1[0u64] = 9u32;
-    bufs.c1[1u64] = 4u32;
-    bufs.c1[2u64] = 9u32;
-    bufs.p2[0u64] = 2u32;
-    bufs.p2[1u64] = 0u32;
-    let sn: |ec|::SetDepResult = |ec|::set_dep_normalize(@mutable bufs.c1[..], 3u64, @mutable bufs.p2[..], 2u64);
+    buffers.c1[0u64] = 9u32;
+    buffers.c1[1u64] = 4u32;
+    buffers.c1[2u64] = 9u32;
+    buffers.p2[0u64] = 2u32;
+    buffers.p2[1u64] = 0u32;
+    let sn: |effect_contracts|::SetDepResult = |effect_contracts|::set_dep_normalize(@mutable buffers.c1[..], 3u64, @mutable buffers.p2[..], 2u64);
     require_true(sn.concrete_count == 2u64 && sn.param_count == 2u64);
-    require_true(|ec|::validate_published_set_dep(@bufs.c1[..], 2u64, @bufs.p2[..], 2u64, 3u64) == |ec|::EC_OK);
-    require_true(|ec|::validate_published_set_dep(@bufs.c1[..], 2u64, @bufs.p2[..], 2u64, 2u64) == |ec|::EC_ERR_OUT_OF_TELESCOPE);
+    require_true(|effect_contracts|::validate_published_set_dep(@buffers.c1[..], 2u64, @buffers.p2[..], 2u64, 3u64) == |effect_contracts|::EC_OK);
+    require_true(|effect_contracts|::validate_published_set_dep(@buffers.c1[..], 2u64, @buffers.p2[..], 2u64, 2u64) == |effect_contracts|::EC_ERR_OUT_OF_TELESCOPE);
 }
 
 // Test 2: In-place write-frame path prefix minimization and target composition.
 public machine test_write_frame_path_prefix_minimization_and_compose_target(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    let root_path: |wf|::WritePath = |wf|::empty_path(1);
-    require_true(|wf|::path_covers(root_path, root_path));
-    require_true(!|wf|::path_covers(root_path, |wf|::empty_path(2)));
+    let root_path: |write_frames|::WritePath = |write_frames|::empty_path(1);
+    require_true(|write_frames|::path_covers(root_path, root_path));
+    require_true(!|write_frames|::path_covers(root_path, |write_frames|::empty_path(2)));
 
     // Input paths: (0, [1, 2]), (1, [3]), (0, [1]), (0, [2]), (0, [1, 2])
     // Expected normalized: (0, [1]), (0, [2]), (1, [3]) — (0, [1, 2]) absorbed by (0, [1])!
-    bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
-    bufs.paths[1u64] = mk_path1(1u32, 3u32);
-    bufs.paths[2u64] = mk_path1(0u32, 1u32);
-    bufs.paths[3u64] = mk_path1(0u32, 2u32);
-    bufs.paths[4u64] = mk_path2(0u32, 1u32, 2u32);
+    buffers.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
+    buffers.paths[1u64] = mk_path1(1u32, 3u32);
+    buffers.paths[2u64] = mk_path1(0u32, 1u32);
+    buffers.paths[3u64] = mk_path1(0u32, 2u32);
+    buffers.paths[4u64] = mk_path2(0u32, 1u32, 2u32);
 
-    require_true(!|wf|::is_normalized_write_frame_paths(@bufs.paths[..], 5u64));
-    let nlen: u64 = |wf|::normalize_write_frame_paths(@mutable bufs.paths[..], 5u64);
+    require_true(!|write_frames|::is_normalized_write_frame_paths(@buffers.paths[..], 5u64));
+    let nlen: u64 = |write_frames|::normalize_write_frame_paths(@mutable buffers.paths[..], 5u64);
     require_true(nlen == 3u64);
-    require_true(|wf|::is_normalized_write_frame_paths(@bufs.paths[..], 3u64));
+    require_true(|write_frames|::is_normalized_write_frame_paths(@buffers.paths[..], 3u64));
     // Already-normalized fast path preserves exact length and order.
-    require_true(|wf|::normalize_write_frame_paths(@mutable bufs.paths[..], 3u64) == 3u64);
-    require_true(bufs.paths[0u64].formal == 0u32 && bufs.paths[0u64].depth == 1u8 && bufs.paths[0u64].f0 == 1u32);
-    require_true(bufs.paths[1u64].formal == 0u32 && bufs.paths[1u64].depth == 1u8 && bufs.paths[1u64].f0 == 2u32);
-    require_true(bufs.paths[2u64].formal == 1u32 && bufs.paths[2u64].depth == 1u8 && bufs.paths[2u64].f0 == 3u32);
+    require_true(|write_frames|::normalize_write_frame_paths(@mutable buffers.paths[..], 3u64) == 3u64);
+    require_true(buffers.paths[0u64].formal == 0u32 && buffers.paths[0u64].depth == 1u8 && buffers.paths[0u64].f0 == 1u32);
+    require_true(buffers.paths[1u64].formal == 0u32 && buffers.paths[1u64].depth == 1u8 && buffers.paths[1u64].f0 == 2u32);
+    require_true(buffers.paths[2u64].formal == 1u32 && buffers.paths[2u64].depth == 1u8 && buffers.paths[2u64].f0 == 3u32);
 
     // Target composition: Exact(0, [10]) o Exact(2, [20]) -> Exact(0, [10, 20])
-    let t_outer: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(0u32, 10u32) };
-    let t_inner: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(2u32, 20u32) };
-    let c1: |wf|::ComposeTargetResult = |wf|::compose_target(t_outer, t_inner, 4u8);
-    require_true(c1.ok && c1.target.kind == |wf|::WF_EXACT && c1.target.path.depth == 2u8);
-    require_true(c1.target.path.formal == 0u32 && c1.target.path.f0 == 10u32 && c1.target.path.f1 == 20u32);
+    let t_outer: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_EXACT, path: mk_path1(0u32, 10u32) };
+    let t_inner: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_EXACT, path: mk_path1(2u32, 20u32) };
+    let compose_target_result: |write_frames|::ComposeTargetResult = |write_frames|::compose_target(t_outer, t_inner, 4u8);
+    require_true(compose_target_result.ok && compose_target_result.target.kind == |write_frames|::WF_EXACT && compose_target_result.target.path.depth == 2u8);
+    require_true(compose_target_result.target.path.formal == 0u32 && compose_target_result.target.path.f0 == 10u32 && compose_target_result.target.path.f1 == 20u32);
 
     // Exact o Whole -> Whole(extended), and depth exceeding max_depth=1 returns ok=false
-    let t_whole_in: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(2u32, 20u32) };
-    let c2: |wf|::ComposeTargetResult = |wf|::compose_target(t_outer, t_whole_in, 4u8);
-    require_true(c2.ok && c2.target.kind == |wf|::WF_WHOLE && c2.target.path.depth == 2u8);
-    let c3: |wf|::ComposeTargetResult = |wf|::compose_target(t_outer, t_inner, 1u8);
-    require_true(!c3.ok);
+    let t_whole_in: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_WHOLE, path: mk_path1(2u32, 20u32) };
+    let compose_target_result_2: |write_frames|::ComposeTargetResult = |write_frames|::compose_target(t_outer, t_whole_in, 4u8);
+    require_true(compose_target_result_2.ok && compose_target_result_2.target.kind == |write_frames|::WF_WHOLE && compose_target_result_2.target.path.depth == 2u8);
+    let compose_target_result_3: |write_frames|::ComposeTargetResult = |write_frames|::compose_target(t_outer, t_inner, 1u8);
+    require_true(!compose_target_result_3.ok);
 }
 
 public machine test_write_target_composition(
@@ -377,384 +420,390 @@ public machine test_write_target_composition(
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    let unused: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { .. };
-    let unknown: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: 255u8, .. };
-    let exact: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(1u32, 2u32) };
-    let whole: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(0u32, 7u32) };
-    let opaque: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, .. };
-    require_true(!|wf|::compose_target(unused, exact, 4u8).ok);
-    require_true(!|wf|::compose_target(exact, unused, 4u8).ok);
-    require_true(!|wf|::compose_target(whole, unknown, 4u8).ok);
-    require_true(!|wf|::compose_target(unknown, opaque, 4u8).ok);
+    let unused: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { .. };
+    let unknown: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { kind: 255u8, .. };
+    let exact: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_EXACT, path: mk_path1(1u32, 2u32) };
+    let whole: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_WHOLE, path: mk_path1(0u32, 7u32) };
+    let opaque: |write_frames|::WriteFrameTarget = |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_OPAQUE, .. };
+    require_true(!|write_frames|::compose_target(unused, exact, 4u8).ok);
+    require_true(!|write_frames|::compose_target(exact, unused, 4u8).ok);
+    require_true(!|write_frames|::compose_target(whole, unknown, 4u8).ok);
+    require_true(!|write_frames|::compose_target(unknown, opaque, 4u8).ok);
 
-    let extended: |wf|::ComposeTargetResult = |wf|::compose_target(exact, whole, 2u8);
-    require_true(extended.ok && extended.target.kind == |wf|::WF_WHOLE && extended.target.path.formal == 1u32);
+    let extended: |write_frames|::ComposeTargetResult = |write_frames|::compose_target(exact, whole, 2u8);
+    require_true(extended.ok && extended.target.kind == |write_frames|::WF_WHOLE && extended.target.path.formal == 1u32);
     require_true(extended.target.path.depth == 2u8 && extended.target.path.f0 == 2u32 && extended.target.path.f1 == 7u32);
-    require_true(!|wf|::compose_target(exact, whole, 1u8).ok);
-    let retained: |wf|::ComposeTargetResult = |wf|::compose_target(whole, exact, 1u8);
-    require_true(retained.ok && retained.target.kind == |wf|::WF_WHOLE && retained.target.path.formal == 0u32);
+    require_true(!|write_frames|::compose_target(exact, whole, 1u8).ok);
+    let retained: |write_frames|::ComposeTargetResult = |write_frames|::compose_target(whole, exact, 1u8);
+    require_true(retained.ok && retained.target.kind == |write_frames|::WF_WHOLE && retained.target.path.formal == 0u32);
     require_true(retained.target.path.depth == 1u8 && retained.target.path.f0 == 7u32);
-    let widened: |wf|::ComposeTargetResult = |wf|::compose_target(whole, opaque, 1u8);
-    require_true(widened.ok && widened.target.kind == |wf|::WF_OPAQUE)
+    let widened: |write_frames|::ComposeTargetResult = |write_frames|::compose_target(whole, opaque, 1u8);
+    require_true(widened.ok && widened.target.kind == |write_frames|::WF_OPAQUE)
 }
 
 // Test 3: Write-frame dependency evaluation (Exact, Whole, Invoked opaque ceiling) and published validation.
 public machine test_write_frame_evaluate_and_published_validation(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
     // Concrete path: (0, [1])
-    bufs.paths[0u64] = mk_path1(0u32, 1u32);
+    buffers.paths[0u64] = mk_path1(0u32, 1u32);
 
     // Mapping 0: Formal(binder=0, callee_formal=0, Exact(0, [1])) -> extends (0, [5]) to (0, [1, 5]), absorbed by (0, [1])!
     // Mapping 1: Formal(binder=0, callee_formal=1, Whole(2, [7])) -> emits (2, [7])
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_FORMAL,
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_FORMAL,
         binder: 0u32,
         callee_formal: 0u32,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(0u32, 1u32) }
+        target: |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_EXACT, path: mk_path1(0u32, 1u32) }
     };
-    bufs.mappings[1u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_FORMAL,
+    buffers.mappings[1u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_FORMAL,
         binder: 0u32,
         callee_formal: 1u32,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(2u32, 7u32) }
+        target: |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_WHOLE, path: mk_path1(2u32, 7u32) }
     };
 
-    bufs.binder_opaque[0u64] = 0u8;
-    bufs.binder_start[0u64] = 0u64;
-    bufs.binder_end[0u64] = 2u64;
-    bufs.callee_paths[0u64] = mk_path1(0u32, 5u32);
-    bufs.callee_paths[1u64] = mk_path1(1u32, 9u32);
+    buffers.binder_opaque[0u64] = 0u8;
+    buffers.binder_start[0u64] = 0u64;
+    buffers.binder_end[0u64] = 2u64;
+    buffers.callee_paths[0u64] = mk_path1(0u32, 5u32);
+    buffers.callee_paths[1u64] = mk_path1(1u32, 9u32);
 
-    let ev1: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+    let evaluation_write_frame_result: |write_frames|::EvalWriteFrameResult = |write_frames|::evaluate_write_frame_dependency(
         false,
-        @bufs.paths[..],
+        @buffers.paths[..],
         1u64,
-        @bufs.mappings[..],
+        @buffers.mappings[..],
         2u64,
-        @bufs.binder_opaque[..],
-        @bufs.binder_start[..],
-        @bufs.binder_end[..],
-        @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..2u64]
+        @buffers.binder_opaque[..],
+        @buffers.binder_start[..],
+        @buffers.binder_end[..],
+        @buffers.callee_paths[..],
+        @mutable buffers.out_paths[..2u64]
     );
-    require_true(!ev1.is_opaque && ev1.out_count == 2u64);
-    require_true(bufs.out_paths[0u64].formal == 0u32 && bufs.out_paths[0u64].f0 == 1u32);
-    require_true(bufs.out_paths[1u64].formal == 2u32 && bufs.out_paths[1u64].f0 == 7u32);
+    require_true(!evaluation_write_frame_result.is_opaque && evaluation_write_frame_result.out_count == 2u64);
+    require_true(buffers.out_paths[0u64].formal == 0u32 && buffers.out_paths[0u64].f0 == 1u32);
+    require_true(buffers.out_paths[1u64].formal == 2u32 && buffers.out_paths[1u64].f0 == 7u32);
 
     // If binder 0 is opaque, result widens to opaque ceiling
-    bufs.binder_opaque[0u64] = 1u8;
-    let ev2: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+    buffers.binder_opaque[0u64] = 1u8;
+    let evaluation_write_frame_result_2: |write_frames|::EvalWriteFrameResult = |write_frames|::evaluate_write_frame_dependency(
         false,
-        @bufs.paths[..],
+        @buffers.paths[..],
         1u64,
-        @bufs.mappings[..],
+        @buffers.mappings[..],
         2u64,
-        @bufs.binder_opaque[..],
-        @bufs.binder_start[..],
-        @bufs.binder_end[..],
-        @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..]
+        @buffers.binder_opaque[..],
+        @buffers.binder_start[..],
+        @buffers.binder_end[..],
+        @buffers.callee_paths[..],
+        @mutable buffers.out_paths[..]
     );
-    require_true(ev2.is_opaque);
+    require_true(evaluation_write_frame_result_2.is_opaque);
 
     // Published validation: binder=0 fits telescope_len=1, fails telescope_len=0
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 1u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_OK);
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 1u64, @bufs.mappings[..], 2u64, 0u64) == |wf|::WF_ERR_OUT_OF_TELESCOPE);
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 1u64, @buffers.mappings[..], 2u64, 1u64) == |write_frames|::WF_OK);
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 1u64, @buffers.mappings[..], 2u64, 0u64) == |write_frames|::WF_ERR_OUT_OF_TELESCOPE);
 
     // Join write-frame dependencies: prefix minimization + mapping deduplication + opaque ceiling
-    bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
-    bufs.paths2[0u64] = mk_path1(0u32, 1u32);
-    bufs.paths2[1u64] = mk_path1(1u32, 3u32);
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_INVOKED,
+    buffers.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
+    buffers.paths2[0u64] = mk_path1(0u32, 1u32);
+    buffers.paths2[1u64] = mk_path1(1u32, 3u32);
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_INVOKED,
         binder: 0u32,
         callee_formal: 0u32,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, path: |wf|::empty_path(0u32) }
+        target: |write_frames|::WriteFrameTarget {
+            kind: |write_frames|::WF_OPAQUE,
+            path: |write_frames|::empty_path(0u32)
+        }
     };
-    bufs.mappings2[0u64] = bufs.mappings[0u64];
-    let jwf: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+    buffers.mappings2[0u64] = buffers.mappings[0u64];
+    let jwf: |write_frames|::JoinWriteFrameResult = |write_frames|::join_write_frame_dependency(
         false,
-        @mutable bufs.paths[..2u64],
+        @mutable buffers.paths[..2u64],
         1u64,
-        @mutable bufs.mappings[..1u64],
+        @mutable buffers.mappings[..1u64],
         1u64,
         false,
-        @bufs.paths2[..],
+        @buffers.paths2[..],
         2u64,
-        @bufs.mappings2[..],
+        @buffers.mappings2[..],
         1u64
     );
     require_true(!jwf.is_opaque && jwf.concrete_count == 2u64 && jwf.mapping_count == 1u64);
-    require_true(bufs.paths[0u64].formal == 0u32 && bufs.paths[0u64].depth == 1u8 && bufs.paths[0u64].f0 == 1u32);
-    require_true(bufs.paths[1u64].formal == 1u32 && bufs.paths[1u64].depth == 1u8 && bufs.paths[1u64].f0 == 3u32);
+    require_true(buffers.paths[0u64].formal == 0u32 && buffers.paths[0u64].depth == 1u8 && buffers.paths[0u64].f0 == 1u32);
+    require_true(buffers.paths[1u64].formal == 1u32 && buffers.paths[1u64].depth == 1u8 && buffers.paths[1u64].f0 == 3u32);
 
-    let jwf_op: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+    let jwf_op: |write_frames|::JoinWriteFrameResult = |write_frames|::join_write_frame_dependency(
         false,
-        @mutable bufs.paths[..],
+        @mutable buffers.paths[..],
         2u64,
-        @mutable bufs.mappings[..],
+        @mutable buffers.mappings[..],
         1u64,
         true,
-        @bufs.paths2[..],
+        @buffers.paths2[..],
         0u64,
-        @bufs.mappings2[..],
+        @buffers.mappings2[..],
         0u64
     );
     require_true(jwf_op.is_opaque);
 }
 
 public machine test_join_reclaims_covered_paths_before_inserting(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.paths[0u64] = mk_path2(1u32, 5u32, 1u32);
-    bufs.paths[1u64] = mk_path2(1u32, 5u32, 2u32);
-    bufs.paths[2u64] = mk_path1(2u32, 7u32);
-    bufs.paths2[0u64] = mk_path1(0u32, 4u32);
-    bufs.paths2[1u64] = mk_path1(1u32, 5u32);
-    bufs.paths2[2u64] = mk_path2(2u32, 7u32, 3u32);
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_INVOKED, binder: 1u32, .. };
-    bufs.mappings[1u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_FORMAL,
+    buffers.paths[0u64] = mk_path2(1u32, 5u32, 1u32);
+    buffers.paths[1u64] = mk_path2(1u32, 5u32, 2u32);
+    buffers.paths[2u64] = mk_path1(2u32, 7u32);
+    buffers.paths2[0u64] = mk_path1(0u32, 4u32);
+    buffers.paths2[1u64] = mk_path1(1u32, 5u32);
+    buffers.paths2[2u64] = mk_path2(2u32, 7u32, 3u32);
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping { kind: |write_frames|::MAP_INVOKED, binder: 1u32, .. };
+    buffers.mappings[1u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_FORMAL,
         binder: 3u32,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(0u32, 9u32) },
+        target: |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_EXACT, path: mk_path1(0u32, 9u32) },
         ..
     };
-    bufs.mappings2[0u64] = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_INVOKED, .. };
-    bufs.mappings2[1u64] = bufs.mappings[0u64];
-    bufs.mappings2[2u64] = bufs.mappings[1u64];
-    let joined: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+    buffers.mappings2[0u64] = |write_frames|::WriteFrameBinderMapping { kind: |write_frames|::MAP_INVOKED, .. };
+    buffers.mappings2[1u64] = buffers.mappings[0u64];
+    buffers.mappings2[2u64] = buffers.mappings[1u64];
+    let joined: |write_frames|::JoinWriteFrameResult = |write_frames|::join_write_frame_dependency(
         false,
-        @mutable bufs.paths[..3u64],
+        @mutable buffers.paths[..3u64],
         3u64,
-        @mutable bufs.mappings[..3u64],
+        @mutable buffers.mappings[..3u64],
         2u64,
         false,
-        @bufs.paths2[..],
+        @buffers.paths2[..],
         3u64,
-        @bufs.mappings2[..],
+        @buffers.mappings2[..],
         3u64
     );
     require_true(!joined.is_opaque && joined.concrete_count == 3u64 && joined.mapping_count == 3u64);
-    require_true(bufs.paths[0u64].formal == 0u32 && bufs.paths[0u64].f0 == 4u32);
-    require_true(bufs.paths[1u64].formal == 1u32 && bufs.paths[1u64].depth == 1u8 && bufs.paths[1u64].f0 == 5u32);
-    require_true(bufs.paths[2u64].formal == 2u32 && bufs.paths[2u64].depth == 1u8);
-    require_true(bufs.mappings[0u64].binder == 0u32 && bufs.mappings[1u64].binder == 1u32 && bufs.mappings[2u64].binder == 3u32);
+    require_true(buffers.paths[0u64].formal == 0u32 && buffers.paths[0u64].f0 == 4u32);
+    require_true(buffers.paths[1u64].formal == 1u32 && buffers.paths[1u64].depth == 1u8 && buffers.paths[1u64].f0 == 5u32);
+    require_true(buffers.paths[2u64].formal == 2u32 && buffers.paths[2u64].depth == 1u8);
+    require_true(buffers.mappings[0u64].binder == 0u32 && buffers.mappings[1u64].binder == 1u32 && buffers.mappings[2u64].binder == 3u32);
 
-    bufs.paths2[0u64] = mk_path2(1u32, 5u32, 1u32);
-    bufs.paths2[1u64] = mk_path1(2u32, 7u32);
-    bufs.paths2[2u64] = |wf|::empty_path(1u32);
-    bufs.mappings2[0u64] = bufs.mappings[1u64];
-    bufs.mappings2[1u64] = bufs.mappings[0u64];
-    bufs.mappings2[2u64] = bufs.mappings[0u64];
-    let unordered: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+    buffers.paths2[0u64] = mk_path2(1u32, 5u32, 1u32);
+    buffers.paths2[1u64] = mk_path1(2u32, 7u32);
+    buffers.paths2[2u64] = |write_frames|::empty_path(1u32);
+    buffers.mappings2[0u64] = buffers.mappings[1u64];
+    buffers.mappings2[1u64] = buffers.mappings[0u64];
+    buffers.mappings2[2u64] = buffers.mappings[0u64];
+    let unordered: |write_frames|::JoinWriteFrameResult = |write_frames|::join_write_frame_dependency(
         false,
-        @mutable bufs.paths[..3u64],
+        @mutable buffers.paths[..3u64],
         3u64,
-        @mutable bufs.mappings[..3u64],
+        @mutable buffers.mappings[..3u64],
         3u64,
         false,
-        @bufs.paths2[..],
+        @buffers.paths2[..],
         3u64,
-        @bufs.mappings2[..],
+        @buffers.mappings2[..],
         3u64
     );
     require_true(!unordered.is_opaque && unordered.concrete_count == 3u64 && unordered.mapping_count == 3u64);
-    require_true(bufs.paths[1u64].formal == 1u32 && bufs.paths[1u64].depth == 0u8);
+    require_true(buffers.paths[1u64].formal == 1u32 && buffers.paths[1u64].depth == 0u8);
 
-    let full: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+    let full: |write_frames|::JoinWriteFrameResult = |write_frames|::join_write_frame_dependency(
         false,
-        @mutable bufs.paths[..1u64],
+        @mutable buffers.paths[..1u64],
         1u64,
-        @mutable bufs.mappings[..],
+        @mutable buffers.mappings[..],
         0u64,
         false,
-        @bufs.paths2[..],
+        @buffers.paths2[..],
         1u64,
-        @bufs.mappings2[..],
+        @buffers.mappings2[..],
         0u64
     );
     require_true(full.is_opaque && full.concrete_count == 0u64 && full.mapping_count == 0u64);
-    let mapping_full: |wf|::JoinWriteFrameResult = |wf|::join_write_frame_dependency(
+    let mapping_full: |write_frames|::JoinWriteFrameResult = |write_frames|::join_write_frame_dependency(
         false,
-        @mutable bufs.paths[..],
+        @mutable buffers.paths[..],
         0u64,
-        @mutable bufs.mappings[..1u64],
+        @mutable buffers.mappings[..1u64],
         1u64,
         false,
-        @bufs.paths2[..],
+        @buffers.paths2[..],
         0u64,
-        @bufs.mappings2[..],
+        @buffers.mappings2[..],
         1u64
     );
     require_true(mapping_full.is_opaque && mapping_full.concrete_count == 0u64 && mapping_full.mapping_count == 0u64)
 }
 
 public machine test_concrete_writes_do_not_truncate(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.paths[0u64] = mk_path1(0u32, 3u32);
-    bufs.paths[1u64] = mk_path1(1u32, 4u32);
-    let result: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+    buffers.paths[0u64] = mk_path1(0u32, 3u32);
+    buffers.paths[1u64] = mk_path1(1u32, 4u32);
+    let result: |write_frames|::EvalWriteFrameResult = |write_frames|::evaluate_write_frame_dependency(
         false,
-        @bufs.paths[..],
+        @buffers.paths[..],
         2u64,
-        @bufs.mappings[..],
+        @buffers.mappings[..],
         0u64,
-        @bufs.binder_opaque[..],
-        @bufs.binder_start[..],
-        @bufs.binder_end[..],
-        @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..1u64]
+        @buffers.binder_opaque[..],
+        @buffers.binder_start[..],
+        @buffers.binder_end[..],
+        @buffers.callee_paths[..],
+        @mutable buffers.out_paths[..1u64]
     );
     require_true(result.is_opaque && result.out_count == 0u64);
-    let empty: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+    let empty: |write_frames|::EvalWriteFrameResult = |write_frames|::evaluate_write_frame_dependency(
         false,
-        @bufs.paths[..],
+        @buffers.paths[..],
         0u64,
-        @bufs.mappings[..],
+        @buffers.mappings[..],
         0u64,
-        @bufs.binder_opaque[..],
-        @bufs.binder_start[..],
-        @bufs.binder_end[..],
-        @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..0u64]
+        @buffers.binder_opaque[..],
+        @buffers.binder_start[..],
+        @buffers.binder_end[..],
+        @buffers.callee_paths[..],
+        @mutable buffers.out_paths[..0u64]
     );
     require_true(!empty.is_opaque && empty.out_count == 0u64)
 }
 
 public machine test_whole_target_is_emitted_once(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_FORMAL,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(2u32, 7u32) },
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_FORMAL,
+        target: |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_WHOLE, path: mk_path1(2u32, 7u32) },
         ..
     };
-    bufs.binder_opaque[0u64] = 0u8;
-    bufs.binder_start[0u64] = 0u64;
-    bufs.binder_end[0u64] = 2u64;
-    bufs.callee_paths[0u64] = mk_path1(0u32, 5u32);
-    bufs.callee_paths[1u64] = mk_path1(0u32, 6u32);
-    let result: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+    buffers.binder_opaque[0u64] = 0u8;
+    buffers.binder_start[0u64] = 0u64;
+    buffers.binder_end[0u64] = 2u64;
+    buffers.callee_paths[0u64] = mk_path1(0u32, 5u32);
+    buffers.callee_paths[1u64] = mk_path1(0u32, 6u32);
+    let result: |write_frames|::EvalWriteFrameResult = |write_frames|::evaluate_write_frame_dependency(
         false,
-        @bufs.paths[..],
+        @buffers.paths[..],
         0u64,
-        @bufs.mappings[..],
+        @buffers.mappings[..],
         1u64,
-        @bufs.binder_opaque[..],
-        @bufs.binder_start[..],
-        @bufs.binder_end[..],
-        @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..1u64]
+        @buffers.binder_opaque[..],
+        @buffers.binder_start[..],
+        @buffers.binder_end[..],
+        @buffers.callee_paths[..],
+        @mutable buffers.out_paths[..1u64]
     );
     require_true(!result.is_opaque && result.out_count == 1u64);
-    require_true(bufs.out_paths[0u64].formal == 2u32 && bufs.out_paths[0u64].f0 == 7u32)
+    require_true(buffers.out_paths[0u64].formal == 2u32 && buffers.out_paths[0u64].f0 == 7u32)
 }
 
 public machine test_later_callback_prefix_reclaims_concrete_slots(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
-    bufs.paths[1u64] = mk_path2(0u32, 1u32, 3u32);
-    bufs.paths[2u64] = mk_path2(1u32, 1u32, 2u32);
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_FORMAL,
+    buffers.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
+    buffers.paths[1u64] = mk_path2(0u32, 1u32, 3u32);
+    buffers.paths[2u64] = mk_path2(1u32, 1u32, 2u32);
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_FORMAL,
         callee_formal: 1u32,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: |wf|::empty_path(0u32) },
+        target: |write_frames|::WriteFrameTarget {
+            kind: |write_frames|::WF_EXACT,
+            path: |write_frames|::empty_path(0u32)
+        },
         ..
     };
-    bufs.mappings[1u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_FORMAL,
+    buffers.mappings[1u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_FORMAL,
         binder: 1u32,
         callee_formal: 2u32,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, .. },
+        target: |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_OPAQUE, .. },
         ..
     };
-    bufs.binder_opaque[0u64] = 0u8;
-    bufs.binder_opaque[1u64] = 0u8;
-    bufs.binder_start[0u64] = 0u64;
-    bufs.binder_start[1u64] = 0u64;
-    bufs.binder_end[0u64] = 2u64;
-    bufs.binder_end[1u64] = 2u64;
-    bufs.callee_paths[0u64] = mk_path1(0u32, 9u32);
-    bufs.callee_paths[1u64] = mk_path1(1u32, 1u32);
-    let result: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+    buffers.binder_opaque[0u64] = 0u8;
+    buffers.binder_opaque[1u64] = 0u8;
+    buffers.binder_start[0u64] = 0u64;
+    buffers.binder_start[1u64] = 0u64;
+    buffers.binder_end[0u64] = 2u64;
+    buffers.binder_end[1u64] = 2u64;
+    buffers.callee_paths[0u64] = mk_path1(0u32, 9u32);
+    buffers.callee_paths[1u64] = mk_path1(1u32, 1u32);
+    let result: |write_frames|::EvalWriteFrameResult = |write_frames|::evaluate_write_frame_dependency(
         false,
-        @bufs.paths[..],
+        @buffers.paths[..],
         3u64,
-        @bufs.mappings[..],
+        @buffers.mappings[..],
         2u64,
-        @bufs.binder_opaque[..],
-        @bufs.binder_start[..],
-        @bufs.binder_end[..],
-        @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..2u64]
+        @buffers.binder_opaque[..],
+        @buffers.binder_start[..],
+        @buffers.binder_end[..],
+        @buffers.callee_paths[..],
+        @mutable buffers.out_paths[..2u64]
     );
     require_true(!result.is_opaque && result.out_count == 2u64);
-    require_true(bufs.out_paths[0u64].formal == 0u32 && bufs.out_paths[0u64].depth == 1u8 && bufs.out_paths[0u64].f0 == 1u32);
-    require_true(bufs.out_paths[1u64].formal == 1u32 && bufs.out_paths[1u64].depth == 2u8 && bufs.out_paths[1u64].f1 == 2u32);
-    bufs.binder_opaque[1u64] = 1u8;
-    let opaque: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
+    require_true(buffers.out_paths[0u64].formal == 0u32 && buffers.out_paths[0u64].depth == 1u8 && buffers.out_paths[0u64].f0 == 1u32);
+    require_true(buffers.out_paths[1u64].formal == 1u32 && buffers.out_paths[1u64].depth == 2u8 && buffers.out_paths[1u64].f1 == 2u32);
+    buffers.binder_opaque[1u64] = 1u8;
+    let opaque: |write_frames|::EvalWriteFrameResult = |write_frames|::evaluate_write_frame_dependency(
         false,
-        @bufs.paths[..],
+        @buffers.paths[..],
         3u64,
-        @bufs.mappings[..],
+        @buffers.mappings[..],
         2u64,
-        @bufs.binder_opaque[..],
-        @bufs.binder_start[..],
-        @bufs.binder_end[..],
-        @bufs.callee_paths[..],
-        @mutable bufs.out_paths[..2u64]
+        @buffers.binder_opaque[..],
+        @buffers.binder_start[..],
+        @buffers.binder_end[..],
+        @buffers.callee_paths[..],
+        @mutable buffers.out_paths[..2u64]
     );
     require_true(opaque.is_opaque && opaque.out_count == 0u64)
 }
 
 public machine test_published_write_frame_mappings(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    let invoked: |wf|::WriteFrameBinderMapping = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_INVOKED, .. };
-    bufs.mappings[0u64] = invoked;
-    bufs.mappings[1u64] = invoked;
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 1u64, 1u64) == |wf|::WF_OK);
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED);
+    let invoked: |write_frames|::WriteFrameBinderMapping = |write_frames|::WriteFrameBinderMapping { kind: |write_frames|::MAP_INVOKED, .. };
+    buffers.mappings[0u64] = invoked;
+    buffers.mappings[1u64] = invoked;
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 1u64, 1u64) == |write_frames|::WF_OK);
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 2u64, 1u64) == |write_frames|::WF_ERR_NOT_NORMALIZED);
 
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_INVOKED, binder: 1u32, .. };
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 2u64) == |wf|::WF_ERR_NOT_NORMALIZED);
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED);
-    require_true(|wf|::validate_published_write_frame_dependency(true, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 0u64) == |wf|::WF_OK);
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping { kind: |write_frames|::MAP_INVOKED, binder: 1u32, .. };
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 2u64, 2u64) == |write_frames|::WF_ERR_NOT_NORMALIZED);
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 2u64, 1u64) == |write_frames|::WF_ERR_NOT_NORMALIZED);
+    require_true(|write_frames|::validate_published_write_frame_dependency(true, @buffers.paths[..], 0u64, @buffers.mappings[..], 2u64, 0u64) == |write_frames|::WF_OK);
 
     // Binder numbers restart when the mapping kind changes.
-    bufs.mappings[1u64] = |wf|::WriteFrameBinderMapping {
-        kind: |wf|::MAP_FORMAL,
-        target: |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, .. },
+    buffers.mappings[1u64] = |write_frames|::WriteFrameBinderMapping {
+        kind: |write_frames|::MAP_FORMAL,
+        target: |write_frames|::WriteFrameTarget { kind: |write_frames|::WF_OPAQUE, .. },
         ..
     };
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 2u64) == |wf|::WF_OK);
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_ERR_OUT_OF_TELESCOPE);
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 2u64, 2u64) == |write_frames|::WF_OK);
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 2u64, 1u64) == |write_frames|::WF_ERR_OUT_OF_TELESCOPE);
 
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping { .. };
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 1u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED);
-    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_FORMAL, .. };
-    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 1u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED)
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping { .. };
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 1u64, 1u64) == |write_frames|::WF_ERR_NOT_NORMALIZED);
+    buffers.mappings[0u64] = |write_frames|::WriteFrameBinderMapping { kind: |write_frames|::MAP_FORMAL, .. };
+    require_true(|write_frames|::validate_published_write_frame_dependency(false, @buffers.paths[..], 0u64, @buffers.mappings[..], 1u64, 1u64) == |write_frames|::WF_ERR_NOT_NORMALIZED)
 }
 
 machine fill_digest32(
@@ -825,43 +874,43 @@ machine digests_equal(
 
 // Test 4: Template contract commitment binds base, telescope, all 5 bool deps, and write frame.
 public machine test_template_contract_commitment_and_validation(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
-    bufs.param_pool[0u64] = 0u32;
-    bufs.param_pool[1u64] = 2u32;
-    bufs.param_pool[2u64] = 1u32;
+    buffers.param_pool[0u64] = 0u32;
+    buffers.param_pool[1u64] = 2u32;
+    buffers.param_pool[2u64] = 1u32;
 
-    let selected: |cm|::BoolDepSlice = |cm|::BoolDepSlice { concrete: false, start: 0u64, len: 1u64 };
-    let absent: |cm|::BoolDepSlice = |cm|::BoolDepSlice { concrete: false, start: 0u64, len: 0u64 };
-    let unsorted: |cm|::BoolDepSlice = |cm|::BoolDepSlice { concrete: false, start: 1u64, len: 2u64 };
+    let selected: |commitment|::BoolDepSlice = |commitment|::BoolDepSlice { concrete: false, start: 0u64, len: 1u64 };
+    let absent: |commitment|::BoolDepSlice = |commitment|::BoolDepSlice { concrete: false, start: 0u64, len: 0u64 };
+    let unsorted: |commitment|::BoolDepSlice = |commitment|::BoolDepSlice { concrete: false, start: 1u64, len: 2u64 };
 
-    let empty_entry: |cm|::PortableWriteEntry = |cm|::PortableWriteEntry {
-        kind: |cm|::PWE_STRUCTURAL,
+    let empty_entry: |commitment|::PortableWriteEntry = |commitment|::PortableWriteEntry {
+        kind: |commitment|::PWE_STRUCTURAL,
         authored_parameter: 0u32,
         fields_start: 0u64,
         fields_len: 0u64
     };
-    bufs.pwm[0u64] = |cm|::PortableWriteFrameMapping {
-        kind: |cm|::PWM_INVOKED,
+    buffers.pwm[0u64] = |commitment|::PortableWriteFrameMapping {
+        kind: |commitment|::PWM_INVOKED,
         binder: 0u32,
         callee_formal: 0u32,
-        target: |cm|::PortableWriteFrameTarget { kind: |cm|::PWT_OPAQUE, entry: empty_entry }
+        target: |commitment|::PortableWriteFrameTarget { kind: |commitment|::PWT_OPAQUE, entry: empty_entry }
     };
-    bufs.pwm[1u64] = |cm|::PortableWriteFrameMapping {
-        kind: |cm|::PWM_FORMAL,
+    buffers.pwm[1u64] = |commitment|::PortableWriteFrameMapping {
+        kind: |commitment|::PWM_FORMAL,
         binder: 0u32,
         callee_formal: 0u32,
-        target: |cm|::PortableWriteFrameTarget { kind: |cm|::PWT_EXACT, entry: empty_entry }
+        target: |commitment|::PortableWriteFrameTarget { kind: |commitment|::PWT_EXACT, entry: empty_entry }
     };
 
     let base7: [u8; 32] = fill_digest32(7u8);
     let base6: [u8; 32] = fill_digest32(6u8);
 
-    let r_expected: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_expected: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         selected,
@@ -869,20 +918,20 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_expected.status == |cm|::COMMIT_OK);
+    require_true(r_expected.status == |commitment|::COMMIT_OK);
 
     // Distinct base digest
-    let r_base6: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_base6: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base6,
         1u64,
         selected,
@@ -890,20 +939,20 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_base6.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_base6.digest));
+    require_true(r_base6.status == |commitment|::COMMIT_OK && !digests_equal(r_expected.digest, r_base6.digest));
 
     // Distinct parameter_count
-    let r_count2: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_count2: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         2u64,
         selected,
@@ -911,20 +960,20 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_count2.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_count2.digest));
+    require_true(r_count2.status == |commitment|::COMMIT_OK && !digests_equal(r_expected.digest, r_count2.digest));
 
     // Distinct blocking, crash_trap, termination, opaque write_frame, projected write_frame
-    let r_block: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_block: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         absent,
@@ -932,19 +981,19 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_block.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_block.digest));
+    require_true(r_block.status == |commitment|::COMMIT_OK && !digests_equal(r_expected.digest, r_block.digest));
 
-    let r_trap: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_trap: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         selected,
@@ -952,19 +1001,19 @@ public machine test_template_contract_commitment_and_validation(
         selected,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_trap.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_trap.digest));
+    require_true(r_trap.status == |commitment|::COMMIT_OK && !digests_equal(r_expected.digest, r_trap.digest));
 
-    let r_term: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_term: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         selected,
@@ -972,19 +1021,19 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         selected,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_term.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_term.digest));
+    require_true(r_term.status == |commitment|::COMMIT_OK && !digests_equal(r_expected.digest, r_term.digest));
 
-    let r_opaque_wf: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_opaque_wf: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         selected,
@@ -992,19 +1041,19 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         false,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_opaque_wf.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_opaque_wf.digest));
+    require_true(r_opaque_wf.status == |commitment|::COMMIT_OK && !digests_equal(r_expected.digest, r_opaque_wf.digest));
 
-    let r_proj_wf: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_proj_wf: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         selected,
@@ -1012,20 +1061,20 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         2u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_proj_wf.status == |cm|::COMMIT_OK && !digests_equal(r_expected.digest, r_proj_wf.digest));
+    require_true(r_proj_wf.status == |commitment|::COMMIT_OK && !digests_equal(r_expected.digest, r_proj_wf.digest));
 
     // Reject out-of-telescope bool dep, unnormalized bool dep, and out-of-telescope write-frame mapping
-    let r_bad_scope: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_bad_scope: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         0u64,
         selected,
@@ -1033,19 +1082,19 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_bad_scope.status == |cm|::COMMIT_ERR_OUT_OF_TELESCOPE);
+    require_true(r_bad_scope.status == |commitment|::COMMIT_ERR_OUT_OF_TELESCOPE);
 
-    let r_bad_norm: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_bad_norm: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         4u64,
         unsorted,
@@ -1053,19 +1102,19 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_bad_norm.status == |cm|::COMMIT_ERR_NOT_NORMALIZED);
+    require_true(r_bad_norm.status == |commitment|::COMMIT_ERR_NOT_NORMALIZED);
 
-    let r_bad_wf_scope: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_bad_wf_scope: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         0u64,
         absent,
@@ -1073,26 +1122,26 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[..],
+        @buffers.pwm[..],
         1u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_bad_wf_scope.status == |cm|::COMMIT_ERR_OUT_OF_TELESCOPE);
+    require_true(r_bad_wf_scope.status == |commitment|::COMMIT_ERR_OUT_OF_TELESCOPE);
 
     // Reject unknown mapping kind and unknown target kind instead of aliasing valid variants.
-    bufs.pwm[2u64] = |cm|::PortableWriteFrameMapping {
+    buffers.pwm[2u64] = |commitment|::PortableWriteFrameMapping {
         kind: 99u8,
         binder: 0u32,
         callee_formal: 0u32,
-        target: |cm|::PortableWriteFrameTarget { kind: |cm|::PWT_OPAQUE, entry: empty_entry }
+        target: |commitment|::PortableWriteFrameTarget { kind: |commitment|::PWT_OPAQUE, entry: empty_entry }
     };
-    let r_bad_map_kind: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_bad_map_kind: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         absent,
@@ -1100,25 +1149,25 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[2u64..3u64],
+        @buffers.pwm[2u64..3u64],
         1u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_bad_map_kind.status == |cm|::COMMIT_ERR_INVALID_SPAN);
+    require_true(r_bad_map_kind.status == |commitment|::COMMIT_ERR_INVALID_SPAN);
 
-    bufs.pwm[3u64] = |cm|::PortableWriteFrameMapping {
-        kind: |cm|::PWM_FORMAL,
+    buffers.pwm[3u64] = |commitment|::PortableWriteFrameMapping {
+        kind: |commitment|::PWM_FORMAL,
         binder: 0u32,
         callee_formal: 0u32,
-        target: |cm|::PortableWriteFrameTarget { kind: 99u8, entry: empty_entry }
+        target: |commitment|::PortableWriteFrameTarget { kind: 99u8, entry: empty_entry }
     };
-    let r_bad_tgt_kind: |cm|::CommitmentResult = |cm|::template_contract_commitment(
-        @mutable bufs.enc,
+    let r_bad_tgt_kind: |commitment|::CommitmentResult = |commitment|::template_contract_commitment(
+        @mutable buffers.enc,
         base7,
         1u64,
         absent,
@@ -1126,200 +1175,219 @@ public machine test_template_contract_commitment_and_validation(
         absent,
         absent,
         absent,
-        @bufs.param_pool[..],
+        @buffers.param_pool[..],
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.pwm[3u64..4u64],
+        @buffers.pwm[3u64..4u64],
         1u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_bad_tgt_kind.status == |cm|::COMMIT_ERR_INVALID_SPAN);
+    require_true(r_bad_tgt_kind.status == |commitment|::COMMIT_ERR_INVALID_SPAN);
 }
 
 // Test 5: Published write-frame commitment distinguishes empty, opaque, structural fields, and native address.
 public machine test_commit_published_write_frame_and_set_dep_join(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
     // "Entry" (0..5), "at" (5..7), "owner" (7..12)
-    bufs.text_pool[0u64] = 69u8;
-    bufs.text_pool[1u64] = 110u8;
-    bufs.text_pool[2u64] = 116u8;
-    bufs.text_pool[3u64] = 114u8;
-    bufs.text_pool[4u64] = 121u8;
-    bufs.text_pool[5u64] = 97u8;
-    bufs.text_pool[6u64] = 116u8;
-    bufs.text_pool[7u64] = 111u8;
-    bufs.text_pool[8u64] = 119u8;
-    bufs.text_pool[9u64] = 110u8;
-    bufs.text_pool[10u64] = 101u8;
-    bufs.text_pool[11u64] = 114u8;
+    buffers.text_pool[0u64] = 69u8;
+    buffers.text_pool[1u64] = 110u8;
+    buffers.text_pool[2u64] = 116u8;
+    buffers.text_pool[3u64] = 114u8;
+    buffers.text_pool[4u64] = 121u8;
+    buffers.text_pool[5u64] = 97u8;
+    buffers.text_pool[6u64] = 116u8;
+    buffers.text_pool[7u64] = 111u8;
+    buffers.text_pool[8u64] = 119u8;
+    buffers.text_pool[9u64] = 110u8;
+    buffers.text_pool[10u64] = 101u8;
+    buffers.text_pool[11u64] = 114u8;
 
-    bufs.steps[0u64] = |cm|::PortableFieldStep {
+    buffers.steps[0u64] = |commitment|::PortableFieldStep {
         owner_start: 0u64,
         owner_len: 5u64,
         field_start: 5u64,
         field_len: 2u64
     };
-    bufs.steps[1u64] = |cm|::PortableFieldStep {
+    buffers.steps[1u64] = |commitment|::PortableFieldStep {
         owner_start: 0u64,
         owner_len: 5u64,
         field_start: 7u64,
         field_len: 5u64
     };
 
-    bufs.pwe[0u64] = |cm|::PortableWriteEntry {
-        kind: |cm|::PWE_STRUCTURAL,
+    buffers.pwe[0u64] = |commitment|::PortableWriteEntry {
+        kind: |commitment|::PWE_STRUCTURAL,
         authored_parameter: 0u32,
         fields_start: 0u64,
         fields_len: 1u64
     };
-    bufs.pwe[1u64] = |cm|::PortableWriteEntry {
-        kind: |cm|::PWE_STRUCTURAL,
+    buffers.pwe[1u64] = |commitment|::PortableWriteEntry {
+        kind: |commitment|::PWE_STRUCTURAL,
         authored_parameter: 0u32,
         fields_start: 1u64,
         fields_len: 1u64
     };
-    bufs.pwe[2u64] = |cm|::PortableWriteEntry {
-        kind: |cm|::PWE_NATIVE_ADDRESS,
+    buffers.pwe[2u64] = |commitment|::PortableWriteEntry {
+        kind: |commitment|::PWE_NATIVE_ADDRESS,
         authored_parameter: 0u32,
         fields_start: 0u64,
         fields_len: 0u64
     };
 
     let base9: [u8; 32] = fill_digest32(9u8);
-    bufs.steps[0u64].owner_len = 0u64;
-    let missing_owner: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    buffers.steps[0u64].owner_len = 0u64;
+    let missing_owner: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base9,
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         1u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(missing_owner.status == |cm|::COMMIT_ERR_INVALID_SPAN);
-    bufs.steps[0u64].owner_len = 5u64;
-    let r_empty: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    require_true(missing_owner.status == |commitment|::COMMIT_ERR_INVALID_SPAN);
+    buffers.steps[0u64].owner_len = 5u64;
+    let r_empty: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base9,
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    let r_opaque: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    let r_opaque: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base9,
         false,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    let r_one: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    let r_one: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base9,
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         1u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    let r_two: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    let r_two: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base9,
         true,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         2u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    let r_native: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    let r_native: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base9,
         true,
-        @bufs.pwe[2u64..3u64],
+        @buffers.pwe[2u64..3u64],
         1u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
 
-    require_true(r_empty.status == |cm|::COMMIT_OK && r_opaque.status == |cm|::COMMIT_OK);
-    require_true(r_one.status == |cm|::COMMIT_OK && r_two.status == |cm|::COMMIT_OK && r_native.status == |cm|::COMMIT_OK);
+    require_true(r_empty.status == |commitment|::COMMIT_OK && r_opaque.status == |commitment|::COMMIT_OK);
+    require_true(r_one.status == |commitment|::COMMIT_OK && r_two.status == |commitment|::COMMIT_OK && r_native.status == |commitment|::COMMIT_OK);
     require_true(!digests_equal(r_empty.digest, r_opaque.digest));
     require_true(!digests_equal(r_empty.digest, r_one.digest));
     require_true(!digests_equal(r_one.digest, r_two.digest));
     require_true(!digests_equal(r_one.digest, r_native.digest));
 
-    bufs.pwe[3u64] = |cm|::PortableWriteEntry {
+    buffers.pwe[3u64] = |commitment|::PortableWriteEntry {
         kind: 99u8,
         authored_parameter: 0u32,
         fields_start: 0u64,
         fields_len: 0u64
     };
-    let r_bad_pwe: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    let r_bad_pwe: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base9,
         true,
-        @bufs.pwe[3u64..4u64],
+        @buffers.pwe[3u64..4u64],
         1u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(r_bad_pwe.status == |cm|::COMMIT_ERR_INVALID_SPAN);
+    require_true(r_bad_pwe.status == |commitment|::COMMIT_ERR_INVALID_SPAN);
 
     // Also exercise bool_dep_insert_parameter (head, interior, ascending tail, duplicate head/interior/tail) and set_dep_join
-    bufs.p1[0u64] = 2u32;
-    let bi: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], 1u64, 0u32);
-    require_true(!bi.concrete && bi.param_count == 2u64 && bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 2u32);
-    let bi_tail: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi.param_count, 5u32);
-    require_true(!bi_tail.concrete && bi_tail.param_count == 3u64 && bufs.p1[2u64] == 5u32);
-    let bi_mid: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_tail.param_count, 3u32);
-    require_true(!bi_mid.concrete && bi_mid.param_count == 4u64 && bufs.p1[2u64] == 3u32 && bufs.p1[3u64] == 5u32);
-    let bi_dup_head: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_mid.param_count, 0u32);
-    let bi_dup_mid: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_dup_head.param_count, 3u32);
-    let bi_dup_tail: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_dup_mid.param_count, 5u32);
-    require_true(!bi_dup_tail.concrete && bi_dup_tail.param_count == 4u64 && bufs.p1[3u64] == 5u32);
+    buffers.p1[0u64] = 2u32;
+    let bi: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(false, @mutable buffers.p1[..], 1u64, 0u32);
+    require_true(!bi.concrete && bi.param_count == 2u64 && buffers.p1[0u64] == 0u32 && buffers.p1[1u64] == 2u32);
+    let bi_tail: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(false, @mutable buffers.p1[..], bi.param_count, 5u32);
+    require_true(!bi_tail.concrete && bi_tail.param_count == 3u64 && buffers.p1[2u64] == 5u32);
+    let bi_mid: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(false, @mutable buffers.p1[..], bi_tail.param_count, 3u32);
+    require_true(!bi_mid.concrete && bi_mid.param_count == 4u64 && buffers.p1[2u64] == 3u32 && buffers.p1[3u64] == 5u32);
+    let bi_dup_head: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(false, @mutable buffers.p1[..], bi_mid.param_count, 0u32);
+    let bi_dup_mid: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(
+        false,
+        @mutable buffers.p1[..],
+        bi_dup_head.param_count,
+        3u32
+    );
+    let bi_dup_tail: |effect_contracts|::BoolDepResult = |effect_contracts|::bool_dep_insert_parameter(
+        false,
+        @mutable buffers.p1[..],
+        bi_dup_mid.param_count,
+        5u32
+    );
+    require_true(!bi_dup_tail.concrete && bi_dup_tail.param_count == 4u64 && buffers.p1[3u64] == 5u32);
 
-    bufs.c1[0u64] = 1u32;
-    bufs.c1[1u64] = 3u32;
-    bufs.c2[0u64] = 2u32;
-    bufs.c2[1u64] = 3u32;
-    bufs.p1[0u64] = 0u32;
-    bufs.p2[0u64] = 1u32;
-    let sj: |ec|::SetDepResult = |ec|::set_dep_join(@mutable bufs.c1[..], 2u64, @mutable bufs.p1[..], 1u64, @bufs.c2[..], 2u64, @bufs.p2[..], 1u64);
+    buffers.c1[0u64] = 1u32;
+    buffers.c1[1u64] = 3u32;
+    buffers.c2[0u64] = 2u32;
+    buffers.c2[1u64] = 3u32;
+    buffers.p1[0u64] = 0u32;
+    buffers.p2[0u64] = 1u32;
+    let sj: |effect_contracts|::SetDepResult = |effect_contracts|::set_dep_join(
+        @mutable buffers.c1[..],
+        2u64,
+        @mutable buffers.p1[..],
+        1u64,
+        @buffers.c2[..],
+        2u64,
+        @buffers.p2[..],
+        1u64
+    );
     require_true(sj.concrete_count == 3u64 && sj.param_count == 2u64);
-    require_true(bufs.c1[0u64] == 1u32 && bufs.c1[1u64] == 2u32 && bufs.c1[2u64] == 3u32);
-    require_true(bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 1u32);
+    require_true(buffers.c1[0u64] == 1u32 && buffers.c1[1u64] == 2u32 && buffers.c1[2u64] == 3u32);
+    require_true(buffers.p1[0u64] == 0u32 && buffers.p1[1u64] == 1u32);
 }
 
 public machine test_wired_all_effect_contracts_entrypoints(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
     crashes? Trap
 {
     mutable base: [u8; 32];
-    let cr: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
-        @mutable bufs.enc,
+    let cr: |commitment|::CommitmentResult = |commitment|::commit_published_write_frame(
+        @mutable buffers.enc,
         base,
         false,
-        @bufs.pwe[..],
+        @buffers.pwe[..],
         0u64,
-        @bufs.steps[..],
-        @bufs.text_pool[..]
+        @buffers.steps[..],
+        @buffers.text_pool[..]
     );
-    require_true(cr.status == |cm|::COMMIT_OK);
+    require_true(cr.status == |commitment|::COMMIT_OK);
 
     let seq: [u32; 3] = [1u32, 2u32, 5u32];
-    require_true(|ec|::is_strictly_increasing_u32(@seq[..], 3u64));
+    require_true(|effect_contracts|::is_strictly_increasing_u32(@seq[..], 3u64));
 
-    let wp: |wf|::WritePath = |wf|::empty_path(3u32);
+    let wp: |write_frames|::WritePath = |write_frames|::empty_path(3u32);
     require_true(wp.formal == 3u32 && wp.depth == 0u8);
 }

@@ -1572,12 +1572,19 @@ fn publish_parents(
                     | Op::EstablishElementView { source, .. }
                     | Op::EstablishMutableElementView { source, .. }
                     | Op::UpgradeMutability { source } => {
-                        let ty = machine.structural_place_type(source.place).ok_or_else(|| {
-                            identity(machine.id, "reference formation has no source storage type")
-                        })?;
-                        let mut path =
-                            terminal_semantics::resolved_structural_path(types, ty, &source.path)
-                                .map_err(|reason| identity(machine.id, reason))?;
+                        let value_type =
+                            machine.structural_place_type(source.place).ok_or_else(|| {
+                                identity(
+                                    machine.id,
+                                    "reference formation has no source storage type",
+                                )
+                            })?;
+                        let mut path = terminal_semantics::resolved_structural_path(
+                            types,
+                            value_type,
+                            &source.path,
+                        )
+                        .map_err(|reason| identity(machine.id, reason))?;
                         let access = if matches!(operation.kind, Op::UpgradeMutability { .. }) {
                             if !view_reborrows.contains(operation.id) {
                                 path.push(terminal_check_tables::bindings::Segment::Referent);
@@ -1594,16 +1601,15 @@ fn publish_parents(
                         let result = operation.result.as_structural().ok_or_else(|| {
                             identity(machine.id, "native reference has no result descriptor")
                         })?;
-                        let ty =
-                            module
-                                .structural_type(result.structural_type)
-                                .ok_or_else(|| {
-                                    identity(
-                                        machine.id,
-                                        "native reference result has no structural type",
-                                    )
-                                })?;
-                        let access = match (element_count, &ty.shape) {
+                        let value_type = module
+                            .structural_type(result.structural_type)
+                            .ok_or_else(|| {
+                                identity(
+                                    machine.id,
+                                    "native reference result has no structural type",
+                                )
+                            })?;
+                        let access = match (element_count, &value_type.shape) {
                             (None, terminal_psi::StructuralTypeShape::Reference { access, .. }) => {
                                 Some(*access)
                             }
@@ -2004,10 +2010,11 @@ fn retained_loan_row_indexed(
     access: language_core::ReferenceAccess,
     claimed: &[semantic_vocabulary::ObligationId],
 ) -> Result<Option<semantic_vocabulary::ObligationId>, &'static str> {
-    let ty = machine
+    let value_type = machine
         .structural_place_type(source.place)
         .ok_or("retained call loan has no source type")?;
-    let source_path = terminal_semantics::resolved_structural_path(types, ty, &source.path)?;
+    let source_path =
+        terminal_semantics::resolved_structural_path(types, value_type, &source.path)?;
     for (_, loan) in loan_index.at(before) {
         if loan.access == access
             && !claimed.contains(&loan.id)
@@ -2055,13 +2062,13 @@ fn publish_payload_children(
         if !terminal_semantics::borrowed_view_payload_parameter(formal, types) {
             continue;
         }
-        let ty = machine
+        let value_type = machine
             .structural_place_type(argument.place)
             .ok_or_else(|| identity(machine.id, "payload loan has no source type"))?;
         let query = descriptor_contents_query(
             &module.types.structural_types,
             argument.place,
-            ty,
+            value_type,
             &argument.path,
             None,
         )
@@ -2275,15 +2282,15 @@ mod tests {
                 semantic_vocabulary::BlockId::new(1).unwrap(),
             ),
         });
-        let err = match MachineLoanIndex::build(&tables)
+        let error = match MachineLoanIndex::build(&tables)
             .map_err(|reason| identity(MachineId::new(1).unwrap(), reason))
         {
             Ok(_) => panic!("dangling captured place must be refused"),
-            Err(err) => err,
+            Err(error) => error,
         };
-        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(error.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            err.detail.as_ref(),
+            error.detail.as_ref(),
             "reference capture has no live place row"
         );
     }
@@ -2300,7 +2307,7 @@ mod tests {
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
-        let err = match publish_successor_loans(
+        let error = match publish_successor_loans(
             &module,
             &type_index,
             &mut tables,
@@ -2309,11 +2316,11 @@ mod tests {
             false,
         ) {
             Ok(_) => panic!("missing machine tables must be refused"),
-            Err(err) => err,
+            Err(error) => error,
         };
-        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(error.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            err.detail.as_ref(),
+            error.detail.as_ref(),
             "successor loan publication lost its machine tables"
         );
     }

@@ -64,12 +64,12 @@ data Array [copy] {
 }
 
 machine array_member(
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     field: |catalog|::NamedField,
     extent: u64
 ) -> Array {
     let slot: Member = structural(field);
-    let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, slot.type_id);
+    let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, slot.type_id);
     transition {
         slot.identity == 0 || slot.type_id == 0 || shape.element == 0 || shape.extent != extent -> Array { .. },
         _ -> Array { identity: slot.identity, element: shape.element }

@@ -1,4 +1,6 @@
-use super::{OptimizationProfile, TargetProfile, TemporaryDirectory, composable_full_opt_rules};
+use super::{
+    OptimizationProfile, TargetProfile, TemporaryDirectory, composable_optimization_rules,
+};
 use std::fmt::Write;
 use std::process::{Command, Stdio};
 
@@ -153,7 +155,7 @@ fn verify_transfers(states: &[&str]) {
         if mode == "no-opt" {
             plan.push_str("    Optimizations::disable_all(@mutable builder.optimizations);\n");
         } else {
-            for rule in composable_full_opt_rules(TargetProfile::host(), profile) {
+            for rule in composable_optimization_rules(TargetProfile::host(), profile) {
                 writeln!(
                     plan,
                     "    Optimizations::enable(@mutable builder.optimizations, Optimization::{});",

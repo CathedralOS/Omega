@@ -4,8 +4,8 @@
 // collection checks, ArrayInitialization ancestor/vacancy/bitmask coverage tracking, and
 // scalar-array loan & borrowed membership matching rules.
 
-use bytes/byte_sequence_binding.omg as bsb;
-use views/element_views_core.omg as evc;
+use bytes/byte_sequence_binding.omg;
+use views/element_views_core.omg;
 use structures/structural_storage.omg as sstor;
 
 public const SAB_OK: u32 = 0u32;
@@ -369,10 +369,15 @@ public machine admit_scalar_array_collect(
 // =========================================================================
 
 machine prefix_chain(
-    seg: |sstor|::SegChain3,
-    keep_len: u32
+    segment: |sstor|::SegChain3,
+    keep_length: u32
 ) -> |sstor|::SegChain3 {
-    |sstor|::SegChain3 { len: keep_len, s0: seg.s0, s1: seg.s1, s2: seg.s2 }
+    |sstor|::SegChain3 {
+        len: keep_length,
+        s0: segment.s0,
+        s1: segment.s1,
+        s2: segment.s2
+    }
 }
 
 machine find_exact_init_row_step(
@@ -400,20 +405,20 @@ machine find_exact_init_row_step(
 machine walk_containing_prefix(
     rows: @[ArrayInitRow],
     home: |sstor|::RefHome,
-    cur_len: u32
+    current_length: u32
 ) -> ContainingOutcome
-    requires cur_len <= home.seg.len
-    terminates by cur_len
+    requires current_length <= home.seg.len
+    terminates by current_length
 {
     let probe: |sstor|::RefHome = |sstor|::RefHome {
         opaque_identity: home.opaque_identity,
-        seg: prefix_chain(home.seg, cur_len)
+        seg: prefix_chain(home.seg, current_length)
     };
     let hit: u64 = find_exact_init_row_step(rows, probe, 0u64);
     transition {
-        hit < rows.length -> ContainingOutcome { found: true, row_index: hit, prefix_len: cur_len },
-        cur_len == 0u32 -> ContainingOutcome { found: false, row_index: 0u64, prefix_len: 0u32 },
-        _ -> walk_containing_prefix(rows, home, cur_len - 1u32)
+        hit < rows.length -> ContainingOutcome { found: true, row_index: hit, prefix_len: current_length },
+        current_length == 0u32 -> ContainingOutcome { found: false, row_index: 0u64, prefix_len: 0u32 },
+        _ -> walk_containing_prefix(rows, home, current_length - 1u32)
     }
 }
 
@@ -557,7 +562,7 @@ machine expected_u64_mask(
 {
     transition {
         literal_length == 0u64 -> 0u64,
-        literal_length == 64u64 -> |bsb|::BSB_U64_MAX,
+        literal_length == 64u64 -> |byte_sequence_binding|::BSB_U64_MAX,
         _ -> (1u64 << literal_length) - 1u64
     }
 }
@@ -578,10 +583,10 @@ machine build_u64_coverage_mask_step(
                 false -> SAB_ERR_NOT_COVERED
             },
         false -> {
-            let elem_idx: u64 = child_indices[index];
-            match elem_idx < literal_length && elem_idx < 64u64 {
+            let element_index: u64 = child_indices[index];
+            match element_index < literal_length && element_index < 64u64 {
                 false -> SAB_ERR_MALFORMED,
-                true -> build_u64_coverage_mask_step(child_indices, literal_length, index + 1u64, mask | (1u64 << elem_idx))
+                true -> build_u64_coverage_mask_step(child_indices, literal_length, index + 1u64, mask | (1u64 << element_index))
             }
         }
     };
@@ -630,13 +635,13 @@ machine mark_coverage_words_step(
     let outcome: u32 = match index == child_indices.length {
         true -> SAB_OK,
         false -> {
-            let elem_idx: u64 = child_indices[index];
-            let word_idx: u64 = elem_idx >> 6u64;
-            let bit: u64 = elem_idx & 63u64;
-            match elem_idx < literal_length && word_idx < needed_words {
+            let element_index: u64 = child_indices[index];
+            let word_index: u64 = element_index >> 6u64;
+            let bit: u64 = element_index & 63u64;
+            match element_index < literal_length && word_index < needed_words {
                 false -> SAB_ERR_MALFORMED,
                 true -> {
-                    words[word_idx] = words[word_idx] | (1u64 << bit);
+                    words[word_index] = words[word_index] | (1u64 << bit);
                     mark_coverage_words_step(child_indices, literal_length, index + 1u64, words, needed_words)
                 }
             }
@@ -656,7 +661,7 @@ machine verify_full_coverage_words_step(
     let outcome: bool8 = match index == full_words {
         true -> true,
         false ->
-            match words[index] == |bsb|::BSB_U64_MAX {
+            match words[index] == |byte_sequence_binding|::BSB_U64_MAX {
                 false -> false,
                 true -> verify_full_coverage_words_step(words, full_words, index + 1u64)
             }
@@ -765,14 +770,17 @@ public machine borrowed_array_memberships_match(
     value_projected: @[u64],
     parameter_projected: @[u64]
 ) -> bool8 {
-    let param_in_value: bool8 = all_in_slice_step(parameter_qualifications, value_qualifications, 0u64) && all_in_slice_step(
+    let parameter_in_value: bool8 = all_in_slice_step(parameter_qualifications, value_qualifications, 0u64) && all_in_slice_step(
         parameter_projected,
         value_projected,
         0u64
     );
-    let value_in_param: bool8 = parameter_access == |bsb|::BSB_ACCESS_SHARED_BORROW || (all_in_slice_step(value_qualifications, parameter_qualifications, 0u64)
-        && all_in_slice_step(value_projected, parameter_projected, 0u64));
-    param_in_value && value_in_param
+    let value_in_parameter: bool8 = parameter_access == |byte_sequence_binding|::BSB_ACCESS_SHARED_BORROW || (all_in_slice_step(
+        value_qualifications,
+        parameter_qualifications,
+        0u64
+    ) && all_in_slice_step(value_projected, parameter_projected, 0u64));
+    parameter_in_value && value_in_parameter
 }
 
 // Mirrors `prepare_scalar_array_loan` + `capture_scalar_array_loan` admission rules.
@@ -781,9 +789,9 @@ public machine admit_scalar_array_loan(
 ) -> u32 {
     let supported_memberships: bool8 = spec.fixed_array_formal || (spec.param_qualifications_empty && spec.param_projected_empty);
     let preserves_carrier: bool8 = spec.fixed_array_formal || (spec.value_qualifications_empty && spec.value_projected_empty);
-    let ok: bool8 = spec.parameter_access != |bsb|::BSB_ACCESS_OWNED && spec.argument_access == spec.parameter_access && spec.parameter_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED
-        && spec.has_literal_length && |evc|::evc_admits_referent(spec.argument_access, spec.source_access) && spec.collection_type_matches && preserves_carrier
-        && spec.descriptor_home_matches && spec.observed_view_length == spec.literal_length && supported_memberships && (!spec.fixed_array_formal
+    let ok: bool8 = spec.parameter_access != |byte_sequence_binding|::BSB_ACCESS_OWNED && spec.argument_access == spec.parameter_access && spec.parameter_multiplicity == |byte_sequence_binding|::BSB_MULT_UNRESTRICTED
+        && spec.has_literal_length && |element_views_core|::evc_admits_referent(spec.argument_access, spec.source_access) && spec.collection_type_matches
+        && preserves_carrier && spec.descriptor_home_matches && spec.observed_view_length == spec.literal_length && supported_memberships && (!spec.fixed_array_formal
         || spec.memberships_match);
     transition ok {
         true -> SAB_OK,

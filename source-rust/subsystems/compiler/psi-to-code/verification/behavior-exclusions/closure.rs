@@ -2068,7 +2068,7 @@ mod boundary_reach_tests {
             }
         };
 
-        let callable_param = vec![ValueDeclaration {
+        let callable_parameter = vec![ValueDeclaration {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::Callable(contract),
             qualifications: ScalarQualificationSetId::ZERO,
@@ -2090,8 +2090,8 @@ mod boundary_reach_tests {
         );
         module.machines = vec![
             make_machine(entry_a, Vec::new(), Default::default()),
-            make_machine(entry_b, callable_param.clone(), Default::default()),
-            make_machine(helper, callable_param, vec![helper_call_op].into()),
+            make_machine(entry_b, callable_parameter.clone(), Default::default()),
+            make_machine(helper, callable_parameter, vec![helper_call_op].into()),
         ];
         module.execution.unoptimized_behavior = module
             .machines
@@ -2099,8 +2099,8 @@ mod boundary_reach_tests {
             .map(UnoptimizedMachineBehavior::capture)
             .collect();
         // Both `entry_a` (no open callable) and `entry_b` (open callable `contract`) invoke `helper`.
-        for caller_idx in [0usize, 1usize] {
-            module.execution.unoptimized_behavior[caller_idx]
+        for caller_index in [0usize, 1usize] {
+            module.execution.unoptimized_behavior[caller_index]
                 .operations
                 .push(UnoptimizedBehaviorOperation::Invocation {
                     block,

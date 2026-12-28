@@ -2,14 +2,14 @@
 // Matches `tests/bootstrap/independent/delta/delta_syntax.py`.
 
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
-use {epsilon_bootstrap_common}/process.omg as proc;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {epsilon_bootstrap_common}/process.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine build_dcout_frame(
     tag: u8,
@@ -19,9 +19,10 @@ machine build_dcout_frame(
     requested: u64,
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
     let magic: [u8; 8] = [255u8, 68u8, 67u8, 79u8, 85u8, 84u8, 1u8, 0u8];
@@ -74,9 +75,10 @@ machine check_syntax_case(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardError
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let total_req: u64 = 16u64 +| paren_count +| support.length;
     let outcome: bool8 = match paren_count <= 4294967295u64 {
         false -> false,
@@ -147,24 +149,25 @@ machine check_syntax_case(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardError
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let req_raw: @[u8] = |pages|::as_slice::<u8>(@ready_req.run);
         let req_len: u64 = |byte_buffer|::min_u64(ready_req.length, req_raw.length);
         let no_args: [@[u8]; 0] = [];
-        let res: |proc|::ProcessResult = blocks? |proc|::execute_process(compiler_path, @no_args[..], @req_raw[0..req_len], 0u64);
+        let res: |process|::ProcessResult = blocks? |process|::execute_process(compiler_path, @no_args[..], @req_raw[0..req_len], 0u64);
         |byte_buffer|::buffer_close(move ready_req);
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
-                |proc|::release_process_result(move res);
+                |process|::release_process_result(move res);
                 false
             },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exp_init } ->
                 match build_dcout_frame(expected_tag, expected_code, expected_pos, expected_limit, expected_requested, move exp_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
-                        |proc|::release_process_result(move res);
+                        |process|::release_process_result(move res);
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
@@ -177,7 +180,7 @@ machine check_syntax_case(
                             @exp_raw[0..exp_len]
                         );
                         |byte_buffer|::buffer_close(move exp_buf);
-                        |proc|::release_process_result(move res);
+                        |process|::release_process_result(move res);
                         matched
                     }
                 }
@@ -191,9 +194,10 @@ machine print_profile_line(
     frames: u64
 ) -> bool8
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as line_buf } ->
@@ -245,9 +249,10 @@ machine print_profile_line(
 public machine main()
     blocks?
     terminates?
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |byte_buffer|::arg_list_collect() {
         |byte_buffer|::ArgListOutcome::Failed -> {
             |byte_buffer|::write_stderr_line("delta_syntax: failed to read arguments");
@@ -261,14 +266,14 @@ public machine main()
                 },
                 false -> {
                     let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
-                    let span_0: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
-                    let span_1: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 1u64);
-                    match span_0.valid && span_1.valid && span_0.start <= arena_raw.length && span_0.length <= arena_raw.length - span_0.start
-                            && span_1.start <= arena_raw.length && span_1.length <= arena_raw.length - span_1.start {
+                    let compiler_path_span: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
+                    let support_path_span: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 1u64);
+                    match compiler_path_span.valid && support_path_span.valid && compiler_path_span.start <= arena_raw.length && compiler_path_span.length <= arena_raw.length - compiler_path_span.start
+                            && support_path_span.start <= arena_raw.length && support_path_span.length <= arena_raw.length - support_path_span.start {
                         false -> 2i32,
                         true -> {
-                            let compiler_path: @[u8] = @arena_raw[span_0.start..span_0.start + span_0.length];
-                            let support_path: @[u8] = @arena_raw[span_1.start..span_1.start + span_1.length];
+                            let compiler_path: @[u8] = @arena_raw[compiler_path_span.start..compiler_path_span.start + compiler_path_span.length];
+                            let support_path: @[u8] = @arena_raw[support_path_span.start..support_path_span.start + support_path_span.length];
                             match |byte_buffer|::is_option_arg(compiler_path) || |byte_buffer|::is_option_arg(support_path) {
                                 true -> {
                                     |byte_buffer|::write_stderr_line("delta_syntax: unknown option");
@@ -291,9 +296,10 @@ public machine main()
     ) -> i32
         blocks?
         terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: i32 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as sup_init } ->
@@ -331,9 +337,10 @@ public machine main()
     ) -> bool8
         blocks?
         terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let frames: u64 = limit / 120u64;
         let ok_admit: bool8 = blocks? check_syntax_case(compiler_path, support, profile, frames, 1u32, 1u8, 4u32, frames, 0u64, 0u64);
         let outcome: bool8 = match ok_admit && frames < 153722867280912930u64 {

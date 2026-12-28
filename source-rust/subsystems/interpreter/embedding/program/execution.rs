@@ -654,7 +654,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         let start = if let Some(pending) = execution
             .awaiting_effect
             .as_ref()
-            .filter(|p| p.park.is_some())
+            .filter(|pending_effect| pending_effect.park.is_some())
         {
             let site = pending.site()?;
             let unknown = || psi_provider_selections::PrivateWaitFailure {
@@ -670,9 +670,9 @@ impl<'artifact> TerminalProgram<'artifact> {
                     != Some(&crate::boundary::effects::AdmittedBoundarySupply::HostImport)
                 || module
                     .machine(site.machine)
-                    .and_then(|m| m.block(&site.block))
-                    .and_then(|b| b.operations.get(execution.next_operation))
-                    .map(|op| op.id)
+                    .and_then(|machine| machine.block(&site.block))
+                    .and_then(|block| block.operations.get(execution.next_operation))
+                    .map(|operation| operation.id)
                     != Some(site.operation)
             {
                 return Ok(Some(unknown()));

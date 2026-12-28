@@ -1,4 +1,4 @@
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use sequence.omg;
@@ -14,11 +14,11 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use statements.omg;
 use transitions/transitions.omg;
-use assembly.omg as asm;
+use assembly.omg;
 use patterns/pattern_fields.omg as pat_fields;
 use patterns/proof_outputs.omg as proofs;
 use transitions/transition_blocks.omg as tblocks;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use statements_and_transitions.omg as entry;
 
 public trait Stage01StatementsAndTransitionsTests {
@@ -53,8 +53,16 @@ public machine test_record_let_projects_from_the_shared_subject()
             let subject: |relocation|::PageHandle = |relocation|::PageHandle { generation: 1, arena_index: 1 };
             |values|::expr_nodes_set(@mutable tables.expressions, 0u64, |values|::ExpressionNode::Name { .. });
             tables.expressions.count = 1;
-            let base: |ids|::Identifier = |ids|::ident_new_owned(@mutable tables.statements.generated_names, "base", |relocation|::SyntaxSourceSpan { .. });
-            let length: |ids|::Identifier = |ids|::ident_new_owned(@mutable tables.statements.generated_names, "length", |relocation|::SyntaxSourceSpan { .. });
+            let base: |identifiers|::Identifier = |identifiers|::ident_new_owned(
+                @mutable tables.statements.generated_names,
+                "base",
+                |relocation|::SyntaxSourceSpan { .. }
+            );
+            let length: |identifiers|::Identifier = |identifiers|::ident_new_owned(
+                @mutable tables.statements.generated_names,
+                "length",
+                |relocation|::SyntaxSourceSpan { .. }
+            );
             |values|::expr_match_fields_set(
                 @mutable tables.expressions,
                 0u64,
@@ -385,16 +393,16 @@ public machine test_grouped_call_is_one_transition_subject()
     crashes? Trap
 {
     // (f(a,b)) {
-    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let identifier_kind: u8 = |tokens|::KIND_IDENTIFIER;
     let left: u8 = |input|::PUNCT_LEFT_PAREN;
     let right: u8 = |input|::PUNCT_RIGHT_PAREN;
     let kinds: [u8; 10] = [
         left,
-        id,
+        identifier_kind,
         left,
-        id,
+        identifier_kind,
         |input|::PUNCT_COMMA,
-        id,
+        identifier_kind,
         right,
         right,
         |tokens|::KIND_WHITESPACE,
@@ -440,21 +448,21 @@ public machine test_transition_list_publishes_after_nested_subjects()
     crashes? Trap
 {
     // (a, f(b,c),) {
-    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let identifier_kind: u8 = |tokens|::KIND_IDENTIFIER;
     let left: u8 = |input|::PUNCT_LEFT_PAREN;
     let right: u8 = |input|::PUNCT_RIGHT_PAREN;
     let comma: u8 = |input|::PUNCT_COMMA;
     let space: u8 = |tokens|::KIND_WHITESPACE;
     let kinds: [u8; 14] = [
         left,
-        id,
+        identifier_kind,
         comma,
         space,
-        id,
+        identifier_kind,
         left,
-        id,
+        identifier_kind,
         comma,
-        id,
+        identifier_kind,
         right,
         comma,
         right,
@@ -516,12 +524,12 @@ public machine test_transition_header_supplies_the_arm_arity()
     crashes? Trap
 {
     // (a,b){
-    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let identifier_kind: u8 = |tokens|::KIND_IDENTIFIER;
     let kinds: [u8; 6] = [
         |input|::PUNCT_LEFT_PAREN,
-        id,
+        identifier_kind,
         |input|::PUNCT_COMMA,
-        id,
+        identifier_kind,
         |input|::PUNCT_RIGHT_PAREN,
         |input|::PUNCT_LEFT_BRACE
     ];
@@ -578,14 +586,14 @@ public machine test_bad_transition_subjects_publish_nothing()
     crashes? Trap
 {
     // (a,b)c{
-    let id: u8 = |tokens|::KIND_IDENTIFIER;
+    let identifier_kind: u8 = |tokens|::KIND_IDENTIFIER;
     let kinds: [u8; 7] = [
         |input|::PUNCT_LEFT_PAREN,
-        id,
+        identifier_kind,
         |input|::PUNCT_COMMA,
-        id,
+        identifier_kind,
         |input|::PUNCT_RIGHT_PAREN,
-        id,
+        identifier_kind,
         |input|::PUNCT_LEFT_BRACE
     ];
     match |tokens|::compact_token_stream_create() {
@@ -1003,7 +1011,8 @@ public machine test_statements_and_transitions_entrypoints_wiring()
                                     match |sequence|::parse_statements(top_asm_source, @top_asm_stream, top_asm_cursor, 1u32, false, @mutable tables) {
                                         |sequence|::Result::Refused { issue,.. } ->
                                             match issue {
-                                                |sequence|::Issue::Assembly { issue as asm_issue } -> assert_true(asm_issue in |asm|::Issue::RetiredStatement),
+                                                |sequence|::Issue::Assembly { issue as asm_issue } ->
+                                                    assert_true(asm_issue in |assembly|::Issue::RetiredStatement),
                                                 _ -> {
                                                     crash Trap;
                                                 }
@@ -1040,7 +1049,7 @@ public machine test_statements_and_transitions_entrypoints_wiring()
                                     assert_true(|entry|::try_parse_proof_output_binding(source, @stream, cursor, 1u32, @mutable tables) in |proofs|::Result::NoMatch);
 
                                     // assembly: non-assembly token stream at '}' fails closed without Parsed.
-                                    assert_true(!(|entry|::parse_assembly_machine_body(source, @stream, close_cursor, 1u32, @mutable tables) in |asm|::Result::Parsed));
+                                    assert_true(!(|entry|::parse_assembly_machine_body(source, @stream, close_cursor, 1u32, @mutable tables) in |assembly|::Result::Parsed));
 
                                     // transition_blocks: '}' without transition header fails closed without Parsed.
                                     match |tblocks|::pending_create() {
@@ -1049,13 +1058,13 @@ public machine test_statements_and_transitions_entrypoints_wiring()
                                         },
                                         |tblocks|::PendingCreateOutcome::Ok { pending as created_pending } -> {
                                             mutable pending: |tblocks|::Pending = move created_pending;
-                                            match |refs|::stack_create() {
-                                                |refs|::StackCreateOutcome::Failed -> {
+                                            match |references|::stack_create() {
+                                                |references|::StackCreateOutcome::Failed -> {
                                                     |tblocks|::pending_release(move pending);
                                                     crash Trap;
                                                 },
-                                                |refs|::StackCreateOutcome::Ok { stack as created_stack } -> {
-                                                    mutable type_stack: |refs|::Stack = move created_stack;
+                                                |references|::StackCreateOutcome::Ok { stack as created_stack } -> {
+                                                    mutable type_stack: |references|::Stack = move created_stack;
                                                     let parsed: |tblocks|::Result = |entry|::parse_transition_block(
                                                         source,
                                                         @stream,
@@ -1065,7 +1074,7 @@ public machine test_statements_and_transitions_entrypoints_wiring()
                                                         @mutable pending,
                                                         @mutable type_stack
                                                     );
-                                                    |refs|::stack_release(move type_stack);
+                                                    |references|::stack_release(move type_stack);
                                                     |tblocks|::pending_release(move pending);
                                                     assert_true(!(parsed in |tblocks|::Result::Parsed));
                                                 }
@@ -1121,23 +1130,23 @@ public machine test_copy_target_with_scratch_above_128_depth()
             crash Trap;
         },
         |values|::ExpressionTableCreateOutcome::Ok { value as exprs_init } -> {
-            mutable exprs: |values|::ExpressionTable = move exprs_init;
-            |values|::expr_nodes_set(@mutable exprs, 0u64, |values|::ExpressionNode::Name { .. });
-            fill_135_member_chain(@mutable exprs, 0u64);
-            exprs.count = 136u64;
+            mutable expressions: |values|::ExpressionTable = move exprs_init;
+            |values|::expr_nodes_set(@mutable expressions, 0u64, |values|::ExpressionNode::Name { .. });
+            fill_135_member_chain(@mutable expressions, 0u64);
+            expressions.count = 136u64;
             let target: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 136u32, generation: 1u32 };
 
             // Empty and undersized 128-frame stacks fail closed and roll back table.count on a 135-deep chain.
             mutable stack: [|compound|::Frame; 140];
-            assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[0u64..128u64]) in |compound|::CopyResult::NotPlace);
-            assert_true(exprs.count == 136u64);
-            assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[0u64..0u64]) in |compound|::CopyResult::NotPlace);
-            assert_true(exprs.count == 136u64);
+            assert_true(|compound|::copy_target_with_scratch(@mutable expressions, target, @mutable stack[0u64..128u64]) in |compound|::CopyResult::NotPlace);
+            assert_true(expressions.count == 136u64);
+            assert_true(|compound|::copy_target_with_scratch(@mutable expressions, target, @mutable stack[0u64..0u64]) in |compound|::CopyResult::NotPlace);
+            assert_true(expressions.count == 136u64);
 
             // Caller-supplied 140-frame stack copies the 135-deep member chain cleanly.
-            assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[..]) in |compound|::CopyResult::Copied);
-            assert_true(exprs.count == 272u64);
-            |values|::expression_table_release(move exprs);
+            assert_true(|compound|::copy_target_with_scratch(@mutable expressions, target, @mutable stack[..]) in |compound|::CopyResult::Copied);
+            assert_true(expressions.count == 272u64);
+            |values|::expression_table_release(move expressions);
         }
     };
 }
@@ -1182,15 +1191,15 @@ public machine test_copy_target_member_growth_and_rollback()
             crash Trap;
         },
         |values|::ExpressionTableCreateOutcome::Ok { value as exprs_init } -> {
-            mutable exprs: |values|::ExpressionTable = move exprs_init;
-            let member_capacity: u64 = exprs.member_expressions.length;
+            mutable expressions: |values|::ExpressionTable = move exprs_init;
+            let member_capacity: u64 = expressions.member_expressions.length;
             match member_capacity >= 4u64 && member_capacity <= 4294967295u64 {
                 true -> {
-                    run_member_growth_and_rollback(@mutable exprs, member_capacity);
-                    |values|::expression_table_release(move exprs);
+                    run_member_growth_and_rollback(@mutable expressions, member_capacity);
+                    |values|::expression_table_release(move expressions);
                 },
                 false -> {
-                    |values|::expression_table_release(move exprs);
+                    |values|::expression_table_release(move expressions);
                     crash Trap;
                 }
             };
@@ -1208,17 +1217,17 @@ public machine test_asm_descending_view_requires_two_segments()
         },
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
-            match |refs|::stack_create() {
-                |refs|::StackCreateOutcome::Failed -> {
+            match |references|::stack_create() {
+                |references|::StackCreateOutcome::Failed -> {
                     |trees|::syntax_tree_tables_release(move tables);
                     crash Trap;
                 },
-                |refs|::StackCreateOutcome::Ok { stack as stack_init } -> {
-                    mutable stack: |refs|::Stack = move stack_init;
+                |references|::StackCreateOutcome::Ok { stack as stack_init } -> {
+                    mutable stack: |references|::Stack = move stack_init;
                     // Valid two-segment `|nat|::Nat::Descending` parses cleanly.
                     match |tokens|::compact_token_stream_create() {
                         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
-                            |refs|::stack_release(move stack);
+                            |references|::stack_release(move stack);
                             |trees|::syntax_tree_tables_release(move tables);
                             crash Trap;
                         },
@@ -1252,14 +1261,14 @@ public machine test_asm_descending_view_requires_two_segments()
                             |tokens|::stream_finish(@mutable stream);
                             |trees|::clear(@mutable tables);
                             let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-                            assert_true(|asm|::parse_machine_body(valid_source, @stream, cursor, 1u32, @mutable tables, @mutable stack) in |asm|::Result::Parsed);
+                            assert_true(|assembly|::parse_machine_body(valid_source, @stream, cursor, 1u32, @mutable tables, @mutable stack) in |assembly|::Result::Parsed);
                             |tokens|::compact_token_stream_release(move stream);
                         }
                     };
                     // Three-segment `extra::Nat::Descending` is refused with Issue::RankView.
                     match |tokens|::compact_token_stream_create() {
                         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
-                            |refs|::stack_release(move stack);
+                            |references|::stack_release(move stack);
                             |trees|::syntax_tree_tables_release(move tables);
                             crash Trap;
                         },
@@ -1291,14 +1300,14 @@ public machine test_asm_descending_view_requires_two_segments()
                             |tokens|::stream_finish(@mutable stream);
                             |trees|::clear(@mutable tables);
                             let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-                            match |asm|::parse_machine_body(bad_source, @stream, cursor, 1u32, @mutable tables, @mutable stack) {
-                                |asm|::Result::Invalid { issue,.. } -> assert_true(issue in |asm|::Issue::RankView),
+                            match |assembly|::parse_machine_body(bad_source, @stream, cursor, 1u32, @mutable tables, @mutable stack) {
+                                |assembly|::Result::Invalid { issue,.. } -> assert_true(issue in |assembly|::Issue::RankView),
                                 _ -> assert_true(false)
                             };
                             |tokens|::compact_token_stream_release(move stream);
                         }
                     };
-                    |refs|::stack_release(move stack);
+                    |references|::stack_release(move stack);
                 }
             };
             |trees|::syntax_tree_tables_release(move tables);

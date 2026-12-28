@@ -1,5 +1,5 @@
-use memory_atomics_and_accessors.omg as maa;
-use memory_lowering.omg as ml;
+use memory_atomics_and_accessors.omg;
+use memory_lowering.omg;
 
 public trait MemoryAtomicsAndAccessorsTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_memory_atomics_and_accessors_test<const Test: MemoryAtomicsAn
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -32,9 +32,9 @@ public machine test_atomic_form_and_emission_planning()
     crashes? Trap
 {
     // Aligned 8-byte atomic load with Shared access and row result -> valid.
-    assert_true(|maa|::validate_atomic_form_admission(
-        |maa|::ACCESS_SHARED,
-        |maa|::ACCESS_SHARED,
+    assert_true(|memory_atomics_and_accessors|::validate_atomic_form_admission(
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
         true,
         false,
         false,
@@ -47,9 +47,9 @@ public machine test_atomic_form_and_emission_planning()
         8u64
     ));
     // Misaligned offset (12 % 8 != 0) rejected.
-    assert_true(!|maa|::validate_atomic_form_admission(
-        |maa|::ACCESS_SHARED,
-        |maa|::ACCESS_SHARED,
+    assert_true(!|memory_atomics_and_accessors|::validate_atomic_form_admission(
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
         true,
         false,
         false,
@@ -62,9 +62,9 @@ public machine test_atomic_form_and_emission_planning()
         8u64
     ));
     // WriteOnlyBorrow observing resident rejected.
-    assert_true(!|maa|::validate_atomic_form_admission(
-        |maa|::ACCESS_WRITE_ONLY,
-        |maa|::ACCESS_WRITE_ONLY,
+    assert_true(!|memory_atomics_and_accessors|::validate_atomic_form_admission(
+        |memory_atomics_and_accessors|::ACCESS_WRITE_ONLY,
+        |memory_atomics_and_accessors|::ACCESS_WRITE_ONLY,
         true,
         false,
         false,
@@ -77,17 +77,30 @@ public machine test_atomic_form_and_emission_planning()
         8u64
     ));
     // Single-attempt CAS with outcome and no row result -> valid.
-    assert_true(|maa|::validate_atomic_form_admission(|maa|::ACCESS_MUTABLE, |maa|::ACCESS_MUTABLE, true, true, true, true, false, true, 8u64, 8u64, 8u64, 8u64));
+    assert_true(|memory_atomics_and_accessors|::validate_atomic_form_admission(
+        |memory_atomics_and_accessors|::ACCESS_MUTABLE,
+        |memory_atomics_and_accessors|::ACCESS_MUTABLE,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        8u64,
+        8u64,
+        8u64,
+        8u64
+    ));
 
     // x86-64 128-bit CAS requires x86_wide_cas_enabled; AArch64 does not.
-    assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, false, true));
-    assert_true(|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, true, true));
-    assert_true(|maa|::atomic_form_supported_on_target(|maa|::ARCH_AARCH64, 16u64, false, true));
+    assert_true(!|memory_atomics_and_accessors|::atomic_form_supported_on_target(|memory_atomics_and_accessors|::ARCH_X86_64, 16u64, false, true));
+    assert_true(|memory_atomics_and_accessors|::atomic_form_supported_on_target(|memory_atomics_and_accessors|::ARCH_X86_64, 16u64, true, true));
+    assert_true(|memory_atomics_and_accessors|::atomic_form_supported_on_target(|memory_atomics_and_accessors|::ARCH_AARCH64, 16u64, false, true));
     // Unknown access tag, unsupported atomic width, and unknown target arch are rejected.
-    assert_true(!|maa|::validate_atomic_form_admission(4u64, 4u64, true, false, false, false, true, true, 16u64, 16u64, 8u64, 8u64));
-    assert_true(!|maa|::validate_atomic_form_admission(
-        |maa|::ACCESS_SHARED,
-        |maa|::ACCESS_SHARED,
+    assert_true(!|memory_atomics_and_accessors|::validate_atomic_form_admission(4u64, 4u64, true, false, false, false, true, true, 16u64, 16u64, 8u64, 8u64));
+    assert_true(!|memory_atomics_and_accessors|::validate_atomic_form_admission(
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
         true,
         false,
         false,
@@ -99,9 +112,9 @@ public machine test_atomic_form_and_emission_planning()
         3u64,
         3u64
     ));
-    assert_true(!|maa|::validate_atomic_form_admission(
-        |maa|::ACCESS_SHARED,
-        |maa|::ACCESS_SHARED,
+    assert_true(!|memory_atomics_and_accessors|::validate_atomic_form_admission(
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
+        |memory_atomics_and_accessors|::ACCESS_SHARED,
         true,
         false,
         false,
@@ -113,14 +126,14 @@ public machine test_atomic_form_and_emission_planning()
         32u64,
         32u64
     ));
-    assert_true(!|maa|::atomic_form_supported_on_target(2u64, 8u64, true, true));
-    assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 3u64, true, true));
-    assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_AARCH64, 32u64, true, true));
+    assert_true(!|memory_atomics_and_accessors|::atomic_form_supported_on_target(2u64, 8u64, true, true));
+    assert_true(!|memory_atomics_and_accessors|::atomic_form_supported_on_target(|memory_atomics_and_accessors|::ARCH_X86_64, 3u64, true, true));
+    assert_true(!|memory_atomics_and_accessors|::atomic_form_supported_on_target(|memory_atomics_and_accessors|::ARCH_AARCH64, 32u64, true, true));
 
     // 128-bit CAS emits 7 operands; 64-bit single-attempt CAS emits addr + 2 vals + raw + tag = 5 operands.
-    let w128: |maa|::AtomicEmitPlan = |maa|::plan_atomic_emission(16u64, 2u64, true, false, true, true);
+    let w128: |memory_atomics_and_accessors|::AtomicEmitPlan = |memory_atomics_and_accessors|::plan_atomic_emission(16u64, 2u64, true, false, true, true);
     assert_true(w128.needs_wide_cas_path && w128.operand_count == 7u64 && w128.reads_place && w128.writes_place);
-    let cas64: |maa|::AtomicEmitPlan = |maa|::plan_atomic_emission(8u64, 2u64, false, true, true, true);
+    let cas64: |memory_atomics_and_accessors|::AtomicEmitPlan = |memory_atomics_and_accessors|::plan_atomic_emission(8u64, 2u64, false, true, true, true);
     assert_true(!cas64.needs_wide_cas_path && cas64.operand_count == 5u64 && cas64.reads_place && cas64.writes_place);
 }
 
@@ -129,23 +142,54 @@ public machine test_accessor_transfers()
     crashes? Trap
 {
     // Structural accessor: Swap needs both replacement & displaced; Write needs only replacement.
-    assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, true, true));
-    assert_true(!|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, false, true));
-    assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_WRITE, true, true, false, true, false, false));
+    assert_true(|memory_atomics_and_accessors|::validate_accessor_structural_transfer(
+        |memory_atomics_and_accessors|::ACCESSOR_OP_SWAP,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+    ));
+    assert_true(!|memory_atomics_and_accessors|::validate_accessor_structural_transfer(
+        |memory_atomics_and_accessors|::ACCESSOR_OP_SWAP,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true
+    ));
+    assert_true(|memory_atomics_and_accessors|::validate_accessor_structural_transfer(
+        |memory_atomics_and_accessors|::ACCESSOR_OP_WRITE,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false
+    ));
     // Unknown accessor op_kind >= 3 is rejected instead of falling through to Read.
-    assert_true(!|maa|::validate_accessor_structural_transfer(3u64, true, true, false, false, true, true));
+    assert_true(!|memory_atomics_and_accessors|::validate_accessor_structural_transfer(3u64, true, true, false, false, true, true));
 
     // Scalar accessor: Swap 32-bit emits read then write and clears work between emissions.
-    let sw: |maa|::AccessorScalarPlan = |maa|::plan_accessor_scalar_transfer(|maa|::ACCESSOR_OP_SWAP, 32u64, true, true, true, true);
+    let sw: |memory_atomics_and_accessors|::AccessorScalarPlan = |memory_atomics_and_accessors|::plan_accessor_scalar_transfer(
+        |memory_atomics_and_accessors|::ACCESSOR_OP_SWAP,
+        32u64,
+        true,
+        true,
+        true,
+        true
+    );
     assert_true(sw.ok && sw.bytes == 4u64 && sw.emits_read && sw.emits_write && sw.clears_work_before_write);
     // 24-bit width and unknown op_kind >= 3 are rejected.
-    assert_true(!|maa|::plan_accessor_scalar_transfer(|maa|::ACCESSOR_OP_READ, 24u64, false, true, true, true).ok);
-    assert_true(!|maa|::plan_accessor_scalar_transfer(3u64, 32u64, false, true, true, true).ok);
+    assert_true(!|memory_atomics_and_accessors|::plan_accessor_scalar_transfer(|memory_atomics_and_accessors|::ACCESSOR_OP_READ, 24u64, false, true, true, true).ok);
+    assert_true(!|memory_atomics_and_accessors|::plan_accessor_scalar_transfer(3u64, 32u64, false, true, true, true).ok);
 }
 
 machine full_x86_keys(
-) -> |ml|::MemConstraintKeys {
-    |ml|::MemConstraintKeys {
+) -> |memory_lowering|::MemConstraintKeys {
+    |memory_lowering|::MemConstraintKeys {
         place_pointer: 1u32,
         cross_ref: 2u32,
         scale_index: 3u32,
@@ -190,8 +234,8 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
     satisfies MemoryAtomicsAndAccessorsTests::run
     crashes? Trap
 {
-    mutable st: |ml|::MemEmitState = |ml|::MemEmitState {
-        arch: |maa|::ARCH_X86_64,
+    mutable emission_state: |memory_lowering|::MemEmitState = |memory_lowering|::MemEmitState {
+        arch: |memory_atomics_and_accessors|::ARCH_X86_64,
         x86_wide_compare_exchange: false,
         next_vreg: 10u32,
         inst_len: 0u64,
@@ -203,51 +247,51 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
         ptr_len: 0u64,
         keys: full_x86_keys()
     };
-    mutable insts: [|ml|::MemInst; 32];
-    mutable fps: [|ml|::MemFootprint; 16];
-    mutable slots: [|ml|::MemLocalSlot; 8];
-    mutable sdefs: [|ml|::MemScalarDef; 8];
-    mutable wdefs: [|ml|::MemWideDef; 8];
-    mutable ptrs: [|ml|::MemPtrEntry; 8];
-    sdefs[0u64] = |ml|::MemScalarDef {
+    mutable instructions: [|memory_lowering|::MemInst; 32];
+    mutable fps: [|memory_lowering|::MemFootprint; 16];
+    mutable slots: [|memory_lowering|::MemLocalSlot; 8];
+    mutable sdefs: [|memory_lowering|::MemScalarDef; 8];
+    mutable wdefs: [|memory_lowering|::MemWideDef; 8];
+    mutable pointers: [|memory_lowering|::MemPtrEntry; 8];
+    sdefs[0u64] = |memory_lowering|::MemScalarDef {
         value: 100u64,
         vreg: 1u32,
         definition_site: 0u32,
-        scalar_type: |ml|::SCALAR_U32
+        scalar_type: |memory_lowering|::SCALAR_U32
     };
-    sdefs[1u64] = |ml|::MemScalarDef {
+    sdefs[1u64] = |memory_lowering|::MemScalarDef {
         value: 101u64,
         vreg: 2u32,
         definition_site: 0u32,
-        scalar_type: |ml|::SCALAR_U64
+        scalar_type: |memory_lowering|::SCALAR_U64
     };
-    wdefs[0u64] = |ml|::MemWideDef {
+    wdefs[0u64] = |memory_lowering|::MemWideDef {
         value: 200u64,
         slot_index: 0u32,
         definition_site: 0u32,
-        scalar_type: |ml|::SCALAR_U128
+        scalar_type: |memory_lowering|::SCALAR_U128
     };
-    wdefs[1u64] = |ml|::MemWideDef {
+    wdefs[1u64] = |memory_lowering|::MemWideDef {
         value: 201u64,
         slot_index: 1u32,
         definition_site: 0u32,
-        scalar_type: |ml|::SCALAR_U128
+        scalar_type: |memory_lowering|::SCALAR_U128
     };
 
     // 1. Standard 32-bit FetchAdd: emits PlacePointer + TransportOffset(8) + AtomicAccess(3 ops) + NormalizeCarrier(ZeroExt32).
-    let fa_spec: |ml|::AtomicAccessSpec = |ml|::AtomicAccessSpec {
+    let fa_spec: |memory_lowering|::AtomicAccessSpec = |memory_lowering|::AtomicAccessSpec {
         operation: 50u64,
         location_place: 7u64,
-        root_access: |maa|::ACCESS_MUTABLE,
-        location_access: |maa|::ACCESS_MUTABLE,
+        root_access: |memory_atomics_and_accessors|::ACCESS_MUTABLE,
+        location_access: |memory_atomics_and_accessors|::ACCESS_MUTABLE,
         field_byte_offset: 8u32,
         geom_byte_offset: 8u32,
         geom_byte_size: 4u32,
         pointer_slot_count: 0u8,
-        event_kind: |ml|::ATOMIC_EV_FETCH_ADD,
+        event_kind: |memory_lowering|::ATOMIC_EV_FETCH_ADD,
         width_bytes: 4u8,
-        storage_scalar_type: |ml|::SCALAR_U32,
-        logical_scalar_type: |ml|::SCALAR_U32,
+        storage_scalar_type: |memory_lowering|::SCALAR_U32,
+        logical_scalar_type: |memory_lowering|::SCALAR_U32,
         logical_type_matches: true,
         storage_type_matches: true,
         has_single_attempt_custody: false,
@@ -257,7 +301,7 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
         has_row_result: true,
         result_value: 102u64,
         result_def_site: 1u32,
-        result_scalar_type: |ml|::SCALAR_U32,
+        result_scalar_type: |memory_lowering|::SCALAR_U32,
         outcome_place: 0u64,
         outcome_tag_offset: 0u32,
         outcome_value_offset: 0u32,
@@ -267,34 +311,34 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
         operand1_value: 0u64,
         atomic_constraint_key: 77u32
     };
-    assert_true(|ml|::emit_atomic_access(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|memory_lowering|::emit_atomic_access(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
         @mutable sdefs[..],
         @mutable wdefs[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         fa_spec
-    ) == |ml|::MEM_OK);
-    assert_true(st.inst_len == 4u64 && st.fp_len == 2u64 && st.scalar_def_len == 3u64);
-    assert_true(insts[2u64].operand_count == 3u8 && insts[2u64].op1 == 1u32);
-    assert_true(insts[3u64].sub_kind == |ml|::NORM_ZERO_EXT_32);
+    ) == |memory_lowering|::MEM_OK);
+    assert_true(emission_state.inst_len == 4u64 && emission_state.fp_len == 2u64 && emission_state.scalar_def_len == 3u64);
+    assert_true(instructions[2u64].operand_count == 3u8 && instructions[2u64].op1 == 1u32);
+    assert_true(instructions[3u64].sub_kind == |memory_lowering|::NORM_ZERO_EXT_32);
 
     // 2. Single-attempt 64-bit CAS with outcome establishment (5 operands + outcome slot + tag/val stores + ptr).
-    let cas_once: |ml|::AtomicAccessSpec = |ml|::AtomicAccessSpec {
+    let cas_once: |memory_lowering|::AtomicAccessSpec = |memory_lowering|::AtomicAccessSpec {
         operation: 51u64,
         location_place: 7u64,
-        root_access: |maa|::ACCESS_MUTABLE,
-        location_access: |maa|::ACCESS_MUTABLE,
+        root_access: |memory_atomics_and_accessors|::ACCESS_MUTABLE,
+        location_access: |memory_atomics_and_accessors|::ACCESS_MUTABLE,
         field_byte_offset: 16u32,
         geom_byte_offset: 16u32,
         geom_byte_size: 8u32,
         pointer_slot_count: 0u8,
-        event_kind: |ml|::ATOMIC_EV_COMPARE_EXCHANGE_ONCE,
+        event_kind: |memory_lowering|::ATOMIC_EV_COMPARE_EXCHANGE_ONCE,
         width_bytes: 8u8,
-        storage_scalar_type: |ml|::SCALAR_U64,
-        logical_scalar_type: |ml|::SCALAR_U64,
+        storage_scalar_type: |memory_lowering|::SCALAR_U64,
+        logical_scalar_type: |memory_lowering|::SCALAR_U64,
         logical_type_matches: true,
         storage_type_matches: true,
         has_single_attempt_custody: true,
@@ -314,34 +358,34 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
         operand1_value: 101u64,
         atomic_constraint_key: 78u32
     };
-    assert_true(|ml|::emit_atomic_access(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|memory_lowering|::emit_atomic_access(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
         @mutable sdefs[..],
         @mutable wdefs[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         cas_once
-    ) == |ml|::MEM_OK);
+    ) == |memory_lowering|::MEM_OK);
     // Added: PlacePointer, TransportOffset, AtomicAccess(5 ops), LocalSlotAddress, Store8(tag), Store64(val) -> +6 = 10 insts.
-    assert_true(st.inst_len == 10u64 && st.slot_len == 1u64 && st.ptr_len == 1u64 && st.fp_len == 6u64);
-    assert_true(insts[6u64].operand_count == 5u8 && ptrs[0u64].place == 9u64);
+    assert_true(emission_state.inst_len == 10u64 && emission_state.slot_len == 1u64 && emission_state.ptr_len == 1u64 && emission_state.fp_len == 6u64);
+    assert_true(instructions[6u64].operand_count == 5u8 && pointers[0u64].place == 9u64);
 
     // 3. 128-bit wide CAS gated on x86_wide_compare_exchange.
-    let cas128: |ml|::AtomicAccessSpec = |ml|::AtomicAccessSpec {
+    let cas128: |memory_lowering|::AtomicAccessSpec = |memory_lowering|::AtomicAccessSpec {
         operation: 52u64,
         location_place: 7u64,
-        root_access: |maa|::ACCESS_MUTABLE,
-        location_access: |maa|::ACCESS_MUTABLE,
+        root_access: |memory_atomics_and_accessors|::ACCESS_MUTABLE,
+        location_access: |memory_atomics_and_accessors|::ACCESS_MUTABLE,
         field_byte_offset: 32u32,
         geom_byte_offset: 32u32,
         geom_byte_size: 16u32,
         pointer_slot_count: 0u8,
-        event_kind: |ml|::ATOMIC_EV_COMPARE_EXCHANGE,
+        event_kind: |memory_lowering|::ATOMIC_EV_COMPARE_EXCHANGE,
         width_bytes: 16u8,
-        storage_scalar_type: |ml|::SCALAR_U128,
-        logical_scalar_type: |ml|::SCALAR_U128,
+        storage_scalar_type: |memory_lowering|::SCALAR_U128,
+        logical_scalar_type: |memory_lowering|::SCALAR_U128,
         logical_type_matches: true,
         storage_type_matches: true,
         has_single_attempt_custody: false,
@@ -351,7 +395,7 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
         has_row_result: true,
         result_value: 202u64,
         result_def_site: 2u32,
-        result_scalar_type: |ml|::SCALAR_U128,
+        result_scalar_type: |memory_lowering|::SCALAR_U128,
         outcome_place: 0u64,
         outcome_tag_offset: 0u32,
         outcome_value_offset: 0u32,
@@ -362,39 +406,39 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
         atomic_constraint_key: 79u32
     };
     // Disabled on x86-64 -> AtomicFormUnavailable.
-    assert_true(|ml|::emit_atomic_access(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|memory_lowering|::emit_atomic_access(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
         @mutable sdefs[..],
         @mutable wdefs[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         cas128
-    ) == |ml|::MEM_ERR_ATOMIC_UNAVAILABLE);
+    ) == |memory_lowering|::MEM_ERR_ATOMIC_UNAVAILABLE);
     // Enabled -> succeeds and emits 7-operand AtomicAccess128 + wide result def.
-    st.x86_wide_compare_exchange = true;
-    assert_true(|ml|::emit_atomic_access(
-        @mutable st,
-        @mutable insts[..],
+    emission_state.x86_wide_compare_exchange = true;
+    assert_true(|memory_lowering|::emit_atomic_access(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
         @mutable sdefs[..],
         @mutable wdefs[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         cas128
-    ) == |ml|::MEM_OK);
+    ) == |memory_lowering|::MEM_OK);
     // Added: PlacePointer, TransportOffset, 2*SlotAddr, 4*Load64, AtomicAccess128, SlotAddr, 2*Store64 = +12 -> 22 insts.
-    assert_true(st.inst_len == 22u64 && st.wide_def_len == 3u64 && wdefs[2u64].value == 202u64);
-    assert_true(insts[18u64].operand_count == 7u8 && insts[18u64].byte_width == 16u32);
+    assert_true(emission_state.inst_len == 22u64 && emission_state.wide_def_len == 3u64 && wdefs[2u64].value == 202u64);
+    assert_true(instructions[18u64].operand_count == 7u8 && instructions[18u64].byte_width == 16u32);
 }
 
 public machine test_accessor_byte_output_and_register_access_lowering()
     satisfies MemoryAtomicsAndAccessorsTests::run
     crashes? Trap
 {
-    mutable st: |ml|::MemEmitState = |ml|::MemEmitState {
-        arch: |maa|::ARCH_X86_64,
+    mutable emission_state: |memory_lowering|::MemEmitState = |memory_lowering|::MemEmitState {
+        arch: |memory_atomics_and_accessors|::ARCH_X86_64,
         x86_wide_compare_exchange: true,
         next_vreg: 20u32,
         inst_len: 0u64,
@@ -406,33 +450,33 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         ptr_len: 0u64,
         keys: full_x86_keys()
     };
-    mutable insts: [|ml|::MemInst; 32];
-    mutable fps: [|ml|::MemFootprint; 16];
-    mutable slots: [|ml|::MemLocalSlot; 8];
-    mutable settlements: [|ml|::MemSettlement; 8];
-    mutable sdefs: [|ml|::MemScalarDef; 8];
-    mutable ptrs: [|ml|::MemPtrEntry; 8];
-    sdefs[0u64] = |ml|::MemScalarDef {
+    mutable instructions: [|memory_lowering|::MemInst; 32];
+    mutable fps: [|memory_lowering|::MemFootprint; 16];
+    mutable slots: [|memory_lowering|::MemLocalSlot; 8];
+    mutable settlements: [|memory_lowering|::MemSettlement; 8];
+    mutable sdefs: [|memory_lowering|::MemScalarDef; 8];
+    mutable pointers: [|memory_lowering|::MemPtrEntry; 8];
+    sdefs[0u64] = |memory_lowering|::MemScalarDef {
         value: 1u64,
         vreg: 5u32,
         definition_site: 0u32,
-        scalar_type: |ml|::SCALAR_U16
+        scalar_type: |memory_lowering|::SCALAR_U16
     };
-    sdefs[1u64] = |ml|::MemScalarDef {
+    sdefs[1u64] = |memory_lowering|::MemScalarDef {
         value: 2u64,
         vreg: 6u32,
         definition_site: 0u32,
-        scalar_type: |ml|::SCALAR_I32
+        scalar_type: |memory_lowering|::SCALAR_I32
     };
-    sdefs[2u64] = |ml|::MemScalarDef {
+    sdefs[2u64] = |memory_lowering|::MemScalarDef {
         value: 3u64,
         vreg: 7u32,
         definition_site: 0u32,
-        scalar_type: |ml|::SCALAR_U32
+        scalar_type: |memory_lowering|::SCALAR_U32
     };
 
     // 1. Structural accessor swap (displaced copy + replacement leaf copy).
-    let struct_swap: |ml|::AccessorScalarSpec = |ml|::AccessorScalarSpec {
+    let struct_swap: |memory_lowering|::AccessorScalarSpec = |memory_lowering|::AccessorScalarSpec {
         operation: 10u64,
         has_structural: true,
         location_place: 11u64,
@@ -442,7 +486,7 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         pointer_slot_count: 1u8,
         remaining_index_count: 1u8,
         geom_byte_offset: 16u32,
-        op_kind: |maa|::ACCESSOR_OP_SWAP,
+        op_kind: |memory_atomics_and_accessors|::ACCESSOR_OP_SWAP,
         contract_id: 99u64,
         is_structural_transfer: true,
         uses_stable_observation: true,
@@ -465,21 +509,21 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         read_constraint_key: 0u32,
         write_constraint_key: 0u32
     };
-    assert_true(|ml|::emit_accessor_scalar_access(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|memory_lowering|::emit_accessor_scalar_access(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
         @mutable sdefs[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         struct_swap
-    ) == |ml|::MEM_OK);
+    ) == |memory_lowering|::MEM_OK);
     // PlacePointer + CrossRef + ScaleIndex + TransportOffset + SlotAddr + ByteCopy + LeafCopy = 7 insts.
-    assert_true(st.inst_len == 7u64 && st.fp_len == 3u64 && st.slot_len == 1u64 && st.ptr_len == 1u64);
-    assert_true(ptrs[0u64].place == 12u64);
+    assert_true(emission_state.inst_len == 7u64 && emission_state.fp_len == 3u64 && emission_state.slot_len == 1u64 && emission_state.ptr_len == 1u64);
+    assert_true(pointers[0u64].place == 12u64);
 
     // 2. Scalar 16-bit accessor swap: read + write(work_cleared=true) + NormalizeCarrier(ZeroExt16).
-    let scalar_swap: |ml|::AccessorScalarSpec = |ml|::AccessorScalarSpec {
+    let scalar_swap: |memory_lowering|::AccessorScalarSpec = |memory_lowering|::AccessorScalarSpec {
         operation: 11u64,
         has_structural: true,
         location_place: 11u64,
@@ -489,7 +533,7 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         pointer_slot_count: 0u8,
         remaining_index_count: 0u8,
         geom_byte_offset: 0u32,
-        op_kind: |maa|::ACCESSOR_OP_SWAP,
+        op_kind: |memory_atomics_and_accessors|::ACCESSOR_OP_SWAP,
         contract_id: 100u64,
         is_structural_transfer: false,
         uses_stable_observation: false,
@@ -502,31 +546,31 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         displaced_place: 0u64,
         displaced_type_matches: false,
         transfer_width_bits: 16u16,
-        demand_scalar_type: |ml|::SCALAR_U16,
+        demand_scalar_type: |memory_lowering|::SCALAR_U16,
         has_scalar_replacement: true,
         replacement_value: 1u64,
         has_row_result: true,
         result_value: 4u64,
         result_def_site: 3u32,
-        result_scalar_type: |ml|::SCALAR_U16,
+        result_scalar_type: |memory_lowering|::SCALAR_U16,
         read_constraint_key: 81u32,
         write_constraint_key: 82u32
     };
-    assert_true(|ml|::emit_accessor_scalar_access(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|memory_lowering|::emit_accessor_scalar_access(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
         @mutable sdefs[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         scalar_swap
-    ) == |ml|::MEM_OK);
+    ) == |memory_lowering|::MEM_OK);
     // +4 insts (PlacePointer, Read, Write, Norm) -> 11 insts; write has work_cleared == true.
-    assert_true(st.inst_len == 11u64 && !insts[8u64].work_cleared && insts[9u64].work_cleared && insts[10u64].sub_kind == |ml|::NORM_ZERO_EXT_16);
-    assert_true(st.scalar_def_len == 4u64 && sdefs[3u64].value == 4u64);
+    assert_true(emission_state.inst_len == 11u64 && !instructions[8u64].work_cleared && instructions[9u64].work_cleared && instructions[10u64].sub_kind == |memory_lowering|::NORM_ZERO_EXT_16);
+    assert_true(emission_state.scalar_def_len == 4u64 && sdefs[3u64].value == 4u64);
 
     // 3. HostedWriteByteI32: emits boundary slot (1,1), settlement with instruction_index = 11 - 5 = 6, and HostedWriteByteI32.
-    let hw_spec: |ml|::HostedWriteByteSpec = |ml|::HostedWriteByteSpec {
+    let hw_spec: |memory_lowering|::HostedWriteByteSpec = |memory_lowering|::HostedWriteByteSpec {
         operation: 12u64,
         block: 2u32,
         block_start: 5u64,
@@ -536,10 +580,17 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         has_row_result: false,
         has_empty_claim_completion: true
     };
-    assert_true(|ml|::emit_hosted_write_byte_i32(@mutable st, @mutable insts[..], @mutable slots[..], @mutable settlements[..], @mutable sdefs[..], hw_spec) == |ml|::MEM_OK);
-    assert_true(st.inst_len == 12u64 && st.settlement_len == 1u64 && settlements[0u64].instruction_index == 6u32 && insts[11u64].op0 == 6u32);
+    assert_true(|memory_lowering|::emit_hosted_write_byte_i32(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable slots[..],
+        @mutable settlements[..],
+        @mutable sdefs[..],
+        hw_spec
+    ) == |memory_lowering|::MEM_OK);
+    assert_true(emission_state.inst_len == 12u64 && emission_state.settlement_len == 1u64 && settlements[0u64].instruction_index == 6u32 && instructions[11u64].op0 == 6u32);
     // Non-i32 source (u32 value 3) refused.
-    let bad_hw: |ml|::HostedWriteByteSpec = |ml|::HostedWriteByteSpec {
+    let bad_hw: |memory_lowering|::HostedWriteByteSpec = |memory_lowering|::HostedWriteByteSpec {
         operation: 13u64,
         block: 2u32,
         block_start: 5u64,
@@ -549,23 +600,30 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         has_row_result: false,
         has_empty_claim_completion: true
     };
-    assert_true(|ml|::emit_hosted_write_byte_i32(@mutable st, @mutable insts[..], @mutable slots[..], @mutable settlements[..], @mutable sdefs[..], bad_hw) == |ml|::MEM_ERR_CUSTODY);
+    assert_true(|memory_lowering|::emit_hosted_write_byte_i32(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable slots[..],
+        @mutable settlements[..],
+        @mutable sdefs[..],
+        bad_hw
+    ) == |memory_lowering|::MEM_ERR_CUSTODY);
 
     // 4. RegisterAccess: PrefetchRead + sealed ModelSpecificEntryWrite (mirrors Rust register_access unit test) + CpuFeatureProbe + refused GDT.
-    let pf_spec: |ml|::RegisterPrefetchSpec = |ml|::RegisterPrefetchSpec {
+    let pf_spec: |memory_lowering|::RegisterPrefetchSpec = |memory_lowering|::RegisterPrefetchSpec {
         operation: 14u64,
-        op_kind: |ml|::REG_OP_PREFETCH_READ,
+        op_kind: |memory_lowering|::REG_OP_PREFETCH_READ,
         source_place: 11u64,
         backing_place_found: true,
         backing_vreg: 99u32,
         has_row_result: false
     };
-    assert_true(|ml|::emit_register_prefetch(@mutable st, @mutable insts[..], pf_spec) == |ml|::MEM_OK);
-    assert_true(st.inst_len == 13u64 && insts[12u64].op0 == 99u32);
+    assert_true(|memory_lowering|::emit_register_prefetch(@mutable emission_state, @mutable instructions[..], pf_spec) == |memory_lowering|::MEM_OK);
+    assert_true(emission_state.inst_len == 13u64 && instructions[12u64].op0 == 99u32);
 
-    let msr_entry: |ml|::RegisterAccessSpec = |ml|::RegisterAccessSpec {
+    let msr_entry: |memory_lowering|::RegisterAccessSpec = |memory_lowering|::RegisterAccessSpec {
         operation: 15u64,
-        op_kind: |ml|::REG_OP_MODEL_SPECIFIC_ENTRY_WRITE,
+        op_kind: |memory_lowering|::REG_OP_MODEL_SPECIFIC_ENTRY_WRITE,
         target_machine: 7u64,
         input_count: 1u8,
         input0_value: 3u64,
@@ -575,18 +633,18 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         result_def_site: 0u32,
         result_scalar_type: 0u8
     };
-    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], msr_entry) == |ml|::MEM_OK);
+    assert_true(|memory_lowering|::emit_register_access(@mutable emission_state, @mutable instructions[..], @mutable sdefs[..], msr_entry) == |memory_lowering|::MEM_OK);
     // Emitted 3 instructions: ImageAddressNativeCodeLayout -> Load64(0) -> RegisterAccess(MSR_WRITE).
-    assert_true(st.inst_len == 16u64);
-    let layout_ptr: u32 = insts[13u64].op0;
-    let entry_addr: u32 = insts[14u64].op1;
-    assert_true(insts[13u64].aux_u64 == 7u64 && insts[14u64].op0 == layout_ptr && insts[14u64].byte_offset == 0u32);
-    assert_true(insts[15u64].sub_kind == |ml|::REG_OP_MSR_WRITE && insts[15u64].op0 == 7u32 && insts[15u64].op1 == entry_addr);
+    assert_true(emission_state.inst_len == 16u64);
+    let layout_pointer: u32 = instructions[13u64].op0;
+    let entry_address: u32 = instructions[14u64].op1;
+    assert_true(instructions[13u64].aux_u64 == 7u64 && instructions[14u64].op0 == layout_pointer && instructions[14u64].byte_offset == 0u32);
+    assert_true(instructions[15u64].sub_kind == |memory_lowering|::REG_OP_MSR_WRITE && instructions[15u64].op0 == 7u32 && instructions[15u64].op1 == entry_address);
 
     // CpuFeatureProbe with Boolean result -> accepted and records scalar def.
-    let probe: |ml|::RegisterAccessSpec = |ml|::RegisterAccessSpec {
+    let probe: |memory_lowering|::RegisterAccessSpec = |memory_lowering|::RegisterAccessSpec {
         operation: 16u64,
-        op_kind: |ml|::REG_OP_CPU_FEATURE_PROBE,
+        op_kind: |memory_lowering|::REG_OP_CPU_FEATURE_PROBE,
         target_machine: 0u64,
         input_count: 0u8,
         input0_value: 0u64,
@@ -594,15 +652,15 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         has_row_result: true,
         result_value: 5u64,
         result_def_site: 4u32,
-        result_scalar_type: |ml|::SCALAR_BOOL
+        result_scalar_type: |memory_lowering|::SCALAR_BOOL
     };
-    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], probe) == |ml|::MEM_OK);
-    assert_true(st.inst_len == 17u64 && st.scalar_def_len == 5u64 && sdefs[4u64].value == 5u64);
+    assert_true(|memory_lowering|::emit_register_access(@mutable emission_state, @mutable instructions[..], @mutable sdefs[..], probe) == |memory_lowering|::MEM_OK);
+    assert_true(emission_state.inst_len == 17u64 && emission_state.scalar_def_len == 5u64 && sdefs[4u64].value == 5u64);
 
     // GDT rejected by custody; sealed MSR write rejected on AArch64 (no MSR write key).
-    let gdt: |ml|::RegisterAccessSpec = |ml|::RegisterAccessSpec {
+    let gdt: |memory_lowering|::RegisterAccessSpec = |memory_lowering|::RegisterAccessSpec {
         operation: 17u64,
-        op_kind: |ml|::REG_OP_GDT,
+        op_kind: |memory_lowering|::REG_OP_GDT,
         target_machine: 0u64,
         input_count: 0u8,
         input0_value: 0u64,
@@ -612,17 +670,17 @@ public machine test_accessor_byte_output_and_register_access_lowering()
         result_def_site: 0u32,
         result_scalar_type: 0u8
     };
-    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], gdt) == |ml|::MEM_ERR_CUSTODY);
-    st.keys.model_specific_write = 0u32;
-    assert_true(|ml|::emit_register_access(@mutable st, @mutable insts[..], @mutable sdefs[..], msr_entry) == |ml|::MEM_ERR_UNSUPPORTED_SHAPE);
+    assert_true(|memory_lowering|::emit_register_access(@mutable emission_state, @mutable instructions[..], @mutable sdefs[..], gdt) == |memory_lowering|::MEM_ERR_CUSTODY);
+    emission_state.keys.model_specific_write = 0u32;
+    assert_true(|memory_lowering|::emit_register_access(@mutable emission_state, @mutable instructions[..], @mutable sdefs[..], msr_entry) == |memory_lowering|::MEM_ERR_UNSUPPORTED_SHAPE);
 }
 
 public machine test_wired_memory_atomics_and_accessors_entrypoints()
     satisfies MemoryAtomicsAndAccessorsTests::run
     crashes? Trap
 {
-    assert_true(|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 8u64, false, true));
-    assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, false, true));
-    assert_true(|ml|::integer_carrier_normalization(|ml|::SCALAR_U8) == |ml|::NORM_ZERO_EXT_8);
-    assert_true(|ml|::integer_carrier_normalization(|ml|::SCALAR_U64) == |ml|::NORM_COPY_I64);
+    assert_true(|memory_atomics_and_accessors|::atomic_form_supported_on_target(|memory_atomics_and_accessors|::ARCH_X86_64, 8u64, false, true));
+    assert_true(!|memory_atomics_and_accessors|::atomic_form_supported_on_target(|memory_atomics_and_accessors|::ARCH_X86_64, 16u64, false, true));
+    assert_true(|memory_lowering|::integer_carrier_normalization(|memory_lowering|::SCALAR_U8) == |memory_lowering|::NORM_ZERO_EXT_8);
+    assert_true(|memory_lowering|::integer_carrier_normalization(|memory_lowering|::SCALAR_U64) == |memory_lowering|::NORM_COPY_I64);
 }

@@ -4,9 +4,9 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // and bit-exact SHA-256 contract identity commitments.
 // 1:1 port of `source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs`.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use numerics/integer_carrier.omg as ic;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use numerics/integer_carrier.omg;
 
 public const FLOAT_SEMANTICS_CATALOG_VERSION: u16 = 2u16;
 public const FLOAT_SEMANTIC_FIXED_OP_COUNT: u8 = 41u8;
@@ -78,7 +78,7 @@ public data FloatClassValue [copy] {
 
 public data FloatSemanticValueKind [copy] {
     tag: u8;
-    carrier: |ic|::FixedInteger;
+    carrier: |integer_carrier|::FixedInteger;
 }
 
 public data OptValueKind [copy] {
@@ -89,7 +89,7 @@ public data OptValueKind [copy] {
 public data FloatSemanticOpIdentity [copy] {
     tag: u8;
     fixed_row: u8;
-    carrier: |ic|::FixedInteger;
+    carrier: |integer_carrier|::FixedInteger;
 }
 
 public data OptFloatSemanticOpIdentity [copy] {
@@ -160,11 +160,11 @@ public machine float_format_eq(
 public machine value_kind_simple(
     tag: u8
 ) -> FloatSemanticValueKind {
-    FloatSemanticValueKind { tag: tag, carrier: |ic|::fixed_int_u8() }
+    FloatSemanticValueKind { tag: tag, carrier: |integer_carrier|::fixed_int_u8() }
 }
 
 public machine value_kind_integer(
-    carrier: |ic|::FixedInteger
+    carrier: |integer_carrier|::FixedInteger
 ) -> FloatSemanticValueKind {
     FloatSemanticValueKind { tag: VALUE_KIND_INTEGER, carrier: carrier }
 }
@@ -177,7 +177,7 @@ public machine value_kind_eq(
         false -> false,
         true ->
             match left.tag == VALUE_KIND_INTEGER {
-                true -> |ic|::fixed_int_eq(left.carrier, right.carrier),
+                true -> |integer_carrier|::fixed_int_eq(left.carrier, right.carrier),
                 false -> true
             }
     };
@@ -240,11 +240,11 @@ public machine apply_trapping_policy_class(
 
 // Mirrors `FloatSemantics::integer_endpoint` required-bits calculation (`required_bits > maximum_bits`).
 public machine integer_endpoint_fits_budget(
-    carrier: |ic|::FixedInteger,
+    carrier: |integer_carrier|::FixedInteger,
     is_minimum: bool8,
     maximum_bits: u64
 ) -> bool8 {
-    let is_signed: bool8 = |ic|::fixed_int_is_signed(carrier);
+    let is_signed: bool8 = |integer_carrier|::fixed_int_is_signed(carrier);
     let outcome: bool8 = match is_minimum && !is_signed {
         true -> true,
         false -> {
@@ -341,7 +341,7 @@ public machine value_kind_from_spelling(
                             match bytes_eq_slice(spelling, @k_bool[..]) {
                                 true -> OptValueKind { some: true, value: value_kind_simple(VALUE_KIND_BOOL) },
                                 false -> {
-                                    let opt_int: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling(spelling);
+                                    let opt_int: |integer_carrier|::OptFixedInteger = |integer_carrier|::fixed_int_from_decimal_spelling(spelling);
                                     match opt_int.some {
                                         true -> OptValueKind { some: true, value: value_kind_integer(opt_int.carrier) },
                                         false -> OptValueKind { some: false, value: value_kind_simple(VALUE_KIND_FORMAT) }
@@ -464,9 +464,12 @@ public machine float_semantic_op_is_valid(
 ) -> bool8 {
     transition operation.tag {
         0u8 -> operation.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT,
-        1u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
-        2u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
-        3u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
+        1u8 ->
+            (operation.carrier.sign == |integer_carrier|::SIGN_SIGNED || operation.carrier.sign == |integer_carrier|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
+        2u8 ->
+            (operation.carrier.sign == |integer_carrier|::SIGN_SIGNED || operation.carrier.sign == |integer_carrier|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
+        3u8 ->
+            (operation.carrier.sign == |integer_carrier|::SIGN_SIGNED || operation.carrier.sign == |integer_carrier|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
         _ -> false
     }
 }
@@ -528,9 +531,9 @@ public machine operation_signature(
 
 machine write_fixed_op_name_part1(
     row: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     let n0: [u8; 3] = "add";
     let n1: [u8; 8] = "subtract";
     let n2: [u8; 8] = "multiply";
@@ -555,38 +558,38 @@ machine write_fixed_op_name_part1(
     let n21: [u8; 9] = "is_normal";
     let n22: [u8; 12] = "is_subnormal";
     transition row {
-        0u8 -> |cb|::write_bytes(out, position, @n0[..]),
-        1u8 -> |cb|::write_bytes(out, position, @n1[..]),
-        2u8 -> |cb|::write_bytes(out, position, @n2[..]),
-        3u8 -> |cb|::write_bytes(out, position, @n3[..]),
-        4u8 -> |cb|::write_bytes(out, position, @n4[..]),
-        5u8 -> |cb|::write_bytes(out, position, @n5[..]),
-        6u8 -> |cb|::write_bytes(out, position, @n6[..]),
-        7u8 -> |cb|::write_bytes(out, position, @n7[..]),
-        8u8 -> |cb|::write_bytes(out, position, @n8[..]),
-        9u8 -> |cb|::write_bytes(out, position, @n9[..]),
-        10u8 -> |cb|::write_bytes(out, position, @n10[..]),
-        11u8 -> |cb|::write_bytes(out, position, @n11[..]),
-        12u8 -> |cb|::write_bytes(out, position, @n12[..]),
-        13u8 -> |cb|::write_bytes(out, position, @n13[..]),
-        14u8 -> |cb|::write_bytes(out, position, @n14[..]),
-        15u8 -> |cb|::write_bytes(out, position, @n15[..]),
-        16u8 -> |cb|::write_bytes(out, position, @n16[..]),
-        17u8 -> |cb|::write_bytes(out, position, @n17[..]),
-        18u8 -> |cb|::write_bytes(out, position, @n18[..]),
-        19u8 -> |cb|::write_bytes(out, position, @n19[..]),
-        20u8 -> |cb|::write_bytes(out, position, @n20[..]),
-        21u8 -> |cb|::write_bytes(out, position, @n21[..]),
-        22u8 -> |cb|::write_bytes(out, position, @n22[..]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: position }
+        0u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n0[..]),
+        1u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n1[..]),
+        2u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n2[..]),
+        3u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n3[..]),
+        4u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n4[..]),
+        5u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n5[..]),
+        6u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n6[..]),
+        7u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n7[..]),
+        8u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n8[..]),
+        9u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n9[..]),
+        10u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n10[..]),
+        11u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n11[..]),
+        12u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n12[..]),
+        13u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n13[..]),
+        14u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n14[..]),
+        15u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n15[..]),
+        16u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n16[..]),
+        17u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n17[..]),
+        18u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n18[..]),
+        19u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n19[..]),
+        20u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n20[..]),
+        21u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n21[..]),
+        22u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n22[..]),
+        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
     }
 }
 
 machine write_fixed_op_name_part2(
     row: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     let n23: [u8; 15] = "add_toward_zero";
     let n24: [u8; 19] = "add_toward_positive";
     let n25: [u8; 19] = "add_toward_negative";
@@ -606,36 +609,36 @@ machine write_fixed_op_name_part2(
     let n39: [u8; 34] = "fused_multiply_add_toward_positive";
     let n40: [u8; 34] = "fused_multiply_add_toward_negative";
     transition row {
-        23u8 -> |cb|::write_bytes(out, position, @n23[..]),
-        24u8 -> |cb|::write_bytes(out, position, @n24[..]),
-        25u8 -> |cb|::write_bytes(out, position, @n25[..]),
-        26u8 -> |cb|::write_bytes(out, position, @n26[..]),
-        27u8 -> |cb|::write_bytes(out, position, @n27[..]),
-        28u8 -> |cb|::write_bytes(out, position, @n28[..]),
-        29u8 -> |cb|::write_bytes(out, position, @n29[..]),
-        30u8 -> |cb|::write_bytes(out, position, @n30[..]),
-        31u8 -> |cb|::write_bytes(out, position, @n31[..]),
-        32u8 -> |cb|::write_bytes(out, position, @n32[..]),
-        33u8 -> |cb|::write_bytes(out, position, @n33[..]),
-        34u8 -> |cb|::write_bytes(out, position, @n34[..]),
-        35u8 -> |cb|::write_bytes(out, position, @n35[..]),
-        36u8 -> |cb|::write_bytes(out, position, @n36[..]),
-        37u8 -> |cb|::write_bytes(out, position, @n37[..]),
-        38u8 -> |cb|::write_bytes(out, position, @n38[..]),
-        39u8 -> |cb|::write_bytes(out, position, @n39[..]),
-        40u8 -> |cb|::write_bytes(out, position, @n40[..]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: position }
+        23u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n23[..]),
+        24u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n24[..]),
+        25u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n25[..]),
+        26u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n26[..]),
+        27u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n27[..]),
+        28u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n28[..]),
+        29u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n29[..]),
+        30u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n30[..]),
+        31u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n31[..]),
+        32u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n32[..]),
+        33u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n33[..]),
+        34u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n34[..]),
+        35u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n35[..]),
+        36u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n36[..]),
+        37u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n37[..]),
+        38u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n38[..]),
+        39u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n39[..]),
+        40u8 -> |codec_bytes|::write_bytes(output_bytes, position, @n40[..]),
+        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
     }
 }
 
 public machine fixed_op_write_name(
     row: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     transition row <= 22u8 {
-        true -> write_fixed_op_name_part1(row, out, position),
-        false -> write_fixed_op_name_part2(row, out, position)
+        true -> write_fixed_op_name_part1(row, output_bytes, position),
+        false -> write_fixed_op_name_part2(row, output_bytes, position)
     }
 }
 
@@ -917,7 +920,7 @@ public machine fixed_op_from_name(
 }
 
 machine hash_value_kind(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     kind: FloatSemanticValueKind
 ) {
     let s_fmt: [u8; 11] = "FloatFormat";
@@ -925,15 +928,15 @@ machine hash_value_kind(
     let s_cls: [u8; 10] = "FloatClass";
     let s_bool: [u8; 4] = "bool";
     match kind.tag {
-        0u8 -> |dde|::dde_raw(enc, @s_fmt[..]),
-        1u8 -> |dde|::dde_raw(enc, @s_mean[..]),
-        2u8 -> |dde|::dde_raw(enc, @s_cls[..]),
-        3u8 -> |dde|::dde_raw(enc, @s_bool[..]),
+        0u8 -> |digest_encoder|::dde_raw(domain_digest_encoder, @s_fmt[..]),
+        1u8 -> |digest_encoder|::dde_raw(domain_digest_encoder, @s_mean[..]),
+        2u8 -> |digest_encoder|::dde_raw(domain_digest_encoder, @s_cls[..]),
+        3u8 -> |digest_encoder|::dde_raw(domain_digest_encoder, @s_bool[..]),
         _ -> {
             mutable num_buf: [u8; 32];
-            let wr: |cb|::WriteResult = |ic|::fixed_int_format(kind.carrier, @mutable num_buf[..]);
+            let wr: |codec_bytes|::WriteResult = |integer_carrier|::fixed_int_format(kind.carrier, @mutable num_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
-                true -> |dde|::dde_raw(enc, @num_buf[..wr.next_pos]),
+                true -> |digest_encoder|::dde_raw(domain_digest_encoder, @num_buf[..wr.next_pos]),
                 false -> {}
             }
         }
@@ -942,7 +945,7 @@ machine hash_value_kind(
 
 // Bit-exact port of `FloatSemanticOperation::contract_identity` (SHA-256 domain commitment).
 public machine float_semantic_contract_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     op_entry: FloatSemanticOpIdentity
 ) -> FloatSemanticContractIdentity {
     let domain: [u8; 29] = [
@@ -955,82 +958,82 @@ public machine float_semantic_contract_identity(
     let sat_sfx: [u8; 11] = "_saturating";
     let arrow: [u8; 2] = "->";
 
-    |dde|::dde_init(enc, @domain[..]);
-    |dde|::dde_u16(enc, FLOAT_SEMANTICS_CATALOG_VERSION);
-    |dde|::dde_raw(enc, @prefix[..]);
+    |digest_encoder|::dde_init(domain_digest_encoder, @domain[..]);
+    |digest_encoder|::dde_u16(domain_digest_encoder, FLOAT_SEMANTICS_CATALOG_VERSION);
+    |digest_encoder|::dde_raw(domain_digest_encoder, @prefix[..]);
 
     match op_entry.tag {
         0u8 -> {
             mutable name_buf: [u8; 40];
-            let wr: |cb|::WriteResult = fixed_op_write_name(op_entry.fixed_row, @mutable name_buf[..], 0u64);
+            let wr: |codec_bytes|::WriteResult = fixed_op_write_name(op_entry.fixed_row, @mutable name_buf[..], 0u64);
             match wr.ok && wr.next_pos <= 40u64 {
-                true -> |dde|::dde_raw(enc, @name_buf[..wr.next_pos]),
+                true -> |digest_encoder|::dde_raw(domain_digest_encoder, @name_buf[..wr.next_pos]),
                 false -> {}
             };
         },
         1u8 -> {
-            |dde|::dde_raw(enc, @from_int[..]);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @from_int[..]);
         },
         2u8 -> {
-            |dde|::dde_raw(enc, @to_pfx[..]);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @to_pfx[..]);
             mutable c_buf: [u8; 32];
-            let wr: |cb|::WriteResult = |ic|::fixed_int_format(op_entry.carrier, @mutable c_buf[..]);
+            let wr: |codec_bytes|::WriteResult = |integer_carrier|::fixed_int_format(op_entry.carrier, @mutable c_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
-                true -> |dde|::dde_raw(enc, @c_buf[..wr.next_pos]),
+                true -> |digest_encoder|::dde_raw(domain_digest_encoder, @c_buf[..wr.next_pos]),
                 false -> {}
             };
         },
         3u8 -> {
-            |dde|::dde_raw(enc, @to_pfx[..]);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @to_pfx[..]);
             mutable c_buf: [u8; 32];
-            let wr: |cb|::WriteResult = |ic|::fixed_int_format(op_entry.carrier, @mutable c_buf[..]);
+            let wr: |codec_bytes|::WriteResult = |integer_carrier|::fixed_int_format(op_entry.carrier, @mutable c_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
-                true -> |dde|::dde_raw(enc, @c_buf[..wr.next_pos]),
+                true -> |digest_encoder|::dde_raw(domain_digest_encoder, @c_buf[..wr.next_pos]),
                 false -> {}
             };
-            |dde|::dde_raw(enc, @sat_sfx[..]);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @sat_sfx[..]);
         },
         _ -> {
-            |dde|::dde_byte(enc, 255u8);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 255u8);
         }
     };
-    |dde|::dde_byte(enc, 0u8);
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
 
     let sig: FloatSemanticSignature = operation_signature(op_entry);
     match sig.param_count >= 1u8 {
         true -> {
-            hash_value_kind(enc, sig.p0);
-            |dde|::dde_byte(enc, 0u8);
+            hash_value_kind(domain_digest_encoder, sig.p0);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
         },
         false -> {}
     };
     match sig.param_count >= 2u8 {
         true -> {
-            hash_value_kind(enc, sig.p1);
-            |dde|::dde_byte(enc, 0u8);
+            hash_value_kind(domain_digest_encoder, sig.p1);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
         },
         false -> {}
     };
     match sig.param_count >= 3u8 {
         true -> {
-            hash_value_kind(enc, sig.p2);
-            |dde|::dde_byte(enc, 0u8);
+            hash_value_kind(domain_digest_encoder, sig.p2);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
         },
         false -> {}
     };
     match sig.param_count >= 4u8 {
         true -> {
-            hash_value_kind(enc, sig.p3);
-            |dde|::dde_byte(enc, 0u8);
+            hash_value_kind(domain_digest_encoder, sig.p3);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
         },
         false -> {}
     };
-    |dde|::dde_raw(enc, @arrow[..]);
-    hash_value_kind(enc, sig.result);
+    |digest_encoder|::dde_raw(domain_digest_encoder, @arrow[..]);
+    hash_value_kind(domain_digest_encoder, sig.result);
 
     FloatSemanticContractIdentity {
         operation: op_entry,
         catalog_version: FLOAT_SEMANTICS_CATALOG_VERSION,
-        commitment: |dde|::dde_finish(enc)
+        commitment: |digest_encoder|::dde_finish(domain_digest_encoder)
     }
 }

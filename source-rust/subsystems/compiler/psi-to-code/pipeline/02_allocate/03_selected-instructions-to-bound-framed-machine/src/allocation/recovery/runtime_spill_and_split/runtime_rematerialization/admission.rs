@@ -65,13 +65,13 @@ impl BatchAdmitContext {
                 first_register,
             });
         }
-        let mut max_inst = 0u32;
+        let mut max_instruction = 0u32;
         let mut write_count = 0usize;
         let mut written_places_buf = Vec::new();
         for access in &function.memory_accesses {
             let next_inst = access.instruction.0.checked_add(1)?;
-            if next_inst > max_inst {
-                max_inst = next_inst;
+            if next_inst > max_instruction {
+                max_instruction = next_inst;
             }
             if is_write_memory_access_role(access.role) {
                 written_places_buf.push(access.place);
@@ -84,23 +84,23 @@ impl BatchAdmitContext {
         }
         let mut written_places = selected_instructions::scratch::SortedScratchSet::new();
         written_places.reset_from(written_places_buf);
-        let mut inst_builder = arena::CsrBuilder::new(max_inst);
+        let mut instruction_builder = arena::CsrBuilder::new(max_instruction);
         let mut op_writes = Vec::with_capacity(write_count);
         for (access_index, access) in function.memory_accesses.iter().enumerate() {
-            inst_builder.count(access.instruction.0).ok()?;
+            instruction_builder.count(access.instruction.0).ok()?;
             if access.role == SelectedMemoryAccessRole::WritePlace
                 && let SelectedMemoryAccessOrigin::Operation(operation) = access.origin
             {
                 op_writes.push((operation, access.place, access_index as u32));
             }
         }
-        let mut inst_fill = inst_builder.start_fill::<u32>().ok()?;
+        let mut instruction_fill = instruction_builder.start_fill::<u32>().ok()?;
         for (access_index, access) in function.memory_accesses.iter().enumerate() {
-            inst_fill
+            instruction_fill
                 .push(access.instruction.0, access_index as u32)
                 .ok()?;
         }
-        let inst_accesses = inst_fill.finish().ok()?;
+        let inst_accesses = instruction_fill.finish().ok()?;
         if !op_writes.is_sorted_by_key(|&(operation, place, _)| (operation, place)) {
             op_writes.sort_unstable_by_key(|&(operation, place, _)| (operation, place));
         }
@@ -121,8 +121,8 @@ impl BatchAdmitContext {
         self.written_places.contains(&place)
     }
 
-    fn accesses_for_instruction(&self, inst: SelectedInstructionId) -> &[u32] {
-        self.inst_accesses.get(inst.0).unwrap_or(&[])
+    fn accesses_for_instruction(&self, instruction: SelectedInstructionId) -> &[u32] {
+        self.inst_accesses.get(instruction.0).unwrap_or(&[])
     }
 
     fn operation_writes(
@@ -627,10 +627,10 @@ fn admit_inner<'source>(
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            let base_reg = base_op.virtual_register;
+            let base_register = base_op.virtual_register;
             if !is_provably_readonly_single_def_base(
                 function,
-                base_reg,
+                base_register,
                 block_index,
                 dominance,
                 definition,
@@ -638,7 +638,7 @@ fn admit_inner<'source>(
             ) {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            source_register = Some(base_reg);
+            source_register = Some(base_register);
             let load_key = if matches!(
                 defined_instruction.kind,
                 SelectedInstructionKind::PackedLoad512 { .. }
@@ -1367,44 +1367,52 @@ fn is_write_memory_access_role(role: SelectedMemoryAccessRole) -> bool {
 /// means the caller must prove that the register is a live-in.
 fn single_def_info(
     function: &SelectedFunction,
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
 ) -> Option<Option<(usize, &SelectedInstruction)>> {
     if matches!(
-        function.virtual_register(reg).map(|vreg| vreg.origin),
+        function
+            .virtual_register(virtual_register_id)
+            .map(|vreg| vreg.origin),
         Some(VirtualRegisterOrigin::BlockParameter { .. })
     ) {
         return None;
     }
     let mut found: Option<(usize, &SelectedInstruction)> = None;
     for (b_idx, block) in function.blocks.iter().enumerate() {
-        if !function.blocks.block_references_register(b_idx, reg) {
+        if !function
+            .blocks
+            .block_references_register(b_idx, virtual_register_id)
+        {
             continue;
         }
-        if let Some((span_start, span_end)) =
-            function.blocks.block_register_instruction_span(b_idx, reg)
+        if let Some((span_start, span_end)) = function
+            .blocks
+            .block_register_instruction_span(b_idx, virtual_register_id)
         {
-            for inst in &block.instructions[span_start..=span_end] {
-                if inst.operands.iter().any(|operand| {
-                    operand.virtual_register == reg && operand.access != RegisterOperandAccess::Use
+            for instruction in &block.instructions[span_start..=span_end] {
+                if instruction.operands.iter().any(|operand| {
+                    operand.virtual_register == virtual_register_id
+                        && operand.access != RegisterOperandAccess::Use
                 }) {
                     if found.is_some() {
                         return None;
                     }
-                    found = Some((b_idx, inst));
+                    found = Some((b_idx, instruction));
                 }
             }
         }
-        let (term, succs) = control(&block.terminator);
+        let (term, successors) = control(&block.terminator);
         if term.operands.iter().any(|operand| {
-            operand.virtual_register == reg && operand.access != RegisterOperandAccess::Use
+            operand.virtual_register == virtual_register_id
+                && operand.access != RegisterOperandAccess::Use
         }) {
             return None;
         }
-        for succ in succs.into_iter().flatten() {
+        for succ in successors.into_iter().flatten() {
             for binding in &succ.bindings {
                 if matches!(
                     binding.transport,
-                    SelectedValueTransport::Registers { parameter, .. } if parameter == reg
+                    SelectedValueTransport::Registers { parameter, .. } if parameter == virtual_register_id
                 ) {
                     return None;
                 }
@@ -1415,7 +1423,7 @@ fn single_def_info(
                         payload.transport,
                         SelectedCasePayloadTransport::Registers { parameter, .. }
                             | SelectedCasePayloadTransport::Unmaterialized { parameter }
-                            if parameter == reg
+                            if parameter == virtual_register_id
                     )
                 })
             {
@@ -1468,13 +1476,13 @@ fn stable_broadcast_source(
 /// `memory_accesses` row on `definition` is a `ReadPlace` of an unwritten place.
 fn is_provably_readonly_single_def_base(
     function: &SelectedFunction,
-    base_reg: VirtualRegisterId,
+    base_register: VirtualRegisterId,
     def_block: usize,
     dominance: &BlockDominance,
     definition: SelectedInstructionId,
     batch_ctx: Option<&BatchAdmitContext>,
 ) -> bool {
-    let Some(base_vreg) = function.virtual_register(base_reg) else {
+    let Some(base_vreg) = function.virtual_register(base_register) else {
         return false;
     };
     if base_vreg.entry_fixed_view.is_some() {
@@ -1522,7 +1530,7 @@ fn is_provably_readonly_single_def_base(
         }
     }
 
-    let Some(base_def) = single_def_info(function, base_reg) else {
+    let Some(base_def) = single_def_info(function, base_register) else {
         return false;
     };
     if let Some((base_def_block, _)) = base_def
@@ -1547,7 +1555,7 @@ fn is_provably_readonly_single_def_base(
     // temporaries extends all of those GPRs simultaneously and inflates GPR
     // pressure (whereas a `SharedBorrow` struct parameter shares one base GPR
     // across all `PackedLoad256 { byte_offset }` field reads).
-    let mut current = base_reg;
+    let mut current = base_register;
     let mut cur_def = base_def;
     for _ in 0..=2 {
         let Some(vreg) = function.virtual_register(current) else {

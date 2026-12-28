@@ -31,11 +31,12 @@ const N_KV_HEADS: usize = 6;
 const VOCAB_SIZE: usize = 32_000;
 const SEQ_LEN: usize = 256;
 
-fn generate_fixtures(ckpt_path: &str, tok_path: &str) -> Result<(), String> {
+fn generate_fixtures(checkpoint_path: &str, tokenizer_path: &str) -> Result<(), String> {
     // Checkpoint header: (288, 768, 6, 6, 6, 32000, 256) as 7 little-endian i32s.
-    let f = File::create(ckpt_path).map_err(|e| format!("create {ckpt_path}: {e}"))?;
-    let mut w = BufWriter::new(f);
-    for &v in &[
+    let checkpoint_file = File::create(checkpoint_path)
+        .map_err(|error| format!("create {checkpoint_path}: {error}"))?;
+    let mut checkpoint_writer = BufWriter::new(checkpoint_file);
+    for &header_field in &[
         DIM as i32,
         HIDDEN_DIM as i32,
         N_LAYERS as i32,
@@ -44,403 +45,497 @@ fn generate_fixtures(ckpt_path: &str, tok_path: &str) -> Result<(), String> {
         VOCAB_SIZE as i32,
         SEQ_LEN as i32,
     ] {
-        w.write_all(&v.to_le_bytes()).map_err(|e| e.to_string())?;
+        checkpoint_writer
+            .write_all(&header_field.to_le_bytes())
+            .map_err(|error| error.to_string())?;
     }
 
-    let write_lcg =
-        |w: &mut BufWriter<File>, start: u64, count: u64, exp: u32| -> Result<(), String> {
-            let mut buf = Vec::with_capacity(65536);
-            for offset in 0..count {
-                let i = start + offset;
-                let raw = i.wrapping_mul(1_664_525).wrapping_add(1_013_904_223) as u32;
-                // Keep only the sign and 23 mantissa bits from the LCG and force a fixed
-                // IEEE-754 exponent so generated weights stay bounded and NaN/Inf-free.
-                let bits = exp | (raw & 0x807f_ffff);
-                buf.extend_from_slice(&bits.to_le_bytes());
-                if buf.len() >= 65536 {
-                    w.write_all(&buf).map_err(|e| e.to_string())?;
-                    buf.clear();
-                }
-            }
-            if !buf.is_empty() {
-                w.write_all(&buf).map_err(|e| e.to_string())?;
-            }
-            Ok(())
-        };
-
-    let write_const = |w: &mut BufWriter<File>, count: usize, val: f32| -> Result<(), String> {
-        let bytes = val.to_le_bytes();
-        let mut buf = Vec::with_capacity(65536);
-        for _ in 0..count {
-            buf.extend_from_slice(&bytes);
-            if buf.len() >= 65536 {
-                w.write_all(&buf).map_err(|e| e.to_string())?;
-                buf.clear();
+    let write_random_weights = |writer: &mut BufWriter<File>,
+                                start: u64,
+                                count: u64,
+                                exponent_bits: u32|
+     -> Result<(), String> {
+        let mut write_buffer = Vec::with_capacity(65536);
+        for offset in 0..count {
+            let weight_index = start + offset;
+            let raw = weight_index
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223) as u32;
+            // Keep only the sign and 23 mantissa bits from the LCG and force a fixed
+            // IEEE-754 exponent so generated weights stay bounded and NaN/Inf-free.
+            let bits = exponent_bits | (raw & 0x807f_ffff);
+            write_buffer.extend_from_slice(&bits.to_le_bytes());
+            if write_buffer.len() >= 65536 {
+                writer
+                    .write_all(&write_buffer)
+                    .map_err(|error| error.to_string())?;
+                write_buffer.clear();
             }
         }
-        if !buf.is_empty() {
-            w.write_all(&buf).map_err(|e| e.to_string())?;
+        if !write_buffer.is_empty() {
+            writer
+                .write_all(&write_buffer)
+                .map_err(|error| error.to_string())?;
         }
         Ok(())
     };
 
+    let write_constant =
+        |writer: &mut BufWriter<File>, count: usize, constant_value: f32| -> Result<(), String> {
+            let bytes = constant_value.to_le_bytes();
+            let mut write_buffer = Vec::with_capacity(65536);
+            for _ in 0..count {
+                write_buffer.extend_from_slice(&bytes);
+                if write_buffer.len() >= 65536 {
+                    writer
+                        .write_all(&write_buffer)
+                        .map_err(|error| error.to_string())?;
+                    write_buffer.clear();
+                }
+            }
+            if !write_buffer.is_empty() {
+                writer
+                    .write_all(&write_buffer)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        };
+
     // 1. token_embedding_table: 32000 * 288 = 9,216,000
-    write_lcg(&mut w, 0, 288, 0x3c00_0000)?;
-    write_lcg(&mut w, 288, 288, 0x3980_0000)?;
-    write_lcg(&mut w, 576, 9_215_424, 0x3c00_0000)?;
+    write_random_weights(&mut checkpoint_writer, 0, 288, 0x3c00_0000)?;
+    write_random_weights(&mut checkpoint_writer, 288, 288, 0x3980_0000)?;
+    write_random_weights(&mut checkpoint_writer, 576, 9_215_424, 0x3c00_0000)?;
     // 2. rms_att_weight: 6 * 288 = 1,728
-    write_const(&mut w, N_LAYERS * DIM, 1.0f32)?;
+    write_constant(&mut checkpoint_writer, N_LAYERS * DIM, 1.0f32)?;
     // 3..6. wq, wk, wv, wo: 4 * 6 * 288 * 288 = 1,990,656
-    write_lcg(&mut w, 9_216_000, 1_990_656, 0x3980_0000)?;
+    write_random_weights(&mut checkpoint_writer, 9_216_000, 1_990_656, 0x3980_0000)?;
     // 7. rms_ffn_weight: 6 * 288 = 1,728
-    write_const(&mut w, N_LAYERS * DIM, 1.0f32)?;
+    write_constant(&mut checkpoint_writer, N_LAYERS * DIM, 1.0f32)?;
     // 8..10. w1, w2, w3: 3 * 6 * 768 * 288 = 3,981,312
-    write_lcg(&mut w, 11_206_656, 3_981_312, 0x3980_0000)?;
+    write_random_weights(&mut checkpoint_writer, 11_206_656, 3_981_312, 0x3980_0000)?;
     // 11. rms_final_weight: 288
-    write_const(&mut w, DIM, 1.0f32)?;
+    write_constant(&mut checkpoint_writer, DIM, 1.0f32)?;
     // 12. freq_cis_real + freq_cis_imag: 2 * 256 * (48 / 2) = 12,288 zeros
-    write_const(&mut w, 12_288, 0.0f32)?;
-    w.flush().map_err(|e| e.to_string())?;
+    write_constant(&mut checkpoint_writer, 12_288, 0.0f32)?;
+    checkpoint_writer
+        .flush()
+        .map_err(|error| error.to_string())?;
 
     // Tokenizer: max_token_length = 6, then 32000 entries of (score=0.0f32, len=6i32, b"t00000".."t31999").
-    let tf = File::create(tok_path).map_err(|e| format!("create {tok_path}: {e}"))?;
-    let mut tw = BufWriter::new(tf);
-    tw.write_all(&6i32.to_le_bytes())
-        .map_err(|e| e.to_string())?;
-    for id in 0..VOCAB_SIZE {
-        tw.write_all(&0.0f32.to_le_bytes())
-            .map_err(|e| e.to_string())?;
-        tw.write_all(&6i32.to_le_bytes())
-            .map_err(|e| e.to_string())?;
-        let piece = format!("t{id:05}");
-        tw.write_all(piece.as_bytes()).map_err(|e| e.to_string())?;
+    let tokenizer_file = File::create(tokenizer_path)
+        .map_err(|error| format!("create {tokenizer_path}: {error}"))?;
+    let mut tokenizer_writer = BufWriter::new(tokenizer_file);
+    tokenizer_writer
+        .write_all(&6i32.to_le_bytes())
+        .map_err(|error| error.to_string())?;
+    for token_id in 0..VOCAB_SIZE {
+        tokenizer_writer
+            .write_all(&0.0f32.to_le_bytes())
+            .map_err(|error| error.to_string())?;
+        tokenizer_writer
+            .write_all(&6i32.to_le_bytes())
+            .map_err(|error| error.to_string())?;
+        let piece = format!("t{token_id:05}");
+        tokenizer_writer
+            .write_all(piece.as_bytes())
+            .map_err(|error| error.to_string())?;
     }
-    tw.flush().map_err(|e| e.to_string())?;
+    tokenizer_writer
+        .flush()
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
 // Prevent inlining so `run_gemv` benchmarks the kernel boundary directly; four
 // independent accumulators break the FP32 add latency chain inside each row.
 #[inline(never)]
-fn matmul(out: &mut [f32], x: &[f32], w: &[f32], n: usize, d: usize) {
-    for i in 0..d {
-        let row = &w[i * n..(i + 1) * n];
-        let mut s0 = 0.0f32;
-        let mut s1 = 0.0f32;
-        let mut s2 = 0.0f32;
-        let mut s3 = 0.0f32;
-        let chunks = n / 4;
-        for c in 0..chunks {
-            let k = c * 4;
-            s0 += row[k] * x[k];
-            s1 += row[k + 1] * x[k + 1];
-            s2 += row[k + 2] * x[k + 2];
-            s3 += row[k + 3] * x[k + 3];
+fn matmul(
+    output: &mut [f32],
+    input: &[f32],
+    weights: &[f32],
+    column_count: usize,
+    row_count: usize,
+) {
+    for row_index in 0..row_count {
+        let row = &weights[row_index * column_count..(row_index + 1) * column_count];
+        let mut lane_sum_0 = 0.0f32;
+        let mut lane_sum_1 = 0.0f32;
+        let mut lane_sum_2 = 0.0f32;
+        let mut lane_sum_3 = 0.0f32;
+        let chunk_count = column_count / 4;
+        for chunk_index in 0..chunk_count {
+            let column_index = chunk_index * 4;
+            lane_sum_0 += row[column_index] * input[column_index];
+            lane_sum_1 += row[column_index + 1] * input[column_index + 1];
+            lane_sum_2 += row[column_index + 2] * input[column_index + 2];
+            lane_sum_3 += row[column_index + 3] * input[column_index + 3];
         }
-        let mut val = (s0 + s1) + (s2 + s3);
-        for k in (chunks * 4)..n {
-            val += row[k] * x[k];
+        let mut dot_product = (lane_sum_0 + lane_sum_1) + (lane_sum_2 + lane_sum_3);
+        for column_index in (chunk_count * 4)..column_count {
+            dot_product += row[column_index] * input[column_index];
         }
-        out[i] = val;
+        output[row_index] = dot_product;
     }
 }
 
-fn rmsnorm(o: &mut [f32], x: &[f32], weight: &[f32]) {
-    let mut ss = 0.0f32;
-    for &v in x {
-        ss += v * v;
+fn rmsnorm(output: &mut [f32], input: &[f32], weight: &[f32]) {
+    let mut mean_square = 0.0f32;
+    for &component in input {
+        mean_square += component * component;
     }
-    ss /= x.len() as f32;
-    ss += 1e-5f32;
-    let inv = 1.0f32 / ss.sqrt();
-    for i in 0..x.len() {
-        o[i] = weight[i] * (inv * x[i]);
+    mean_square /= input.len() as f32;
+    mean_square += 1e-5f32;
+    let inverse_rms = 1.0f32 / mean_square.sqrt();
+    for component_index in 0..input.len() {
+        output[component_index] = weight[component_index] * (inverse_rms * input[component_index]);
     }
 }
 
-fn softmax(x: &mut [f32]) {
-    let mut max_val = x[0];
-    for &v in &x[1..] {
-        if v > max_val {
-            max_val = v;
+fn softmax(scores: &mut [f32]) {
+    let mut maximum_score = scores[0];
+    for &score in &scores[1..] {
+        if score > maximum_score {
+            maximum_score = score;
         }
     }
     let mut sum = 0.0f32;
-    for v in x.iter_mut() {
-        *v = (*v - max_val).exp();
-        sum += *v;
+    for score in scores.iter_mut() {
+        *score = (*score - maximum_score).exp();
+        sum += *score;
     }
-    let inv = 1.0f32 / sum;
-    for v in x.iter_mut() {
-        *v *= inv;
+    let inverse_sum = 1.0f32 / sum;
+    for score in scores.iter_mut() {
+        *score *= inverse_sum;
     }
 }
 
-fn run_decode(ckpt_path: &str, tok_path: &str, steps: usize) -> Result<(), String> {
-    let ckpt_bytes = fs::read(ckpt_path).map_err(|e| format!("read {ckpt_path}: {e}"))?;
-    if ckpt_bytes.len() < 28 || (ckpt_bytes.len() - 28) % 4 != 0 {
+fn run_decode(checkpoint_path: &str, tokenizer_path: &str, steps: usize) -> Result<(), String> {
+    let checkpoint_bytes =
+        fs::read(checkpoint_path).map_err(|error| format!("read {checkpoint_path}: {error}"))?;
+    if checkpoint_bytes.len() < 28 || (checkpoint_bytes.len() - 28) % 4 != 0 {
         return Err("invalid checkpoint size".to_owned());
     }
-    let read_i32 = |off: usize| i32::from_le_bytes(ckpt_bytes[off..off + 4].try_into().unwrap());
-    let dim = read_i32(0) as usize;
-    let hidden_dim = read_i32(4) as usize;
-    let n_layers = read_i32(8) as usize;
-    let n_heads = read_i32(12) as usize;
-    let n_kv_heads = read_i32(16) as usize;
-    let vocab_raw = read_i32(20);
-    let shared_weights = vocab_raw > 0;
-    let vocab_size = vocab_raw.unsigned_abs() as usize;
-    let seq_len = read_i32(24) as usize;
-    let head_size = dim / n_heads;
-    let kv_dim = (dim * n_kv_heads) / n_heads;
-    let kv_mul = n_heads / n_kv_heads;
+    let read_i32 = |byte_offset: usize| {
+        i32::from_le_bytes(
+            checkpoint_bytes[byte_offset..byte_offset + 4]
+                .try_into()
+                .unwrap(),
+        )
+    };
+    let model_width = read_i32(0) as usize;
+    let hidden_width = read_i32(4) as usize;
+    let layer_count = read_i32(8) as usize;
+    let head_count = read_i32(12) as usize;
+    let key_value_head_count = read_i32(16) as usize;
+    let signed_vocabulary_size = read_i32(20);
+    let shared_weights = signed_vocabulary_size > 0;
+    let vocabulary_size = signed_vocabulary_size.unsigned_abs() as usize;
+    let sequence_length = read_i32(24) as usize;
+    let head_size = model_width / head_count;
+    let key_value_width = (model_width * key_value_head_count) / head_count;
+    let heads_per_key_value = head_count / key_value_head_count;
 
-    let floats: Vec<f32> = ckpt_bytes[28..]
+    let floats: Vec<f32> = checkpoint_bytes[28..]
         .chunks_exact(4)
-        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .map(|float_bytes| f32::from_le_bytes(float_bytes.try_into().unwrap()))
         .collect();
 
-    let mut off = 0usize;
-    let take = |off: &mut usize, n: usize| -> &[f32] {
-        let s = &floats[*off..*off + n];
-        *off += n;
-        s
+    let mut weight_offset = 0usize;
+    let take = |weight_offset: &mut usize, weight_count: usize| -> &[f32] {
+        let weights = &floats[*weight_offset..*weight_offset + weight_count];
+        *weight_offset += weight_count;
+        weights
     };
-    let emb = take(&mut off, vocab_size * dim);
-    let rms_att = take(&mut off, n_layers * dim);
-    let wq = take(&mut off, n_layers * dim * (n_heads * head_size));
-    let wk = take(&mut off, n_layers * dim * kv_dim);
-    let wv = take(&mut off, n_layers * dim * kv_dim);
-    let wo = take(&mut off, n_layers * (n_heads * head_size) * dim);
-    let rms_ffn = take(&mut off, n_layers * dim);
-    let w1 = take(&mut off, n_layers * dim * hidden_dim);
-    let w2 = take(&mut off, n_layers * hidden_dim * dim);
-    let w3 = take(&mut off, n_layers * dim * hidden_dim);
-    let rms_final = take(&mut off, dim);
-    let _freq = take(&mut off, seq_len * head_size);
-    let wcls = if shared_weights {
-        emb
+    let embeddings = take(&mut weight_offset, vocabulary_size * model_width);
+    let attention_norm_weights = take(&mut weight_offset, layer_count * model_width);
+    let query_weights = take(
+        &mut weight_offset,
+        layer_count * model_width * (head_count * head_size),
+    );
+    let key_weights = take(
+        &mut weight_offset,
+        layer_count * model_width * key_value_width,
+    );
+    let value_weights = take(
+        &mut weight_offset,
+        layer_count * model_width * key_value_width,
+    );
+    let output_weights = take(
+        &mut weight_offset,
+        layer_count * (head_count * head_size) * model_width,
+    );
+    let feed_forward_norm_weights = take(&mut weight_offset, layer_count * model_width);
+    let gate_weights = take(&mut weight_offset, layer_count * model_width * hidden_width);
+    let projection_weights = take(&mut weight_offset, layer_count * hidden_width * model_width);
+    let up_weights = take(&mut weight_offset, layer_count * model_width * hidden_width);
+    let final_norm_weights = take(&mut weight_offset, model_width);
+    let _rotary_frequencies = take(&mut weight_offset, sequence_length * head_size);
+    let classifier_weights = if shared_weights {
+        embeddings
     } else {
-        take(&mut off, vocab_size * dim)
+        take(&mut weight_offset, vocabulary_size * model_width)
     };
 
     // Load tokenizer
-    let tok_bytes = fs::read(tok_path).map_err(|e| format!("read {tok_path}: {e}"))?;
-    let mut vocab = Vec::with_capacity(vocab_size);
-    let mut toff = 4usize;
-    for _ in 0..vocab_size {
-        toff += 4; // score
-        let len = i32::from_le_bytes(tok_bytes[toff..toff + 4].try_into().unwrap()) as usize;
-        toff += 4;
-        vocab.push(&tok_bytes[toff..toff + len]);
-        toff += len;
+    let tokenizer_bytes =
+        fs::read(tokenizer_path).map_err(|error| format!("read {tokenizer_path}: {error}"))?;
+    let mut vocabulary = Vec::with_capacity(vocabulary_size);
+    let mut tokenizer_offset = 4usize;
+    for _ in 0..vocabulary_size {
+        tokenizer_offset += 4; // score
+        let piece_length = i32::from_le_bytes(
+            tokenizer_bytes[tokenizer_offset..tokenizer_offset + 4]
+                .try_into()
+                .unwrap(),
+        ) as usize;
+        tokenizer_offset += 4;
+        vocabulary.push(&tokenizer_bytes[tokenizer_offset..tokenizer_offset + piece_length]);
+        tokenizer_offset += piece_length;
     }
 
-    let mut x = vec![0.0f32; dim];
-    let mut xb = vec![0.0f32; dim];
-    let mut xb2 = vec![0.0f32; dim];
-    let mut hb = vec![0.0f32; hidden_dim];
-    let mut hb2 = vec![0.0f32; hidden_dim];
-    let mut q = vec![0.0f32; dim];
-    let mut att = vec![0.0f32; n_heads * seq_len];
-    let mut logits = vec![0.0f32; vocab_size];
-    let mut key_cache = vec![0.0f32; n_layers * seq_len * kv_dim];
-    let mut value_cache = vec![0.0f32; n_layers * seq_len * kv_dim];
+    let mut activations = vec![0.0f32; model_width];
+    let mut working_vector = vec![0.0f32; model_width];
+    let mut attention_output = vec![0.0f32; model_width];
+    let mut gate_values = vec![0.0f32; hidden_width];
+    let mut up_values = vec![0.0f32; hidden_width];
+    let mut queries = vec![0.0f32; model_width];
+    let mut attention_scores = vec![0.0f32; head_count * sequence_length];
+    let mut logits = vec![0.0f32; vocabulary_size];
+    let mut key_cache = vec![0.0f32; layer_count * sequence_length * key_value_width];
+    let mut value_cache = vec![0.0f32; layer_count * sequence_length * key_value_width];
 
     let mut token = 1usize; // BOS
-    let mut out_bytes = Vec::with_capacity(steps * 8 + 1);
+    let mut output_bytes = Vec::with_capacity(steps * 8 + 1);
 
-    for pos in 0..steps {
-        x.copy_from_slice(&emb[token * dim..(token + 1) * dim]);
-        for l in 0..n_layers {
-            rmsnorm(&mut xb, &x, &rms_att[l * dim..(l + 1) * dim]);
-            let loff = l * seq_len * kv_dim;
-            let k_slice = &mut key_cache[loff + pos * kv_dim..loff + (pos + 1) * kv_dim];
-            let v_slice = &mut value_cache[loff + pos * kv_dim..loff + (pos + 1) * kv_dim];
+    for position in 0..steps {
+        activations.copy_from_slice(&embeddings[token * model_width..(token + 1) * model_width]);
+        for layer_index in 0..layer_count {
+            rmsnorm(
+                &mut working_vector,
+                &activations,
+                &attention_norm_weights[layer_index * model_width..(layer_index + 1) * model_width],
+            );
+            let layer_offset = layer_index * sequence_length * key_value_width;
+            let current_keys = &mut key_cache[layer_offset + position * key_value_width
+                ..layer_offset + (position + 1) * key_value_width];
+            let current_values = &mut value_cache[layer_offset + position * key_value_width
+                ..layer_offset + (position + 1) * key_value_width];
             matmul(
-                &mut q,
-                &xb,
-                &wq[l * dim * dim..(l + 1) * dim * dim],
-                dim,
-                dim,
+                &mut queries,
+                &working_vector,
+                &query_weights[layer_index * model_width * model_width
+                    ..(layer_index + 1) * model_width * model_width],
+                model_width,
+                model_width,
             );
             matmul(
-                k_slice,
-                &xb,
-                &wk[l * dim * kv_dim..(l + 1) * dim * kv_dim],
-                dim,
-                kv_dim,
+                current_keys,
+                &working_vector,
+                &key_weights[layer_index * model_width * key_value_width
+                    ..(layer_index + 1) * model_width * key_value_width],
+                model_width,
+                key_value_width,
             );
             matmul(
-                v_slice,
-                &xb,
-                &wv[l * dim * kv_dim..(l + 1) * dim * kv_dim],
-                dim,
-                kv_dim,
+                current_values,
+                &working_vector,
+                &value_weights[layer_index * model_width * key_value_width
+                    ..(layer_index + 1) * model_width * key_value_width],
+                model_width,
+                key_value_width,
             );
 
-            for i in (0..dim).step_by(2) {
-                let head_dim = (i % head_size) as f32;
-                let freq = 1.0f32 / 10000.0f32.powf(head_dim / head_size as f32);
-                let val = pos as f32 * freq;
-                let fcr = val.cos();
-                let fci = val.sin();
-                let v0 = q[i];
-                let v1 = q[i + 1];
-                q[i] = v0 * fcr - v1 * fci;
-                q[i + 1] = v0 * fci + v1 * fcr;
-                if i < kv_dim {
-                    let k0 = k_slice[i];
-                    let k1 = k_slice[i + 1];
-                    k_slice[i] = k0 * fcr - k1 * fci;
-                    k_slice[i + 1] = k0 * fci + k1 * fcr;
+            for component_index in (0..model_width).step_by(2) {
+                let head_component = (component_index % head_size) as f32;
+                let frequency = 1.0f32 / 10000.0f32.powf(head_component / head_size as f32);
+                let angle = position as f32 * frequency;
+                let cosine = angle.cos();
+                let sine = angle.sin();
+                let query_even = queries[component_index];
+                let query_odd = queries[component_index + 1];
+                queries[component_index] = query_even * cosine - query_odd * sine;
+                queries[component_index + 1] = query_even * sine + query_odd * cosine;
+                if component_index < key_value_width {
+                    let key_even = current_keys[component_index];
+                    let key_odd = current_keys[component_index + 1];
+                    current_keys[component_index] = key_even * cosine - key_odd * sine;
+                    current_keys[component_index + 1] = key_even * sine + key_odd * cosine;
                 }
             }
 
-            let inv_scale = 1.0f32 / (head_size as f32).sqrt();
-            for h in 0..n_heads {
-                let qh = &q[h * head_size..(h + 1) * head_size];
-                let atth = &mut att[h * seq_len..h * seq_len + pos + 1];
-                let kvh = (h / kv_mul) * head_size;
-                for t in 0..=pos {
-                    let kh =
-                        &key_cache[loff + t * kv_dim + kvh..loff + t * kv_dim + kvh + head_size];
+            let inverse_scale = 1.0f32 / (head_size as f32).sqrt();
+            for head_index in 0..head_count {
+                let query_head = &queries[head_index * head_size..(head_index + 1) * head_size];
+                let head_scores = &mut attention_scores
+                    [head_index * sequence_length..head_index * sequence_length + position + 1];
+                let key_value_offset = (head_index / heads_per_key_value) * head_size;
+                for context_position in 0..=position {
+                    let key_head = &key_cache[layer_offset
+                        + context_position * key_value_width
+                        + key_value_offset
+                        ..layer_offset
+                            + context_position * key_value_width
+                            + key_value_offset
+                            + head_size];
                     let mut score = 0.0f32;
-                    for i in 0..head_size {
-                        score += qh[i] * kh[i];
+                    for component_index in 0..head_size {
+                        score += query_head[component_index] * key_head[component_index];
                     }
-                    atth[t] = score * inv_scale;
+                    head_scores[context_position] = score * inverse_scale;
                 }
-                softmax(atth);
-                let xbh = &mut xb[h * head_size..(h + 1) * head_size];
-                xbh.fill(0.0);
-                for t in 0..=pos {
-                    let vh =
-                        &value_cache[loff + t * kv_dim + kvh..loff + t * kv_dim + kvh + head_size];
-                    let a = atth[t];
-                    for i in 0..head_size {
-                        xbh[i] += a * vh[i];
+                softmax(head_scores);
+                let head_output =
+                    &mut working_vector[head_index * head_size..(head_index + 1) * head_size];
+                head_output.fill(0.0);
+                for context_position in 0..=position {
+                    let value_head = &value_cache[layer_offset
+                        + context_position * key_value_width
+                        + key_value_offset
+                        ..layer_offset
+                            + context_position * key_value_width
+                            + key_value_offset
+                            + head_size];
+                    let attention_weight = head_scores[context_position];
+                    for component_index in 0..head_size {
+                        head_output[component_index] +=
+                            attention_weight * value_head[component_index];
                     }
                 }
             }
 
             matmul(
-                &mut xb2,
-                &xb,
-                &wo[l * dim * dim..(l + 1) * dim * dim],
-                dim,
-                dim,
+                &mut attention_output,
+                &working_vector,
+                &output_weights[layer_index * model_width * model_width
+                    ..(layer_index + 1) * model_width * model_width],
+                model_width,
+                model_width,
             );
-            for i in 0..dim {
-                x[i] += xb2[i];
+            for component_index in 0..model_width {
+                activations[component_index] += attention_output[component_index];
             }
 
-            rmsnorm(&mut xb, &x, &rms_ffn[l * dim..(l + 1) * dim]);
-            matmul(
-                &mut hb,
-                &xb,
-                &w1[l * dim * hidden_dim..(l + 1) * dim * hidden_dim],
-                dim,
-                hidden_dim,
+            rmsnorm(
+                &mut working_vector,
+                &activations,
+                &feed_forward_norm_weights
+                    [layer_index * model_width..(layer_index + 1) * model_width],
             );
             matmul(
-                &mut hb2,
-                &xb,
-                &w3[l * dim * hidden_dim..(l + 1) * dim * hidden_dim],
-                dim,
-                hidden_dim,
+                &mut gate_values,
+                &working_vector,
+                &gate_weights[layer_index * model_width * hidden_width
+                    ..(layer_index + 1) * model_width * hidden_width],
+                model_width,
+                hidden_width,
             );
-            for i in 0..hidden_dim {
-                let v = hb[i];
-                hb[i] = (v / (1.0f32 + (-v).exp())) * hb2[i];
+            matmul(
+                &mut up_values,
+                &working_vector,
+                &up_weights[layer_index * model_width * hidden_width
+                    ..(layer_index + 1) * model_width * hidden_width],
+                model_width,
+                hidden_width,
+            );
+            for component_index in 0..hidden_width {
+                let gate_value = gate_values[component_index];
+                gate_values[component_index] =
+                    (gate_value / (1.0f32 + (-gate_value).exp())) * up_values[component_index];
             }
             matmul(
-                &mut xb,
-                &hb,
-                &w2[l * hidden_dim * dim..(l + 1) * hidden_dim * dim],
-                hidden_dim,
-                dim,
+                &mut working_vector,
+                &gate_values,
+                &projection_weights[layer_index * hidden_width * model_width
+                    ..(layer_index + 1) * hidden_width * model_width],
+                hidden_width,
+                model_width,
             );
-            for i in 0..dim {
-                x[i] += xb[i];
+            for component_index in 0..model_width {
+                activations[component_index] += working_vector[component_index];
             }
         }
 
-        rmsnorm(&mut xb, &x, rms_final);
-        x.copy_from_slice(&xb);
-        matmul(&mut logits, &x, wcls, dim, vocab_size);
+        rmsnorm(&mut working_vector, &activations, final_norm_weights);
+        activations.copy_from_slice(&working_vector);
+        matmul(
+            &mut logits,
+            &activations,
+            classifier_weights,
+            model_width,
+            vocabulary_size,
+        );
 
-        let mut best_idx = 0usize;
-        let mut best_val = logits[0];
-        for (idx, &v) in logits.iter().enumerate().skip(1) {
-            if v > best_val {
-                best_val = v;
-                best_idx = idx;
+        let mut best_token = 0usize;
+        let mut best_logit = logits[0];
+        for (token_index, &logit) in logits.iter().enumerate().skip(1) {
+            if logit > best_logit {
+                best_logit = logit;
+                best_token = token_index;
             }
         }
-        if best_idx == 1 {
+        if best_token == 1 {
             break;
         }
-        out_bytes.extend_from_slice(vocab[best_idx]);
-        token = best_idx;
+        output_bytes.extend_from_slice(vocabulary[best_token]);
+        token = best_token;
     }
-    out_bytes.push(b'\n');
+    output_bytes.push(b'\n');
     std::io::stdout()
-        .write_all(&out_bytes)
-        .map_err(|e| e.to_string())?;
+        .write_all(&output_bytes)
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
-fn run_gemv(iters: usize) {
+fn run_gemv(iterations: usize) {
     const ROWS: usize = 32_000;
     const COLS: usize = 2_048;
     const ELEMENTS: usize = ROWS * COLS;
     let mut weights = vec![0.0f32; ELEMENTS];
-    let mut x = vec![0.0f32; COLS];
-    let mut out = vec![0.0f32; ROWS];
-    for (i, slot) in weights.iter_mut().enumerate() {
-        let code = ((i * 37 + (i / 32) * 13) % 149) as i32 - 74;
+    let mut input = vec![0.0f32; COLS];
+    let mut output = vec![0.0f32; ROWS];
+    for (weight_index, slot) in weights.iter_mut().enumerate() {
+        let code = ((weight_index * 37 + (weight_index / 32) * 13) % 149) as i32 - 74;
         *slot = (code as f32) / 512.0f32;
     }
-    for (i, slot) in x.iter_mut().enumerate() {
-        let code = ((i * 37 + (i / 32) * 13) % 149) as i32 - 74;
+    for (input_index, slot) in input.iter_mut().enumerate() {
+        let code = ((input_index * 37 + (input_index / 32) * 13) % 149) as i32 - 74;
         *slot = (code as f32) / 512.0f32;
     }
     // 1 warmup
-    matmul(&mut out, &x, &weights, COLS, ROWS);
-    let t0 = Instant::now();
-    for _ in 0..iters {
-        matmul(&mut out, &x, &weights, COLS, ROWS);
-        std::hint::black_box(&out);
+    matmul(&mut output, &input, &weights, COLS, ROWS);
+    let started = Instant::now();
+    for _ in 0..iterations {
+        matmul(&mut output, &input, &weights, COLS, ROWS);
+        std::hint::black_box(&output);
     }
-    let dt_ns = t0.elapsed().as_nanos() as u64;
-    let sum: f32 = out.iter().copied().sum();
-    let ck = (sum.abs() * 100.0f32 + 0.5f32) as u64;
-    let total_bytes = (ELEMENTS * 4) as u64 * (iters as u64);
-    println!("gemv_f32_32k_2k\t{total_bytes}\t{dt_ns}\t{ROWS}\t{ck}");
+    let elapsed_ns = started.elapsed().as_nanos() as u64;
+    let sum: f32 = output.iter().copied().sum();
+    let checksum = (sum.abs() * 100.0f32 + 0.5f32) as u64;
+    let total_bytes = (ELEMENTS * 4) as u64 * (iterations as u64);
+    println!("gemv_f32_32k_2k\t{total_bytes}\t{elapsed_ns}\t{ROWS}\t{checksum}");
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
+    let arguments: Vec<String> = env::args().collect();
+    if arguments.len() < 2 {
         eprintln!("usage: tensor_bench_rust <generate|decode|gemv> ...");
         std::process::exit(2);
     }
-    let res = match args[1].as_str() {
-        "generate" if args.len() == 4 => generate_fixtures(&args[2], &args[3]),
-        "decode" if args.len() == 5 => {
-            let steps: usize = args[4].parse().unwrap_or(64);
-            run_decode(&args[2], &args[3], steps)
+    let result = match arguments[1].as_str() {
+        "generate" if arguments.len() == 4 => generate_fixtures(&arguments[2], &arguments[3]),
+        "decode" if arguments.len() == 5 => {
+            let steps: usize = arguments[4].parse().unwrap_or(64);
+            run_decode(&arguments[2], &arguments[3], steps)
         }
-        "gemv" if args.len() == 3 => {
-            let iters: usize = args[2].parse().unwrap_or(5);
-            run_gemv(iters);
+        "gemv" if arguments.len() == 3 => {
+            let iterations: usize = arguments[2].parse().unwrap_or(5);
+            run_gemv(iterations);
             Ok(())
         }
         _ => Err("invalid arguments".to_owned()),
     };
-    if let Err(e) = res {
-        eprintln!("tensor_bench_rust error: {e}");
+    if let Err(error) = result {
+        eprintln!("tensor_bench_rust error: {error}");
         std::process::exit(1);
     }
 }

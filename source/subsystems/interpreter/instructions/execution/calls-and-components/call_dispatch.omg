@@ -58,14 +58,14 @@ public machine direct_call_role_matches(
 machine partition_params_slice_loop(
     specs: @[ProviderParamSpec],
     index: u64,
-    out_owned_array_positions: @mutable [u64],
+    output_owned_array_positions: @mutable [u64],
     owned_count: u64,
-    out_opaque_positions: @mutable [u64],
+    output_opaque_positions: @mutable [u64],
     opaque_count: u64
 ) -> ProviderPartitionSliceResult
     requires index <= specs.length
-    requires owned_count <= out_owned_array_positions.length
-    requires opaque_count <= out_opaque_positions.length
+    requires owned_count <= output_owned_array_positions.length
+    requires opaque_count <= output_opaque_positions.length
     terminates by specs.length - index
 {
     let outcome: ProviderPartitionSliceResult = match (index >= specs.length) {
@@ -78,28 +78,42 @@ machine partition_params_slice_loop(
             let spec: ProviderParamSpec = specs[index];
             match (spec.is_owned && spec.is_scalar_array) {
                 true -> {
-                    match (owned_count >= out_owned_array_positions.length) {
+                    match (owned_count >= output_owned_array_positions.length) {
                         true -> ProviderPartitionSliceResult {
                                 ok: false,
                                 owned_array_count: owned_count,
                                 opaque_count: opaque_count
                             },
                         false -> {
-                            out_owned_array_positions[owned_count] = index;
-                            partition_params_slice_loop(specs, index + 1u64, out_owned_array_positions, owned_count + 1u64, out_opaque_positions, opaque_count)
+                            output_owned_array_positions[owned_count] = index;
+                            partition_params_slice_loop(
+                                specs,
+                                index + 1u64,
+                                output_owned_array_positions,
+                                owned_count + 1u64,
+                                output_opaque_positions,
+                                opaque_count
+                            )
                         }
                     }
                 },
                 false -> {
-                    match (opaque_count >= out_opaque_positions.length) {
+                    match (opaque_count >= output_opaque_positions.length) {
                         true -> ProviderPartitionSliceResult {
                                 ok: false,
                                 owned_array_count: owned_count,
                                 opaque_count: opaque_count
                             },
                         false -> {
-                            out_opaque_positions[opaque_count] = index;
-                            partition_params_slice_loop(specs, index + 1u64, out_owned_array_positions, owned_count, out_opaque_positions, opaque_count + 1u64)
+                            output_opaque_positions[opaque_count] = index;
+                            partition_params_slice_loop(
+                                specs,
+                                index + 1u64,
+                                output_owned_array_positions,
+                                owned_count,
+                                output_opaque_positions,
+                                opaque_count + 1u64
+                            )
                         }
                     }
                 }

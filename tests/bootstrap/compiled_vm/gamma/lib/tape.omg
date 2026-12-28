@@ -1,4 +1,4 @@
-use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/buffer.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -77,7 +77,8 @@ public data GammaLimits [copy] {
 
 public machine default_limits(
 ) -> GammaLimits
-    reaches none {
+    reaches none
+{
     GammaLimits {
         stack_base: DEFAULT_STACK_BASE,
         stack_end: DEFAULT_STACK_END,
@@ -102,9 +103,9 @@ public data TapeEmitter [linear] {
     error_code: u8;
     capacity: u64;
     next_serial: u64;
-    code_bytes: |buffer_lib|::ByteBuffer;
-    labels: |buffer_lib|::ByteBuffer;
-    fixups: |buffer_lib|::ByteBuffer;
+    code_bytes: |buffer|::ByteBuffer;
+    labels: |buffer|::ByteBuffer;
+    fixups: |buffer|::ByteBuffer;
 }
 
 public data TapeOpenOutcome {
@@ -113,14 +114,15 @@ public data TapeOpenOutcome {
 }
 
 public data TapeFinishOutcome {
-    case Ok(tape_bytes: |buffer_lib|::ByteBuffer);
-    case Failed(tape_bytes: |buffer_lib|::ByteBuffer, error_code: u8);
+    case Ok(tape_bytes: |buffer|::ByteBuffer);
+    case Failed(tape_bytes: |buffer|::ByteBuffer, error_code: u8);
 }
 
 public machine error_message(
     error_code: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition error_code {
         1u8 -> "out of memory allocating tape emitter",
         2u8 -> "compiled tape exceeds tape capacity",
@@ -135,24 +137,25 @@ public machine tape_open(
 ) -> TapeOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let code_open: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(65536u64);
+    crashes? Abort
+{
+    let code_open: |buffer|::BufferOpenOutcome = |buffer|::buffer_open(65536u64);
     let outcome: TapeOpenOutcome = match code_open {
-        |buffer_lib|::BufferOpenOutcome::Failed -> TapeOpenOutcome::Failed,
-        |buffer_lib|::BufferOpenOutcome::Ok { buffer as code_buffer } -> {
-            match |buffer_lib|::buffer_open(65536u64) {
-                |buffer_lib|::BufferOpenOutcome::Failed -> {
-                    |buffer_lib|::buffer_close(move code_buffer);
+        |buffer|::BufferOpenOutcome::Failed -> TapeOpenOutcome::Failed,
+        |buffer|::BufferOpenOutcome::Ok { buffer as code_buffer } -> {
+            match |buffer|::buffer_open(65536u64) {
+                |buffer|::BufferOpenOutcome::Failed -> {
+                    |buffer|::buffer_close(move code_buffer);
                     TapeOpenOutcome::Failed
                 },
-                |buffer_lib|::BufferOpenOutcome::Ok { buffer as labels_buffer } -> {
-                    match |buffer_lib|::buffer_open(65536u64) {
-                        |buffer_lib|::BufferOpenOutcome::Failed -> {
-                            |buffer_lib|::buffer_close(move labels_buffer);
-                            |buffer_lib|::buffer_close(move code_buffer);
+                |buffer|::BufferOpenOutcome::Ok { buffer as labels_buffer } -> {
+                    match |buffer|::buffer_open(65536u64) {
+                        |buffer|::BufferOpenOutcome::Failed -> {
+                            |buffer|::buffer_close(move labels_buffer);
+                            |buffer|::buffer_close(move code_buffer);
                             TapeOpenOutcome::Failed
                         },
-                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as fixups_buffer } ->
+                        |buffer|::BufferOpenOutcome::Ok { buffer as fixups_buffer } ->
                             TapeOpenOutcome::Ok {
                                 emitter: TapeEmitter {
                                     ok: true,
@@ -177,7 +180,8 @@ public machine tape_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         ok as _,
         error_code as _,
@@ -187,16 +191,17 @@ public machine tape_close(
         labels,
         fixups
     } = move emitter;
-    |buffer_lib|::buffer_close(move code_bytes);
-    |buffer_lib|::buffer_close(move labels);
-    |buffer_lib|::buffer_close(move fixups);
+    |buffer|::buffer_close(move code_bytes);
+    |buffer|::buffer_close(move labels);
+    |buffer|::buffer_close(move fixups);
 }
 
 machine fail_emitter(
     emitter: TapeEmitter,
     error_code: u8
 ) -> TapeEmitter
-    reaches none {
+    reaches none
+{
     let {
         ok as _,
         error_code as _,
@@ -218,12 +223,13 @@ machine fail_emitter(
 }
 
 public machine push_u64_le_into(
-    buffer: |buffer_lib|::ByteBuffer,
+    buffer: |buffer|::ByteBuffer,
     value: u64
-) -> |buffer_lib|::BufferGrowOutcome
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let encoded: [u8; 8] = [
         (value & 255u64) as u8,
         ((value >> 8u64) & 255u64) as u8,
@@ -234,7 +240,7 @@ public machine push_u64_le_into(
         ((value >> 48u64) & 255u64) as u8,
         ((value >> 56u64) & 255u64) as u8
     ];
-    |buffer_lib|::buffer_push_slice(move buffer, @encoded[..])
+    |buffer|::buffer_push_slice(move buffer, @encoded[..])
 }
 
 public machine read_u64_le_at(
@@ -242,16 +248,18 @@ public machine read_u64_le_at(
     offset: u64
 ) -> u64
     requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-    reaches none {
+    reaches none
+{
     (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
 }
 
 public machine write_u64_le_at(
-    buffer: @mutable |buffer_lib|::ByteBuffer,
+    buffer: @mutable |buffer|::ByteBuffer,
     offset: u64,
     value: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let encoded: [u8; 8] = [
         (value & 255u64) as u8,
         ((value >> 8u64) & 255u64) as u8,
@@ -262,7 +270,7 @@ public machine write_u64_le_at(
         ((value >> 48u64) & 255u64) as u8,
         ((value >> 56u64) & 255u64) as u8
     ];
-    |buffer_lib|::buffer_write_bytes_at(buffer, offset, @encoded[..])
+    |buffer|::buffer_write_bytes_at(buffer, offset, @encoded[..])
 }
 
 machine find_label_offset(
@@ -272,30 +280,37 @@ machine find_label_offset(
 ) -> u64
     requires entry_offset <= labels_bytes.length
     terminates by labels_bytes.length - entry_offset
-    reaches none {
+    reaches none
+{
     transition labels_bytes.length >= 24u64 && entry_offset <= labels_bytes.length - 24u64 {
         false -> MISSING_OFFSET,
         true -> find_label_offset_advance(labels_bytes, target, entry_offset)
     }
 
-    machine find_label_offset_advance(labels_bytes: @[u8], target: LabelId, entry_offset: u64) -> u64
-    requires entry_offset <= labels_bytes.length
-    terminates by labels_bytes.length - entry_offset
-    reaches none
-        requires labels_bytes.length >= 24u64 && entry_offset <= labels_bytes.length - 24u64 {
-            let entry_kind: u64 = read_u64_le_at(labels_bytes, entry_offset);
-            let entry_identifier: u64 = read_u64_le_at(labels_bytes, entry_offset + 8u64);
-            transition entry_kind == target.kind && entry_identifier == target.identifier {
-                true -> read_u64_le_at(labels_bytes, entry_offset + 16u64),
-                false -> find_label_offset(labels_bytes, target, entry_offset + 24u64)
-            }
+    machine find_label_offset_advance(
+        labels_bytes: @[u8],
+        target: LabelId,
+        entry_offset: u64
+    ) -> u64
+        requires entry_offset <= labels_bytes.length
+        terminates by labels_bytes.length - entry_offset
+        reaches none
+        requires labels_bytes.length >= 24u64 && entry_offset <= labels_bytes.length - 24u64
+    {
+        let entry_kind: u64 = read_u64_le_at(labels_bytes, entry_offset);
+        let entry_identifier: u64 = read_u64_le_at(labels_bytes, entry_offset + 8u64);
+        transition entry_kind == target.kind && entry_identifier == target.identifier {
+            true -> read_u64_le_at(labels_bytes, entry_offset + 16u64),
+            false -> find_label_offset(labels_bytes, target, entry_offset + 24u64)
         }
+    }
 }
 
 public machine tape_fresh_label(
     emitter: @mutable TapeEmitter
 ) -> LabelId
-    reaches none {
+    reaches none
+{
     emitter.next_serial = emitter.next_serial +% 1u64;
     LabelId { kind: LABEL_KIND_FRESH, identifier: emitter.next_serial }
 }
@@ -306,7 +321,8 @@ public machine tape_mark(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -370,8 +386,8 @@ public machine tape_mark(
                                 ((code_bytes.length >> 48u64) & 255u64) as u8,
                                 ((code_bytes.length >> 56u64) & 255u64) as u8
                             ];
-                            match |buffer_lib|::buffer_push_slice(move labels, @record[..]) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_labels } ->
+                            match |buffer|::buffer_push_slice(move labels, @record[..]) {
+                                |buffer|::BufferGrowOutcome::Failed { buffer as kept_labels } ->
                                     TapeEmitter {
                                         ok: false,
                                         error_code: ERR_ALLOC_FAILED,
@@ -381,7 +397,7 @@ public machine tape_mark(
                                         labels: move kept_labels,
                                         fixups: move fixups
                                     },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_labels } ->
+                                |buffer|::BufferGrowOutcome::Ok { buffer as updated_labels } ->
                                     TapeEmitter {
                                         ok: true,
                                         error_code: ERR_NONE,
@@ -402,13 +418,14 @@ public machine tape_mark(
 }
 
 machine append_fixup(
-    fixups: |buffer_lib|::ByteBuffer,
+    fixups: |buffer|::ByteBuffer,
     tape_offset: u64,
     label: LabelId
-) -> |buffer_lib|::BufferGrowOutcome
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let record: [u8; 24] = [
         (tape_offset & 255u64) as u8,
         ((tape_offset >> 8u64) & 255u64) as u8,
@@ -435,14 +452,15 @@ machine append_fixup(
         ((label.identifier >> 48u64) & 255u64) as u8,
         ((label.identifier >> 56u64) & 255u64) as u8
     ];
-    |buffer_lib|::buffer_push_slice(move fixups, @record[..])
+    |buffer|::buffer_push_slice(move fixups, @record[..])
 }
 
 machine ensure_room(
     emitter: @TapeEmitter,
     width: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     emitter.ok && emitter.code_bytes.length <= emitter.capacity && emitter.capacity - emitter.code_bytes.length >= width
 }
 
@@ -452,7 +470,8 @@ public machine emit_bare(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -468,8 +487,8 @@ public machine emit_bare(
                         labels,
                         fixups
                     } = move emitter;
-                    match |buffer_lib|::buffer_push_byte(move code_bytes, opcode) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    match |buffer|::buffer_push_byte(move code_bytes, opcode) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -479,7 +498,7 @@ public machine emit_bare(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                        |buffer|::BufferGrowOutcome::Ok { buffer as updated_code } ->
                             TapeEmitter {
                                 ok: true,
                                 error_code: ERR_NONE,
@@ -504,7 +523,8 @@ public machine emit_r(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -521,8 +541,8 @@ public machine emit_r(
                         fixups
                     } = move emitter;
                     let pair: [u8; 2] = [opcode, register_a];
-                    match |buffer_lib|::buffer_push_slice(move code_bytes, @pair[..]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    match |buffer|::buffer_push_slice(move code_bytes, @pair[..]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -532,7 +552,7 @@ public machine emit_r(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                        |buffer|::BufferGrowOutcome::Ok { buffer as updated_code } ->
                             TapeEmitter {
                                 ok: true,
                                 error_code: ERR_NONE,
@@ -558,7 +578,8 @@ public machine emit_rr(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -575,8 +596,8 @@ public machine emit_rr(
                         fixups
                     } = move emitter;
                     let triple: [u8; 3] = [opcode, register_a, register_b];
-                    match |buffer_lib|::buffer_push_slice(move code_bytes, @triple[..]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    match |buffer|::buffer_push_slice(move code_bytes, @triple[..]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -586,7 +607,7 @@ public machine emit_rr(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                        |buffer|::BufferGrowOutcome::Ok { buffer as updated_code } ->
                             TapeEmitter {
                                 ok: true,
                                 error_code: ERR_NONE,
@@ -612,7 +633,8 @@ public machine emit_ri(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -640,8 +662,8 @@ public machine emit_ri(
                         ((immediate_value >> 48u64) & 255u64) as u8,
                         ((immediate_value >> 56u64) & 255u64) as u8
                     ];
-                    match |buffer_lib|::buffer_push_slice(move code_bytes, @encoded[..]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    match |buffer|::buffer_push_slice(move code_bytes, @encoded[..]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -651,7 +673,7 @@ public machine emit_ri(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                        |buffer|::BufferGrowOutcome::Ok { buffer as updated_code } ->
                             TapeEmitter {
                                 ok: true,
                                 error_code: ERR_NONE,
@@ -676,7 +698,8 @@ public machine emit_label_i(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -694,8 +717,8 @@ public machine emit_label_i(
                     } = move emitter;
                     let fixup_offset: u64 = code_bytes.length +% 1u64;
                     let zeros: [u8; 9] = [opcode, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-                    match |buffer_lib|::buffer_push_slice(move code_bytes, @zeros[..]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    match |buffer|::buffer_push_slice(move code_bytes, @zeros[..]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -705,9 +728,9 @@ public machine emit_label_i(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
+                        |buffer|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
                             match append_fixup(move fixups, fixup_offset, label) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
+                                |buffer|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
                                     TapeEmitter {
                                         ok: false,
                                         error_code: ERR_ALLOC_FAILED,
@@ -717,7 +740,7 @@ public machine emit_label_i(
                                         labels: move labels,
                                         fixups: move kept_fixups
                                     },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
+                                |buffer|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
                                     TapeEmitter {
                                         ok: true,
                                         error_code: ERR_NONE,
@@ -745,7 +768,8 @@ public machine emit_label_ri(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -763,8 +787,8 @@ public machine emit_label_ri(
                     } = move emitter;
                     let fixup_offset: u64 = code_bytes.length +% 2u64;
                     let zeros: [u8; 10] = [opcode, register_a, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-                    match |buffer_lib|::buffer_push_slice(move code_bytes, @zeros[..]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    match |buffer|::buffer_push_slice(move code_bytes, @zeros[..]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -774,9 +798,9 @@ public machine emit_label_ri(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
+                        |buffer|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
                             match append_fixup(move fixups, fixup_offset, label) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
+                                |buffer|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
                                     TapeEmitter {
                                         ok: false,
                                         error_code: ERR_ALLOC_FAILED,
@@ -786,7 +810,7 @@ public machine emit_label_ri(
                                         labels: move labels,
                                         fixups: move kept_fixups
                                     },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
+                                |buffer|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
                                     TapeEmitter {
                                         ok: true,
                                         error_code: ERR_NONE,
@@ -815,7 +839,8 @@ public machine emit_label_rri(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -845,8 +870,8 @@ public machine emit_label_rri(
                         0u8,
                         0u8
                     ];
-                    match |buffer_lib|::buffer_push_slice(move code_bytes, @zeros[..]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    match |buffer|::buffer_push_slice(move code_bytes, @zeros[..]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -856,9 +881,9 @@ public machine emit_label_rri(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
+                        |buffer|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
                             match append_fixup(move fixups, fixup_offset, label) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
+                                |buffer|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
                                     TapeEmitter {
                                         ok: false,
                                         error_code: ERR_ALLOC_FAILED,
@@ -868,7 +893,7 @@ public machine emit_label_rri(
                                         labels: move labels,
                                         fixups: move kept_fixups
                                     },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
+                                |buffer|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
                                     TapeEmitter {
                                         ok: true,
                                         error_code: ERR_NONE,
@@ -895,7 +920,8 @@ public machine emit_add_imm(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let step1: TapeEmitter = emit_ri(move emitter, OP_IMM, 12u8, immediate_value);
     emit_rr(move step1, OP_ADD, register_a, 12u8)
 }
@@ -908,7 +934,8 @@ public machine emit_bound(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let step1: TapeEmitter = emit_ri(move emitter, OP_IMM, 13u8, end_limit);
     emit_label_rri(move step1, OP_JLT, 13u8, register_a, error_label)
 }
@@ -919,7 +946,8 @@ public machine emit_push(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let step1: TapeEmitter = emit_rr(move emitter, OP_MOV, 10u8, REG_SP);
     let step2: TapeEmitter = emit_add_imm(move step1, 10u8, 16u64);
     let step3: TapeEmitter = emit_bound(move step2, 10u8, stack_end, LabelId { kind: LABEL_KIND_STACK_ERROR, identifier: 0u64 });
@@ -936,7 +964,8 @@ public machine emit_pop(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let neg_eight: u64 = 0u64 -% 8u64;
     let step1: TapeEmitter = emit_add_imm(move emitter, REG_SP, neg_eight);
     let step2: TapeEmitter = emit_rr(move step1, OP_LOAD, tag_register, REG_SP);
@@ -951,7 +980,8 @@ public machine emit_slot(
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let step1: TapeEmitter = emit_rr(move emitter, OP_MOV, 10u8, REG_FP);
     let step2: TapeEmitter = emit_add_imm(move step1, 10u8, slot_offset *% 16u64);
     let outcome: TapeEmitter = match is_store {
@@ -976,7 +1006,8 @@ public machine tape_pad_zeros(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: TapeEmitter = match emitter.ok {
         false -> move emitter,
         true -> {
@@ -994,7 +1025,7 @@ public machine tape_pad_zeros(
                     } = move emitter;
                     mutable zeros_chunk: [u8; 4096];
                     match push_zero_chunks(move code_bytes, @zeros_chunk[..], zero_count) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                             TapeEmitter {
                                 ok: false,
                                 error_code: ERR_ALLOC_FAILED,
@@ -1004,7 +1035,7 @@ public machine tape_pad_zeros(
                                 labels: move labels,
                                 fixups: move fixups
                             },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as padded } ->
+                        |buffer|::BufferGrowOutcome::Ok { buffer as padded } ->
                             TapeEmitter {
                                 ok: true,
                                 error_code: ERR_NONE,
@@ -1022,37 +1053,43 @@ public machine tape_pad_zeros(
     outcome
 
     machine push_zero_chunks(
-        buffer: |buffer_lib|::ByteBuffer,
+        buffer: |buffer|::ByteBuffer,
         zeros_chunk: @[u8],
         remaining: u64
-    ) -> |buffer_lib|::BufferGrowOutcome
-        requires zeros_chunk.length == 4096u64
-        terminates by remaining
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition remaining == 0u64 {
-            true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move buffer },
-            false -> push_zero_chunks_advance(move buffer, zeros_chunk, remaining)
-        }
-
-        machine push_zero_chunks_advance(buffer: |buffer_lib|::ByteBuffer, zeros_chunk: @[u8], remaining: u64) -> |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer|::BufferGrowOutcome
         requires zeros_chunk.length == 4096u64
         terminates by remaining
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
-            requires remaining > 0u64 {
-                let slice_len: u64 = match remaining <= 4096u64 {
-                    true -> remaining,
-                    false -> 4096u64
-                };
-                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @zeros_chunk[0..slice_len]);
-                transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> push_zero_chunks(move grown, zeros_chunk, remaining - slice_len)
-                }
+    {
+        transition remaining == 0u64 {
+            true -> |buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            false -> push_zero_chunks_advance(move buffer, zeros_chunk, remaining)
+        }
+
+        machine push_zero_chunks_advance(
+            buffer: |buffer|::ByteBuffer,
+            zeros_chunk: @[u8],
+            remaining: u64
+        ) -> |buffer|::BufferGrowOutcome
+            requires zeros_chunk.length == 4096u64
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires remaining > 0u64
+        {
+            let slice_len: u64 = match remaining <= 4096u64 {
+                true -> remaining,
+                false -> 4096u64
+            };
+            let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move buffer, @zeros_chunk[0..slice_len]);
+            transition selected_branch {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer|::BufferGrowOutcome::Ok { buffer as grown } -> push_zero_chunks(move grown, zeros_chunk, remaining - slice_len)
             }
+        }
     }
 }
 
@@ -1062,7 +1099,8 @@ public machine tape_finish(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         ok,
         error_code,
@@ -1074,15 +1112,15 @@ public machine tape_finish(
     } = move emitter;
     let outcome: TapeFinishOutcome = match !ok {
         true -> {
-            |buffer_lib|::buffer_close(move labels);
-            |buffer_lib|::buffer_close(move fixups);
+            |buffer|::buffer_close(move labels);
+            |buffer|::buffer_close(move fixups);
             TapeFinishOutcome::Failed { tape_bytes: move code_bytes, error_code: error_code }
         },
         false -> {
             match code_bytes.length > capacity {
                 true -> {
-                    |buffer_lib|::buffer_close(move labels);
-                    |buffer_lib|::buffer_close(move fixups);
+                    |buffer|::buffer_close(move labels);
+                    |buffer|::buffer_close(move fixups);
                     TapeFinishOutcome::Failed { tape_bytes: move code_bytes, error_code: ERR_TAPE_CAPACITY }
                 },
                 false -> {
@@ -1090,20 +1128,20 @@ public machine tape_finish(
                     let fixups_storage: @[u8] = |pages|::as_slice::<u8>(@fixups.run);
                     match labels.length <= labels_storage.length && fixups.length <= fixups_storage.length {
                         false -> {
-                            |buffer_lib|::buffer_close(move labels);
-                            |buffer_lib|::buffer_close(move fixups);
+                            |buffer|::buffer_close(move labels);
+                            |buffer|::buffer_close(move fixups);
                             TapeFinishOutcome::Failed { tape_bytes: move code_bytes, error_code: ERR_ALLOC_FAILED }
                         },
                         true -> {
-                            mutable active_code: |buffer_lib|::ByteBuffer = move code_bytes;
+                            mutable active_code: |buffer|::ByteBuffer = move code_bytes;
                             let patched_ok: bool8 = patch_all_fixups(
                                 @mutable active_code,
                                 @labels_storage[0..labels.length],
                                 @fixups_storage[0..fixups.length],
                                 0u64
                             );
-                            |buffer_lib|::buffer_close(move labels);
-                            |buffer_lib|::buffer_close(move fixups);
+                            |buffer|::buffer_close(move labels);
+                            |buffer|::buffer_close(move fixups);
                             match patched_ok {
                                 true -> TapeFinishOutcome::Ok { tape_bytes: move active_code },
                                 false -> TapeFinishOutcome::Failed {
@@ -1120,45 +1158,60 @@ public machine tape_finish(
     outcome
 
     machine patch_all_fixups(
-        code_bytes: @mutable |buffer_lib|::ByteBuffer,
+        code_bytes: @mutable |buffer|::ByteBuffer,
         labels_bytes: @[u8],
         fixups_bytes: @[u8],
         entry_offset: u64
     ) -> bool8
         requires entry_offset <= fixups_bytes.length
         terminates by fixups_bytes.length - entry_offset
-        reaches none {
+        reaches none
+    {
         transition fixups_bytes.length >= 24u64 && entry_offset <= fixups_bytes.length - 24u64 {
             false -> true,
             true -> patch_all_fixups_advance(code_bytes, labels_bytes, fixups_bytes, entry_offset)
         }
 
-        machine patch_all_fixups_advance(code_bytes: @mutable |buffer_lib|::ByteBuffer, labels_bytes: @[u8], fixups_bytes: @[u8], entry_offset: u64) -> bool8
-        requires entry_offset <= fixups_bytes.length
-        terminates by fixups_bytes.length - entry_offset
-        reaches none
-            requires fixups_bytes.length >= 24u64 && entry_offset <= fixups_bytes.length - 24u64 {
-                let tape_offset: u64 = read_u64_le_at(fixups_bytes, entry_offset);
-                let label_kind: u64 = read_u64_le_at(fixups_bytes, entry_offset + 8u64);
-                let label_id: u64 = read_u64_le_at(fixups_bytes, entry_offset + 16u64);
-                let target_offset: u64 = find_label_offset(labels_bytes, LabelId { kind: label_kind, identifier: label_id }, 0u64);
-                transition target_offset == MISSING_OFFSET {
-                    true -> false,
-                    false -> patch_all_fixups_step_2(code_bytes, labels_bytes, fixups_bytes, entry_offset, target_offset, tape_offset)
-                }
-
-                machine patch_all_fixups_step_2(code_bytes: @mutable |buffer_lib|::ByteBuffer, labels_bytes: @[u8], fixups_bytes: @[u8], entry_offset: u64, target_offset: u64, tape_offset: u64) -> bool8
-        requires entry_offset <= fixups_bytes.length
-        terminates by fixups_bytes.length - entry_offset
-        reaches none
+        machine patch_all_fixups_advance(
+            code_bytes: @mutable |buffer|::ByteBuffer,
+            labels_bytes: @[u8],
+            fixups_bytes: @[u8],
+            entry_offset: u64
+        ) -> bool8
+            requires entry_offset <= fixups_bytes.length
+            terminates by fixups_bytes.length - entry_offset
+            reaches none
             requires fixups_bytes.length >= 24u64 && entry_offset <= fixups_bytes.length - 24u64
-                    requires target_offset != MISSING_OFFSET {
-                        let selected_branch: bool8 = write_u64_le_at(code_bytes, tape_offset, target_offset);
-                        transition selected_branch {
-                            false -> false,
-                            true -> patch_all_fixups(code_bytes, labels_bytes, fixups_bytes, entry_offset + 24u64)
-                        }
-                    }
+        {
+            let tape_offset: u64 = read_u64_le_at(fixups_bytes, entry_offset);
+            let label_kind: u64 = read_u64_le_at(fixups_bytes, entry_offset + 8u64);
+            let label_id: u64 = read_u64_le_at(fixups_bytes, entry_offset + 16u64);
+            let target_offset: u64 = find_label_offset(labels_bytes, LabelId { kind: label_kind, identifier: label_id }, 0u64);
+            transition target_offset == MISSING_OFFSET {
+                true -> false,
+                false -> patch_all_fixups_step_2(code_bytes, labels_bytes, fixups_bytes, entry_offset, target_offset, tape_offset)
             }
+
+            machine patch_all_fixups_step_2(
+                code_bytes: @mutable |buffer|::ByteBuffer,
+                labels_bytes: @[u8],
+                fixups_bytes: @[u8],
+                entry_offset: u64,
+                target_offset: u64,
+                tape_offset: u64
+            ) -> bool8
+                requires entry_offset <= fixups_bytes.length
+                terminates by fixups_bytes.length - entry_offset
+                reaches none
+                requires fixups_bytes.length >= 24u64 && entry_offset <= fixups_bytes.length - 24u64
+                requires target_offset != MISSING_OFFSET
+            {
+                let selected_branch: bool8 = write_u64_le_at(code_bytes, tape_offset, target_offset);
+                transition selected_branch {
+                    false -> false,
+                    true -> patch_all_fixups(code_bytes, labels_bytes, fixups_bytes, entry_offset + 24u64)
+                }
+            }
+        }
     }
 }

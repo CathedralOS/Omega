@@ -1,24 +1,25 @@
 // Omega translation of `tests/bootstrap/independent/epsilon/literal_controls.py`
 // (and shared `character_literals` tables from `interpreted/delta/character_literals.py`).
 
-use encoder_controls.omg as encoder_mod;
+use encoder_controls.omg;
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
-use {epsilon_bootstrap_common}/composition.omg as composition_mod;
-use {epsilon_bootstrap_common}/process.omg as process_mod;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {epsilon_bootstrap_common}/composition.omg;
+use {epsilon_bootstrap_common}/process.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/filesystem/filesystem.omg as fs;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine character_expected_values(
 ) -> [u8; 98]
     terminates?
-    reaches none {
+    reaches none
+{
     mutable result_bytes: [u8; 98];
     fill_ascii(@mutable result_bytes[..], 0u64);
     result_bytes[95] = 9u8;
@@ -31,43 +32,52 @@ public machine character_expected_values(
         item_index: u64
     )
         terminates?
-        reaches none {
+        reaches none
+    {
         transition item_index >= 95u64 || item_index >= target.length {
             true -> {},
             false -> fill_ascii_advance(target, item_index)
         }
 
-        machine fill_ascii_advance(target: @mutable [u8], item_index: u64)
-        terminates?
-        reaches none {
-                target [item_index] = (item_index +| 32u64) as u8;
-                fill_ascii(target, item_index + 1u64)
-            }
+        machine fill_ascii_advance(
+            target: @mutable [u8],
+            item_index: u64
+        )
+            terminates?
+            reaches none
+        {
+            target [item_index] = (item_index +| 32u64) as u8;
+            fill_ascii(target, item_index + 1u64)
+        }
     }
 }
 
 public machine positive_expression_count(
 ) -> u64
-    reaches none {
+    reaches none
+{
     6u64
 }
 
 public machine malformed_literal_count(
 ) -> u64
-    reaches none {
+    reaches none
+{
     10u64
 }
 
 public machine invalid_character_count(
 ) -> u64
-    reaches none {
+    reaches none
+{
     16u64
 }
 
 public machine invalid_character_source(
     item_index: u64
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition item_index {
         0u64 -> "(def main ((s Bytes)) Bytes (bytes_single ''))",
         1u64 -> "(def main ((s Bytes)) Bytes (bytes_single 'ab'))",
@@ -91,7 +101,8 @@ public machine invalid_character_source(
 public machine invalid_character_code(
     item_index: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     transition item_index {
         14u64 -> 15u32,
         15u64 -> 3u32,
@@ -102,7 +113,8 @@ public machine invalid_character_code(
 public machine invalid_character_offset(
     item_index: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition item_index {
         11u64 -> 5u64,
         12u64 -> 29u64,
@@ -117,7 +129,8 @@ machine encode_dcout_40(
     code: u32,
     offset: u64
 ) -> [u8; 40]
-    reaches none {
+    reaches none
+{
     [
         255u8,
         68u8,
@@ -173,13 +186,14 @@ machine compile_delta_checked(
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(16u64 +| source.length +| support.length) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
-            match |process_mod|::delta_request(source, support, profile, move req_init) {
+            match |process|::delta_request(source, support, profile, move req_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_buffer|::buffer_close(move kept);
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -187,15 +201,15 @@ machine compile_delta_checked(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
                     let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                     let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
-                    let res: |process_mod|::ProcessResult = blocks? |encoder_mod|::run_simple_process(delta_exe, @req_raw[0..req_length], timeout_milliseconds);
+                    let res: |process|::ProcessResult = blocks? |encoder_controls|::run_simple_process(delta_exe, @req_raw[0..req_length], timeout_milliseconds);
                     |byte_buffer|::buffer_close(move req_buf);
                     match res.ok && res.exit_code == expected_status {
                         false -> {
-                            |process_mod|::release_process_result(move res);
+                            |process|::release_process_result(move res);
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         true -> {
-                            let |process_mod|::ProcessResult {
+                            let |process|::ProcessResult {
                                 ok as _,
                                 timed_out as _,
                                 exit_code as _,
@@ -227,14 +241,15 @@ public machine run_literal_controls(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let dir_ok: bool8 = blocks? ensure_work_dir(work_dir);
     let outcome: bool8 = match dir_ok {
         false -> false,
         true -> {
-            let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
+            let host_kind: u8 = blocks? |process|::detect_host_kind();
             match |byte_buffer|::buffer_open(65536u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as sup_init } ->
@@ -268,13 +283,14 @@ public machine run_literal_controls(
         directory_path: @[u8]
     ) -> bool8
         blocks?
-        reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let outcome: bool8 = match |byte_obs|::no_nul(directory_path) {
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(directory_path) {
             false -> false,
             true ->
-                match blocks? |fs|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
-                    |fs|::UnitResult::Ok -> true,
-                    |fs|::UnitResult::Error { .. } -> false
+                match blocks? |filesystem|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
+                    |filesystem|::UnitResult::Ok -> true,
+                    |filesystem|::UnitResult::Error { .. } -> false
                 }
         };
         outcome
@@ -287,21 +303,22 @@ public machine run_literal_controls(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> blocks? |composition_mod|::load_support(repo_root, move output),
+            |byte_buffer|::BufferOpenOutcome::Failed -> blocks? |composition|::load_support(repo_root, move output),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match |byte_buffer|::join_path(work_dir, "support.bin", move p_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
-                        blocks? |composition_mod|::load_support(repo_root, move output)
+                        blocks? |composition|::load_support(repo_root, move output)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_path } -> {
                         let sp_raw: @[u8] = |pages|::as_slice::<u8>(@sup_path.run);
                         let sp_length: u64 = |byte_buffer|::min_u64(sup_path.length, sp_raw.length);
-                        let exists: bool8 = blocks? |encoder_mod|::file_exists(@sp_raw[0..sp_length]);
+                        let exists: bool8 = blocks? |encoder_controls|::file_exists(@sp_raw[0..sp_length]);
                         let res: |byte_buffer|::BufferGrowOutcome = blocks? choose_support_source(exists, @sp_raw[0..sp_length], repo_root, move output);
                         |byte_buffer|::buffer_close(move sup_path);
                         res
@@ -318,12 +335,13 @@ public machine run_literal_controls(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             transition exists {
                 true -> blocks? |byte_buffer|::read_file_exact(support_path, move output),
-                false -> blocks? |composition_mod|::load_support(repo_root, move output)
+                false -> blocks? |composition|::load_support(repo_root, move output)
             }
         }
     }
@@ -339,9 +357,10 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let positives_ok: bool8 = blocks? check_all_positives(work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds);
         let chars_p1_ok: bool8 = match positives_ok {
             false -> false,
@@ -361,7 +380,7 @@ public machine run_literal_controls(
         };
         let dev_ok: bool8 = match invalid_p2_ok {
             false -> false,
-            true -> blocks? |encoder_mod|::build_development_driver_control(repo_root, work_dir, gamma_exe, support, host_kind, timeout_milliseconds)
+            true -> blocks? |encoder_controls|::build_development_driver_control(repo_root, work_dir, gamma_exe, support, host_kind, timeout_milliseconds)
         };
         let malformed_ok: bool8 = match dev_ok {
             false -> false,
@@ -373,7 +392,7 @@ public machine run_literal_controls(
         };
         let enc_ok: bool8 = match role_ok {
             false -> false,
-            true -> blocks? |encoder_mod|::run_encoder_and_report(repo_root, work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds)
+            true -> blocks? |encoder_controls|::run_encoder_and_report(repo_root, work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds)
         };
         let outcome: bool8 = match enc_ok {
             false -> false,
@@ -395,11 +414,22 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
-        let p0: bool8 = blocks? check_positive_case(work_dir, delta_exe, gamma_exe, support, "\"\"", "", "literal-0", host_kind, timeout_milliseconds);
-        let p1: bool8 = match p0 {
+        crashes? Abort
+    {
+        let empty_literal_passed: bool8 = blocks? check_positive_case(
+            work_dir,
+            delta_exe,
+            gamma_exe,
+            support,
+            "\"\"",
+            "",
+            "literal-0",
+            host_kind,
+            timeout_milliseconds
+        );
+        let quoted_definition_passed: bool8 = match empty_literal_passed {
             false -> false,
             true ->
                 blocks? check_positive_case(
@@ -414,7 +444,7 @@ public machine run_literal_controls(
                     timeout_milliseconds
                 )
         };
-        let p2: bool8 = match p1 {
+        let escaped_literal_passed: bool8 = match quoted_definition_passed {
             false -> false,
             true ->
                 blocks? check_positive_case(
@@ -429,11 +459,11 @@ public machine run_literal_controls(
                     timeout_milliseconds
                 )
         };
-        let p3: bool8 = match p2 {
+        let repeated_literal_passed: bool8 = match escaped_literal_passed {
             false -> false,
             true -> blocks? check_repeat_positive_1024(work_dir, delta_exe, gamma_exe, support, host_kind, timeout_milliseconds)
         };
-        let p4: bool8 = match p3 {
+        let concatenation_passed: bool8 = match repeated_literal_passed {
             false -> false,
             true ->
                 blocks? check_positive_case(
@@ -448,7 +478,7 @@ public machine run_literal_controls(
                     timeout_milliseconds
                 )
         };
-        transition p4 {
+        transition concatenation_passed {
             false -> false,
             true ->
                 blocks? check_positive_case(
@@ -475,9 +505,10 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(1056u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exp_init } ->
@@ -553,14 +584,15 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let expected_chars: [u8; 98] = character_expected_values();
         let outcome: bool8 = match |byte_buffer|::buffer_open(8192u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as q_init } ->
-                match |encoder_mod|::build_character_program(true, move q_init) {
+                match |encoder_controls|::build_character_program(true, move q_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -572,7 +604,7 @@ public machine run_literal_controls(
                                 false
                             },
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as d_init } ->
-                                match |encoder_mod|::build_character_program(false, move d_init) {
+                                match |encoder_controls|::build_character_program(false, move d_init) {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |byte_buffer|::buffer_close(move kept);
                                         |byte_buffer|::buffer_close(move q_buf);
@@ -616,9 +648,10 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let q_raw: @[u8] = |pages|::as_slice::<u8>(@quoted_buf.run);
         let q_length: u64 = |byte_buffer|::min_u64(quoted_buf.length, q_raw.length);
         let d_raw: @[u8] = |pages|::as_slice::<u8>(@decimal_buf.run);
@@ -685,21 +718,22 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let name: @[u8] = match profile == 1u32 {
             true -> "characters-1",
             false -> "characters-2"
         };
-        let g_res: |process_mod|::ProcessResult = blocks? |encoder_mod|::run_simple_process(gamma_exe, receipt, timeout_milliseconds);
+        let g_res: |process|::ProcessResult = blocks? |encoder_controls|::run_simple_process(gamma_exe, receipt, timeout_milliseconds);
         let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
             false -> {
-                |process_mod|::release_process_result(move g_res);
+                |process|::release_process_result(move g_res);
                 false
             },
             true -> {
-                let |process_mod|::ProcessResult {
+                let |process|::ProcessResult {
                     ok as _,
                     timed_out as _,
                     exit_code as _,
@@ -721,11 +755,11 @@ public machine run_literal_controls(
                                 let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                 let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                                 let exe_slice: @[u8] = @ep_raw[0..ep_length];
-                                let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
+                                let made: bool8 = blocks? |process|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
                                 let ran_ok: bool8 = match made {
                                     false -> false,
                                     true -> {
-                                        let run_res: |process_mod|::ProcessResult = blocks? |encoder_mod|::run_simple_process(
+                                        let run_res: |process|::ProcessResult = blocks? |encoder_controls|::run_simple_process(
                                             exe_slice,
                                             "",
                                             timeout_milliseconds
@@ -736,7 +770,7 @@ public machine run_literal_controls(
                                             @r_raw[0..r_length],
                                             expected_stdout
                                         );
-                                        |process_mod|::release_process_result(move run_res);
+                                        |process|::release_process_result(move run_res);
                                         matched
                                     }
                                 };
@@ -760,123 +794,173 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition item_index >= 10u64 {
             true -> true,
             false -> blocks? check_malformed_loop_advance(delta_exe, support, timeout_milliseconds, item_index)
         }
 
-        machine check_malformed_loop_advance(delta_exe: @[u8], support: @[u8], timeout_milliseconds: u64, item_index: u64) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 {
-                let expr: @[u8] = |encoder_mod|::malformed_literal_expression(item_index);
-                let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(expr.length +| 64u64);
+        machine check_malformed_loop_advance(
+            delta_exe: @[u8],
+            support: @[u8],
+            timeout_milliseconds: u64,
+            item_index: u64
+        ) -> bool8
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+            requires item_index < 10u64
+        {
+            let expr: @[u8] = |encoder_controls|::malformed_literal_expression(item_index);
+            let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(expr.length +| 64u64);
+            transition selected_branch {
+                |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
+                    blocks? check_malformed_loop_step_2(delta_exe, support, timeout_milliseconds, item_index, move s_init, expr)
+            }
+
+            machine check_malformed_loop_step_2(
+                delta_exe: @[u8],
+                support: @[u8],
+                timeout_milliseconds: u64,
+                item_index: u64,
+                s_init: |byte_buffer|::ByteBuffer,
+                expr: @[u8]
+            ) -> bool8
+                blocks?
+                terminates?
+                reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                crashes? Trap
+                crashes? Abort
+                requires item_index < 10u64
+            {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move s_init, "(def main ((source Bytes)) Bytes ");
                 transition selected_branch {
-                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
-                        blocks? check_malformed_loop_step_2(delta_exe, support, timeout_milliseconds, item_index, move s_init, expr)
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_malformed_loop_step_3(item_index, move kept),
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_function_prefix } ->
+                        blocks? check_malformed_loop_step_4(delta_exe, support, timeout_milliseconds, item_index, expr, move after_function_prefix)
                 }
 
-                machine check_malformed_loop_step_2(delta_exe: @[u8], support: @[u8], timeout_milliseconds: u64, item_index: u64, s_init: |byte_buffer|::ByteBuffer, expr: @[u8]) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move s_init, "(def main ((source Bytes)) Bytes ");
-            transition selected_branch {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_malformed_loop_step_3(item_index, move kept),
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                                blocks? check_malformed_loop_step_4(delta_exe, support, timeout_milliseconds, item_index, expr, move s1)
+                machine check_malformed_loop_step_3(
+                    item_index: u64,
+                    kept: |byte_buffer|::ByteBuffer
+                ) -> bool8
+                    blocks?
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                    crashes? Trap
+                    crashes? Abort
+                    requires item_index < 10u64
+                {
+                    |byte_buffer|::buffer_close(move kept);
+                    false
+                }
+
+                machine check_malformed_loop_step_4(
+                    delta_exe: @[u8],
+                    support: @[u8],
+                    timeout_milliseconds: u64,
+                    item_index: u64,
+                    expr: @[u8],
+                    after_function_prefix: |byte_buffer|::ByteBuffer
+                ) -> bool8
+                    blocks?
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                    crashes? Trap
+                    crashes? Abort
+                    requires item_index < 10u64
+                {
+                    let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move after_function_prefix, expr);
+                    transition selected_branch {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_malformed_loop_step_5(item_index, move kept),
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_literal_expression } ->
+                            blocks? check_malformed_loop_step_6(delta_exe, support, timeout_milliseconds, item_index, move after_literal_expression)
+                    }
+
+                    machine check_malformed_loop_step_5(
+                        item_index: u64,
+                        kept: |byte_buffer|::ByteBuffer
+                    ) -> bool8
+                        blocks?
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                        crashes? Trap
+                        crashes? Abort
+                        requires item_index < 10u64
+                    {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    }
+
+                    machine check_malformed_loop_step_6(
+                        delta_exe: @[u8],
+                        support: @[u8],
+                        timeout_milliseconds: u64,
+                        item_index: u64,
+                        after_literal_expression: |byte_buffer|::ByteBuffer
+                    ) -> bool8
+                        blocks?
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                        crashes? Trap
+                        crashes? Abort
+                        requires item_index < 10u64
+                    {
+                        let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move after_literal_expression, ")\n");
+                        transition selected_branch {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_malformed_loop_step_7(item_index, move kept),
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } ->
+                                blocks? check_malformed_loop_step_8(delta_exe, support, timeout_milliseconds, item_index, move src_buf)
                         }
 
-            machine check_malformed_loop_step_3(item_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 {
-                                |byte_buffer|::buffer_close(move kept);
-                                false
+                        machine check_malformed_loop_step_7(
+                            item_index: u64,
+                            kept: |byte_buffer|::ByteBuffer
+                        ) -> bool8
+                            blocks?
+                            terminates?
+                            reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                            crashes? Trap
+                            crashes? Abort
+                            requires item_index < 10u64
+                        {
+                            |byte_buffer|::buffer_close(move kept);
+                            false
+                        }
+
+                        machine check_malformed_loop_step_8(
+                            delta_exe: @[u8],
+                            support: @[u8],
+                            timeout_milliseconds: u64,
+                            item_index: u64,
+                            src_buf: |byte_buffer|::ByteBuffer
+                        ) -> bool8
+                            blocks?
+                            terminates?
+                            reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                            crashes? Trap
+                            crashes? Abort
+                            requires item_index < 10u64
+                        {
+                            let sr_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
+                            let sr_length: u64 = |byte_buffer|::min_u64(src_buf.length, sr_raw.length);
+                            let refused_ok: bool8 = blocks? check_refusal_source(delta_exe, support, @sr_raw[0..sr_length], 4u32, timeout_milliseconds);
+                            |byte_buffer|::buffer_close(move src_buf);
+                            transition refused_ok {
+                                false -> false,
+                                true -> blocks? check_malformed_loop(delta_exe, support, timeout_milliseconds, item_index + 1u64)
                             }
-
-            machine check_malformed_loop_step_4(delta_exe: @[u8], support: @[u8], timeout_milliseconds: u64, item_index: u64, expr: @[u8], s1: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move s1, expr);
-            transition selected_branch {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_malformed_loop_step_5(item_index, move kept),
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } ->
-                                        blocks? check_malformed_loop_step_6(delta_exe, support, timeout_milliseconds, item_index, move s2)
-                                }
-
-            machine check_malformed_loop_step_5(item_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 {
-                                        |byte_buffer|::buffer_close(move kept);
-                                        false
-                                    }
-
-            machine check_malformed_loop_step_6(delta_exe: @[u8], support: @[u8], timeout_milliseconds: u64, item_index: u64, s2: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move s2, ")\n");
-            transition selected_branch {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_malformed_loop_step_7(item_index, move kept),
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> blocks? check_malformed_loop_step_8(delta_exe, support, timeout_milliseconds, item_index, move src_buf)
-                                        }
-
-            machine check_malformed_loop_step_7(item_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 {
-                                                |byte_buffer|::buffer_close(move kept);
-                                                false
-                                            }
-
-            machine check_malformed_loop_step_8(delta_exe: @[u8], support: @[u8], timeout_milliseconds: u64, item_index: u64, src_buf: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 10u64 {
-                                                let sr_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
-                                                let sr_length: u64 = |byte_buffer|::min_u64(src_buf.length, sr_raw.length);
-                                                let refused_ok: bool8 = blocks? check_refusal_source(
-                                                    delta_exe,
-                                                    support,
-                                                    @sr_raw[0..sr_length],
-                                                    4u32,
-                                                    timeout_milliseconds
-                                                );
-                                                |byte_buffer|::buffer_close(move src_buf);
-                                                transition refused_ok {
-                                                    false -> false,
-                                                    true -> blocks? check_malformed_loop(delta_exe, support, timeout_milliseconds, item_index + 1u64)
-                                                }
-                                            } } } }
+                        }
+                    }
+                }
             }
+        }
     }
 
     machine check_invalid_loop(
@@ -888,72 +972,114 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition item_index >= 16u64 {
             true -> true,
             false -> blocks? check_invalid_loop_advance(delta_exe, support, profile, timeout_milliseconds, item_index)
         }
 
-        machine check_invalid_loop_advance(delta_exe: @[u8], support: @[u8], profile: u32, timeout_milliseconds: u64, item_index: u64) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 16u64 {
-                let source: @[u8] = invalid_character_source(item_index);
-                let code: u32 = invalid_character_code(item_index);
-                let offset: u64 = invalid_character_offset(item_index);
-                let expected: [u8; 40] = encode_dcout_40(code, offset);
-                let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(128u64);
+        machine check_invalid_loop_advance(
+            delta_exe: @[u8],
+            support: @[u8],
+            profile: u32,
+            timeout_milliseconds: u64,
+            item_index: u64
+        ) -> bool8
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+            requires item_index < 16u64
+        {
+            let source: @[u8] = invalid_character_source(item_index);
+            let code: u32 = invalid_character_code(item_index);
+            let offset: u64 = invalid_character_offset(item_index);
+            let expected: [u8; 40] = encode_dcout_40(code, offset);
+            let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(128u64);
+            transition selected_branch {
+                |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                |byte_buffer|::BufferOpenOutcome::Ok { buffer as obs_init } ->
+                    blocks? check_invalid_loop_step_2(delta_exe, support, profile, timeout_milliseconds, item_index, move obs_init, expected, source)
+            }
+
+            machine check_invalid_loop_step_2(
+                delta_exe: @[u8],
+                support: @[u8],
+                profile: u32,
+                timeout_milliseconds: u64,
+                item_index: u64,
+                obs_init: |byte_buffer|::ByteBuffer,
+                expected: [u8; 40],
+                source: @[u8]
+            ) -> bool8
+                blocks?
+                terminates?
+                reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                crashes? Trap
+                crashes? Abort
+                requires item_index < 16u64
+            {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = blocks? compile_delta_checked(
+                    delta_exe,
+                    source,
+                    support,
+                    profile,
+                    timeout_milliseconds,
+                    1u32,
+                    move obs_init
+                );
                 transition selected_branch {
-                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as obs_init } ->
-                        blocks? check_invalid_loop_step_2(delta_exe, support, profile, timeout_milliseconds, item_index, move obs_init, expected, source)
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_invalid_loop_step_3(item_index, move kept),
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } ->
+                        blocks? check_invalid_loop_step_4(delta_exe, support, profile, timeout_milliseconds, item_index, expected, move obs_buf)
                 }
 
-                machine check_invalid_loop_step_2(delta_exe: @[u8], support: @[u8], profile: u32, timeout_milliseconds: u64, item_index: u64, obs_init: |byte_buffer|::ByteBuffer, expected: [u8; 40], source: @[u8]) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 16u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = blocks? compile_delta_checked(delta_exe, source, support, profile, timeout_milliseconds, 1u32, move obs_init);
-            transition selected_branch {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_invalid_loop_step_3(item_index, move kept),
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } -> blocks? check_invalid_loop_step_4(delta_exe, support, profile, timeout_milliseconds, item_index, expected, move obs_buf)
-                        }
+                machine check_invalid_loop_step_3(
+                    item_index: u64,
+                    kept: |byte_buffer|::ByteBuffer
+                ) -> bool8
+                    blocks?
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                    crashes? Trap
+                    crashes? Abort
+                    requires item_index < 16u64
+                {
+                    |byte_buffer|::buffer_close(move kept);
+                    false
+                }
 
-            machine check_invalid_loop_step_3(item_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 16u64 {
-                                |byte_buffer|::buffer_close(move kept);
-                                false
-                            }
-
-            machine check_invalid_loop_step_4(delta_exe: @[u8], support: @[u8], profile: u32, timeout_milliseconds: u64, item_index: u64, expected: [u8; 40], obs_buf: |byte_buffer|::ByteBuffer) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort
-            requires item_index < 16u64 {
-                                let o_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
-                                let o_length: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
-                                let matched: bool8 = |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected[..]);
-                                |byte_buffer|::buffer_close(move obs_buf);
-                                transition matched {
-                                    false -> false,
-                                    true -> blocks? check_invalid_loop(delta_exe, support, profile, timeout_milliseconds, item_index + 1u64)
-                                }
-                            } }
+                machine check_invalid_loop_step_4(
+                    delta_exe: @[u8],
+                    support: @[u8],
+                    profile: u32,
+                    timeout_milliseconds: u64,
+                    item_index: u64,
+                    expected: [u8; 40],
+                    obs_buf: |byte_buffer|::ByteBuffer
+                ) -> bool8
+                    blocks?
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+                    crashes? Trap
+                    crashes? Abort
+                    requires item_index < 16u64
+                {
+                    let o_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
+                    let o_length: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
+                    let matched: bool8 = |byte_buffer|::bytes_equal(@o_raw[0..o_length], @expected[..]);
+                    |byte_buffer|::buffer_close(move obs_buf);
+                    transition matched {
+                        false -> false,
+                        true -> blocks? check_invalid_loop(delta_exe, support, profile, timeout_milliseconds, item_index + 1u64)
+                    }
+                }
             }
+        }
     }
 
     machine check_role_refusals(
@@ -963,20 +1089,21 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let s0: @[u8] = "(def main ((source Bytes)) Int \"wrong\")";
-        let s1: @[u8] = "(def \"name\" ((source Bytes)) Bytes source)";
-        let s2: @[u8] = "(def main ((source Bytes)) Bytes (\"head\" source))";
-        let r0: bool8 = blocks? check_refusal_source(delta_exe, support, s0, 15u32, timeout_milliseconds);
-        let r1: bool8 = match r0 {
+        crashes? Abort
+    {
+        let invalid_result_source: @[u8] = "(def main ((source Bytes)) Int \"wrong\")";
+        let invalid_name_source: @[u8] = "(def \"name\" ((source Bytes)) Bytes source)";
+        let invalid_head_source: @[u8] = "(def main ((source Bytes)) Bytes (\"head\" source))";
+        let wrong_result_refused: bool8 = blocks? check_refusal_source(delta_exe, support, invalid_result_source, 15u32, timeout_milliseconds);
+        let invalid_name_refused: bool8 = match wrong_result_refused {
             false -> false,
-            true -> blocks? check_refusal_source(delta_exe, support, s1, 4u32, timeout_milliseconds)
+            true -> blocks? check_refusal_source(delta_exe, support, invalid_name_source, 4u32, timeout_milliseconds)
         };
-        transition r1 {
+        transition invalid_name_refused {
             false -> false,
-            true -> blocks? check_refusal_source(delta_exe, support, s2, 4u32, timeout_milliseconds)
+            true -> blocks? check_refusal_source(delta_exe, support, invalid_head_source, 4u32, timeout_milliseconds)
         }
     }
 
@@ -989,9 +1116,10 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::bytes_find_from(source, "\"", 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as quote_offset } -> {
@@ -1031,9 +1159,10 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(expression.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
@@ -1042,14 +1171,14 @@ public machine run_literal_controls(
                         |byte_buffer|::buffer_close(move kept);
                         false
                     },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                        match |byte_buffer|::buffer_push_slice(move s1, expression) {
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_function_prefix } ->
+                        match |byte_buffer|::buffer_push_slice(move after_function_prefix, expression) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
                             },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } ->
-                                match |byte_buffer|::buffer_push_slice(move s2, ")\n") {
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_literal_expression } ->
+                                match |byte_buffer|::buffer_push_slice(move after_literal_expression, ")\n") {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |byte_buffer|::buffer_close(move kept);
                                         false
@@ -1091,9 +1220,10 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
@@ -1133,20 +1263,21 @@ public machine run_literal_controls(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let bp_raw: @[u8] = |pages|::as_slice::<u8>(@bin_path.run);
         let bp_length: u64 = |byte_buffer|::min_u64(bin_path.length, bp_raw.length);
-        let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, source, 1u32, @bp_raw[0..bp_length], host_kind);
+        let built: bool8 = blocks? |process|::build_delta_native(delta_exe, gamma_exe, support, source, 1u32, @bp_raw[0..bp_length], host_kind);
         let outcome: bool8 = match built {
             false -> false,
             true -> {
-                let res: |process_mod|::ProcessResult = blocks? |encoder_mod|::run_simple_process(@bp_raw[0..bp_length], "", timeout_milliseconds);
+                let res: |process|::ProcessResult = blocks? |encoder_controls|::run_simple_process(@bp_raw[0..bp_length], "", timeout_milliseconds);
                 let out_raw: @[u8] = |pages|::as_slice::<u8>(@res.stdout.run);
                 let out_length: u64 = |byte_buffer|::min_u64(res.stdout.length, out_raw.length);
                 let ok: bool8 = res.ok && res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@out_raw[0..out_length], expected_stdout);
-                |process_mod|::release_process_result(move res);
+                |process|::release_process_result(move res);
                 ok
             }
         };

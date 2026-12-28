@@ -75,8 +75,8 @@ machine saturating_seconds_plus_signed_nanos(
         true -> 0u64,
         false -> nanoseconds as u64
     };
-    let max_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
-    let outcome: u64 = match seconds > max_seconds_without_overflow {
+    let maximum_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
+    let outcome: u64 = match seconds > maximum_seconds_without_overflow {
         true -> U64_MAXIMUM,
         false -> {
             let scaled_seconds: u64 = seconds * NANOSECONDS_PER_SECOND;

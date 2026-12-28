@@ -271,8 +271,8 @@ pub(super) fn resolve_reference(
                 iterative_depth += 1;
             }
             TypeReferenceNode::Generic { arguments, .. } => {
-                let arg_handles = ast.type_references.type_reference_handles(*arguments);
-                if arg_handles.len() == 1 {
+                let argument_handles = ast.type_references.type_reference_handles(*arguments);
+                if argument_handles.len() == 1 {
                     let base_symbol = resolve_named_or_generic_base(
                         ast,
                         sink,
@@ -288,7 +288,7 @@ pub(super) fn resolve_reference(
                         }
                         top_recorded = true;
                     }
-                    current_handle = arg_handles[0];
+                    current_handle = argument_handles[0];
                     current_position = TypePosition::Argument;
                     returns_inner = false;
                     iterative_depth += 1;
@@ -732,13 +732,13 @@ fn validate_package_type_application(
     symbols: &SideTableSymbolIndex,
     base_symbol: SymbolId,
     base_span: SourceSpan,
-    arg_handles: &[TypeReferenceHandle],
+    argument_handles: &[TypeReferenceHandle],
 ) {
     let target = symbols.follow_alias_target(base_symbol);
     let Some(item_handle) = symbols.item_handle(target) else {
         return;
     };
-    let type_params = match ast.root_item(item_handle) {
+    let type_parameters = match ast.root_item(item_handle) {
         Item::Data(data) => ast.items.type_parameters(data.type_parameters),
         Item::TypeAlias(alias) => ast.items.type_parameters(alias.type_parameters),
         Item::Capability(_)
@@ -751,23 +751,23 @@ fn validate_package_type_application(
         | Item::Machine(_)
         | Item::Trait(_) => return,
     };
-    if type_params.is_empty() && arg_handles.is_empty() {
+    if type_parameters.is_empty() && argument_handles.is_empty() {
         return;
     }
-    let hidden_some_count = type_params
+    let hidden_some_count = type_parameters
         .iter()
         .filter(|param| matches!(param.kind, TypeParameterKind::SomeType))
         .count();
-    let public_count = type_params.len().saturating_sub(hidden_some_count);
+    let public_count = type_parameters.len().saturating_sub(hidden_some_count);
 
     // The parser stores lifetime arguments separately from the type arguments.
-    if arg_handles.iter().any(|&argument| {
+    if argument_handles.iter().any(|&argument| {
         matches!(
             ast.type_references.type_reference(argument),
             TypeReferenceNode::SomeOpening(_)
         )
     }) {
-        if arg_handles.len() > type_params.len() {
+        if argument_handles.len() > type_parameters.len() {
             SideTableSymbolIndex::record_refusal(
                 sink.side_table,
                 ResolveRefusalKind::InvalidConstructorApplication,
@@ -777,11 +777,11 @@ fn validate_package_type_application(
             );
             return;
         }
-        for (arg_index, &arg_handle) in arg_handles.iter().enumerate() {
+        for (arg_index, &arg_handle) in argument_handles.iter().enumerate() {
             if let TypeReferenceNode::SomeOpening(ident) =
                 ast.type_references.type_reference(arg_handle)
                 && !matches!(
-                    type_params.get(arg_index).map(|param| &param.kind),
+                    type_parameters.get(arg_index).map(|param| &param.kind),
                     Some(TypeParameterKind::SomeType)
                 )
             {
@@ -794,7 +794,7 @@ fn validate_package_type_application(
                 });
             }
         }
-    } else if hidden_some_count > 0 && arg_handles.len() != public_count {
+    } else if hidden_some_count > 0 && argument_handles.len() != public_count {
         SideTableSymbolIndex::record_refusal(
             sink.side_table,
             ResolveRefusalKind::InvalidConstructorApplication,
@@ -909,14 +909,14 @@ pub(super) fn resolve_static_machine_argument(
         );
     }
     if let Some(application) = &argument.application {
-        for sub_arg in application.arguments.iter() {
+        for sub_argument in application.arguments.iter() {
             resolve_static_machine_argument(
                 ast,
                 sink,
                 symbols,
                 scope,
                 source_id,
-                sub_arg,
+                sub_argument,
                 NS_TYPE | NS_VALUE | NS_CONFORMANCE,
             );
         }
@@ -928,14 +928,14 @@ pub(super) fn resolve_static_machine_argument(
                 break;
             };
             if let Some(member_app) = &member.application {
-                for sub_arg in member_app.arguments.iter() {
+                for sub_argument in member_app.arguments.iter() {
                     resolve_static_machine_argument(
                         ast,
                         sink,
                         symbols,
                         scope,
                         source_id,
-                        sub_arg,
+                        sub_argument,
                         NS_TYPE | NS_VALUE | NS_CONFORMANCE,
                     );
                 }
@@ -954,7 +954,7 @@ pub(super) fn resolve_static_machine_argument(
         }
         let lookup = if segments.len() == 1 {
             let arg_span = argument.path[0].source_span();
-            let pinned_param = if !arg_span.span.is_empty() {
+            let pinned_parameter = if !arg_span.span.is_empty() {
                 let matches_pinned_sym = |param_sym: SymbolId| {
                     symbols.record(param_sym).is_some_and(|record| {
                         matches!(
@@ -990,7 +990,7 @@ pub(super) fn resolve_static_machine_argument(
             } else {
                 None
             };
-            if let Some(symbol) = pinned_param {
+            if let Some(symbol) = pinned_parameter {
                 QualifiedNameLookup::Resolved {
                     symbol,
                     call_route: None,

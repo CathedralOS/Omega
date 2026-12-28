@@ -34,7 +34,7 @@ public machine bit_equality(
     records: @[|inputs|::Input],
     indices: @[|scalar|::RuntimeIndex],
     results: @[|inputs|::RecordResult],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
@@ -45,7 +45,7 @@ public machine bit_equality(
     let float: |scalar|::ScalarType = |scalar|::float_type(width);
     let outcome: bool8 = match {
         body.declared_must_crash || body.result_bound.count != 1 || body.record_result.storage != 0 -> false,
-        returned.id == 0 || returned.id != body.parameter_count +| 1 || body.parameter_count != params.length -> false,
+        returned.id == 0 || returned.id != body.parameter_count +| 1 || body.parameter_count != parameters.length -> false,
         body.operation_count != ops.length || body.first_block >= rows.length || body.block_count > rows.length - body.first_block -> false,
         (width != 32 && width != 64) || (!from_bits && !|scalar|::same_type(returned.scalar_type, word)) -> false,
         _ -> {
@@ -83,7 +83,7 @@ public machine bit_equality(
                             true
                         },
                         source == 0 || source == target -> false,
-                        !|scalar|::same_type(|values|::parameter_type(params, params.length, source), expected) -> false,
+                        !|scalar|::same_type(|values|::parameter_type(parameters, parameters.length, source), expected) -> false,
                         !every_return(body, table, rows, records, indices, results, ops, arguments, source, body.block_count, false) -> false,
                         _ -> {
                             body.result_bound.bit_return = match from_bits {
@@ -109,7 +109,7 @@ public machine bit_equality(
         let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
         let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
         let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-        let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+        let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
         let invalid: BitOperand = BitOperand { .. };
         let outcome: BitOperand = match {
             count.status == |err|::CODEC_OK && count.value == 1 && tag.status == |err|::CODEC_OK && tag.value == 3 ->
@@ -117,16 +117,16 @@ public machine bit_equality(
                     |conditions|::Term::Constant { bits } -> BitOperand { bits: bits, literal: true, .. },
                     _ -> invalid
                 },
-            count.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK || tag.value != 1 || value.status != |err|::CODEC_OK || ty.status != |err|::CODEC_OK ->
+            count.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK || tag.value != 1 || value.status != |err|::CODEC_OK || scalar_type_read.status != |err|::CODEC_OK ->
                 invalid,
-            count.value == 1 && reader.offset == bytes.length && |scalar|::same_type(|scalar|::admitted_type(ty.value), word) ->
+            count.value == 1 && reader.offset == bytes.length && |scalar|::same_type(|scalar|::admitted_type(scalar_type_read.value), word) ->
                 BitOperand { id: value.value, .. },
-            count.value != 2 || !|scalar|::same_type(|scalar|::admitted_type(ty.value), float) -> invalid,
+            count.value != 2 || !|scalar|::same_type(|scalar|::admitted_type(scalar_type_read.value), float) -> invalid,
             _ -> {
                 let operation: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                 let format: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                 let handle: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-                match operation.status == |err|::CODEC_OK && operation.value == 46 && format.status == |err|::CODEC_OK && format.value == ty.value.sub_tag
+                match operation.status == |err|::CODEC_OK && operation.value == 46 && format.status == |err|::CODEC_OK && format.value == scalar_type_read.value.sub_tag
                         && handle.status == |err|::CODEC_OK && handle.value == 0 && reader.offset == bytes.length {
                     true -> BitOperand { id: value.value, projected: true, .. },
                     false -> invalid
@@ -226,14 +226,14 @@ public machine linked_word(
     guarantee: |scalar|::BitReturn,
     params: @[|scalar|::ScalarValue],
     arguments: @[u64],
-    ty: |scalar|::ScalarType
+    type_handle: |scalar|::ScalarType
 ) -> u64 {
     let outcome: u64 = match guarantee {
         |scalar|::BitReturn::None -> 0,
         |scalar|::BitReturn::Literal { .. } -> 0,
         |scalar|::BitReturn::FromWord { parameter } ->
-            match parameter != 0 && |scalar|::is_float(ty) && params.length == arguments.length {
-                true -> actual(params, arguments, parameter, |scalar|::unsigned_type(ty.width), params.length),
+            match parameter != 0 && |scalar|::is_float(type_handle) && params.length == arguments.length {
+                true -> actual(params, arguments, parameter, |scalar|::unsigned_type(type_handle.width), params.length),
                 false -> 0
             }
     };
@@ -293,17 +293,17 @@ public machine proves_literal(
                     |scalar|::ScalarExit::Return { value,.. } -> {
                         let end: u64 = row.first_op +| row.op_count;
                         let index: u64 = |guards|::producer(ops, end, value);
-                        let ty: |scalar|::ScalarType = body.result.scalar_type;
+                        let scalar_type_2: |scalar|::ScalarType = body.result.scalar_type;
                         match {
                             value == 0 || value == body.result.id || end > ops.length || index >= ops.length || index >= end || index < row.first_op -> false,
-                            !|scalar|::same_type(ops[index].result.scalar_type, ty) -> false,
+                            !|scalar|::same_type(ops[index].result.scalar_type, scalar_type_2) -> false,
                             ops[index].kind == |structural|::OP_IEEE_FLOAT_CONSTANT -> ops[index].constant == bits,
                             ops[index].kind != |scalar|::SCALAR_CALL || ops[index].bit_argument == 0 -> false,
                             _ -> {
                                 let word: u64 = |guards|::producer(ops, index, ops[index].bit_argument);
                                 word >= row.first_op && word < index && word < ops.length && ops[word].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(
                                     ops[word].result.scalar_type,
-                                    |scalar|::unsigned_type(ty.width)
+                                    |scalar|::unsigned_type(scalar_type_2.width)
                                 ) && ops[word].constant_high == 0 && ops[word].constant == bits
                             }
                         }
@@ -446,8 +446,8 @@ machine clauses(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
-    params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     words: @mutable [u64],
@@ -470,9 +470,9 @@ machine clauses(
             match {
                 id.status != |err|::CODEC_OK || id.value != (body.result_bound.count -| remaining) +| 1 -> false,
                 status != |err|::CODEC_OK || count == 0 -> false,
-                !evaluate(bytes, reader, body, table, rows, block_params, params, prior, arguments, words, contract, block, value, @mutable scratch, @mutable evidence.handles[..], count) ->
+                !evaluate(bytes, reader, body, table, rows, block_parameters, parameters, prior, arguments, words, contract, block, value, @mutable scratch, @mutable evidence.handles[..], count) ->
                     false,
-                _ -> clauses(bytes, reader, body, table, rows, block_params, params, prior, arguments, words, contract, block, value, remaining - 1)
+                _ -> clauses(bytes, reader, body, table, rows, block_parameters, parameters, prior, arguments, words, contract, block, value, remaining - 1)
             }
         }
     };
@@ -491,8 +491,8 @@ machine evaluate(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
-    params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     words: @mutable [u64],
@@ -540,17 +540,17 @@ machine evaluate(
                     let opposite: u8 = complement(goal.relation);
                     match {
                         opposite == 0 -> INVALID,
-                        |ranges|::guarded_comparison(table, rows, block_params, body, prior, arguments, params, block, goal) -> PROVED,
+                        |ranges|::guarded_comparison(table, rows, block_parameters, body, prior, arguments, parameters, block, goal) -> PROVED,
                         _ -> {
                             goal.relation = opposite;
-                            match |ranges|::guarded_comparison(table, rows, block_params, body, prior, arguments, params, block, goal) {
+                            match |ranges|::guarded_comparison(table, rows, block_parameters, body, prior, arguments, parameters, block, goal) {
                                 true -> REFUTED,
                                 false -> UNKNOWN
                             }
                         }
                     }
                 },
-                tag == DECLARATION_IDENTITY -> identity(bytes, start, reader.offset, body.result, value, contract, params, prior, arguments, words),
+                tag == DECLARATION_IDENTITY -> identity(bytes, start, reader.offset, body.result, value, contract, parameters, prior, arguments, words),
                 _ -> INVALID
             };
             evidence[slot] = answer;
@@ -564,8 +564,8 @@ machine evaluate(
                         body,
                         table,
                         rows,
-                        block_params,
-                        params,
+                        block_parameters,
+                        parameters,
                         prior,
                         arguments,
                         words,

@@ -3,7 +3,7 @@
 // The caller supplies sorted, unique frame slot IDs and the initial wide
 // flags. All other fields are scratch. Slot IDs need not be dense.
 use copy_oct_and_rewrite.omg as copy_plan;
-use external_coalescing.omg as ec;
+use external_coalescing.omg;
 
 public data Slot [copy] {
     id: u32;
@@ -229,12 +229,12 @@ machine find(
     let outcome: u64 = match lo < hi {
         false -> slots.length,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
+            let midpoint: u64 = lo + (hi - lo) / 2;
             match {
-                mid >= hi -> slots.length,
-                slots[mid].id == id -> mid,
-                slots[mid].id < id -> find(slots, id, mid + 1, hi),
-                _ -> find(slots, id, lo, mid)
+                midpoint >= hi -> slots.length,
+                slots[midpoint].id == id -> midpoint,
+                slots[midpoint].id < id -> find(slots, id, midpoint + 1, hi),
+                _ -> find(slots, id, lo, midpoint)
             }
         }
     };
@@ -534,7 +534,7 @@ machine classify(
     match index < copies.length {
         false -> {},
         true -> {
-            let lo: |ec|::CopyHalf = copies[index].lo;
+            let lo: |external_coalescing|::CopyHalf = copies[index].lo;
             let source: u64 = find(slots, lo.src.slot_or_base, 0, slots.length);
             let destination: u64 = find(slots, lo.dst.slot_or_base, 0, slots.length);
             copies[index].is_vec256 = (lo.src.is_frame && source < slots.length && slots[source].wide) || (lo.dst.is_frame && destination < slots.length

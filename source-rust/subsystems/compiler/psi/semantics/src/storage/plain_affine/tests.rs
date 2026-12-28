@@ -3892,7 +3892,7 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     };
 
     let mut types = reconvergence_types();
-    let ty = types[2].id;
+    let value_type = types[2].id;
     types[2].multiplicity = StructuralMultiplicity::Unrestricted;
     let mut machine = transferring(&[], &[], vec![]);
     machine.contract.parameters.push(ValueDeclaration {
@@ -3909,7 +3909,7 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
         id: place,
         kind: StructuralPlaceKind::OperationResult {
             producer: id(1),
-            structural_type: ty,
+            structural_type: value_type,
         },
     });
     let edge = |number, target| SuccessorEdge {
@@ -3944,7 +3944,7 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
         id(1),
         OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place,
-            structural_type: ty,
+            structural_type: value_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             qualifications: vec![],
             projected_qualifications: vec![],
@@ -4619,7 +4619,7 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
 
     // 3. Runtime-indexed stable Take inside an array field whose enclosing record owns an
     //    intrinsic logical claim -> Violation.
-    let indexed_arg = StructuralArgument {
+    let indexed_argument = StructuralArgument {
         place: id(1),
         path: vec![
             StructuralPathSegment::Field(field_one),
@@ -4636,7 +4636,7 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
             &boundary_op,
             TerminalAccessorKind::Take,
             claims::FieldCustody::Local {
-                resident: &indexed_arg,
+                resident: &indexed_argument,
                 incoming: false,
                 indexed: Some(claims::IndexedField {
                     length: 1,
@@ -4685,7 +4685,7 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
             &take_op,
             TerminalAccessorKind::Take,
             claims::FieldCustody::Local {
-                resident: &indexed_arg,
+                resident: &indexed_argument,
                 incoming: false,
                 indexed: Some(claims::IndexedField {
                     length: 1,

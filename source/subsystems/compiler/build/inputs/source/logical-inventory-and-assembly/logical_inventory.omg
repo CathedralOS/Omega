@@ -211,19 +211,19 @@ machine is_excluded_by_any(
     pool: @[u8],
     candidate: TextSpan,
     excluded: @[TextSpan],
-    excluded_len: u64,
+    excluded_length: u64,
     index: u64
 ) -> bool8
-    requires excluded_len <= excluded.length
-    requires index <= excluded_len
-    terminates by excluded_len - index
+    requires excluded_length <= excluded.length
+    requires index <= excluded_length
+    terminates by excluded_length - index
 {
-    let outcome: bool8 = match index == excluded_len {
+    let outcome: bool8 = match index == excluded_length {
         true -> false,
         _ -> {
             match span_has_dir_prefix(pool, candidate, excluded[index]) {
                 true -> true,
-                _ -> is_excluded_by_any(pool, candidate, excluded, excluded_len, index + 1u64)
+                _ -> is_excluded_by_any(pool, candidate, excluded, excluded_length, index + 1u64)
             }
         }
     };
@@ -231,24 +231,24 @@ machine is_excluded_by_any(
 }
 
 machine shift_span_right(
-    out: @mutable [TextSpan],
+    output: @mutable [TextSpan],
     byte_length: u64,
     position: u64,
     current: u64,
     value: TextSpan
 )
-    requires byte_length < out.length
+    requires byte_length < output.length
     requires position <= current
     requires current <= byte_length
     terminates by current - position
 {
     match current == position {
         true -> {
-            out[position] = value;
+            output[position] = value;
         },
         _ -> {
-            out[current] = out[current - 1u64];
-            shift_span_right(out, byte_length, position, current - 1u64, value)
+            output[current] = output[current - 1u64];
+            shift_span_right(output, byte_length, position, current - 1u64, value)
         }
     };
 }
@@ -313,32 +313,32 @@ machine search_sorted_span(
 machine insert_unique_sorted_spans(
     pool: @[u8],
     source: @[TextSpan],
-    src_len: u64,
-    out: @mutable [TextSpan],
-    cur_len: u64,
+    source_length: u64,
+    output: @mutable [TextSpan],
+    current_length: u64,
     entry_index: u64
 ) -> MergeSpansResult
-    requires src_len <= source.length
-    requires entry_index <= src_len
-    requires cur_len <= out.length
-    terminates by src_len - entry_index
+    requires source_length <= source.length
+    requires entry_index <= source_length
+    requires current_length <= output.length
+    terminates by source_length - entry_index
 {
-    let outcome: MergeSpansResult = match entry_index == src_len {
-        true -> MergeSpansResult { status: INV_OK, len: cur_len },
+    let outcome: MergeSpansResult = match entry_index == source_length {
+        true -> MergeSpansResult { status: INV_OK, len: current_length },
         _ -> {
             let item: TextSpan = source[entry_index];
             match !span_in_bounds(pool, item) {
-                true -> MergeSpansResult { status: INV_ERR_INVALID_SPAN, len: cur_len },
+                true -> MergeSpansResult { status: INV_ERR_INVALID_SPAN, len: current_length },
                 _ -> {
-                    let hit: LookupIndexResult = search_sorted_span(pool, @out[..], cur_len, item);
+                    let hit: LookupIndexResult = search_sorted_span(pool, @output[..], current_length, item);
                     match hit.found {
-                        true -> insert_unique_sorted_spans(pool, source, src_len, out, cur_len, entry_index + 1u64),
+                        true -> insert_unique_sorted_spans(pool, source, source_length, output, current_length, entry_index + 1u64),
                         _ -> {
-                            match cur_len == out.length {
-                                true -> MergeSpansResult { status: INV_ERR_CAPACITY, len: cur_len },
+                            match current_length == output.length {
+                                true -> MergeSpansResult { status: INV_ERR_CAPACITY, len: current_length },
                                 _ -> {
-                                    shift_span_right(out, cur_len, hit.index, cur_len, item);
-                                    insert_unique_sorted_spans(pool, source, src_len, out, cur_len + 1u64, entry_index + 1u64)
+                                    shift_span_right(output, current_length, hit.index, current_length, item);
+                                    insert_unique_sorted_spans(pool, source, source_length, output, current_length + 1u64, entry_index + 1u64)
                                 }
                             }
                         }
@@ -355,18 +355,18 @@ machine insert_unique_sorted_spans(
 public machine merge_combined_excluded(
     pool: @[u8],
     excluded: @[TextSpan],
-    excluded_len: u64,
+    excluded_length: u64,
     build_files: @[TextSpan],
-    build_len: u64,
-    out: @mutable [TextSpan]
+    build_length: u64,
+    output: @mutable [TextSpan]
 ) -> MergeSpansResult
-    requires excluded_len <= excluded.length
-    requires build_len <= build_files.length
+    requires excluded_length <= excluded.length
+    requires build_length <= build_files.length
 {
-    let second_value: MergeSpansResult = insert_unique_sorted_spans(pool, excluded, excluded_len, out, 0u64, 0u64);
-    transition second_value.status != INV_OK || second_value.len > out.length {
-        true -> second_value,
-        _ -> insert_unique_sorted_spans(pool, build_files, build_len, out, second_value.len, 0u64)
+    let insert_unique_sorted_spans_result: MergeSpansResult = insert_unique_sorted_spans(pool, excluded, excluded_length, output, 0u64, 0u64);
+    transition insert_unique_sorted_spans_result.status != INV_OK || insert_unique_sorted_spans_result.len > output.length {
+        true -> insert_unique_sorted_spans_result,
+        _ -> insert_unique_sorted_spans(pool, build_files, build_length, output, insert_unique_sorted_spans_result.len, 0u64)
     }
 }
 
@@ -377,16 +377,16 @@ public machine inventory_needs_refresh(
     retained_fs_id: u64,
     current_fs_id: u64,
     retained_excluded: @[TextSpan],
-    retained_len: u64,
+    retained_length: u64,
     current_excluded: @[TextSpan],
-    current_len: u64
+    current_length: u64
 ) -> bool8
-    requires retained_len <= retained_excluded.length
-    requires current_len <= current_excluded.length
+    requires retained_length <= retained_excluded.length
+    requires current_length <= current_excluded.length
 {
-    transition retained_fs_id != current_fs_id || retained_len != current_len {
+    transition retained_fs_id != current_fs_id || retained_length != current_length {
         true -> true,
-        _ -> walk(pool, retained_excluded, current_excluded, retained_len, 0u64)
+        _ -> walk(pool, retained_excluded, current_excluded, retained_length, 0u64)
     }
 
     machine walk(
@@ -593,11 +593,11 @@ public machine lookup_unit_index(
                             match c_first > 0i8 {
                                 true -> LookupIndexResult { found: false, index: 0u64 },
                                 _ -> {
-                                    let last_pos: u64 = unit_count - 1u64;
-                                    match last_pos == 0u64 {
+                                    let last_position: u64 = unit_count - 1u64;
+                                    match last_position == 0u64 {
                                         true -> LookupIndexResult { found: false, index: 0u64 },
                                         _ -> {
-                                            let last_u: u64 = by_name[last_pos] as u64;
+                                            let last_u: u64 = by_name[last_position] as u64;
                                             match last_u < unit_count && last_u < units.length {
                                                 false -> LookupIndexResult { found: false, index: 0u64 },
                                                 true -> {
@@ -605,9 +605,9 @@ public machine lookup_unit_index(
                                                     match c_last == 0i8 {
                                                         true -> LookupIndexResult { found: true, index: last_u },
                                                         _ -> {
-                                                            match c_last < 0i8 || c_last == SPAN_CMP_INVALID || last_pos <= 1u64 {
+                                                            match c_last < 0i8 || c_last == SPAN_CMP_INVALID || last_position <= 1u64 {
                                                                 true -> LookupIndexResult { found: false, index: 0u64 },
-                                                                _ -> bsearch(pool, units, unit_count, by_name, target, 1u64, last_pos - 1u64)
+                                                                _ -> bsearch(pool, units, unit_count, by_name, target, 1u64, last_position - 1u64)
                                                             }
                                                         }
                                                     }
@@ -940,15 +940,15 @@ machine span_slices_equal(
     pool: @[u8],
     stored: @[TextSpan],
     stored_start: u64,
-    stored_len: u64,
+    stored_length: u64,
     query: @[TextSpan],
-    query_len: u64
+    query_length: u64
 ) -> bool8
-    requires query_len <= query.length
+    requires query_length <= query.length
 {
-    transition stored_len != query_len || stored_start > stored.length || stored_len > stored.length - stored_start {
+    transition stored_length != query_length || stored_start > stored.length || stored_length > stored.length - stored_start {
         true -> false,
-        false -> walk_eq(pool, stored, stored_start, query, query_len, 0u64)
+        false -> walk_eq(pool, stored, stored_start, query, query_length, 0u64)
     }
 
     machine walk_eq(
@@ -1032,9 +1032,9 @@ public machine insert_shared_logical_inventory(
     stored_excluded: @[TextSpan],
     candidate: SharedLogicalInventoryEntry,
     excluded: @[TextSpan],
-    excluded_len: u64
+    excluded_length: u64
 ) -> SharedInventoryInsertResult
-    requires entry_count <= entries.length && excluded_len <= excluded.length
+    requires entry_count <= entries.length && excluded_length <= excluded.length
     ensures result.entry_count <= entries.length
 {
     let existing: LookupIndexResult = lookup_shared_logical_inventory(
@@ -1046,7 +1046,7 @@ public machine insert_shared_logical_inventory(
         candidate.mount_root,
         candidate.tree_id,
         excluded,
-        excluded_len
+        excluded_length
     );
     let outcome: SharedInventoryInsertResult = match existing.found {
         true -> SharedInventoryInsertResult {

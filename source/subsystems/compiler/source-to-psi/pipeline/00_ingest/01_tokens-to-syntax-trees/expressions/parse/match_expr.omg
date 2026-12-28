@@ -98,14 +98,14 @@ public machine match_arms(
 {
     let kinds: @[u8] = |tokens|::stream_kinds(stream);
     let starts: @[u32] = |tokens|::stream_starts(stream);
-    let cur_pos: u64 = cursor.pos as u64;
+    let current_position: u64 = cursor.pos as u64;
     let cur_end: u64 = cursor.end as u64;
     let limit: u64 = match cur_end <= stream.token_len {
         true -> cur_end,
         false -> stream.token_len
     };
-    let code: u8 = match cur_pos < limit && limit <= kinds.length {
-        true -> kinds[cur_pos],
+    let code: u8 = match current_position < limit && limit <= kinds.length {
+        true -> kinds[current_position],
         false -> |input|::cursor_code(stream, cursor)
     };
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -122,16 +122,16 @@ public machine match_arms(
                         true -> starts[frame.match_start_token],
                         false -> |tokens|::stream_span(stream, frame.match_start_token).start as u32
                     };
-                    let closing_end: u32 = match cur_pos < limit && cur_pos + 1u64 < starts.length {
-                        true -> starts[cur_pos + 1u64],
-                        false -> |tokens|::stream_span(stream, cur_pos).end as u32
+                    let closing_end: u32 = match current_position < limit && current_position + 1u64 < starts.length {
+                        true -> starts[current_position + 1u64],
+                        false -> |tokens|::stream_span(stream, current_position).end as u32
                     };
-                    let full_loc: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
+                    let full_source_span: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                         source_id: cursor.source_id,
                         span: |relocation|::SyntaxSpan { start: opening_start, end: closing_end }
                     };
                     |parser_state|::Step::Value {
-                        result: |parser_state|::insert(table, generation, full_loc, node, after),
+                        result: |parser_state|::insert(table, generation, full_source_span, node, after),
                         depth: depth
                     }
                 }
@@ -157,16 +157,19 @@ public machine match_arms(
                     };
                 }
             };
-            let span: |tokens|::TokenSpan = match cur_pos < limit && cur_pos + 1u64 < starts.length {
-                true -> |tokens|::TokenSpan { start: starts[cur_pos], end: starts[cur_pos + 1u64] },
-                false -> |tokens|::stream_span(stream, cur_pos)
+            let span: |tokens|::TokenSpan = match current_position < limit && current_position + 1u64 < starts.length {
+                true -> |tokens|::TokenSpan {
+                        start: starts[current_position],
+                        end: starts[current_position + 1u64]
+                    },
+                false -> |tokens|::stream_span(stream, current_position)
             };
             mutable next: |arms|::Frame = |arms|::Frame {
                 phase: |arms|::Phase::Condition,
                 match_start_token: frame.match_start_token,
                 subjects: frame.subjects,
                 arm_base: frame.arm_base,
-                arm_start_token: cur_pos,
+                arm_start_token: current_position,
                 binding_base: stack.matches.bound,
                 input_end: cur_end,
                 ..
@@ -174,15 +177,15 @@ public machine match_arms(
             // patterns/rows.rs splits a subject row at its top-level arrow.
             // Subjectless conditions parse directly on the enclosing cursor.
             mutable row: |input|::ParserCursor = cursor;
-            let after_pos: u64 = after.pos as u64;
-            let after_code: u8 = match after_pos < limit && limit <= kinds.length {
-                true -> kinds[after_pos],
+            let after_position: u64 = after.pos as u64;
+            let after_code: u8 = match after_position < limit && limit <= kinds.length {
+                true -> kinds[after_position],
                 false -> |input|::cursor_code(stream, after)
             };
             let split: |input|::OptionalTokenOffset = match frame.subjects.count > 0u32 {
                 true ->
                     match after_code == |parser_state|::ARROW && after.pos >= cursor.pos {
-                        true -> |input|::OptionalTokenOffset { found: true, offset: after_pos - cur_pos },
+                        true -> |input|::OptionalTokenOffset { found: true, offset: after_position - current_position },
                         false -> |input|::find_top_level_punctuation(stream, cursor, |parser_state|::ARROW)
                     },
                 false -> |input|::OptionalTokenOffset { .. }
@@ -443,7 +446,7 @@ public machine named_pattern(
                 true -> {
                     mutable decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth];
                     mutable next: |arms|::Frame = frame;
-                    let field_res: |named_fields|::Result = |named_fields|::parse(
+                    let field_result: |named_fields|::Result = |named_fields|::parse(
                         source,
                         stream,
                         cursor,
@@ -453,7 +456,7 @@ public machine named_pattern(
                         after_field
                     );
                     _ = |parser_state|::set_decomp(@mutable stack.match_decompositions, depth, decomp);
-                    match field_res {
+                    match field_result {
                         |named_fields|::Result::Test { field, start } -> |parser_state|::descend_field_value(stack, depth, next, field, start),
                         |named_fields|::Result::Parsed { rest } -> {
                             let pub_ok: bool8 = |named_fields|::publish(

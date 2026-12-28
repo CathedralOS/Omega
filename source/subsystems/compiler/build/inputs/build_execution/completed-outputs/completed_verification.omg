@@ -4,7 +4,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/completed_outputs/verification.rs`.
 
-use completed_manifest.omg as cm;
+use completed_manifest.omg;
 
 public const VERIFY_OK: u8 = 0u8;
 public const VERIFY_ERR_CAPACITY: u8 = 1u8;
@@ -20,10 +20,10 @@ public const VERIFY_ERR_TRUNCATED: u8 = 10u8;
 public const VERIFY_ERR_INVALID_SPAN: u8 = 11u8;
 
 public data ExpectedEntryRow [copy] {
-    key: |cm|::ByteSliceRef;
+    key: |completed_manifest|::ByteSliceRef;
     present: bool8;
     kind: u8;
-    content: |cm|::ByteSliceRef;
+    content: |completed_manifest|::ByteSliceRef;
     executable: bool8;
 }
 
@@ -35,7 +35,7 @@ public data TableBuildResult [copy] {
 public data EntryTakeResult [copy] {
     found: bool8;
     kind: u8;
-    content: |cm|::ByteSliceRef;
+    content: |completed_manifest|::ByteSliceRef;
     executable: bool8;
 }
 
@@ -71,8 +71,8 @@ data SearchSlot [copy] {
 // Returns -1 if a < b, 0 if a == b, 1 if a > b, or 2 if either span is out of bounds.
 public machine cmp_byte_refs(
     pool: @[u8],
-    left: |cm|::ByteSliceRef,
-    buffer: |cm|::ByteSliceRef
+    left: |completed_manifest|::ByteSliceRef,
+    buffer: |completed_manifest|::ByteSliceRef
 ) -> i8 {
     let outcome: i8 = match left.offset <= pool.length && buffer.offset <= pool.length {
         false -> 2i8,
@@ -147,7 +147,7 @@ machine search_expected_rows(
     pool: @[u8],
     rows: @[ExpectedEntryRow],
     byte_length: u64,
-    key: |cm|::ByteSliceRef
+    key: |completed_manifest|::ByteSliceRef
 ) -> SearchSlot
     requires byte_length <= rows.length
     ensures result.index <= byte_length
@@ -155,33 +155,33 @@ machine search_expected_rows(
     let outcome: SearchSlot = match byte_length == 0u64 {
         true -> SearchSlot { found: false, index: 0u64 },
         false -> {
-            let c0: i8 = cmp_byte_refs(pool, rows[0u64].key, key);
-            match c0 == 2i8 {
+            let comparison_byte_references_result: i8 = cmp_byte_refs(pool, rows[0u64].key, key);
+            match comparison_byte_references_result == 2i8 {
                 true -> SearchSlot { found: false, index: byte_length },
                 false -> {
-                    match c0 == 0i8 {
+                    match comparison_byte_references_result == 0i8 {
                         true -> SearchSlot { found: true, index: 0u64 },
                         false -> {
-                            match c0 > 0i8 {
+                            match comparison_byte_references_result > 0i8 {
                                 true -> SearchSlot { found: false, index: 0u64 },
                                 false -> {
-                                    let last_idx: u64 = byte_length - 1u64;
-                                    match last_idx == 0u64 {
+                                    let last_index: u64 = byte_length - 1u64;
+                                    match last_index == 0u64 {
                                         true -> SearchSlot { found: false, index: 1u64 },
                                         false -> {
-                                            let cl: i8 = cmp_byte_refs(pool, rows[last_idx].key, key);
+                                            let cl: i8 = cmp_byte_refs(pool, rows[last_index].key, key);
                                             match cl == 2i8 {
                                                 true -> SearchSlot { found: false, index: byte_length },
                                                 false -> {
                                                     match cl == 0i8 {
-                                                        true -> SearchSlot { found: true, index: last_idx },
+                                                        true -> SearchSlot { found: true, index: last_index },
                                                         false -> {
                                                             match cl < 0i8 {
                                                                 true -> SearchSlot { found: false, index: byte_length },
                                                                 false -> {
-                                                                    match last_idx == 1u64 {
+                                                                    match last_index == 1u64 {
                                                                         true -> SearchSlot { found: false, index: 1u64 },
-                                                                        false -> bsearch(pool, rows, byte_length, key, 1u64, last_idx - 1u64)
+                                                                        false -> bsearch(pool, rows, byte_length, key, 1u64, last_index - 1u64)
                                                                     }
                                                                 }
                                                             }
@@ -205,7 +205,7 @@ machine search_expected_rows(
         pool: @[u8],
         rows: @[ExpectedEntryRow],
         byte_length: u64,
-        key: |cm|::ByteSliceRef,
+        key: |completed_manifest|::ByteSliceRef,
         lo: u64,
         span: u64
     ) -> SearchSlot
@@ -253,34 +253,34 @@ machine search_expected_rows(
 }
 
 machine shift_expected_right(
-    out: @mutable [ExpectedEntryRow],
+    output: @mutable [ExpectedEntryRow],
     byte_length: u64,
     position: u64,
     current: u64,
     value: ExpectedEntryRow
 )
-    requires byte_length < out.length
+    requires byte_length < output.length
     requires position <= current
     requires current <= byte_length
     terminates by current - position
 {
     match current == position {
         true -> {
-            out[position] = value;
+            output[position] = value;
         },
         false -> {
-            out[current] = out[current - 1u64];
-            shift_expected_right(out, byte_length, position, current - 1u64, value)
+            output[current] = output[current - 1u64];
+            shift_expected_right(output, byte_length, position, current - 1u64, value)
         }
     };
 }
 
 machine ref_in_pool(
-    span: |cm|::ByteSliceRef,
-    pool_len: u64
+    span: |completed_manifest|::ByteSliceRef,
+    pool_length: u64
 ) -> bool8 {
-    transition span.offset <= pool_len {
-        true -> span.len <= pool_len - span.offset,
+    transition span.offset <= pool_length {
+        true -> span.len <= pool_length - span.offset,
         false -> false
     }
 }
@@ -289,7 +289,7 @@ machine key_seen_before_in_input(
     pool: @[u8],
     input: @[ExpectedEntryRow],
     limit: u64,
-    target_key: |cm|::ByteSliceRef,
+    target_key: |completed_manifest|::ByteSliceRef,
     index: u64
 ) -> bool8
     requires limit <= input.length
@@ -311,33 +311,33 @@ machine key_seen_before_in_input(
 machine precheck_expected_input(
     pool: @[u8],
     input: @[ExpectedEntryRow],
-    input_len: u64,
+    input_length: u64,
     index: u64,
-    rem_cap: u64
+    remaining_capacity: u64
 ) -> u8
-    requires input_len <= input.length
-    requires index <= input_len
-    terminates by input_len - index
+    requires input_length <= input.length
+    requires index <= input_length
+    terminates by input_length - index
 {
-    let outcome: u8 = match index == input_len {
+    let outcome: u8 = match index == input_length {
         true -> VERIFY_OK,
         false -> {
             let row: ExpectedEntryRow = input[index];
             match !ref_in_pool(row.key, pool.length) || !ref_in_pool(row.content, pool.length) {
                 true -> VERIFY_ERR_INVALID_SPAN,
                 false -> {
-                    match row.kind == |cm|::ENTRY_SYMLINK {
+                    match row.kind == |completed_manifest|::ENTRY_SYMLINK {
                         true -> VERIFY_ERR_SYMLINK,
                         false -> {
-                            match row.kind != |cm|::ENTRY_DIR && row.kind != |cm|::ENTRY_FILE {
+                            match row.kind != |completed_manifest|::ENTRY_DIR && row.kind != |completed_manifest|::ENTRY_FILE {
                                 true -> VERIFY_ERR_WRONG_KIND,
                                 false -> {
                                     match key_seen_before_in_input(pool, input, index, row.key, 0u64) {
-                                        true -> precheck_expected_input(pool, input, input_len, index + 1u64, rem_cap),
+                                        true -> precheck_expected_input(pool, input, input_length, index + 1u64, remaining_capacity),
                                         false -> {
-                                            match rem_cap == 0u64 {
+                                            match remaining_capacity == 0u64 {
                                                 true -> VERIFY_ERR_CAPACITY,
-                                                false -> precheck_expected_input(pool, input, input_len, index + 1u64, rem_cap - 1u64)
+                                                false -> precheck_expected_input(pool, input, input_length, index + 1u64, remaining_capacity - 1u64)
                                             }
                                         }
                                     }
@@ -459,34 +459,35 @@ public machine build_expected_entry_table(
 public machine take_expected_entry(
     pool: @[u8],
     table: @mutable [ExpectedEntryRow],
-    table_len: u64,
-    key: |cm|::ByteSliceRef
+    table_length: u64,
+    key: |completed_manifest|::ByteSliceRef
 ) -> EntryTakeResult
-    requires table_len <= table.length
+    requires table_length <= table.length
 {
-    let outcome: EntryTakeResult = match !table_strictly_sorted(pool, @table[..], table_len) {
+    let outcome: EntryTakeResult = match !table_strictly_sorted(pool, @table[..], table_length) {
         true -> EntryTakeResult {
                 found: false,
                 kind: 0u8,
-                content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
+                content: |completed_manifest|::ByteSliceRef { offset: 0u64, len: 0u64 },
                 executable: false
             },
         false -> {
-            let hit: SearchSlot = search_expected_rows(pool, @table[..], table_len, key);
-            match !hit.found || hit.index >= table_len {
+            let hit: SearchSlot = search_expected_rows(pool, @table[..], table_length, key);
+            match !hit.found || hit.index >= table_length {
                 true -> EntryTakeResult {
                         found: false,
                         kind: 0u8,
-                        content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
+                        content: |completed_manifest|::ByteSliceRef { offset: 0u64, len: 0u64 },
                         executable: false
                     },
                 false -> {
                     let row: ExpectedEntryRow = table[hit.index];
                     match !row.present {
-                        true -> EntryTakeResult {
+                        true ->
+                            EntryTakeResult {
                                 found: false,
                                 kind: 0u8,
-                                content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
+                                content: |completed_manifest|::ByteSliceRef { offset: 0u64, len: 0u64 },
                                 executable: false
                             },
                         false -> {
@@ -616,8 +617,8 @@ public machine verify_completed_file_entry(
                     match !metadata_matches_completed(classified, initial_open) {
                         true -> VERIFY_ERR_METADATA_CHANGED,
                         false -> {
-                            let mode_len_ok: bool8 = initial_open.byte_length == expected_bytes.length && is_executable_mode(initial_open) == expected_executable;
-                            match !mode_len_ok {
+                            let mode_length_ok: bool8 = initial_open.byte_length == expected_bytes.length && is_executable_mode(initial_open) == expected_executable;
+                            match !mode_length_ok {
                                 true -> VERIFY_ERR_MODE_OR_LENGTH,
                                 false -> {
                                     match initial_open.nlink != 1u64 {

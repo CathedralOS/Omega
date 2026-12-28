@@ -24,14 +24,14 @@ pub(super) fn checked_store(
             if value.access != StructuralAccess::Owned || !value.path.is_empty() {
                 return Err("a package field store needs a whole projected reference");
             }
-            let ty = argument_type(type_index, machine, value)
+            let value_type = argument_type(type_index, machine, value)
                 .ok_or("a package field store has no source type")?;
             (
                 *destination,
                 path,
                 *field,
                 Projected::Reference(value.place),
-                StructuralFieldType::Structural(ty),
+                StructuralFieldType::Structural(value_type),
             )
         }
         OperationKind::StructuralScalarFieldStore {
@@ -41,7 +41,7 @@ pub(super) fn checked_store(
             value,
             range_obligation: None,
         } => {
-            let Some(ty @ ScalarType::Callable(_)) = scalar_type(machine, *value) else {
+            let Some(value_type @ ScalarType::Callable(_)) = scalar_type(machine, *value) else {
                 return Err("a package scalar field store needs a projected callable");
             };
             (
@@ -49,7 +49,7 @@ pub(super) fn checked_store(
                 path,
                 Some(*field),
                 Projected::Descriptor(*value),
-                StructuralFieldType::Scalar(ty),
+                StructuralFieldType::Scalar(value_type),
             )
         }
         _ => return Err("a package field store site needs an ordinary field store"),

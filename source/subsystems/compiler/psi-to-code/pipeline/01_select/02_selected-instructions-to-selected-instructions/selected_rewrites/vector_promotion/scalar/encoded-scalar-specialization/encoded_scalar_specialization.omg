@@ -179,9 +179,9 @@ public machine join_const_lattice(
     left: ConstLattice,
     right: ConstLattice
 ) -> ConstLattice {
-    let outcome: ConstLattice = match left.state == LATTICE_BOTTOM {
-        true -> right,
-        false -> {
+    let outcome: ConstLattice = match left.
+    state == LATTICE_BOTTOM {
+        true -> right, false -> {
             match right.state == LATTICE_BOTTOM {
                 true -> left,
                 false -> {
@@ -192,7 +192,8 @@ public machine join_const_lattice(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -247,9 +248,9 @@ public machine join_qword_lattice(
     left: QwordLattice,
     right: QwordLattice
 ) -> QwordLattice {
-    let outcome: QwordLattice = match left.state == LATTICE_BOTTOM {
-        true -> right,
-        false -> {
+    let outcome: QwordLattice = match left.
+    state == LATTICE_BOTTOM {
+        true -> right, false -> {
             match right.state == LATTICE_BOTTOM {
                 true -> left,
                 false -> {
@@ -260,7 +261,8 @@ public machine join_qword_lattice(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -789,9 +791,9 @@ machine join_param_lattice_entry(
     key_id: u32,
     incoming_value: ConstLattice
 ) -> ParamJoinStep {
-    let outcome: ParamJoinStep = match incoming_value.state == LATTICE_BOTTOM {
-        true -> ParamJoinStep { changed: false, overflow: false },
-        false -> {
+    let outcome: ParamJoinStep = match incoming_value.
+    state == LATTICE_BOTTOM {
+        true -> ParamJoinStep { changed: false, overflow: false }, false -> {
             let entry_capacity: u64 = entries.length;
             let slot_index: u64 = find_param_lattice_slot(entries, function_index, key_id, 0u64, entry_capacity);
             match slot_index < entries.length {
@@ -818,7 +820,8 @@ machine join_param_lattice_entry(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -851,12 +854,12 @@ public machine store_overlaps_offset_range(
     let outcome: bool8 = match byte_size == 0u64 {
         true -> true,
         false -> {
-            let total_off: u64 = (origin_offset as u64) + (byte_offset as u64);
-            match byte_size <= 18446744073709551615u64 - total_off {
+            let total_offset: u64 = (origin_offset as u64) + (byte_offset as u64);
+            match byte_size <= 18446744073709551615u64 - total_offset {
                 false -> true,
                 true -> {
-                    let end: u64 = total_off + byte_size;
-                    total_off < range_end && end > range_start
+                    let end: u64 = total_offset + byte_size;
+                    total_offset < range_end && end > range_start
                 }
             }
         }
@@ -885,12 +888,12 @@ public machine is_param_node_mutated(
     function_index: u32,
     node: ParamPtrNode
 ) -> bool8 {
-    let fn_u64: u64 = function_index as u64;
+    let function_u64: u64 = function_index as u64;
     let bit: u64 = bit_u64_view(node.id);
-    let outcome: bool8 = match fn_u64 < param_mutated_masks.length && bit != 0u64 {
+    let outcome: bool8 = match function_u64 < param_mutated_masks.length && bit != 0u64 {
         false -> true,
         true -> {
-            let mask: ParamMutatedMasks = param_mutated_masks[fn_u64];
+            let mask: ParamMutatedMasks = param_mutated_masks[function_u64];
             match node.kind == 0u8 {
                 true -> (mask.entry_view & bit) != 0u64,
                 false ->
@@ -1205,8 +1208,8 @@ machine resolve_outgoing_ptr_passes_loop(
     unknown_call_sites: @[u64],
     index: u64,
     state: PtrEscapeState,
-    local_passes_out: @mutable [LocalParamPassEdge],
-    param_forwards_out: @mutable [ForwardedParamEdge]
+    local_passes_output: @mutable [LocalParamPassEdge],
+    parameter_forwards_output: @mutable [ForwardedParamEdge]
 ) -> PtrEscapeState
     requires index <= outgoing_passes.length
     terminates by outgoing_passes.length - index
@@ -1232,8 +1235,8 @@ machine resolve_outgoing_ptr_passes_loop(
                                 matched.callee_function,
                                 ParamPtrNode { kind: PARAM_NODE_INCOMING_DEREF, id: pass.argument_index },
                                 state,
-                                local_passes_out,
-                                param_forwards_out
+                                local_passes_output,
+                                parameter_forwards_output
                             ),
                         false -> mark_ptr_escaped(pass.origin, state)
                     }
@@ -1246,8 +1249,8 @@ machine resolve_outgoing_ptr_passes_loop(
                 unknown_call_sites,
                 index + 1u64,
                 next_state,
-                local_passes_out,
-                param_forwards_out
+                local_passes_output,
+                parameter_forwards_output
             )
         }
     };
@@ -1339,10 +1342,10 @@ machine escape_structural_bindings_loop(
                 _ -> {
                     // Address, ScalarReference, or unknown transport (fail-closed):
                     // escape destination AND any published local base slot.
-                    let after_dest: PtrEscapeState = mark_ptr_escaped(PtrOrigin { kind: 1u8, id: right.destination_slot, offset: 0u32 }, state);
+                    let after_destination: PtrEscapeState = mark_ptr_escaped(PtrOrigin { kind: 1u8, id: right.destination_slot, offset: 0u32 }, state);
                     match right.has_local_base {
-                        true -> mark_ptr_escaped(PtrOrigin { kind: 1u8, id: right.base_local_slot, offset: 0u32 }, after_dest),
-                        false -> after_dest
+                        true -> mark_ptr_escaped(PtrOrigin { kind: 1u8, id: right.base_local_slot, offset: 0u32 }, after_destination),
+                        false -> after_destination
                     }
                 }
             };
@@ -1373,9 +1376,9 @@ machine escape_terminator_operands_loop(
     let outcome: PtrEscapeState = match index < operands.length {
         false -> state,
         true -> {
-            let operation: TerminatorOperandEscapeRecord = operands[index];
-            let next_state: PtrEscapeState = match !operation.is_def && operation.has_ptr_origin {
-                true -> mark_ptr_escaped(operation.ptr_origin, state),
+            let operand: TerminatorOperandEscapeRecord = operands[index];
+            let next_state: PtrEscapeState = match !operand.is_def && operand.has_ptr_origin {
+                true -> mark_ptr_escaped(operand.ptr_origin, state),
                 false -> state
             };
             escape_terminator_operands_loop(operands, index + 1u64, next_state)
@@ -1465,16 +1468,16 @@ machine has_any_mutated_param(
 machine propagate_param_mutated_round(
     edges: @[ForwardedParamEdge],
     masks: @mutable [ParamMutatedMasks],
-    edge_idx: u64,
+    edge_index: u64,
     changed: bool8
 ) -> ViewPropagateStep
-    requires edge_idx <= edges.length
-    terminates by edges.length - edge_idx
+    requires edge_index <= edges.length
+    terminates by edges.length - edge_index
 {
-    let outcome: ViewPropagateStep = match edge_idx < edges.length {
+    let outcome: ViewPropagateStep = match edge_index < edges.length {
         false -> ViewPropagateStep { changed: changed, corrupt: false },
         true -> {
-            let edge: ForwardedParamEdge = edges[edge_idx];
+            let edge: ForwardedParamEdge = edges[edge_index];
             let caller_u64: u64 = edge.caller_function as u64;
             let callee_u64: u64 = edge.callee_function as u64;
             let caller_bit: u64 = bit_u64_view(edge.caller_node.id);
@@ -1492,7 +1495,7 @@ machine propagate_param_mutated_round(
                         },
                         false -> changed
                     };
-                    propagate_param_mutated_round(edges, masks, edge_idx + 1u64, next_changed)
+                    propagate_param_mutated_round(edges, masks, edge_index + 1u64, next_changed)
                 }
             }
         }
@@ -1547,26 +1550,26 @@ public machine propagate_param_mutated_at_8(
 
 machine slot_mutated_by_any_param_callee(
     pass_edges: @[LocalParamPassEdge],
-    param_mutated_masks: @[ParamMutatedMasks],
+    parameter_mutated_masks: @[ParamMutatedMasks],
     function_index: u32,
     slot_id: u32,
-    edge_idx: u64
+    edge_index: u64
 ) -> bool8
-    requires edge_idx <= pass_edges.length
-    terminates by pass_edges.length - edge_idx
+    requires edge_index <= pass_edges.length
+    terminates by pass_edges.length - edge_index
 {
-    let outcome: bool8 = match edge_idx < pass_edges.length {
+    let outcome: bool8 = match edge_index < pass_edges.length {
         false -> false,
         true -> {
-            let edge: LocalParamPassEdge = pass_edges[edge_idx];
+            let edge: LocalParamPassEdge = pass_edges[edge_index];
             let mutated: bool8 = edge.function_index == function_index && edge.slot_id == slot_id && is_param_node_mutated(
-                param_mutated_masks,
+                parameter_mutated_masks,
                 edge.callee_function,
                 edge.callee_node
             );
             match mutated {
                 true -> true,
-                false -> slot_mutated_by_any_param_callee(pass_edges, param_mutated_masks, function_index, slot_id, edge_idx + 1u64)
+                false -> slot_mutated_by_any_param_callee(pass_edges, parameter_mutated_masks, function_index, slot_id, edge_index + 1u64)
             }
         }
     };
@@ -1607,9 +1610,9 @@ public machine resolve_qword_source(
 ) -> ConstLattice
     terminates by remaining_depth
 {
-    let fn_u64: u64 = function_index as u64;
-    let is_external: bool8 = match fn_u64 < externally_callable.length {
-        true -> externally_callable[fn_u64],
+    let function_u64: u64 = function_index as u64;
+    let is_external: bool8 = match function_u64 < externally_callable.length {
+        true -> externally_callable[function_u64],
         false -> true
     };
     let outcome: ConstLattice = match source.kind == QWORD_SOURCE_CONST {
@@ -1658,7 +1661,7 @@ public machine resolve_qword_source(
                                             match source.kind == QWORD_SOURCE_LOCAL_SLOT {
                                                 false -> const_top(),
                                                 true -> {
-                                                    let slot_safe: bool8 = fn_u64 < local_safe_masks.length && (local_safe_masks[fn_u64] & bit_u64_view(source.primary_id)) != 0u64;
+                                                    let slot_safe: bool8 = function_u64 < local_safe_masks.length && (local_safe_masks[function_u64] & bit_u64_view(source.primary_id)) != 0u64;
                                                     match (remaining_depth > 0u32 && slot_safe) {
                                                         false -> const_top(),
                                                         true -> {
@@ -1820,25 +1823,25 @@ public machine resolve_ptr_deref_8(
 }
 
 machine apply_reg_arg_transfers_round(
-    reg_transfers: @[DirectCallArgTransfer],
+    register_transfers: @[DirectCallArgTransfer],
     externally_callable: @[bool8],
     local_safe_masks: @[u64],
-    param_mutated_masks: @[ParamMutatedMasks],
+    parameter_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
-    param_direct: @mutable [ParamLatticeEntry],
+    parameter_direct: @mutable [ParamLatticeEntry],
     param_deref_8: @mutable [ParamLatticeEntry],
     incoming_direct_8: @[ParamLatticeEntry],
     incoming_deref_8: @[ParamLatticeEntry],
     transfer_index: u64,
     changed: bool8
 ) -> ParamJoinStep
-    requires transfer_index <= reg_transfers.length
-    terminates by reg_transfers.length - transfer_index
+    requires transfer_index <= register_transfers.length
+    terminates by register_transfers.length - transfer_index
 {
-    let outcome: ParamJoinStep = match (transfer_index < reg_transfers.length) {
+    let outcome: ParamJoinStep = match (transfer_index < register_transfers.length) {
         false -> ParamJoinStep { changed: changed, overflow: false },
         true -> {
-            let transfer: DirectCallArgTransfer = reg_transfers[transfer_index];
+            let transfer: DirectCallArgTransfer = register_transfers[transfer_index];
             let callee_u64: u64 = transfer.callee_function as u64;
             let callee_external: bool8 = match callee_u64 < externally_callable.length {
                 true -> externally_callable[callee_u64],
@@ -1847,12 +1850,12 @@ machine apply_reg_arg_transfers_round(
             match callee_external {
                 true ->
                     apply_reg_arg_transfers_round(
-                        reg_transfers,
+                        register_transfers,
                         externally_callable,
                         local_safe_masks,
-                        param_mutated_masks,
+                        parameter_mutated_masks,
                         local_qwords,
-                        param_direct,
+                        parameter_direct,
                         param_deref_8,
                         incoming_direct_8,
                         incoming_deref_8,
@@ -1860,16 +1863,16 @@ machine apply_reg_arg_transfers_round(
                         changed
                     ),
                 false -> {
-                    let direct_val: ConstLattice = match transfer.has_direct_source {
+                    let direct_value: ConstLattice = match transfer.has_direct_source {
                         true ->
                             resolve_qword_source(
                                 transfer.caller_function,
                                 transfer.direct_source,
                                 externally_callable,
                                 local_safe_masks,
-                                param_mutated_masks,
+                                parameter_mutated_masks,
                                 local_qwords,
-                                param_direct,
+                                parameter_direct,
                                 param_deref_8,
                                 incoming_direct_8,
                                 incoming_deref_8,
@@ -1877,34 +1880,34 @@ machine apply_reg_arg_transfers_round(
                             ),
                         false -> const_top()
                     };
-                    let direct_step: ParamJoinStep = join_param_lattice_entry(param_direct, transfer.callee_function, transfer.callee_view, direct_val);
-                    let deref_val: ConstLattice = match transfer.has_ptr_origin {
+                    let direct_step: ParamJoinStep = join_param_lattice_entry(parameter_direct, transfer.callee_function, transfer.callee_view, direct_value);
+                    let deref_value: ConstLattice = match transfer.has_ptr_origin {
                         true ->
                             resolve_ptr_deref_8(
                                 transfer.caller_function,
                                 transfer.ptr_origin,
                                 externally_callable,
                                 local_safe_masks,
-                                param_mutated_masks,
+                                parameter_mutated_masks,
                                 local_qwords,
-                                param_direct,
+                                parameter_direct,
                                 param_deref_8,
                                 incoming_direct_8,
                                 incoming_deref_8
                             ),
                         false -> const_top()
                     };
-                    let deref_step: ParamJoinStep = join_param_lattice_entry(param_deref_8, transfer.callee_function, transfer.callee_view, deref_val);
+                    let deref_step: ParamJoinStep = join_param_lattice_entry(param_deref_8, transfer.callee_function, transfer.callee_view, deref_value);
                     match direct_step.overflow || deref_step.overflow {
                         true -> ParamJoinStep { changed: changed, overflow: true },
                         false ->
                             apply_reg_arg_transfers_round(
-                                reg_transfers,
+                                register_transfers,
                                 externally_callable,
                                 local_safe_masks,
-                                param_mutated_masks,
+                                parameter_mutated_masks,
                                 local_qwords,
-                                param_direct,
+                                parameter_direct,
                                 param_deref_8,
                                 incoming_direct_8,
                                 incoming_deref_8,
@@ -1923,9 +1926,9 @@ machine apply_outgoing_arg_transfers_round(
     outgoing_transfers: @[OutgoingArgTransfer],
     externally_callable: @[bool8],
     local_safe_masks: @[u64],
-    param_mutated_masks: @[ParamMutatedMasks],
+    parameter_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
-    param_direct: @[ParamLatticeEntry],
+    parameter_direct: @[ParamLatticeEntry],
     param_deref_8: @[ParamLatticeEntry],
     incoming_direct_8: @mutable [ParamLatticeEntry],
     incoming_deref_8: @mutable [ParamLatticeEntry],
@@ -1956,9 +1959,9 @@ machine apply_outgoing_arg_transfers_round(
                                         transfer.ptr_origin,
                                         externally_callable,
                                         local_safe_masks,
-                                        param_mutated_masks,
+                                        parameter_mutated_masks,
                                         local_qwords,
-                                        param_direct,
+                                        parameter_direct,
                                         param_deref_8,
                                         incoming_direct_8,
                                         incoming_deref_8
@@ -1975,9 +1978,9 @@ machine apply_outgoing_arg_transfers_round(
                                         transfer.qword_source,
                                         externally_callable,
                                         local_safe_masks,
-                                        param_mutated_masks,
+                                        parameter_mutated_masks,
                                         local_qwords,
-                                        param_direct,
+                                        parameter_direct,
                                         param_deref_8,
                                         incoming_direct_8,
                                         incoming_deref_8,
@@ -1997,9 +2000,9 @@ machine apply_outgoing_arg_transfers_round(
                         outgoing_transfers,
                         externally_callable,
                         local_safe_masks,
-                        param_mutated_masks,
+                        parameter_mutated_masks,
                         local_qwords,
-                        param_direct,
+                        parameter_direct,
                         param_deref_8,
                         incoming_direct_8,
                         incoming_deref_8,
@@ -2013,25 +2016,25 @@ machine apply_outgoing_arg_transfers_round(
 }
 
 machine poison_all_param_lattice_tables(
-    param_direct: @mutable [ParamLatticeEntry],
+    parameter_direct: @mutable [ParamLatticeEntry],
     param_deref_8: @mutable [ParamLatticeEntry],
     incoming_direct_8: @mutable [ParamLatticeEntry],
     incoming_deref_8: @mutable [ParamLatticeEntry]
 ) {
-    poison_param_lattice_table(param_direct, 0u64);
+    poison_param_lattice_table(parameter_direct, 0u64);
     poison_param_lattice_table(param_deref_8, 0u64);
     poison_param_lattice_table(incoming_direct_8, 0u64);
     poison_param_lattice_table(incoming_deref_8, 0u64);
 }
 
 machine run_interprocedural_codec_fixpoint_loop(
-    reg_transfers: @[DirectCallArgTransfer],
+    register_transfers: @[DirectCallArgTransfer],
     outgoing_transfers: @[OutgoingArgTransfer],
     externally_callable: @[bool8],
     local_safe_masks: @[u64],
-    param_mutated_masks: @[ParamMutatedMasks],
+    parameter_mutated_masks: @[ParamMutatedMasks],
     local_qwords: @[LocalQwordEntry],
-    param_direct: @mutable [ParamLatticeEntry],
+    parameter_direct: @mutable [ParamLatticeEntry],
     param_deref_8: @mutable [ParamLatticeEntry],
     incoming_direct_8: @mutable [ParamLatticeEntry],
     incoming_deref_8: @mutable [ParamLatticeEntry],
@@ -2042,53 +2045,53 @@ machine run_interprocedural_codec_fixpoint_loop(
 {
     let outcome: u32 = match (remaining_rounds > 0u32) {
         false -> {
-            poison_all_param_lattice_tables(param_direct, param_deref_8, incoming_direct_8, incoming_deref_8);
+            poison_all_param_lattice_tables(parameter_direct, param_deref_8, incoming_direct_8, incoming_deref_8);
             rounds_run
         },
         true -> {
-            let reg_step: ParamJoinStep = apply_reg_arg_transfers_round(
-                reg_transfers,
+            let register_step: ParamJoinStep = apply_reg_arg_transfers_round(
+                register_transfers,
                 externally_callable,
                 local_safe_masks,
-                param_mutated_masks,
+                parameter_mutated_masks,
                 local_qwords,
-                param_direct,
+                parameter_direct,
                 param_deref_8,
                 incoming_direct_8,
                 incoming_deref_8,
                 0u64,
                 false
             );
-            let out_step: ParamJoinStep = apply_outgoing_arg_transfers_round(
+            let output_step: ParamJoinStep = apply_outgoing_arg_transfers_round(
                 outgoing_transfers,
                 externally_callable,
                 local_safe_masks,
-                param_mutated_masks,
+                parameter_mutated_masks,
                 local_qwords,
-                param_direct,
+                parameter_direct,
                 param_deref_8,
                 incoming_direct_8,
                 incoming_deref_8,
                 0u64,
                 false
             );
-            match reg_step.overflow || out_step.overflow {
+            match register_step.overflow || output_step.overflow {
                 true -> {
-                    poison_all_param_lattice_tables(param_direct, param_deref_8, incoming_direct_8, incoming_deref_8);
+                    poison_all_param_lattice_tables(parameter_direct, param_deref_8, incoming_direct_8, incoming_deref_8);
                     rounds_run
                 },
                 false ->
-                    match reg_step.changed || out_step.changed {
+                    match register_step.changed || output_step.changed {
                         false -> rounds_run,
                         true ->
                             run_interprocedural_codec_fixpoint_loop(
-                                reg_transfers,
+                                register_transfers,
                                 outgoing_transfers,
                                 externally_callable,
                                 local_safe_masks,
-                                param_mutated_masks,
+                                parameter_mutated_masks,
                                 local_qwords,
-                                param_direct,
+                                parameter_direct,
                                 param_deref_8,
                                 incoming_direct_8,
                                 incoming_deref_8,
@@ -2180,9 +2183,10 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
         let outcome: bool8 = match index < edges.length {
             false -> true,
             true -> {
-                let prev: ForwardedViewEdge = edges[index - 1u64];
+                let previous: ForwardedViewEdge = edges[index - 1u64];
                 let current: ForwardedViewEdge = edges[index];
-                let ordered: bool8 = prev.callee_function < current.callee_function || (prev.callee_function == current.callee_function && prev.callee_view <= current.callee_view);
+                let ordered: bool8 = previous.callee_function < current.callee_function || (previous.callee_function == current.callee_function
+                    && previous.callee_view <= current.callee_view);
                 match ordered {
                     false -> false,
                     true -> edges_sorted_by_callee_view(edges, index + 1u64)
@@ -2209,7 +2213,7 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
     }
 
     machine seed_fn_bits(
-        fn_index: u32,
+        function_index: u32,
         mask: u64,
         bit_index: u64,
         wl: @mutable [ViewWorkItem],
@@ -2224,13 +2228,13 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
             true -> {
                 let bit_mask: u64 = 1u64 << bit_index;
                 match (mask & bit_mask) != 0u64 {
-                    false -> seed_fn_bits(fn_index, mask, bit_index + 1u64, wl, byte_length),
+                    false -> seed_fn_bits(function_index, mask, bit_index + 1u64, wl, byte_length),
                     true -> {
                         match byte_length < wl.length {
                             false -> ViewWorkStep { len: byte_length, overflow: true },
                             true -> {
-                                wl[byte_length] = ViewWorkItem { function_index: fn_index, view_id: bit_index as u32 };
-                                seed_fn_bits(fn_index, mask, bit_index + 1u64, wl, byte_length + 1u64)
+                                wl[byte_length] = ViewWorkItem { function_index: function_index, view_id: bit_index as u32 };
+                                seed_fn_bits(function_index, mask, bit_index + 1u64, wl, byte_length + 1u64)
                             }
                         }
                     }
@@ -2243,24 +2247,24 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
     machine seed_mutated_views(
         masks: @[u64],
         wl: @mutable [ViewWorkItem],
-        fn_index: u64,
+        function_index: u64,
         byte_length: u64
     ) -> ViewWorkStep
-        requires fn_index <= masks.length && masks.length <= FUNCTION_INDEX_EXTENT && byte_length <= wl.length
+        requires function_index <= masks.length && masks.length <= FUNCTION_INDEX_EXTENT && byte_length <= wl.length
         ensures result.len <= wl.length
-        terminates by masks.length - fn_index
+        terminates by masks.length - function_index
     {
-        let outcome: ViewWorkStep = match fn_index < masks.length {
+        let outcome: ViewWorkStep = match function_index < masks.length {
             false -> ViewWorkStep { len: byte_length, overflow: false },
             true -> {
-                let mask: u64 = masks[fn_index];
+                let mask: u64 = masks[function_index];
                 match mask == 0u64 {
-                    true -> seed_mutated_views(masks, wl, fn_index + 1u64, byte_length),
+                    true -> seed_mutated_views(masks, wl, function_index + 1u64, byte_length),
                     false -> {
-                        let step: ViewWorkStep = seed_fn_bits(fn_index as u32, mask, 0u64, wl, byte_length);
+                        let step: ViewWorkStep = seed_fn_bits(function_index as u32, mask, 0u64, wl, byte_length);
                         match step.overflow {
                             true -> step,
-                            false -> seed_mutated_views(masks, wl, fn_index + 1u64, step.len)
+                            false -> seed_mutated_views(masks, wl, function_index + 1u64, step.len)
                         }
                     }
                 }
@@ -2271,7 +2275,7 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
 
     machine lower_bound_callee_view(
         edges: @[ForwardedViewEdge],
-        callee_fn: u32,
+        callee_function: u32,
         callee_view: u32,
         low_index: u64,
         span_length: u64
@@ -2288,18 +2292,18 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
                     true -> {
                         let mid_index: u64 = low_index + half_span;
                         let edge: ForwardedViewEdge = edges[mid_index];
-                        let is_less: bool8 = edge.callee_function < callee_fn || (edge.callee_function == callee_fn && edge.callee_view < callee_view);
+                        let is_less: bool8 = edge.callee_function < callee_function || (edge.callee_function == callee_function && edge.callee_view < callee_view);
                         match is_less {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 let step_count: u64 = half_span + 1u64;
                                 let remaining_span: u64 = span_length - step_count;
                                 match next_low <= edges.length && remaining_span <= edges.length - next_low {
-                                    true -> lower_bound_callee_view(edges, callee_fn, callee_view, next_low, remaining_span),
+                                    true -> lower_bound_callee_view(edges, callee_function, callee_view, next_low, remaining_span),
                                     false -> edges.length
                                 }
                             },
-                            false -> lower_bound_callee_view(edges, callee_fn, callee_view, low_index, half_span)
+                            false -> lower_bound_callee_view(edges, callee_function, callee_view, low_index, half_span)
                         }
                     },
                     false -> low_index
@@ -2311,41 +2315,41 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
 
     machine relax_matching_callers(
         edges: @[ForwardedViewEdge],
-        callee_fn: u32,
+        callee_function: u32,
         callee_view: u32,
         cursor: u64,
         masks: @mutable [u64],
         wl: @mutable [ViewWorkItem],
-        stack_len: u64
+        stack_length: u64
     ) -> ViewWorkStep
-        requires cursor <= edges.length && stack_len <= wl.length
+        requires cursor <= edges.length && stack_length <= wl.length
         ensures result.len <= wl.length
         terminates by edges.length - cursor
     {
         let outcome: ViewWorkStep = match cursor < edges.length {
-            false -> ViewWorkStep { len: stack_len, overflow: false },
+            false -> ViewWorkStep { len: stack_length, overflow: false },
             true -> {
                 let edge: ForwardedViewEdge = edges[cursor];
-                match edge.callee_function == callee_fn && edge.callee_view == callee_view {
-                    false -> ViewWorkStep { len: stack_len, overflow: false },
+                match edge.callee_function == callee_function && edge.callee_view == callee_view {
+                    false -> ViewWorkStep { len: stack_length, overflow: false },
                     true -> {
-                        let caller_idx: u64 = edge.caller_function as u64;
+                        let caller_index: u64 = edge.caller_function as u64;
                         let caller_bit: u64 = bit_u64_view(edge.caller_view);
-                        match caller_idx < masks.length && caller_bit != 0u64 {
-                            false -> ViewWorkStep { len: stack_len, overflow: true },
+                        match caller_index < masks.length && caller_bit != 0u64 {
+                            false -> ViewWorkStep { len: stack_length, overflow: true },
                             true -> {
-                                match (masks[caller_idx] & caller_bit) == 0u64 {
-                                    false -> relax_matching_callers(edges, callee_fn, callee_view, cursor + 1u64, masks, wl, stack_len),
+                                match (masks[caller_index] & caller_bit) == 0u64 {
+                                    false -> relax_matching_callers(edges, callee_function, callee_view, cursor + 1u64, masks, wl, stack_length),
                                     true -> {
-                                        match stack_len < wl.length {
-                                            false -> ViewWorkStep { len: stack_len, overflow: true },
+                                        match stack_length < wl.length {
+                                            false -> ViewWorkStep { len: stack_length, overflow: true },
                                             true -> {
-                                                masks[caller_idx] = masks[caller_idx] | caller_bit;
-                                                wl[stack_len] = ViewWorkItem {
+                                                masks[caller_index] = masks[caller_index] | caller_bit;
+                                                wl[stack_length] = ViewWorkItem {
                                                     function_index: edge.caller_function,
                                                     view_id: edge.caller_view
                                                 };
-                                                relax_matching_callers(edges, callee_fn, callee_view, cursor + 1u64, masks, wl, stack_len + 1u64)
+                                                relax_matching_callers(edges, callee_function, callee_view, cursor + 1u64, masks, wl, stack_length + 1u64)
                                             }
                                         }
                                     }
@@ -2363,22 +2367,22 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
         edges: @[ForwardedViewEdge],
         masks: @mutable [u64],
         wl: @mutable [ViewWorkItem],
-        stack_len: u64,
+        stack_length: u64,
         budget: u64
     ) -> bool8
-        requires stack_len <= wl.length
+        requires stack_length <= wl.length
         terminates by budget
     {
-        let outcome: bool8 = match stack_len == 0u64 {
+        let outcome: bool8 = match stack_length == 0u64 {
             true -> true,
             false -> {
                 match budget == 0u64 {
                     true -> false,
                     false -> {
-                        let top: u64 = stack_len - 1u64;
+                        let top: u64 = stack_length - 1u64;
                         let item: ViewWorkItem = wl[top];
-                        let start_pos: u64 = lower_bound_callee_view(edges, item.function_index, item.view_id, 0u64, edges.length);
-                        let step: ViewWorkStep = relax_matching_callers(edges, item.function_index, item.view_id, start_pos, masks, wl, top);
+                        let start_position: u64 = lower_bound_callee_view(edges, item.function_index, item.view_id, 0u64, edges.length);
+                        let step: ViewWorkStep = relax_matching_callers(edges, item.function_index, item.view_id, start_position, masks, wl, top);
                         match step.overflow {
                             true -> false,
                             false -> drain_view_worklist(edges, masks, wl, step.len, budget - 1u64)
@@ -2524,14 +2528,14 @@ public machine propagate_direct_call_const_worklist(
             false -> {},
             true -> {
                 let edge: DirectCallParamEdge = call_edges[edge_index];
-                let caller_idx: u64 = edge.caller_function as u64;
-                let callee_idx: u64 = edge.callee_function as u64;
-                match caller_idx < fn_count && callee_idx < fn_count {
+                let caller_index: u64 = edge.caller_function as u64;
+                let callee_index: u64 = edge.callee_function as u64;
+                match caller_index < fn_count && callee_index < fn_count {
                     true -> {
-                        match !ext_flags[callee_idx] {
+                        match !ext_flags[callee_index] {
                             true -> {
-                                internal_flags[caller_idx] = true;
-                                let count_slot: u64 = caller_idx + 1u64;
+                                internal_flags[caller_index] = true;
+                                let count_slot: u64 = caller_index + 1u64;
                                 match offsets[count_slot] < call_edges.length {
                                     true -> {
                                         offsets[count_slot] = offsets[count_slot] + 1u64;
@@ -2543,9 +2547,9 @@ public machine propagate_direct_call_const_worklist(
                         };
                     },
                     false -> {
-                        match callee_idx < fn_count && !ext_flags[callee_idx] {
+                        match callee_index < fn_count && !ext_flags[callee_index] {
                             true -> {
-                                lattices[callee_idx] = const_top();
+                                lattices[callee_index] = const_top();
                             },
                             false -> {}
                         };
@@ -2559,24 +2563,24 @@ public machine propagate_direct_call_const_worklist(
     machine prefix_sum_offsets(
         offsets: @mutable [u64],
         fn_count: u64,
-        fn_index: u64,
+        function_index: u64,
         running_sum: u64
     )
-        requires fn_count <= FUNCTION_INDEX_EXTENT && offsets.length >= fn_count + 1u64 && fn_index <= fn_count
-        terminates by fn_count - fn_index
+        requires fn_count <= FUNCTION_INDEX_EXTENT && offsets.length >= fn_count + 1u64 && function_index <= fn_count
+        terminates by fn_count - function_index
     {
-        match fn_index < fn_count {
+        match function_index < fn_count {
             false -> {
                 offsets[fn_count] = running_sum;
             },
             true -> {
-                let slot_count: u64 = offsets[fn_index + 1u64];
+                let slot_count: u64 = offsets[function_index + 1u64];
                 let next_sum: u64 = match slot_count <= 18446744073709551615u64 - running_sum {
                     true -> running_sum + slot_count,
                     false -> 18446744073709551615u64
                 };
-                offsets[fn_index] = running_sum;
-                prefix_sum_offsets(offsets, fn_count, fn_index + 1u64, next_sum)
+                offsets[function_index] = running_sum;
+                prefix_sum_offsets(offsets, fn_count, function_index + 1u64, next_sum)
             }
         };
     }
@@ -2598,17 +2602,17 @@ public machine propagate_direct_call_const_worklist(
             false -> {},
             true -> {
                 let edge: DirectCallParamEdge = call_edges[edge_index];
-                let caller_idx: u64 = edge.caller_function as u64;
-                let callee_idx: u64 = edge.callee_function as u64;
-                match caller_idx < fn_count && callee_idx < fn_count {
+                let caller_index: u64 = edge.caller_function as u64;
+                let callee_index: u64 = edge.callee_function as u64;
+                match caller_index < fn_count && callee_index < fn_count {
                     true -> {
-                        match !ext_flags[callee_idx] {
+                        match !ext_flags[callee_index] {
                             true -> {
-                                let write_pos: u64 = write_cursors[caller_idx];
-                                match write_pos < csr_indices.length {
+                                let write_position: u64 = write_cursors[caller_index];
+                                match write_position < csr_indices.length {
                                     true -> {
-                                        csr_indices[write_pos] = edge_index;
-                                        write_cursors[caller_idx] = write_pos + 1u64;
+                                        csr_indices[write_position] = edge_index;
+                                        write_cursors[caller_index] = write_position + 1u64;
                                     },
                                     false -> {}
                                 };
@@ -2655,25 +2659,25 @@ public machine propagate_direct_call_const_worklist(
         internal_flags: @[bool8],
         wl: @mutable [u64],
         in_wl: @mutable [bool8],
-        fn_index: u64,
+        function_index: u64,
         tail_index: u64
     ) -> u64
         requires fn_count <= FUNCTION_INDEX_EXTENT && internal_flags.length >= fn_count
         requires wl.length >= fn_count + 1u64 && in_wl.length >= fn_count
-        requires fn_index <= fn_count && tail_index <= fn_index
+        requires function_index <= fn_count && tail_index <= function_index
         ensures result <= fn_count
-        terminates by fn_count - fn_index
+        terminates by fn_count - function_index
     {
-        let outcome: u64 = match fn_index < fn_count {
+        let outcome: u64 = match function_index < fn_count {
             false -> tail_index,
             true -> {
-                match internal_flags[fn_index] {
+                match internal_flags[function_index] {
                     true -> {
-                        wl[tail_index] = fn_index;
-                        in_wl[fn_index] = true;
-                        seed_callers(fn_count, internal_flags, wl, in_wl, fn_index + 1u64, tail_index + 1u64)
+                        wl[tail_index] = function_index;
+                        in_wl[function_index] = true;
+                        seed_callers(fn_count, internal_flags, wl, in_wl, function_index + 1u64, tail_index + 1u64)
                     },
-                    false -> seed_callers(fn_count, internal_flags, wl, in_wl, fn_index + 1u64, tail_index)
+                    false -> seed_callers(fn_count, internal_flags, wl, in_wl, function_index + 1u64, tail_index)
                 }
             }
         };
@@ -2698,34 +2702,34 @@ public machine propagate_direct_call_const_worklist(
         fn_count: u64,
         ext_flags: @[bool8],
         lattices: @mutable [ConstLattice],
-        fn_index: u64
+        function_index: u64
     )
         requires fn_count <= FUNCTION_INDEX_EXTENT && ext_flags.length >= fn_count && lattices.length >= fn_count
-        requires fn_index <= fn_count
-        terminates by fn_count - fn_index
+        requires function_index <= fn_count
+        terminates by fn_count - function_index
     {
-        match fn_index < fn_count {
+        match function_index < fn_count {
             false -> {},
             true -> {
-                match !ext_flags[fn_index] {
+                match !ext_flags[function_index] {
                     true -> {
-                        lattices[fn_index] = const_top();
+                        lattices[function_index] = const_top();
                     },
                     false -> {}
                 };
-                poison_internal_lattices(fn_count, ext_flags, lattices, fn_index + 1u64)
+                poison_internal_lattices(fn_count, ext_flags, lattices, function_index + 1u64)
             }
         };
     }
 
     machine relax_caller_edges(
         fn_count: u64,
-        caller_idx: u64,
+        caller_index: u64,
         call_edges: @[DirectCallParamEdge],
         ext_flags: @[bool8],
         lattices: @mutable [ConstLattice],
         csr_indices: @[u64],
-        edge_pos: u64,
+        edge_position: u64,
         edge_end: u64,
         wl: @mutable [u64],
         in_wl: @mutable [bool8],
@@ -2734,55 +2738,55 @@ public machine propagate_direct_call_const_worklist(
         ring_head: u64,
         ring_tail: u64
     ) -> RelaxWorklistStep
-        requires fn_count <= FUNCTION_INDEX_EXTENT && caller_idx < fn_count
+        requires fn_count <= FUNCTION_INDEX_EXTENT && caller_index < fn_count
         requires ext_flags.length >= fn_count && lattices.length >= fn_count
         requires wl.length >= fn_count + 1u64 && in_wl.length >= fn_count
         requires pops.length >= fn_count && internal_flags.length >= fn_count
-        requires edge_end <= csr_indices.length && edge_pos <= edge_end
+        requires edge_end <= csr_indices.length && edge_position <= edge_end
         requires ring_head < wl.length && ring_tail < wl.length
         ensures result.ring_tail < wl.length
-        terminates by edge_end - edge_pos
+        terminates by edge_end - edge_position
     {
-        let outcome: RelaxWorklistStep = match edge_pos < edge_end {
+        let outcome: RelaxWorklistStep = match edge_position < edge_end {
             false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
             true -> {
-                let edge_index: u64 = csr_indices[edge_pos];
+                let edge_index: u64 = csr_indices[edge_position];
                 let step: RelaxWorklistStep = match edge_index < call_edges.length {
                     false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true },
                     true -> {
                         let edge: DirectCallParamEdge = call_edges[edge_index];
-                        let callee_idx: u64 = edge.callee_function as u64;
-                        match callee_idx < fn_count {
+                        let callee_index: u64 = edge.callee_function as u64;
+                        match callee_index < fn_count {
                             false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true },
                             true -> {
-                                match ext_flags[callee_idx] {
+                                match ext_flags[callee_index] {
                                     true -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
                                     false -> {
                                         let transferred: ConstLattice = match edge.uses_caller_param {
                                             true ->
-                                                match ext_flags[caller_idx] {
+                                                match ext_flags[caller_index] {
                                                     true -> const_top(),
-                                                    false -> lattices[caller_idx]
+                                                    false -> lattices[caller_index]
                                                 },
                                             false -> edge.literal_lattice
                                         };
-                                        let previous: ConstLattice = lattices[callee_idx];
+                                        let previous: ConstLattice = lattices[callee_index];
                                         let joined: ConstLattice = join_const_lattice(previous, transferred);
                                         match !const_lattice_equal(previous, joined) {
                                             false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
                                             true -> {
-                                                lattices[callee_idx] = joined;
-                                                match internal_flags[callee_idx] && !in_wl[callee_idx] {
+                                                lattices[callee_index] = joined;
+                                                match internal_flags[callee_index] && !in_wl[callee_index] {
                                                     false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
                                                     true ->
-                                                        match pops[callee_idx] < MAX_INTERPROCEDURAL_ROUNDS {
+                                                        match pops[callee_index] < MAX_INTERPROCEDURAL_ROUNDS {
                                                             false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true },
                                                             true -> {
                                                                 let candidate_tail: u64 = advance_ring_index(ring_tail, wl.length);
                                                                 match candidate_tail != ring_head {
                                                                     true -> {
-                                                                        wl[ring_tail] = callee_idx;
-                                                                        in_wl[callee_idx] = true;
+                                                                        wl[ring_tail] = callee_index;
+                                                                        in_wl[callee_index] = true;
                                                                         RelaxWorklistStep { ring_tail: candidate_tail, failed_closed: false }
                                                                     },
                                                                     false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true }
@@ -2803,12 +2807,12 @@ public machine propagate_direct_call_const_worklist(
                     false ->
                         relax_caller_edges(
                             fn_count,
-                            caller_idx,
+                            caller_index,
                             call_edges,
                             ext_flags,
                             lattices,
                             csr_indices,
-                            edge_pos + 1u64,
+                            edge_position + 1u64,
                             edge_end,
                             wl,
                             in_wl,
@@ -2854,24 +2858,24 @@ public machine propagate_direct_call_const_worklist(
                         total_pops
                     },
                     false -> {
-                        let caller_idx: u64 = wl[ring_head];
+                        let caller_index: u64 = wl[ring_head];
                         let next_head: u64 = advance_ring_index(ring_head, wl.length);
-                        match caller_idx < fn_count {
+                        match caller_index < fn_count {
                             false -> {
                                 poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
                                 total_pops
                             },
                             true -> {
-                                in_wl[caller_idx] = false;
-                                match pops[caller_idx] >= MAX_INTERPROCEDURAL_ROUNDS {
+                                in_wl[caller_index] = false;
+                                match pops[caller_index] >= MAX_INTERPROCEDURAL_ROUNDS {
                                     true -> {
                                         poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
                                         total_pops
                                     },
                                     false -> {
-                                        pops[caller_idx] = pops[caller_idx] +% 1u32;
-                                        let edge_start: u64 = offsets[caller_idx];
-                                        let edge_end: u64 = offsets[caller_idx + 1u64];
+                                        pops[caller_index] = pops[caller_index] +% 1u32;
+                                        let edge_start: u64 = offsets[caller_index];
+                                        let edge_end: u64 = offsets[caller_index + 1u64];
                                         match edge_start <= edge_end && edge_end <= csr_indices.length {
                                             false -> {
                                                 poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
@@ -2880,7 +2884,7 @@ public machine propagate_direct_call_const_worklist(
                                             true -> {
                                                 let step: RelaxWorklistStep = relax_caller_edges(
                                                     fn_count,
-                                                    caller_idx,
+                                                    caller_index,
                                                     call_edges,
                                                     ext_flags,
                                                     lattices,
@@ -2988,9 +2992,9 @@ public machine count_vreg_defs_for_encoded_scalar(
 
     machine increment_vreg_count(
         buffer: @mutable [u32],
-        vreg_id: u32
+        virtual_register_id: u32
     ) {
-        let slot: u64 = vreg_id as u64;
+        let slot: u64 = virtual_register_id as u64;
         match slot < buffer.length {
             true -> {
                 buffer[slot] = saturating_add_u32(buffer[slot], 1u32);
@@ -3021,18 +3025,18 @@ public machine count_vreg_defs_for_encoded_scalar(
     }
 
     machine bump_vreg_list(
-        vreg_ids: @[u32],
+        virtual_register_ids: @[u32],
         buffer: @mutable [u32],
         index: u64
     )
-        requires index <= vreg_ids.length
-        terminates by vreg_ids.length - index
+        requires index <= virtual_register_ids.length
+        terminates by virtual_register_ids.length - index
     {
-        match index < vreg_ids.length {
+        match index < virtual_register_ids.length {
             false -> {},
             true -> {
-                increment_vreg_count(buffer, vreg_ids[index]);
-                bump_vreg_list(vreg_ids, buffer, index + 1u64)
+                increment_vreg_count(buffer, virtual_register_ids[index]);
+                bump_vreg_list(virtual_register_ids, buffer, index + 1u64)
             }
         };
     }
@@ -3282,13 +3286,13 @@ public machine lattice_buckets_join(
         heads: @mutable [u32],
         nodes: @mutable [LatticeBucketNode],
         node_count: u64,
-        func_idx: u64,
+        function_index: u64,
         cursor: u32,
         key: u32,
         incoming: ConstLattice,
         budget: u64
     ) -> LatticeBucketJoinOutcome
-        requires func_idx < heads.length && node_count <= nodes.length && nodes.length < 4294967295u64
+        requires function_index < heads.length && node_count <= nodes.length && nodes.length < 4294967295u64
         terminates by budget
     {
         let outcome: LatticeBucketJoinOutcome = match cursor == LATTICE_BUCKET_EMPTY {
@@ -3296,9 +3300,9 @@ public machine lattice_buckets_join(
                 match node_count < nodes.length {
                     false -> LatticeBucketJoinOutcome { ok: false, changed: false, next_node_count: node_count },
                     true -> {
-                        let prev_head: u32 = heads[func_idx];
-                        nodes[node_count] = LatticeBucketNode { key: key, value: incoming, next: prev_head };
-                        heads[func_idx] = node_count as u32;
+                        let previous_head: u32 = heads[function_index];
+                        nodes[node_count] = LatticeBucketNode { key: key, value: incoming, next: previous_head };
+                        heads[function_index] = node_count as u32;
                         LatticeBucketJoinOutcome { ok: true, changed: true, next_node_count: node_count + 1u64 }
                     }
                 }
@@ -3323,7 +3327,7 @@ public machine lattice_buckets_join(
                                             }
                                         }
                                     },
-                                    false -> walk_join(heads, nodes, node_count, func_idx, node.next, key, incoming, budget - 1u64)
+                                    false -> walk_join(heads, nodes, node_count, function_index, node.next, key, incoming, budget - 1u64)
                                 }
                             }
                         }
@@ -3447,12 +3451,12 @@ public machine set_buckets_insert(
         heads: @mutable [u32],
         nodes: @mutable [SetBucketNode],
         node_count: u64,
-        func_idx: u64,
+        function_index: u64,
         cursor: u32,
         key: u32,
         budget: u64
     ) -> SetBucketInsertOutcome
-        requires func_idx < heads.length && func_idx < 4294967295u64 && node_count <= nodes.length && nodes.length < 4294967295u64
+        requires function_index < heads.length && function_index < 4294967295u64 && node_count <= nodes.length && nodes.length < 4294967295u64
         terminates by budget
     {
         let outcome: SetBucketInsertOutcome = match cursor == LATTICE_BUCKET_EMPTY {
@@ -3460,9 +3464,13 @@ public machine set_buckets_insert(
                 match node_count < nodes.length {
                     false -> SetBucketInsertOutcome { ok: false, inserted: false, next_node_count: node_count },
                     true -> {
-                        let prev_head: u32 = heads[func_idx];
-                        nodes[node_count] = SetBucketNode { func_idx: func_idx as u32, key: key, next: prev_head };
-                        heads[func_idx] = node_count as u32;
+                        let previous_head: u32 = heads[function_index];
+                        nodes[node_count] = SetBucketNode {
+                            func_idx: function_index as u32,
+                            key: key,
+                            next: previous_head
+                        };
+                        heads[function_index] = node_count as u32;
                         SetBucketInsertOutcome { ok: true, inserted: true, next_node_count: node_count + 1u64 }
                     }
                 }
@@ -3478,7 +3486,7 @@ public machine set_buckets_insert(
                                 let node: SetBucketNode = nodes[index];
                                 match node.key == key {
                                     true -> SetBucketInsertOutcome { ok: true, inserted: false, next_node_count: node_count },
-                                    false -> walk_insert(heads, nodes, node_count, func_idx, node.next, key, budget - 1u64)
+                                    false -> walk_insert(heads, nodes, node_count, function_index, node.next, key, budget - 1u64)
                                 }
                             }
                         }

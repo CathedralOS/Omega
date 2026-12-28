@@ -3,7 +3,7 @@
 // `crash_routes.rs`, and `quotients.rs`.
 
 use error.omg as err;
-use wire.omg as w;
+use wire.omg;
 
 public const ACCESS_OWNED: u8 = 1u8;
 public const ACCESS_SHARED_BORROW: u8 = 2u8;
@@ -84,33 +84,33 @@ public data ReadQuotientAdaptationResult {
 
 public machine decode_structural_access_tag(
     tag: u8
-) -> |w|::ReadU8Result {
+) -> |wire|::ReadU8Result {
     transition tag >= ACCESS_OWNED && tag <= ACCESS_WRITE_ONLY_BORROW {
-        true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
-        _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+        true -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
+        _ -> |wire|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
     }
 }
 
 public machine decode_multiplicity_tag(
     tag: u8
-) -> |w|::ReadU8Result {
+) -> |wire|::ReadU8Result {
     transition tag >= MULTIPLICITY_UNRESTRICTED && tag <= MULTIPLICITY_LINEAR {
-        true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
-        _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+        true -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
+        _ -> |wire|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
     }
 }
 
 public machine decode_crash_cause_tag(
     tag: u8
-) -> |w|::ReadU8Result {
+) -> |wire|::ReadU8Result {
     transition tag == CRASH_CAUSE_TRAP || tag == CRASH_CAUSE_ABORT {
-        true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
-        _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+        true -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
+        _ -> |wire|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
     }
 }
 
 machine read_digest_bytes(
-    reader: @mutable |w|::WireReader,
+    reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     out: @mutable [u8; 32]
 ) -> u8 {
@@ -149,150 +149,150 @@ machine read_digest_bytes(
 }
 
 public machine encode_access_view_input(
-    wr: @mutable |w|::WireWriter,
+    wr: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     record: @AccessViewInputRecord
 ) -> u8 {
-    let s0: u8 = |w|::write_id(wr, buffer, record.machine_id);
-    let s1: u8 = match s0 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.position),
-        _ -> s0
+    let machine_id_write_status: u8 = |wire|::write_id(wr, buffer, record.machine_id);
+    let u32_write_status: u8 = match machine_id_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.position),
+        _ -> machine_id_write_status
     };
-    let s2: u8 = match s1 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.runtime_position),
-        _ -> s1
+    let runtime_position_write_status: u8 = match u32_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.runtime_position),
+        _ -> u32_write_status
     };
-    let s3: u8 = match s2 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.carrier_identity),
-        _ -> s2
+    let carrier_identity_write_status: u8 = match runtime_position_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.carrier_identity),
+        _ -> runtime_position_write_status
     };
-    let s4: u8 = match s3 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.source_machine_identity),
-        _ -> s3
+    let source_machine_identity_write_status: u8 = match carrier_identity_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.source_machine_identity),
+        _ -> carrier_identity_write_status
     };
-    let s5: u8 = match s4 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.source_state_identity),
-        _ -> s4
+    let source_state_identity_write_status: u8 = match source_machine_identity_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.source_state_identity),
+        _ -> source_machine_identity_write_status
     };
-    let s6: u8 = match s5 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.source_parameter_identity),
-        _ -> s5
+    let source_parameter_identity_write_status: u8 = match source_state_identity_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.source_parameter_identity),
+        _ -> source_state_identity_write_status
     };
-    let s7: u8 = match s6 == |err|::CODEC_OK {
+    let access_write_status: u8 = match source_parameter_identity_write_status == |err|::CODEC_OK {
         true ->
             match decode_structural_access_tag(record.access).status == |err|::CODEC_OK {
-                true -> |w|::write_u8(wr, buffer, record.access),
+                true -> |wire|::write_u8(wr, buffer, record.access),
                 _ -> |err|::CODEC_ERR_INVALID_TAG
             },
-        _ -> s6
+        _ -> source_parameter_identity_write_status
     };
-    let s8: u8 = match s7 == |err|::CODEC_OK {
-        true -> |w|::write_bool(wr, buffer, record.binding_is_const),
-        _ -> s7
+    let binding_is_const_write_status: u8 = match access_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_bool(wr, buffer, record.binding_is_const),
+        _ -> access_write_status
     };
-    let s9: u8 = match s8 == |err|::CODEC_OK {
-        true -> |w|::write_bool(wr, buffer, record.binding_is_mutable),
-        _ -> s8
+    let binding_is_mutable_write_status: u8 = match binding_is_const_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_bool(wr, buffer, record.binding_is_mutable),
+        _ -> binding_is_const_write_status
     };
-    let s10: u8 = match s9 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.view_identity),
-        _ -> s9
+    let view_identity_write_status: u8 = match binding_is_mutable_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.view_identity),
+        _ -> binding_is_mutable_write_status
     };
-    let s11: u8 = match s10 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.policy_identity),
-        _ -> s10
+    let policy_identity_write_status: u8 = match view_identity_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.policy_identity),
+        _ -> view_identity_write_status
     };
-    let s12: u8 = match s11 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.policy_plan_machine_identity),
-        _ -> s11
+    let policy_plan_machine_identity_write_status: u8 = match policy_identity_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.policy_plan_machine_identity),
+        _ -> policy_identity_write_status
     };
-    let s13: u8 = match s12 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.schema_identity),
-        _ -> s12
+    let schema_identity_write_status: u8 = match policy_plan_machine_identity_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.schema_identity),
+        _ -> policy_plan_machine_identity_write_status
     };
-    let s14: u8 = match s13 == |err|::CODEC_OK {
-        true -> |w|::write_u64(wr, buffer, record.placement_report_fingerprint),
-        _ -> s13
+    let placement_report_fingerprint_write_status: u8 = match schema_identity_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u64(wr, buffer, record.placement_report_fingerprint),
+        _ -> schema_identity_write_status
     };
-    transition s14 == |err|::CODEC_OK {
-        true -> |w|::write_bytes(wr, buffer, @record.placement_commitment[..]),
-        _ -> s14
+    transition placement_report_fingerprint_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_bytes(wr, buffer, @record.placement_commitment[..]),
+        _ -> placement_report_fingerprint_write_status
     }
 }
 
 public machine decode_access_view_input(
-    rd: @mutable |w|::WireReader,
+    rd: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadAccessViewInputResult {
     let zero_digest: [u8; 32] = "00000000000000000000000000000000";
-    let r_mid: |w|::ReadU64Result = |w|::read_id(rd, bytes);
-    let r_pos: |w|::ReadU32Result = match r_mid.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_mid.status, value: 0u32 }
+    let r_mid: |wire|::ReadU64Result = |wire|::read_id(rd, bytes);
+    let r_pos: |wire|::ReadU32Result = match r_mid.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_mid.status, value: 0u32 }
     };
-    let r_rpos: |w|::ReadU32Result = match r_pos.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_pos.status, value: 0u32 }
+    let r_rpos: |wire|::ReadU32Result = match r_pos.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_pos.status, value: 0u32 }
     };
-    let r_car: |w|::ReadU32Result = match r_rpos.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_rpos.status, value: 0u32 }
+    let r_car: |wire|::ReadU32Result = match r_rpos.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_rpos.status, value: 0u32 }
     };
-    let r_sm: |w|::ReadU32Result = match r_car.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_car.status, value: 0u32 }
+    let r_sm: |wire|::ReadU32Result = match r_car.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_car.status, value: 0u32 }
     };
-    let r_ss: |w|::ReadU32Result = match r_sm.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_sm.status, value: 0u32 }
+    let r_ss: |wire|::ReadU32Result = match r_sm.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_sm.status, value: 0u32 }
     };
-    let r_sp: |w|::ReadU32Result = match r_ss.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_ss.status, value: 0u32 }
+    let r_sp: |wire|::ReadU32Result = match r_ss.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_ss.status, value: 0u32 }
     };
-    let r_acc_raw: |w|::ReadU8Result = match r_sp.status == |err|::CODEC_OK {
-        true -> |w|::read_u8(rd, bytes),
-        _ -> |w|::ReadU8Result { status: r_sp.status, value: 0u8 }
+    let raw_access_tag_read: |wire|::ReadU8Result = match r_sp.status == |err|::CODEC_OK {
+        true -> |wire|::read_u8(rd, bytes),
+        _ -> |wire|::ReadU8Result { status: r_sp.status, value: 0u8 }
     };
-    let r_acc: |w|::ReadU8Result = match r_acc_raw.status == |err|::CODEC_OK {
-        true -> decode_structural_access_tag(r_acc_raw.value),
-        _ -> r_acc_raw
+    let r_acc: |wire|::ReadU8Result = match raw_access_tag_read.status == |err|::CODEC_OK {
+        true -> decode_structural_access_tag(raw_access_tag_read.value),
+        _ -> raw_access_tag_read
     };
-    let r_const: |w|::ReadBoolResult = match r_acc.status == |err|::CODEC_OK {
-        true -> |w|::read_bool(rd, bytes),
-        _ -> |w|::ReadBoolResult { status: r_acc.status, value: false }
+    let r_const: |wire|::ReadBoolResult = match r_acc.status == |err|::CODEC_OK {
+        true -> |wire|::read_bool(rd, bytes),
+        _ -> |wire|::ReadBoolResult { status: r_acc.status, value: false }
     };
-    let r_mut: |w|::ReadBoolResult = match r_const.status == |err|::CODEC_OK {
-        true -> |w|::read_bool(rd, bytes),
-        _ -> |w|::ReadBoolResult { status: r_const.status, value: false }
+    let r_mut: |wire|::ReadBoolResult = match r_const.status == |err|::CODEC_OK {
+        true -> |wire|::read_bool(rd, bytes),
+        _ -> |wire|::ReadBoolResult { status: r_const.status, value: false }
     };
-    let r_view: |w|::ReadU32Result = match r_mut.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_mut.status, value: 0u32 }
+    let r_view: |wire|::ReadU32Result = match r_mut.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_mut.status, value: 0u32 }
     };
-    let r_pol: |w|::ReadU32Result = match r_view.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_view.status, value: 0u32 }
+    let r_pol: |wire|::ReadU32Result = match r_view.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_view.status, value: 0u32 }
     };
-    let r_ppm: |w|::ReadU32Result = match r_pol.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_pol.status, value: 0u32 }
+    let r_ppm: |wire|::ReadU32Result = match r_pol.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_pol.status, value: 0u32 }
     };
-    let r_sch: |w|::ReadU32Result = match r_ppm.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r_ppm.status, value: 0u32 }
+    let r_sch: |wire|::ReadU32Result = match r_ppm.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: r_ppm.status, value: 0u32 }
     };
-    let r_fp: |w|::ReadU64Result = match r_sch.status == |err|::CODEC_OK {
-        true -> |w|::read_u64(rd, bytes),
-        _ -> |w|::ReadU64Result { status: r_sch.status, value: 0u64 }
+    let r_fp: |wire|::ReadU64Result = match r_sch.status == |err|::CODEC_OK {
+        true -> |wire|::read_u64(rd, bytes),
+        _ -> |wire|::ReadU64Result { status: r_sch.status, value: 0u64 }
     };
     mutable digest: [u8; 32] = zero_digest;
-    let st: u8 = match r_fp.status == |err|::CODEC_OK {
+    let read_digest_bytes_status: u8 = match r_fp.status == |err|::CODEC_OK {
         true -> read_digest_bytes(rd, bytes, @mutable digest),
         _ -> r_fp.status
     };
     ReadAccessViewInputResult {
-        status: st,
+        status: read_digest_bytes_status,
         record: AccessViewInputRecord {
             machine_id: r_mid.value,
             position: r_pos.value,
@@ -315,59 +315,59 @@ public machine decode_access_view_input(
 }
 
 public machine encode_quotient_adaptation(
-    wr: @mutable |w|::WireWriter,
+    wr: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     record: @QuotientAdaptationRecord
 ) -> u8 {
-    let s0: u8 = |w|::write_id(wr, buffer, record.machine_id);
-    let s1: u8 = match s0 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buffer, record.copy_id),
-        _ -> s0
+    let machine_id_write_status: u8 = |wire|::write_id(wr, buffer, record.machine_id);
+    let copy_id_write_status: u8 = match machine_id_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_id(wr, buffer, record.copy_id),
+        _ -> machine_id_write_status
     };
-    let s2: u8 = match s1 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buffer, record.source_id),
-        _ -> s1
+    let source_id_write_status: u8 = match copy_id_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_id(wr, buffer, record.source_id),
+        _ -> copy_id_write_status
     };
-    let s3: u8 = match s2 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buffer, record.result_id),
-        _ -> s2
+    let result_id_write_status: u8 = match source_id_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_id(wr, buffer, record.result_id),
+        _ -> source_id_write_status
     };
-    let s4: u8 = match s3 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buffer, record.source_type),
-        _ -> s3
+    let source_type_write_status: u8 = match result_id_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_id(wr, buffer, record.source_type),
+        _ -> result_id_write_status
     };
-    let s5: u8 = match s4 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buffer, record.result_type),
-        _ -> s4
+    let result_type_write_status: u8 = match source_type_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_id(wr, buffer, record.result_type),
+        _ -> source_type_write_status
     };
-    let s6: u8 = match s5 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buffer, record.representation),
-        _ -> s5
+    let representation_write_status: u8 = match result_type_write_status == |err|::CODEC_OK {
+        true -> |wire|::write_u32(wr, buffer, record.representation),
+        _ -> result_type_write_status
     };
-    let outcome: u8 = match s6 != |err|::CODEC_OK {
-        true -> s6,
+    let outcome: u8 = match representation_write_status != |err|::CODEC_OK {
+        true -> representation_write_status,
         _ ->
             match record.license_tag == QUOTIENT_LICENSE_MINT {
-                true -> |w|::write_u8(wr, buffer, QUOTIENT_LICENSE_MINT),
+                true -> |wire|::write_u8(wr, buffer, QUOTIENT_LICENSE_MINT),
                 _ ->
                     match record.license_tag == QUOTIENT_LICENSE_INPUT {
                         true -> {
-                            let l0: u8 = |w|::write_u8(wr, buffer, QUOTIENT_LICENSE_INPUT);
-                            let l1: u8 = match l0 == |err|::CODEC_OK {
-                                true -> |w|::write_u32(wr, buffer, record.license_operation),
+                            let l0: u8 = |wire|::write_u8(wr, buffer, QUOTIENT_LICENSE_INPUT);
+                            let license_operation_write_status: u8 = match l0 == |err|::CODEC_OK {
+                                true -> |wire|::write_u32(wr, buffer, record.license_operation),
                                 _ -> l0
                             };
-                            match l1 == |err|::CODEC_OK {
-                                true -> |w|::write_u32(wr, buffer, record.license_position),
-                                _ -> l1
+                            match license_operation_write_status == |err|::CODEC_OK {
+                                true -> |wire|::write_u32(wr, buffer, record.license_position),
+                                _ -> license_operation_write_status
                             }
                         },
                         _ ->
                             match record.license_tag == QUOTIENT_LICENSE_RESULT {
                                 true -> {
-                                    let l0: u8 = |w|::write_u8(wr, buffer, QUOTIENT_LICENSE_RESULT);
+                                    let l0: u8 = |wire|::write_u8(wr, buffer, QUOTIENT_LICENSE_RESULT);
                                     match l0 == |err|::CODEC_OK {
-                                        true -> |w|::write_u32(wr, buffer, record.license_operation),
+                                        true -> |wire|::write_u32(wr, buffer, record.license_operation),
                                         _ -> l0
                                     }
                                 },
@@ -380,37 +380,37 @@ public machine encode_quotient_adaptation(
 }
 
 public machine decode_quotient_adaptation(
-    rd: @mutable |w|::WireReader,
+    rd: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadQuotientAdaptationResult {
-    let first_value: |w|::ReadU64Result = |w|::read_id(rd, bytes);
-    let second_value: |w|::ReadU64Result = match first_value.status == |err|::CODEC_OK {
-        true -> |w|::read_id(rd, bytes),
-        _ -> |w|::ReadU64Result { status: first_value.status, value: 0u64 }
+    let machine_id_read: |wire|::ReadU64Result = |wire|::read_id(rd, bytes);
+    let copy_id_read: |wire|::ReadU64Result = match machine_id_read.status == |err|::CODEC_OK {
+        true -> |wire|::read_id(rd, bytes),
+        _ -> |wire|::ReadU64Result { status: machine_id_read.status, value: 0u64 }
     };
-    let r2: |w|::ReadU64Result = match second_value.status == |err|::CODEC_OK {
-        true -> |w|::read_id(rd, bytes),
-        _ -> |w|::ReadU64Result { status: second_value.status, value: 0u64 }
+    let source_id_read: |wire|::ReadU64Result = match copy_id_read.status == |err|::CODEC_OK {
+        true -> |wire|::read_id(rd, bytes),
+        _ -> |wire|::ReadU64Result { status: copy_id_read.status, value: 0u64 }
     };
-    let r3: |w|::ReadU64Result = match r2.status == |err|::CODEC_OK {
-        true -> |w|::read_id(rd, bytes),
-        _ -> |w|::ReadU64Result { status: r2.status, value: 0u64 }
+    let result_id_read: |wire|::ReadU64Result = match source_id_read.status == |err|::CODEC_OK {
+        true -> |wire|::read_id(rd, bytes),
+        _ -> |wire|::ReadU64Result { status: source_id_read.status, value: 0u64 }
     };
-    let r4: |w|::ReadU64Result = match r3.status == |err|::CODEC_OK {
-        true -> |w|::read_id(rd, bytes),
-        _ -> |w|::ReadU64Result { status: r3.status, value: 0u64 }
+    let source_type_read: |wire|::ReadU64Result = match result_id_read.status == |err|::CODEC_OK {
+        true -> |wire|::read_id(rd, bytes),
+        _ -> |wire|::ReadU64Result { status: result_id_read.status, value: 0u64 }
     };
-    let r5: |w|::ReadU64Result = match r4.status == |err|::CODEC_OK {
-        true -> |w|::read_id(rd, bytes),
-        _ -> |w|::ReadU64Result { status: r4.status, value: 0u64 }
+    let result_type_read: |wire|::ReadU64Result = match source_type_read.status == |err|::CODEC_OK {
+        true -> |wire|::read_id(rd, bytes),
+        _ -> |wire|::ReadU64Result { status: source_type_read.status, value: 0u64 }
     };
-    let r6: |w|::ReadU32Result = match r5.status == |err|::CODEC_OK {
-        true -> |w|::read_u32(rd, bytes),
-        _ -> |w|::ReadU32Result { status: r5.status, value: 0u32 }
+    let representation_read: |wire|::ReadU32Result = match result_type_read.status == |err|::CODEC_OK {
+        true -> |wire|::read_u32(rd, bytes),
+        _ -> |wire|::ReadU32Result { status: result_type_read.status, value: 0u32 }
     };
-    let rtag: |w|::ReadU8Result = match r6.status == |err|::CODEC_OK {
-        true -> |w|::read_u8(rd, bytes),
-        _ -> |w|::ReadU8Result { status: r6.status, value: 0u8 }
+    let rtag: |wire|::ReadU8Result = match representation_read.status == |err|::CODEC_OK {
+        true -> |wire|::read_u8(rd, bytes),
+        _ -> |wire|::ReadU8Result { status: representation_read.status, value: 0u8 }
     };
     let outcome: ReadQuotientAdaptationResult = match rtag.status != |err|::CODEC_OK {
         true ->
@@ -435,13 +435,13 @@ public machine decode_quotient_adaptation(
                     ReadQuotientAdaptationResult {
                         status: |err|::CODEC_OK,
                         record: QuotientAdaptationRecord {
-                            machine_id: first_value.value,
-                            copy_id: second_value.value,
-                            source_id: r2.value,
-                            result_id: r3.value,
-                            source_type: r4.value,
-                            result_type: r5.value,
-                            representation: r6.value,
+                            machine_id: machine_id_read.value,
+                            copy_id: copy_id_read.value,
+                            source_id: source_id_read.value,
+                            result_id: result_id_read.value,
+                            source_type: source_type_read.value,
+                            result_type: result_type_read.value,
+                            representation: representation_read.value,
                             license_tag: QUOTIENT_LICENSE_MINT,
                             license_operation: 0u32,
                             license_position: 0u32
@@ -450,21 +450,21 @@ public machine decode_quotient_adaptation(
                 _ ->
                     match rtag.value == QUOTIENT_LICENSE_INPUT {
                         true -> {
-                            let rop: |w|::ReadU32Result = |w|::read_u32(rd, bytes);
-                            let rpos: |w|::ReadU32Result = match rop.status == |err|::CODEC_OK {
-                                true -> |w|::read_u32(rd, bytes),
-                                _ -> |w|::ReadU32Result { status: rop.status, value: 0u32 }
+                            let rop: |wire|::ReadU32Result = |wire|::read_u32(rd, bytes);
+                            let rpos: |wire|::ReadU32Result = match rop.status == |err|::CODEC_OK {
+                                true -> |wire|::read_u32(rd, bytes),
+                                _ -> |wire|::ReadU32Result { status: rop.status, value: 0u32 }
                             };
                             ReadQuotientAdaptationResult {
                                 status: rpos.status,
                                 record: QuotientAdaptationRecord {
-                                    machine_id: first_value.value,
-                                    copy_id: second_value.value,
-                                    source_id: r2.value,
-                                    result_id: r3.value,
-                                    source_type: r4.value,
-                                    result_type: r5.value,
-                                    representation: r6.value,
+                                    machine_id: machine_id_read.value,
+                                    copy_id: copy_id_read.value,
+                                    source_id: source_id_read.value,
+                                    result_id: result_id_read.value,
+                                    source_type: source_type_read.value,
+                                    result_type: result_type_read.value,
+                                    representation: representation_read.value,
                                     license_tag: QUOTIENT_LICENSE_INPUT,
                                     license_operation: rop.value,
                                     license_position: rpos.value
@@ -474,17 +474,17 @@ public machine decode_quotient_adaptation(
                         _ ->
                             match rtag.value == QUOTIENT_LICENSE_RESULT {
                                 true -> {
-                                    let rop: |w|::ReadU32Result = |w|::read_u32(rd, bytes);
+                                    let rop: |wire|::ReadU32Result = |wire|::read_u32(rd, bytes);
                                     ReadQuotientAdaptationResult {
                                         status: rop.status,
                                         record: QuotientAdaptationRecord {
-                                            machine_id: first_value.value,
-                                            copy_id: second_value.value,
-                                            source_id: r2.value,
-                                            result_id: r3.value,
-                                            source_type: r4.value,
-                                            result_type: r5.value,
-                                            representation: r6.value,
+                                            machine_id: machine_id_read.value,
+                                            copy_id: copy_id_read.value,
+                                            source_id: source_id_read.value,
+                                            result_id: result_id_read.value,
+                                            source_type: source_type_read.value,
+                                            result_type: result_type_read.value,
+                                            representation: representation_read.value,
                                             license_tag: QUOTIENT_LICENSE_RESULT,
                                             license_operation: rop.value,
                                             license_position: 0u32

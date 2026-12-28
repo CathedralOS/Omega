@@ -505,12 +505,21 @@ impl<'a> Expressions<'a> {
                     selected_instructions::ShiftedAluOp::BitwiseOr => Binary::Or,
                     selected_instructions::ShiftedAluOp::BitwiseXor => Binary::Xor,
                 };
-                let rhs = self.input(row, 1)?;
-                let lhs = self.input(row, 0)?;
+                let right_operand = self.input(row, 1)?;
+                let left_operand = self.input(row, 0)?;
                 if narrow {
-                    Expr::binary(alu, lhs, Expr::shifted_word(rhs, *shift_kind, *shift)).low_word()
+                    Expr::binary(
+                        alu,
+                        left_operand,
+                        Expr::shifted_word(right_operand, *shift_kind, *shift),
+                    )
+                    .low_word()
                 } else {
-                    Expr::binary(alu, lhs, Expr::shifted(rhs, *shift_kind, *shift))
+                    Expr::binary(
+                        alu,
+                        left_operand,
+                        Expr::shifted(right_operand, *shift_kind, *shift),
+                    )
                 }
             }
             Kind::BitwiseAndI64 => self.binary(row, Binary::And)?,

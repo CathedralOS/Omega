@@ -3,25 +3,25 @@
 // `declarations/`, `package/`, and `source/`.
 // (`build_execution/build-execution-inputs` depends on `build_inputs`.)
 
-use {compiler_build_inputs_build_observations}/restricted_requests.omg as bi_obs;
-use {compiler_build_inputs_build_value}/cpu_features.omg as bi_val;
+use {compiler_build_inputs_build_observations}/restricted_requests.omg;
+use {compiler_build_inputs_build_value}/cpu_features.omg;
 use {build_inputs_completed_outputs}/completed_manifest.omg as bi_comp;
 use {build_inputs_filesystem_runtime}/descriptors_mapped_and_staging.omg as bi_fsrt;
 use {build_inputs_filesystem_scope}/delegated_and_successor.omg as bi_fssc;
 use {output_custody_and_obligations}/obligations_runtime.omg as bi_cust;
-use {build_inputs_product_queries}/product_queries.omg as bi_pq;
+use {build_inputs_product_queries}/product_queries.omg;
 use {build_inputs_program_launch}/program_launch.omg as bi_launch;
 use {build_inputs_declarations_and_library}/build_declarations.omg as bi_decl;
 use {build_inputs_package_bundled_record}/package_input_errors.omg as bi_brec;
-use {build_inputs_package_compilation_inputs}/package_inputs_core.omg as bi_cin;
+use {build_inputs_package_compilation_inputs}/package_inputs_core.omg;
 use {build_package_entries_and_bindings}/package_bindings.omg as bi_ebind;
-use {provider_and_native_bindings}/provider_selections.omg as bi_pnb;
-use {build_provider_identity_and_defaults}/provider_identity_and_defaults.omg as bi_pid;
+use {provider_and_native_bindings}/provider_selections.omg;
+use {build_provider_identity_and_defaults}/provider_identity_and_defaults.omg;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as bi_selg;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as bi_anon;
-use {compiler_build_inputs_core_artifact_store}/declaration_queries.omg as bi_cas;
-use {build_inputs_import_resolution}/import_bindings.omg as bi_imp;
-use {build_inputs_logical_inventory_and_assembly}/logical_inventory.omg as bi_inv;
+use {compiler_build_inputs_core_artifact_store}/declaration_queries.omg;
+use {build_inputs_import_resolution}/import_bindings.omg;
+use {build_inputs_logical_inventory_and_assembly}/logical_inventory.omg;
 use {compiler_build_inputs_source_consumption}/source_provenance.omg as bi_cons;
 use {build_inputs_source_entry_and_canonical_fs}/canonical_fs.omg as bi_entfs;
 use {build_inputs_source_frontier_and_file_read}/source_frontier.omg as bi_front;
@@ -31,12 +31,12 @@ use {build_inputs_source_snapshot}/source_snapshot_core.omg as bi_snap;
 public machine inputs_snapshot_capture_mode(
     dependency_activation: bool8
 ) -> u8 {
-    |bi_obs|::snapshot_capture_for_activation(dependency_activation)
+    |restricted_requests|::snapshot_capture_for_activation(dependency_activation)
 }
 
 public machine inputs_cpu_feature_profile_count(
 ) -> u64 {
-    |bi_val|::initial_cpu_feature_profile_count()
+    |cpu_features|::initial_cpu_feature_profile_count()
 }
 
 public machine inputs_completed_content_identity(
@@ -71,7 +71,7 @@ public machine inputs_validate_frontier_entry(
     is_installed_source: bool8,
     is_foreign_dep_build_file: bool8
 ) -> u8 {
-    |bi_pq|::validate_query_frontier_entry(|bi_pq|::FrontierEntryCheck {
+    |product_queries|::validate_query_frontier_entry(|product_queries|::FrontierEntryCheck {
         is_under_default_root: is_under_default_root,
         is_in_query_graph: is_in_query_graph,
         is_under_core_root: is_under_core_root,
@@ -101,11 +101,15 @@ public machine inputs_package_error_category(
 public machine inputs_package_name_spans_equal(
     pool: @[u8],
     a_off: u64,
-    a_len: u64,
+    left_length: u64,
     b_off: u64,
-    b_len: u64
+    right_length: u64
 ) -> bool8 {
-    |bi_cin|::name_spans_equal(pool, |bi_cin|::NameSpan { offset: a_off, len: a_len }, |bi_cin|::NameSpan { offset: b_off, len: b_len })
+    |package_inputs_core|::name_spans_equal(
+        pool,
+        |package_inputs_core|::NameSpan { offset: a_off, len: left_length },
+        |package_inputs_core|::NameSpan { offset: b_off, len: right_length }
+    )
 }
 
 public machine inputs_resolve_binding_metadata_source(
@@ -137,16 +141,16 @@ public machine inputs_collect_single_provider_seed(
     subject_is_base: bool8,
     provider_is_base: bool8
 ) -> u64 {
-    let entries: [|bi_pnb|::ProviderSeedEntry; 1] = [|bi_pnb|::ProviderSeedEntry { subject_path_id: subject_path_id, provider_path_id: provider_path_id, subject_is_base: subject_is_base, provider_is_base: provider_is_base, has_dep_alias: false }];
+    let entries: [|provider_selections|::ProviderSeedEntry; 1] = [|provider_selections|::ProviderSeedEntry { subject_path_id: subject_path_id, provider_path_id: provider_path_id, subject_is_base: subject_is_base, provider_is_base: provider_is_base, has_dep_alias: false }];
     let selected: [u32; 1] = [subject_path_id];
-    mutable out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    |bi_pnb|::collect_reached_source_seeds(@entries[..], false, @selected[..], @mutable out[..])
+    mutable output: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    |provider_selections|::collect_reached_source_seeds(@entries[..], false, @selected[..], @mutable output[..])
 }
 
 public machine inputs_encode_decl_kind_tag(
     kind_code: u8
 ) -> u8 {
-    |bi_pid|::encode_declaration_kind_tag(kind_code)
+    |provider_identity_and_defaults|::encode_declaration_kind_tag(kind_code)
 }
 
 public machine inputs_contract_closure_len(
@@ -165,14 +169,14 @@ public machine inputs_anon_metadata_row_ceiling_ok(
 public machine inputs_dedup_target_profiles_count(
     profiles: @[u8]
 ) -> u64 {
-    mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    |bi_cas|::dedup_source_target_profiles(profiles, @mutable out[..])
+    mutable output_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |declaration_queries|::dedup_source_target_profiles(profiles, @mutable output_bytes[..])
 }
 
 public machine inputs_import_scope_order(
     scope: u8
 ) -> u8 {
-    |bi_imp|::scope_order(scope)
+    |import_bindings|::scope_order(scope)
 }
 
 public machine inputs_has_omg_extension(
@@ -180,7 +184,7 @@ public machine inputs_has_omg_extension(
     offset: u64,
     length: u64
 ) -> bool8 {
-    |bi_inv|::has_omg_extension(pool, |bi_inv|::TextSpan { offset: offset, len: length })
+    |logical_inventory|::has_omg_extension(pool, |logical_inventory|::TextSpan { offset: offset, len: length })
 }
 
 public machine inputs_is_valid_source_unit_kind(
@@ -206,15 +210,15 @@ public machine inputs_registered_root_has_build_file(
 public machine inputs_contains_sorted_build_file(
     pool: @[u8],
     entry_start: u64,
-    entry_len: u64,
+    entry_length: u64,
     target_start: u64,
-    target_len: u64
+    target_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match target_start <= pool.length && target_len <= pool.length - target_start {
+    let outcome: bool8 = match target_start <= pool.length && target_length <= pool.length - target_start {
         false -> false,
         true -> {
-            let entries: [|bi_simp|::PathSlice; 1] = [|bi_simp|::PathSlice { start: entry_start, len: entry_len }];
-            |bi_simp|::contains_sorted_build_file(pool, @entries[..], 1u64, |bi_simp|::PathSlice { start: target_start, len: target_len })
+            let entries: [|bi_simp|::PathSlice; 1] = [|bi_simp|::PathSlice { start: entry_start, len: entry_length }];
+            |bi_simp|::contains_sorted_build_file(pool, @entries[..], 1u64, |bi_simp|::PathSlice { start: target_start, len: target_length })
         }
     };
     outcome
@@ -223,9 +227,9 @@ public machine inputs_contains_sorted_build_file(
 public machine inputs_snapshot_compare_spans(
     pool: @[u8],
     a_off: u64,
-    a_len: u64,
+    left_length: u64,
     b_off: u64,
-    b_len: u64
+    right_length: u64
 ) -> i8 {
-    |bi_snap|::compare_spans(pool, |bi_snap|::NameSpan { offset: a_off, len: a_len }, |bi_snap|::NameSpan { offset: b_off, len: b_len })
+    |bi_snap|::compare_spans(pool, |bi_snap|::NameSpan { offset: a_off, len: left_length }, |bi_snap|::NameSpan { offset: b_off, len: right_length })
 }

@@ -2,9 +2,9 @@
 // Terminal commitment reconciliation, and calling demand collection.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/representations.rs`.
 
-use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {compiler_foundation}/language-core/source_semantics.omg as ss;
-use authority-review/authority_review.omg as ar;
+use {compiler_foundation}/language-core/core_vocabulary.omg;
+use {compiler_foundation}/language-core/source_semantics.omg;
+use authority-review/authority_review.omg;
 
 // Disposition tags (`representations.rs`).
 public const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 1u8;
@@ -179,9 +179,9 @@ machine heapsort_producer_rows(
 public machine collect_opaque_producer_availability(
     conformances: @[ProducerConformanceInput],
     reviewed_package: [u8; 32],
-    out: @mutable [OpaqueProducerRow]
+    output: @mutable [OpaqueProducerRow]
 ) -> OpaqueProducerOutcome {
-    walk(conformances, reviewed_package, out, 0u64, 0u64)
+    walk(conformances, reviewed_package, output, 0u64, 0u64)
 
     machine walk(
         cs: @[ProducerConformanceInput],
@@ -196,7 +196,10 @@ public machine collect_opaque_producer_availability(
         let outcome: OpaqueProducerOutcome = match index < cs.length {
             true -> {
                 let third: ProducerConformanceInput = cs[index];
-                match !third.is_public || third.core_vocab_tag != |cv|::CV_OPAQUE_REPRESENTATION || !|ar|::bytes_eq(@third.owner_package[..], @pkg[..]) {
+                match !third.is_public || third.core_vocab_tag != |core_vocabulary|::CV_OPAQUE_REPRESENTATION || !|authority_review|::bytes_eq(
+                        @third.owner_package[..],
+                        @pkg[..]
+                    ) {
                     true -> walk(cs, pkg, destination, index + 1u64, out_len),
                     false ->
                         match third.in_build_scope {
@@ -212,7 +215,7 @@ public machine collect_opaque_producer_availability(
                                                 match !third.opaque_arg_is_named {
                                                     true -> OpaqueProducerOutcome { status: REPR_ERR_UNNAMED_OPAQUE, count: out_len },
                                                     false ->
-                                                        match third.opaque_supply_mode != |ss|::SUPPLY_BOUNDARY_OPAQUE {
+                                                        match third.opaque_supply_mode != |source_semantics|::SUPPLY_BOUNDARY_OPAQUE {
                                                             true -> OpaqueProducerOutcome { status: REPR_ERR_NOT_BOUNDARY_OPAQUE, count: out_len },
                                                             false ->
                                                                 match !third.carrier_is_closed_data {
@@ -310,7 +313,7 @@ machine typed_has_commitment(
 {
     let outcome: bool8 = match index < typed_selections.length {
         true ->
-            match |ar|::bytes_eq(@typed_selections[index].selected_application_commitment[..], commitment) {
+            match |authority_review|::bytes_eq(@typed_selections[index].selected_application_commitment[..], commitment) {
                 true -> true,
                 false -> typed_has_commitment(typed_selections, commitment, index + 1u64)
             },
@@ -350,7 +353,7 @@ machine records_match_relation(
 {
     let outcome: bool8 = match index < count {
         true ->
-            match |ar|::bytes_eq(@records[index].selected_application_commitment[..], rel_selected) && |ar|::bytes_eq(
+            match |authority_review|::bytes_eq(@records[index].selected_application_commitment[..], rel_selected) && |authority_review|::bytes_eq(
                     @records[index].conformance_application_commitment[..],
                     rel_conformance
                 ) {
@@ -499,25 +502,25 @@ public machine collect_opaque_selected_availability(
     typed_selections: @[TypedOpaqueSelectionInput],
     terminal_relations: @[TerminalOpaqueRelationInput],
     reviewed_package: [u8; 32],
-    out: @mutable [SelectedOpaqueRecordRow]
+    output: @mutable [SelectedOpaqueRecordRow]
 ) -> OpaqueSelectionOutcome {
     let outcome: OpaqueSelectionOutcome = match !check_config_selections_present(config_commitments, typed_selections, 0u64) {
         true -> OpaqueSelectionOutcome { status: REPR_ERR_CONFIG_ABSENT_FROM_PRODUCT, count: 0u64 },
         false ->
-            match typed_selections.length > out.length {
+            match typed_selections.length > output.length {
                 true -> OpaqueSelectionOutcome { status: REPR_ERR_CAPACITY, count: 0u64 },
                 false -> {
-                    let built: OpaqueSelectionOutcome = build_records(typed_selections, reviewed_package, out, 0u64);
+                    let built: OpaqueSelectionOutcome = build_records(typed_selections, reviewed_package, output, 0u64);
                     match built.status != REPR_OK {
                         true -> built,
                         false ->
-                            match !check_terminal_relations_present(terminal_relations, @out[..], built.count, 0u64) {
+                            match !check_terminal_relations_present(terminal_relations, @output[..], built.count, 0u64) {
                                 true -> OpaqueSelectionOutcome {
                                         status: REPR_ERR_TERMINAL_ABSENT_FROM_BUILD,
                                         count: built.count
                                     },
                                 false -> {
-                                    heapsort_selected_records(out, built.count);
+                                    heapsort_selected_records(output, built.count);
                                     OpaqueSelectionOutcome { status: REPR_OK, count: built.count }
                                 }
                             }
@@ -540,7 +543,7 @@ public machine collect_opaque_selected_availability(
         let outcome: OpaqueSelectionOutcome = match index < sels.length {
             true -> {
                 let state: TypedOpaqueSelectionInput = sels[index];
-                match !|ar|::bytes_eq(@state.rederived_selected_application_commitment[..], @state.selected_application_commitment[..]) {
+                match !|authority_review|::bytes_eq(@state.rederived_selected_application_commitment[..], @state.selected_application_commitment[..]) {
                     true -> OpaqueSelectionOutcome { status: REPR_ERR_COMMITMENT_MISMATCH, count: index },
                     false ->
                         match state.lifetime_arg_count != 0u32 || state.const_arg_count != 0u32 || state.machine_arg_count != 0u32 || state.trait_lifetime_arg_count != 0u32
@@ -550,7 +553,10 @@ public machine collect_opaque_selected_availability(
                                     count: index
                                 },
                             false ->
-                                match state.selection_owner_kind != OWNER_KIND_PACKAGE || !|ar|::bytes_eq(@state.selection_owner_package[..], @pkg[..]) {
+                                match state.selection_owner_kind != OWNER_KIND_PACKAGE || !|authority_review|::bytes_eq(
+                                        @state.selection_owner_package[..],
+                                        @pkg[..]
+                                    ) {
                                     true -> OpaqueSelectionOutcome { status: REPR_ERR_SELECTION_OWNER_MISMATCH, count: index },
                                     false -> {
                                         let valid_disp: bool8 = state.origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && state.lifecycle == OPAQUE_LIFECYCLE_INERT
@@ -732,33 +738,33 @@ machine heapsort_demands(
 machine dedup_demands(
     rows: @mutable [RepresentationDemandRow],
     count: u64,
-    read_idx: u64,
-    write_len: u64
+    read_index: u64,
+    write_length: u64
 ) -> u64
-    requires count <= rows.length && read_idx <= count && write_len <= read_idx
-    terminates by count - read_idx
+    requires count <= rows.length && read_index <= count && write_length <= read_index
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx < count {
+    let outcome: u64 = match read_index < count {
         true -> {
-            let current: RepresentationDemandRow = rows[read_idx];
-            match write_len == 0u64 {
+            let current: RepresentationDemandRow = rows[read_index];
+            match write_length == 0u64 {
                 true -> {
                     rows[0u64] = current;
-                    dedup_demands(rows, count, read_idx + 1u64, 1u64)
+                    dedup_demands(rows, count, read_index + 1u64, 1u64)
                 },
                 false -> {
-                    let prev_idx: u64 = write_len - 1u64;
-                    match demand_eq(rows[prev_idx], current) {
-                        true -> dedup_demands(rows, count, read_idx + 1u64, write_len),
+                    let previous_index: u64 = write_length - 1u64;
+                    match demand_eq(rows[previous_index], current) {
+                        true -> dedup_demands(rows, count, read_index + 1u64, write_length),
                         false -> {
-                            rows[write_len] = current;
-                            dedup_demands(rows, count, read_idx + 1u64, write_len + 1u64)
+                            rows[write_length] = current;
+                            dedup_demands(rows, count, read_index + 1u64, write_length + 1u64)
                         }
                     }
                 }
             }
         },
-        false -> write_len
+        false -> write_length
     };
     outcome
 }
@@ -767,15 +773,15 @@ machine dedup_demands(
 // into `out`, sorts by `(opaque_sort_key, calling_sort_key)`, and deduplicates.
 public machine collect_representation_demands(
     raw: @[RepresentationDemandRow],
-    out: @mutable [RepresentationDemandRow]
+    output: @mutable [RepresentationDemandRow]
 ) -> CollectDemandsOutcome {
-    let outcome: CollectDemandsOutcome = match raw.length > out.length {
+    let outcome: CollectDemandsOutcome = match raw.length > output.length {
         true -> CollectDemandsOutcome { status: REPR_ERR_CAPACITY, count: 0u64 },
         false -> {
-            copy_rows(raw, out, 0u64);
-            heapsort_demands(out, raw.length);
-            let unique_len: u64 = dedup_demands(out, raw.length, 0u64, 0u64);
-            CollectDemandsOutcome { status: REPR_OK, count: unique_len }
+            copy_rows(raw, output, 0u64);
+            heapsort_demands(output, raw.length);
+            let unique_length: u64 = dedup_demands(output, raw.length, 0u64, 0u64);
+            CollectDemandsOutcome { status: REPR_OK, count: unique_length }
         }
     };
     outcome

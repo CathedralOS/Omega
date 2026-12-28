@@ -3,8 +3,8 @@
 // `lookup_csr_predecessors`, `is_head_block_in_deferred_cycle`) into the complete
 // stored-load forwarding and load-reuse admission verifier.
 
-use {wire}/codec_bytes.omg as cb;
-use forwarding_index.omg as fi;
+use {wire}/codec_bytes.omg;
+use forwarding_index.omg;
 
 // StoredLoadForwardingError status codes.
 public const LF_OK: u8 = 0u8;
@@ -255,15 +255,15 @@ public machine reject_unaccounted(
 
 // Mirrors `admission.rs::single_def`.
 machine single_def_loop(
-    ops: @[LfOperand],
+    operands: @[LfOperand],
     start: u64,
     end: u64,
     index: u64,
     found_count: u32,
-    first_vreg: u32,
+    first_virtual_register: u32,
     first_bad: bool8
 ) -> SingleDefResult
-    requires start <= index && index <= end && end <= ops.length
+    requires start <= index && index <= end && end <= operands.length
     terminates by end - index
 {
     let outcome: SingleDefResult = match index >= end {
@@ -273,20 +273,20 @@ machine single_def_loop(
                 false -> {
                     match found_count > 1u32 || first_bad {
                         true -> SingleDefResult { status: LF_ERR_UNSUPPORTED_USE, vreg: 0u32 },
-                        false -> SingleDefResult { status: LF_OK, vreg: first_vreg }
+                        false -> SingleDefResult { status: LF_OK, vreg: first_virtual_register }
                     }
                 }
             }
         },
         false -> {
-            let operation: LfOperand = ops[index];
-            match operation.access != ACCESS_DEF {
-                true -> single_def_loop(ops, start, end, index + 1u64, found_count, first_vreg, first_bad),
+            let operand: LfOperand = operands[index];
+            match operand.access != ACCESS_DEF {
+                true -> single_def_loop(operands, start, end, index + 1u64, found_count, first_virtual_register, first_bad),
                 false -> {
                     match found_count == 0u32 {
                         true -> {
-                            let bad: bool8 = operation.has_fixed_view || operation.has_tied_to || operation.early_clobber;
-                            single_def_loop(ops, start, end, index + 1u64, 1u32, operation.vreg, bad)
+                            let bad: bool8 = operand.has_fixed_view || operand.has_tied_to || operand.early_clobber;
+                            single_def_loop(operands, start, end, index + 1u64, 1u32, operand.vreg, bad)
                         },
                         false -> SingleDefResult { status: LF_ERR_UNSUPPORTED_USE, vreg: 0u32 }
                     }
@@ -301,11 +301,11 @@ public machine single_def(
     inst: LfInstruction,
     ops: @[LfOperand]
 ) -> SingleDefResult {
-    let state: u64 = inst.ops_start as u64;
+    let operand_start: u64 = inst.ops_start as u64;
     let left_bound: u64 = inst.ops_len as u64;
-    transition state > ops.length || left_bound > ops.length - state {
+    transition operand_start > ops.length || left_bound > ops.length - operand_start {
         true -> SingleDefResult { status: LF_ERR_UNSUPPORTED_INSTRUCTION, vreg: 0u32 },
-        false -> single_def_loop(ops, state, state + left_bound, state, 0u32, 0u32, false)
+        false -> single_def_loop(ops, operand_start, operand_start + left_bound, operand_start, 0u32, 0u32, false)
     }
 }
 
@@ -384,28 +384,28 @@ public machine extent_intersects(
 machine step_indexed_row(
     origin: u64,
     place: u64,
-    elem: LfMemoryAccess,
-    carriers: @[|fi|::ConstantCarrier],
+    element: LfMemoryAccess,
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     landed: u64
-) -> |cb|::OptU64
+) -> |codec_bytes|::OptU64
     requires carrier_count <= carriers.length
 {
-    let is_idx_role: bool8 = elem.role == ROLE_WRITE_INDEXED_PRIMITIVE || elem.role == ROLE_WRITE_INDEXED_STRUCTURAL;
-    let outcome: |cb|::OptU64 = match elem.origin == origin && elem.place == place && is_idx_role {
-        false -> |cb|::OptU64 { some: true, value: landed },
+    let is_index_role: bool8 = element.role == ROLE_WRITE_INDEXED_PRIMITIVE || element.role == ROLE_WRITE_INDEXED_STRUCTURAL;
+    let outcome: |codec_bytes|::OptU64 = match element.origin == origin && element.place == place && is_index_role {
+        false -> |codec_bytes|::OptU64 { some: true, value: landed },
         true -> {
-            let c: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, elem.index_value_id);
-            let stride: u64 = elem.stride as u64;
+            let constant_lookup: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(carriers, carrier_count, element.index_value_id);
+            let stride: u64 = element.stride as u64;
             match {
-                !c.some -> |cb|::OptU64 { some: false, value: 0u64 },
-                stride == 0u64 -> |cb|::OptU64 { some: true, value: landed },
-                c.value > U32_MAX_U64 -> |cb|::OptU64 { some: false, value: 0u64 },
+                !constant_lookup.some -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
+                stride == 0u64 -> |codec_bytes|::OptU64 { some: true, value: landed },
+                constant_lookup.value > U32_MAX_U64 -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                 _ -> {
-                    let delta: u64 = c.value * stride;
+                    let delta: u64 = constant_lookup.value * stride;
                     match delta <= U64_MAX - landed {
-                        true -> |cb|::OptU64 { some: true, value: landed + delta },
-                        false -> |cb|::OptU64 { some: false, value: 0u64 }
+                        true -> |codec_bytes|::OptU64 { some: true, value: landed + delta },
+                        false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                     }
                 }
             }
@@ -417,27 +417,27 @@ machine step_indexed_row(
 machine fold_indexed_rows_loop(
     origin: u64,
     place: u64,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     span_start: u64,
     span_end: u64,
-    idx: u64,
+    index: u64,
     all_accesses: @[LfMemoryAccess],
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     landed: u64
-) -> |cb|::OptU64
-    requires span_start <= idx && idx <= span_end && span_end <= sorted_rows.length
+) -> |codec_bytes|::OptU64
+    requires span_start <= index && index <= span_end && span_end <= sorted_rows.length
     requires carrier_count <= carriers.length
-    terminates by span_end - idx
+    terminates by span_end - index
 {
-    let outcome: |cb|::OptU64 = match idx >= span_end {
-        true -> |cb|::OptU64 { some: true, value: landed },
+    let outcome: |codec_bytes|::OptU64 = match index >= span_end {
+        true -> |codec_bytes|::OptU64 { some: true, value: landed },
         false -> {
-            let pos: u64 = sorted_rows[idx].row_position;
-            match pos >= all_accesses.length {
-                true -> |cb|::OptU64 { some: false, value: 0u64 },
+            let position: u64 = sorted_rows[index].row_position;
+            match position >= all_accesses.length {
+                true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                 false -> {
-                    let next_landed: |cb|::OptU64 = step_indexed_row(origin, place, all_accesses[pos], carriers, carrier_count, landed);
+                    let next_landed: |codec_bytes|::OptU64 = step_indexed_row(origin, place, all_accesses[position], carriers, carrier_count, landed);
                     match next_landed.some {
                         false -> next_landed,
                         true ->
@@ -447,7 +447,7 @@ machine fold_indexed_rows_loop(
                                 sorted_rows,
                                 span_start,
                                 span_end,
-                                idx + 1u64,
+                                index + 1u64,
                                 all_accesses,
                                 carriers,
                                 carrier_count,
@@ -465,22 +465,22 @@ machine fold_indexed_rows_loop(
 public machine extent_reached_by(
     fwd: ForwardedTarget,
     access: LfMemoryAccess,
-    sorted_rows: @[|fi|::InstAccessEntry],
-    span: |fi|::RowSpan,
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
+    span: |forwarding_index|::RowSpan,
     all_accesses: @[LfMemoryAccess],
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64
 ) -> bool8 {
     let outcome: bool8 = match carrier_count > carriers.length || span.start > sorted_rows.length || span.len > sorted_rows.length - span.start {
         true -> true,
         false -> {
             let base: u64 = access.byte_offset as u64;
-            let position: |cb|::OptU64 = match access.role == ROLE_WRITE_BYTE_SEQUENCE {
+            let position: |codec_bytes|::OptU64 = match access.role == ROLE_WRITE_BYTE_SEQUENCE {
                 true -> {
-                    let count: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, access.index_value_id);
+                    let count: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(carriers, carrier_count, access.index_value_id);
                     match count.some && count.value <= U64_MAX - base {
-                        true -> |cb|::OptU64 { some: true, value: base + count.value },
-                        false -> |cb|::OptU64 { some: false, value: 0u64 }
+                        true -> |codec_bytes|::OptU64 { some: true, value: base + count.value },
+                        false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                     }
                 },
                 false ->
@@ -498,7 +498,7 @@ public machine extent_reached_by(
                                 carrier_count,
                                 base
                             ),
-                        false -> |cb|::OptU64 { some: false, value: 0u64 }
+                        false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                     }
             };
             let start: u64 = fwd.byte_offset as u64;
@@ -527,18 +527,18 @@ public machine interferes(
     fwd: ForwardedTarget,
     access: LfMemoryAccess,
     structural_places: @[StructuralPlaceDecl],
-    sorted_rows: @[|fi|::InstAccessEntry],
-    span: |fi|::RowSpan,
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
+    span: |forwarding_index|::RowSpan,
     all_accesses: @[LfMemoryAccess],
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     inlined_ops: @[u64],
     inlined_count: u64
 ) -> bool8 {
-    let is_seq_write: bool8 = access.role == ROLE_WRITE_BYTE_SEQUENCE || access.role == ROLE_WRITE_BYTE_SPAN || access.role == ROLE_WRITE_ELEMENT_VIEW
+    let is_sequence_write: bool8 = access.role == ROLE_WRITE_BYTE_SEQUENCE || access.role == ROLE_WRITE_BYTE_SPAN || access.role == ROLE_WRITE_ELEMENT_VIEW
         || access.role == ROLE_WRITE_INDEXED_PRIMITIVE || access.role == ROLE_WRITE_INDEXED_STRUCTURAL;
     let outcome: bool8 = match {
-        |fi|::is_inlined_origin(inlined_ops, inlined_count, access.origin) -> {
+        |forwarding_index|::is_inlined_origin(inlined_ops, inlined_count, access.origin) -> {
             // An inlined callee's `access.place` lives in the callee's local PlaceId
             // namespace and may alias any caller place at any offset. Only reads,
             // outgoing-argument staging, and private `SLOT_INLINED` stack slots are
@@ -550,7 +550,7 @@ public machine interferes(
         access.role == ROLE_WRITE_BACKING || access.role == ROLE_WRITE_BACKING_SPAN -> true,
         access.role == ROLE_WRITE_PLACE ->
             access.place != fwd.place || extent_intersects(fwd.byte_offset, fwd.byte_count, fwd.has_sequence_index, access.byte_offset, access.byte_count),
-        is_seq_write -> access.place != fwd.place || extent_reached_by(fwd, access, sorted_rows, span, all_accesses, carriers, carrier_count),
+        is_sequence_write -> access.place != fwd.place || extent_reached_by(fwd, access, sorted_rows, span, all_accesses, carriers, carrier_count),
         access.role == ROLE_WRITE_LOCAL -> {
             let touches_other: bool8 = access.place != fwd.place && local_slot_is_place_storage(
                 access.slot_kind,
@@ -592,50 +592,52 @@ machine find_constraint_row_loop(
 // Mirrors `rewrites::declares_pair(row, a0, a1)`.
 machine constraint_declares_pair(
     row: LfConstraintRow,
-    row_ops: @[LfConstraintOp],
+    row_operands: @[LfConstraintOp],
     first_arg: u8,
     second_arg: u8
 ) -> bool8 {
-    let state: u64 = row.ops_start as u64;
+    let operand_start: u64 = row.ops_start as u64;
     let left_bound: u64 = row.ops_len as u64;
-    let s1: u64 = state + 1u64;
-    transition left_bound != 2u64 || state >= row_ops.length || s1 >= row_ops.length {
+    let s1: u64 = operand_start + 1u64;
+    transition left_bound != 2u64 || operand_start >= row_operands.length || s1 >= row_operands.length {
         true -> false,
-        false -> row_ops[state].operand == 0u16 && row_ops[state].access == first_arg && row_ops[s1].operand == 1u16 && row_ops[s1].access == second_arg
+        false ->
+            row_operands[operand_start].operand == 0u16 && row_operands[operand_start].access == first_arg && row_operands[s1].operand == 1u16
+                && row_operands[s1].access == second_arg
     }
 }
 
 // Mirrors `admission.rs::place_store_value` (lines 806-831).
 machine collect_two_uses_loop(
-    ops: @[LfOperand],
+    operands: @[LfOperand],
     start: u64,
     end: u64,
     index: u64,
     count: u32,
-    op0_idx: u16,
-    op1_idx: u16,
-    op1_vreg: u32
+    op0_index: u16,
+    op1_index: u16,
+    op1_virtual_register: u32
 ) -> SourceResult
-    requires start <= index && index <= end && end <= ops.length
+    requires start <= index && index <= end && end <= operands.length
     terminates by end - index
 {
     let outcome: SourceResult = match index >= end {
         true -> {
-            match count == 2u32 && op0_idx == 0u16 && op1_idx == 1u16 {
-                true -> SourceResult { status: LF_OK, vreg: op1_vreg },
+            match count == 2u32 && op0_index == 0u16 && op1_index == 1u16 {
+                true -> SourceResult { status: LF_OK, vreg: op1_virtual_register },
                 false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
             }
         },
         false -> {
-            let operation: LfOperand = ops[index];
-            match operation.access != ACCESS_USE {
-                true -> collect_two_uses_loop(ops, start, end, index + 1u64, count, op0_idx, op1_idx, op1_vreg),
+            let operand: LfOperand = operands[index];
+            match operand.access != ACCESS_USE {
+                true -> collect_two_uses_loop(operands, start, end, index + 1u64, count, op0_index, op1_index, op1_virtual_register),
                 false -> {
                     match count == 0u32 {
-                        true -> collect_two_uses_loop(ops, start, end, index + 1u64, 1u32, operation.operand, op1_idx, op1_vreg),
+                        true -> collect_two_uses_loop(operands, start, end, index + 1u64, 1u32, operand.operand, op1_index, op1_virtual_register),
                         false -> {
                             match count == 1u32 {
-                                true -> collect_two_uses_loop(ops, start, end, index + 1u64, 2u32, op0_idx, operation.operand, operation.vreg),
+                                true -> collect_two_uses_loop(operands, start, end, index + 1u64, 2u32, op0_index, operand.operand, operand.vreg),
                                 false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
                             }
                         }
@@ -661,11 +663,11 @@ public machine place_store_value(
             match !constraint_declares_pair(constraint_rows[ci], constraint_ops, ACCESS_USE, ACCESS_USE) {
                 true -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
                 false -> {
-                    let state: u64 = inst.ops_start as u64;
+                    let operand_start: u64 = inst.ops_start as u64;
                     let left_bound: u64 = inst.ops_len as u64;
-                    match state > ops.length || left_bound > ops.length - state {
+                    match operand_start > ops.length || left_bound > ops.length - operand_start {
                         true -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-                        false -> collect_two_uses_loop(ops, state, state + left_bound, state, 0u32, 0u16, 0u16, 0u32)
+                        false -> collect_two_uses_loop(ops, operand_start, operand_start + left_bound, operand_start, 0u32, 0u16, 0u16, 0u32)
                     }
                 }
             }
@@ -680,7 +682,7 @@ public machine sequence_source(
     ops: @[LfOperand],
     fwd: ForwardedTarget,
     row: LfMemoryAccess,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     constraint_rows: @[LfConstraintRow],
     constraint_ops: @[LfConstraintOp]
@@ -692,7 +694,7 @@ public machine sequence_source(
             let written: u32 = row.index_value_id;
             let lands: bool8 = match !fwd.has_sequence_index {
                 true -> {
-                    let cw: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, written);
+                    let cw: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(carriers, carrier_count, written);
                     let rbase: u64 = row.byte_offset as u64;
                     fwd.byte_count == 1u32 && cw.some && cw.value <= U64_MAX - rbase && rbase + cw.value == (fwd.byte_offset as u64)
                 },
@@ -700,8 +702,8 @@ public machine sequence_source(
                     match written == fwd.sequence_index {
                         true -> row.byte_offset == fwd.byte_offset,
                         false -> {
-                            let cw: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, written);
-                            let cr: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, fwd.sequence_index);
+                            let cw: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(carriers, carrier_count, written);
+                            let cr: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(carriers, carrier_count, fwd.sequence_index);
                             let rb: u64 = row.byte_offset as u64;
                             let fb: u64 = fwd.byte_offset as u64;
                             cw.some && cr.some && cw.value <= U64_MAX - rb && cr.value <= U64_MAX - fb && rb + cw.value == fb + cr.value
@@ -718,25 +720,25 @@ public machine sequence_source(
 }
 
 machine check_single_use0_constraint_loop(
-    cops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     start: u64,
     end: u64,
     index: u64,
     count: u32,
     ok0: bool8
 ) -> bool8
-    requires start <= index && index <= end && end <= cops.length
+    requires start <= index && index <= end && end <= constraint_operands.length
     terminates by end - index
 {
     let outcome: bool8 = match index >= end {
         true -> count == 1u32 && ok0,
         false -> {
-            let operation: LfConstraintOp = cops[index];
-            match operation.access != ACCESS_USE {
-                true -> check_single_use0_constraint_loop(cops, start, end, index + 1u64, count, ok0),
+            let constraint_operand: LfConstraintOp = constraint_operands[index];
+            match constraint_operand.access != ACCESS_USE {
+                true -> check_single_use0_constraint_loop(constraint_operands, start, end, index + 1u64, count, ok0),
                 false -> {
                     match count == 0u32 {
-                        true -> check_single_use0_constraint_loop(cops, start, end, index + 1u64, 1u32, operation.operand == 0u16),
+                        true -> check_single_use0_constraint_loop(constraint_operands, start, end, index + 1u64, 1u32, constraint_operand.operand == 0u16),
                         false -> false
                     }
                 }
@@ -747,31 +749,31 @@ machine check_single_use0_constraint_loop(
 }
 
 machine collect_single_use0_inst_loop(
-    ops: @[LfOperand],
+    operands: @[LfOperand],
     start: u64,
     end: u64,
     index: u64,
     count: u32,
-    op_idx: u16,
-    vreg: u32
+    operand_index: u16,
+    virtual_register: u32
 ) -> SourceResult
-    requires start <= index && index <= end && end <= ops.length
+    requires start <= index && index <= end && end <= operands.length
     terminates by end - index
 {
     let outcome: SourceResult = match index >= end {
         true -> {
-            match count == 1u32 && op_idx == 0u16 {
-                true -> SourceResult { status: LF_OK, vreg: vreg },
+            match count == 1u32 && operand_index == 0u16 {
+                true -> SourceResult { status: LF_OK, vreg: virtual_register },
                 false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
             }
         },
         false -> {
-            let operation: LfOperand = ops[index];
-            match operation.access != ACCESS_USE {
-                true -> collect_single_use0_inst_loop(ops, start, end, index + 1u64, count, op_idx, vreg),
+            let operand: LfOperand = operands[index];
+            match operand.access != ACCESS_USE {
+                true -> collect_single_use0_inst_loop(operands, start, end, index + 1u64, count, operand_index, virtual_register),
                 false -> {
                     match count == 0u32 {
-                        true -> collect_single_use0_inst_loop(ops, start, end, index + 1u64, 1u32, operation.operand, operation.vreg),
+                        true -> collect_single_use0_inst_loop(operands, start, end, index + 1u64, 1u32, operand.operand, operand.vreg),
                         false -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
                     }
                 }
@@ -783,40 +785,41 @@ machine collect_single_use0_inst_loop(
 
 // Mirrors `admission.rs::forwarding_source` (including inlined-callee isolation).
 machine store64_local_forwarding_source(
-    inst: LfInstruction,
-    ops: @[LfOperand],
+    instruction: LfInstruction,
+    operands: @[LfOperand],
     row: LfMemoryAccess,
     fwd: ForwardedTarget,
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32
 ) -> SourceResult {
-    let slot_match: bool8 = inst.byte_offset == fwd.byte_offset && fwd.byte_count == 8u32 && row.role == ROLE_WRITE_LOCAL && row.slot_kind == inst.slot_kind
-        && row.slot_place == inst.slot_place && row.slot_op == inst.slot_op && local_slot_is_place_storage(
-        inst.slot_kind,
-        inst.slot_place,
-        inst.slot_op,
+    let slot_match: bool8 = instruction.byte_offset == fwd.byte_offset && fwd.byte_count == 8u32 && row.role == ROLE_WRITE_LOCAL && row.slot_kind == instruction.slot_kind
+        && row.slot_place == instruction.slot_place && row.slot_op == instruction.slot_op && local_slot_is_place_storage(
+        instruction.slot_kind,
+        instruction.slot_place,
+        instruction.slot_op,
         fwd.place,
         structural_places
     );
-    let crow: OptU32 = find_constraint_row_loop(constraint_rows, inst.constraint_key, 0u64);
+    let crow: OptU32 = find_constraint_row_loop(constraint_rows, instruction.constraint_key, 0u64);
     let ci: u64 = crow.value as u64;
     let outcome: SourceResult = match {
         !slot_match -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
-        !has_store64_key || store64_key != inst.constraint_key -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
+        !has_store64_key || store64_key != instruction.constraint_key -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
         crow.some && ci < constraint_rows.length -> {
             let cs: u64 = constraint_rows[ci].ops_start as u64;
             let cl: u64 = constraint_rows[ci].ops_len as u64;
             let ce: u64 = cs + cl;
-            let os: u64 = inst.ops_start as u64;
-            let ol: u64 = inst.ops_len as u64;
+            let os: u64 = instruction.ops_start as u64;
+            let ol: u64 = instruction.ops_len as u64;
             let oe: u64 = os + ol;
             match {
-                !(cs <= ce && ce <= constraint_ops.length) -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
-                !check_single_use0_constraint_loop(constraint_ops, cs, ce, cs, 0u32, false) -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
-                os <= oe && oe <= ops.length -> collect_single_use0_inst_loop(ops, os, oe, os, 0u32, 0u16, 0u32),
+                !(cs <= ce && ce <= constraint_operands.length) -> SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
+                !check_single_use0_constraint_loop(constraint_operands, cs, ce, cs, 0u32, false) ->
+                    SourceResult { status: LF_ERR_CONSTRAINT_MISMATCH, vreg: 0u32 },
+                os <= oe && oe <= operands.length -> collect_single_use0_inst_loop(operands, os, oe, os, 0u32, 0u16, 0u32),
                 _ -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 }
             }
         },
@@ -836,13 +839,13 @@ public machine forwarding_source(
     constraint_ops: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     inlined_ops: @[u64],
     inlined_count: u64
 ) -> SourceResult {
     let outcome: SourceResult = match {
-        fwd.byte_count > 8u32 || |fi|::is_inlined_origin(inlined_ops, inlined_count, row.origin) || row.place != fwd.place ->
+        fwd.byte_count > 8u32 || |forwarding_index|::is_inlined_origin(inlined_ops, inlined_count, row.origin) || row.place != fwd.place ->
             SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
         row.role == ROLE_WRITE_BYTE_SEQUENCE -> sequence_source(inst, ops, fwd, row, carriers, carrier_count, constraint_rows, constraint_ops),
         row.byte_offset != fwd.byte_offset || row.byte_count != fwd.byte_count -> SourceResult { status: LF_ERR_ALIASING_WRITE, vreg: 0u32 },
@@ -875,12 +878,12 @@ public machine load_reuse_source(
     fwd: ForwardedTarget,
     vregs: @[LfVreg],
     constraint_rows: @[LfConstraintRow],
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     inlined_ops: @[u64],
     inlined_count: u64
 ) -> OptU32 {
-    let outcome: OptU32 = match |fi|::is_inlined_origin(inlined_ops, inlined_count, row.origin) || row.place != fwd.place || carrier_count > carriers.length {
+    let outcome: OptU32 = match |forwarding_index|::is_inlined_origin(inlined_ops, inlined_count, row.origin) || row.place != fwd.place || carrier_count > carriers.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
             let matches_read: bool8 = match inst.kind == IK_LOAD8_INDEXED && row.role == ROLE_READ_BYTE_SEQUENCE {
@@ -891,7 +894,7 @@ public machine load_reuse_source(
                             match fwd.has_sequence_index {
                                 true -> row.index_value_id == fwd.sequence_index && row.byte_offset == fwd.byte_offset,
                                 false -> {
-                                    let count: |cb|::OptU64 = |fi|::lookup_unique_constant(carriers, carrier_count, row.index_value_id);
+                                    let count: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(carriers, carrier_count, row.index_value_id);
                                     let rb: u64 = row.byte_offset as u64;
                                     count.some && count.value <= U64_MAX - rb && rb + count.value <= U32_MAX_U64 && rb + count.value == (fwd.byte_offset as u64)
                                 }
@@ -923,11 +926,11 @@ public machine load_reuse_source(
                                 false -> {
                                     let crow: OptU32 = find_constraint_row_loop(constraint_rows, inst.constraint_key, 0u64);
                                     let ci: u64 = crow.value as u64;
-                                    let expected_ops: u32 = match inst.kind == IK_LOAD8_INDEXED {
+                                    let expected_operand_count: u32 = match inst.kind == IK_LOAD8_INDEXED {
                                         true -> 3u32,
                                         false -> 2u32
                                     };
-                                    match !crow.some || ci >= constraint_rows.length || constraint_rows[ci].ops_len != expected_ops {
+                                    match !crow.some || ci >= constraint_rows.length || constraint_rows[ci].ops_len != expected_operand_count {
                                         true -> OptU32 { some: false, value: 0u32 },
                                         false -> OptU32 { some: true, value: sd.vreg }
                                     }
@@ -944,7 +947,7 @@ public machine load_reuse_source(
 
 // Mirrors `admission.rs::registers_untouched` (lines 928-941).
 machine registers_untouched_loop(
-    ops: @[LfOperand],
+    operands: @[LfOperand],
     start: u64,
     end: u64,
     index: u64,
@@ -952,17 +955,17 @@ machine registers_untouched_loop(
     carried: u32,
     output: u32
 ) -> u8
-    requires start <= index && index <= end && end <= ops.length
+    requires start <= index && index <= end && end <= operands.length
     terminates by end - index
 {
     let outcome: u8 = match index >= end {
         true -> LF_OK,
         false -> {
-            let operation: LfOperand = ops[index];
-            let touches: bool8 = operation.access != ACCESS_USE && ((has_carried && operation.vreg == carried) || operation.vreg == output);
+            let operand: LfOperand = operands[index];
+            let touches: bool8 = operand.access != ACCESS_USE && ((has_carried && operand.vreg == carried) || operand.vreg == output);
             match touches {
                 true -> LF_ERR_UNSUPPORTED_USE,
-                false -> registers_untouched_loop(ops, start, end, index + 1u64, has_carried, carried, output)
+                false -> registers_untouched_loop(operands, start, end, index + 1u64, has_carried, carried, output)
             }
         }
     };
@@ -976,11 +979,11 @@ public machine registers_untouched(
     carried: u32,
     output: u32
 ) -> u8 {
-    let state: u64 = inst.ops_start as u64;
+    let operand_start: u64 = inst.ops_start as u64;
     let left_bound: u64 = inst.ops_len as u64;
-    transition state > ops.length || left_bound > ops.length - state {
+    transition operand_start > ops.length || left_bound > ops.length - operand_start {
         true -> LF_ERR_UNSUPPORTED_USE,
-        false -> registers_untouched_loop(ops, state, state + left_bound, state, has_carried, carried, output)
+        false -> registers_untouched_loop(ops, operand_start, operand_start + left_bound, operand_start, has_carried, carried, output)
     }
 }
 
@@ -1023,7 +1026,7 @@ machine edge_bindings_preserve_loop(
 }
 
 machine edge_payloads_preserve_loop(
-    payload_params: @[u32],
+    payload_parameters: @[u32],
     start: u64,
     end: u64,
     index: u64,
@@ -1033,17 +1036,17 @@ machine edge_payloads_preserve_loop(
     defined: u32,
     output: u32
 ) -> u8
-    requires start <= index && index <= end && end <= payload_params.length
+    requires start <= index && index <= end && end <= payload_parameters.length
     terminates by end - index
 {
     let outcome: u8 = match index >= end {
         true -> LF_OK,
         false -> {
-            let position: u32 = payload_params[index];
+            let position: u32 = payload_parameters[index];
             let collides: bool8 = (has_carried && position == carried) || (has_defined && position == defined) || position == output;
             match collides {
                 true -> LF_ERR_UNSUPPORTED_USE,
-                false -> edge_payloads_preserve_loop(payload_params, start, end, index + 1u64, has_carried, carried, has_defined, defined, output)
+                false -> edge_payloads_preserve_loop(payload_parameters, start, end, index + 1u64, has_carried, carried, has_defined, defined, output)
             }
         }
     };
@@ -1088,23 +1091,33 @@ machine edge_binds_param_uniquely_loop(
     start: u64,
     end: u64,
     index: u64,
-    param_id: u32,
-    expected_arg: u32,
+    parameter_id: u32,
+    expected_argument: u32,
     found_count: u32,
-    arg_matches: bool8
+    argument_matches: bool8
 ) -> bool8
     requires start <= index && index <= end && end <= bindings.length
     terminates by end - index
 {
     let outcome: bool8 = match index >= end {
-        true -> found_count == 1u32 && arg_matches,
+        true -> found_count == 1u32 && argument_matches,
         false -> {
             let right: LfEdgeBinding = bindings[index];
-            match right.parameter != param_id {
-                true -> edge_binds_param_uniquely_loop(bindings, start, end, index + 1u64, param_id, expected_arg, found_count, arg_matches),
+            match right.parameter != parameter_id {
+                true -> edge_binds_param_uniquely_loop(bindings, start, end, index + 1u64, parameter_id, expected_argument, found_count, argument_matches),
                 false -> {
                     match found_count == 0u32 {
-                        true -> edge_binds_param_uniquely_loop(bindings, start, end, index + 1u64, param_id, expected_arg, 1u32, right.argument == expected_arg),
+                        true ->
+                            edge_binds_param_uniquely_loop(
+                                bindings,
+                                start,
+                                end,
+                                index + 1u64,
+                                parameter_id,
+                                expected_argument,
+                                1u32,
+                                right.argument == expected_argument
+                            ),
                         false -> false
                     }
                 }
@@ -1121,8 +1134,8 @@ machine pred_edges_bind_param_loop(
     end: u64,
     index: u64,
     target_block_id: u32,
-    param_id: u32,
-    expected_arg: u32
+    parameter_id: u32,
+    expected_argument: u32
 ) -> bool8
     requires start <= index && index <= end && end <= edges.length
     terminates by end - index
@@ -1132,16 +1145,17 @@ machine pred_edges_bind_param_loop(
         false -> {
             let edge: LfSuccessorEdge = edges[index];
             match edge.to_block_id != target_block_id {
-                true -> pred_edges_bind_param_loop(edges, edge_bindings, start, end, index + 1u64, target_block_id, param_id, expected_arg),
+                true -> pred_edges_bind_param_loop(edges, edge_bindings, start, end, index + 1u64, target_block_id, parameter_id, expected_argument),
                 false -> {
                     let bs: u64 = edge.bindings_start as u64;
                     let bl: u64 = edge.bindings_len as u64;
                     match bs > edge_bindings.length || bl > edge_bindings.length - bs {
                         true -> false,
                         false -> {
-                            match !edge_binds_param_uniquely_loop(edge_bindings, bs, bs + bl, bs, param_id, expected_arg, 0u32, false) {
+                            match !edge_binds_param_uniquely_loop(edge_bindings, bs, bs + bl, bs, parameter_id, expected_argument, 0u32, false) {
                                 true -> false,
-                                false -> pred_edges_bind_param_loop(edges, edge_bindings, start, end, index + 1u64, target_block_id, param_id, expected_arg)
+                                false ->
+                                    pred_edges_bind_param_loop(edges, edge_bindings, start, end, index + 1u64, target_block_id, parameter_id, expected_argument)
                             }
                         }
                     }
@@ -1162,7 +1176,7 @@ machine all_preds_bind_param_loop(
     edge_bindings: @[LfEdgeBinding],
     facts: @[BlockFacts],
     target_block_id: u32,
-    param_id: u32
+    parameter_id: u32
 ) -> bool8
     requires pred_start <= index && index <= pred_end && pred_end <= csr_preds.length
     requires
@@ -1182,7 +1196,16 @@ machine all_preds_bind_param_loop(
                     match es > edges.length || element > edges.length - es {
                         true -> false,
                         false -> {
-                            match !pred_edges_bind_param_loop(edges, edge_bindings, es, es + element, es, target_block_id, param_id, facts[pred].resolved.value) {
+                            match !pred_edges_bind_param_loop(
+                                    edges,
+                                    edge_bindings,
+                                    es,
+                                    es + element,
+                                    es,
+                                    target_block_id,
+                                    parameter_id,
+                                    facts[pred].resolved.value
+                                ) {
                                 true -> false,
                                 false ->
                                     all_preds_bind_param_loop(
@@ -1195,7 +1218,7 @@ machine all_preds_bind_param_loop(
                                         edge_bindings,
                                         facts,
                                         target_block_id,
-                                        param_id
+                                        parameter_id
                                     )
                             }
                         }
@@ -1208,7 +1231,7 @@ machine all_preds_bind_param_loop(
 }
 
 machine merged_parameter_loop(
-    vregs: @[LfVreg],
+    virtual_registers: @[LfVreg],
     vidx: u64,
     target_block_id: u32,
     csr_preds: @[u64],
@@ -1219,18 +1242,19 @@ machine merged_parameter_loop(
     edge_bindings: @[LfEdgeBinding],
     facts: @[BlockFacts]
 ) -> OptU32
-    requires vidx <= vregs.length
+    requires vidx <= virtual_registers.length
     requires pred_start <= pred_end && pred_end <= csr_preds.length
     requires
     blocks.length <= facts.length
-    terminates by vregs.length - vidx
+    terminates by virtual_registers.length - vidx
 {
-    let outcome: OptU32 = match vidx >= vregs.length {
+    let outcome: OptU32 = match vidx >= virtual_registers.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
-            let register: LfVreg = vregs[vidx];
+            let register: LfVreg = virtual_registers[vidx];
             match register.origin_kind == ORIGIN_BLOCK_PARAM && register.origin_id == target_block_id {
-                false -> merged_parameter_loop(vregs, vidx + 1u64, target_block_id, csr_preds, pred_start, pred_end, blocks, edges, edge_bindings, facts),
+                false ->
+                    merged_parameter_loop(virtual_registers, vidx + 1u64, target_block_id, csr_preds, pred_start, pred_end, blocks, edges, edge_bindings, facts),
                 true -> {
                     match all_preds_bind_param_loop(
                             csr_preds,
@@ -1246,7 +1270,18 @@ machine merged_parameter_loop(
                         ) {
                         true -> OptU32 { some: true, value: register.id },
                         false ->
-                            merged_parameter_loop(vregs, vidx + 1u64, target_block_id, csr_preds, pred_start, pred_end, blocks, edges, edge_bindings, facts)
+                            merged_parameter_loop(
+                                virtual_registers,
+                                vidx + 1u64,
+                                target_block_id,
+                                csr_preds,
+                                pred_start,
+                                pred_end,
+                                blocks,
+                                edges,
+                                edge_bindings,
+                                facts
+                            )
                     }
                 }
             }
@@ -1275,19 +1310,19 @@ public machine merged_parameter(
 // Mirrors `admission.rs::candidate_accesses` (including inlined-callee isolation).
 machine candidate_accesses_loop(
     fwd: ForwardedTarget,
-    sorted_rows: @[|fi|::InstAccessEntry],
-    span: |fi|::RowSpan,
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
+    span: |forwarding_index|::RowSpan,
     index: u64,
     span_end: u64,
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     has_row: bool8,
     has_single: bool8,
-    single_pos: u64,
+    single_position: u64,
     interfered: bool8
 ) -> CandidateAccessesResult
     requires index <= span_end && span_end <= sorted_rows.length
@@ -1297,7 +1332,7 @@ machine candidate_accesses_loop(
         true -> CandidateAccessesResult {
                 has_row: has_row,
                 has_single: has_single,
-                single_pos: single_pos,
+                single_pos: single_position,
                 interfered: interfered
             },
         false -> {
@@ -1312,7 +1347,7 @@ machine candidate_accesses_loop(
                 false -> {
                     let accumulator: LfMemoryAccess = all_accesses[position];
                     let next_single: bool8 = !has_row;
-                    let next_pos: u64 = match !has_row {
+                    let next_position: u64 = match !has_row {
                         true -> position,
                         false -> 0u64
                     };
@@ -1325,7 +1360,7 @@ machine candidate_accesses_loop(
                         all_accesses,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count
                     );
                     candidate_accesses_loop(
@@ -1338,11 +1373,11 @@ machine candidate_accesses_loop(
                         structural_places,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count,
                         true,
                         next_single,
-                        next_pos,
+                        next_position,
                         interfered || hit
                     )
                 }
@@ -1355,11 +1390,11 @@ machine candidate_accesses_loop(
 public machine candidate_accesses(
     fwd: ForwardedTarget,
     inst_id: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     inlined_ops: @[u64],
     inlined_count: u64
@@ -1372,7 +1407,7 @@ public machine candidate_accesses(
                 interfered: true
             },
         false -> {
-            let span: |fi|::RowSpan = |fi|::lookup_instruction_rows(sorted_rows, row_count, inst_id);
+            let span: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(sorted_rows, row_count, inst_id);
             match span.len == 0u64 || span.start > sorted_rows.length || span.len > sorted_rows.length - span.start {
                 true -> CandidateAccessesResult {
                         has_row: false,
@@ -1437,69 +1472,69 @@ machine back_scan_err(
 }
 
 machine scan_one_block_inst(
-    cand: LfInstruction,
-    local_idx: u64,
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
+    candidate: LfInstruction,
+    local_index: u64,
+    operands: @[LfOperand],
+    virtual_registers: @[LfVreg],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     fwd: ForwardedTarget
 ) -> BlockBackScanResult
-    requires local_idx < 18446744073709551615u64
+    requires local_index < 18446744073709551615u64
 {
-    let bar_st: u8 = reject_barrier(cand);
+    let bar_st: u8 = reject_barrier(candidate);
     let outcome: BlockBackScanResult = match bar_st != LF_OK {
         true -> back_scan_err(bar_st),
         false -> {
             let accs: CandidateAccessesResult = candidate_accesses(
                 fwd,
-                cand.id,
+                candidate.id,
                 sorted_rows,
                 row_count,
                 all_accesses,
                 structural_places,
                 carriers,
                 carrier_count,
-                inlined_ops,
+                inlined_operations,
                 inlined_count
             );
             match accs.interfered {
                 true ->
-                    match accs.has_single && accs.single_pos < all_accesses.length && local_idx + 1u64 <= U32_MAX_U64 {
+                    match accs.has_single && accs.single_pos < all_accesses.length && local_index + 1u64 <= U32_MAX_U64 {
                         false -> back_scan_err(LF_ERR_ALIASING_WRITE),
                         true -> {
-                            let src: SourceResult = forwarding_source(
-                                cand,
-                                ops,
+                            let source: SourceResult = forwarding_source(
+                                candidate,
+                                operands,
                                 all_accesses[accs.single_pos],
                                 fwd,
                                 structural_places,
                                 constraint_rows,
-                                constraint_ops,
+                                constraint_operands,
                                 has_store64_key,
                                 store64_key,
                                 carriers,
                                 carrier_count,
-                                inlined_ops,
+                                inlined_operations,
                                 inlined_count
                             );
-                            match src.status != LF_OK {
-                                true -> back_scan_err(src.status),
+                            match source.status != LF_OK {
+                                true -> back_scan_err(source.status),
                                 false -> BlockBackScanResult {
                                         status: LF_OK,
                                         found: true,
-                                        value_vreg: src.vreg,
-                                        between_start: (local_idx + 1u64) as u32
+                                        value_vreg: source.vreg,
+                                        between_start: (local_index + 1u64) as u32
                                     }
                             }
                         }
@@ -1508,30 +1543,30 @@ machine scan_one_block_inst(
                     let reused: OptU32 = match accs.has_single && accs.single_pos < all_accesses.length {
                         true ->
                             load_reuse_source(
-                                cand,
-                                ops,
+                                candidate,
+                                operands,
                                 all_accesses[accs.single_pos],
                                 fwd,
-                                vregs,
+                                virtual_registers,
                                 constraint_rows,
                                 carriers,
                                 carrier_count,
-                                inlined_ops,
+                                inlined_operations,
                                 inlined_count
                             ),
                         false -> OptU32 { some: false, value: 0u32 }
                     };
                     let unacc_st: u8 = match !accs.has_row {
-                        true -> reject_unaccounted(cand),
+                        true -> reject_unaccounted(candidate),
                         false -> LF_OK
                     };
                     match {
-                        reused.some && local_idx + 1u64 <= U32_MAX_U64 ->
+                        reused.some && local_index + 1u64 <= U32_MAX_U64 ->
                             BlockBackScanResult {
                                 status: LF_OK,
                                 found: true,
                                 value_vreg: reused.value,
-                                between_start: (local_idx + 1u64) as u32
+                                between_start: (local_index + 1u64) as u32
                             },
                         _ -> back_scan_err(unacc_st)
                     }
@@ -1543,52 +1578,52 @@ machine scan_one_block_inst(
 }
 
 machine scan_block_backwards_loop(
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
+    virtual_registers: @[LfVreg],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     fwd: ForwardedTarget,
-    block_insts_start: u64,
+    block_instructions_start: u64,
     rem: u64
 ) -> BlockBackScanResult
-    requires block_insts_start <= insts.length && rem <= insts.length - block_insts_start
+    requires block_instructions_start <= instructions.length && rem <= instructions.length - block_instructions_start
     terminates by rem
 {
     let outcome: BlockBackScanResult = match rem == 0u64 {
         true -> back_scan_err(LF_OK),
         false -> {
-            let local_idx: u64 = rem - 1u64;
-            let inst_pos: u64 = block_insts_start + local_idx;
-            match inst_pos >= insts.length {
+            let local_index: u64 = rem - 1u64;
+            let instruction_position: u64 = block_instructions_start + local_index;
+            match instruction_position >= instructions.length {
                 true -> back_scan_err(LF_ERR_SOURCE_MISMATCH),
                 false -> {
                     let step: BlockBackScanResult = scan_one_block_inst(
-                        insts[inst_pos],
-                        local_idx,
-                        ops,
-                        vregs,
+                        instructions[instruction_position],
+                        local_index,
+                        operands,
+                        virtual_registers,
                         all_accesses,
                         structural_places,
                         constraint_rows,
-                        constraint_ops,
+                        constraint_operands,
                         has_store64_key,
                         store64_key,
                         sorted_rows,
                         row_count,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count,
                         fwd
                     );
@@ -1596,24 +1631,24 @@ machine scan_block_backwards_loop(
                         true -> step,
                         false ->
                             scan_block_backwards_loop(
-                                insts,
-                                ops,
-                                vregs,
+                                instructions,
+                                operands,
+                                virtual_registers,
                                 all_accesses,
                                 structural_places,
                                 constraint_rows,
-                                constraint_ops,
+                                constraint_operands,
                                 has_store64_key,
                                 store64_key,
                                 sorted_rows,
                                 row_count,
                                 carriers,
                                 carrier_count,
-                                inlined_ops,
+                                inlined_operations,
                                 inlined_count,
                                 fwd,
-                                block_insts_start,
-                                local_idx
+                                block_instructions_start,
+                                local_index
                             )
                     }
                 }
@@ -1625,46 +1660,46 @@ machine scan_block_backwards_loop(
 
 // Forward tail audit in head block when `head_looped` is true (mirrors `admission.rs:467-501`).
 machine audit_head_tail_loop(
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     fwd: ForwardedTarget,
-    expected_val: u32,
+    expected_value: u32,
     index: u64,
     end: u64
 ) -> u8
-    requires index <= end && end <= insts.length
+    requires index <= end && end <= instructions.length
     terminates by end - index
 {
     let outcome: u8 = match index >= end {
         true -> LF_OK,
         false -> {
-            let cand: LfInstruction = insts[index];
-            let bar_st: u8 = reject_barrier(cand);
+            let candidate: LfInstruction = instructions[index];
+            let bar_st: u8 = reject_barrier(candidate);
             match bar_st != LF_OK {
                 true -> bar_st,
                 false -> {
                     let accs: CandidateAccessesResult = candidate_accesses(
                         fwd,
-                        cand.id,
+                        candidate.id,
                         sorted_rows,
                         row_count,
                         all_accesses,
                         structural_places,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count
                     );
                     match accs.interfered {
@@ -1673,40 +1708,40 @@ machine audit_head_tail_loop(
                                 true -> LF_ERR_ALIASING_WRITE,
                                 false -> {
                                     let source: SourceResult = forwarding_source(
-                                        cand,
-                                        ops,
+                                        candidate,
+                                        operands,
                                         all_accesses[accs.single_pos],
                                         fwd,
                                         structural_places,
                                         constraint_rows,
-                                        constraint_ops,
+                                        constraint_operands,
                                         has_store64_key,
                                         store64_key,
                                         carriers,
                                         carrier_count,
-                                        inlined_ops,
+                                        inlined_operations,
                                         inlined_count
                                     );
-                                    match source.status != LF_OK || source.vreg != expected_val {
+                                    match source.status != LF_OK || source.vreg != expected_value {
                                         true -> LF_ERR_ALIASING_WRITE,
                                         false ->
                                             audit_head_tail_loop(
-                                                insts,
-                                                ops,
+                                                instructions,
+                                                operands,
                                                 all_accesses,
                                                 structural_places,
                                                 constraint_rows,
-                                                constraint_ops,
+                                                constraint_operands,
                                                 has_store64_key,
                                                 store64_key,
                                                 sorted_rows,
                                                 row_count,
                                                 carriers,
                                                 carrier_count,
-                                                inlined_ops,
+                                                inlined_operations,
                                                 inlined_count,
                                                 fwd,
-                                                expected_val,
+                                                expected_value,
                                                 index + 1u64,
                                                 end
                                             )
@@ -1716,29 +1751,29 @@ machine audit_head_tail_loop(
                         },
                         false -> {
                             let unacc_st: u8 = match !accs.has_row {
-                                true -> reject_unaccounted(cand),
+                                true -> reject_unaccounted(candidate),
                                 false -> LF_OK
                             };
                             match unacc_st != LF_OK {
                                 true -> unacc_st,
                                 false ->
                                     audit_head_tail_loop(
-                                        insts,
-                                        ops,
+                                        instructions,
+                                        operands,
                                         all_accesses,
                                         structural_places,
                                         constraint_rows,
-                                        constraint_ops,
+                                        constraint_operands,
                                         has_store64_key,
                                         store64_key,
                                         sorted_rows,
                                         row_count,
                                         carriers,
                                         carrier_count,
-                                        inlined_ops,
+                                        inlined_operations,
                                         inlined_count,
                                         fwd,
-                                        expected_val,
+                                        expected_value,
                                         index + 1u64,
                                         end
                                     )
@@ -1773,29 +1808,30 @@ machine fail_admission(
 machine load_constraint_shape_ok(
     indexed: bool8,
     row: LfConstraintRow,
-    cops: @[LfConstraintOp],
-    out_class: u16
+    constraint_operands: @[LfConstraintOp],
+    output_class: u16
 ) -> bool8 {
-    let state: u64 = row.ops_start as u64;
+    let operand_start: u64 = row.ops_start as u64;
     let left_bound: u64 = row.ops_len as u64;
     let outcome: bool8 = match indexed {
         true -> {
-            let s1: u64 = state + 1u64;
-            let s2: u64 = state + 2u64;
-            match left_bound != 3u64 || state >= cops.length || s1 >= cops.length || s2 >= cops.length {
+            let s1: u64 = operand_start + 1u64;
+            let s2: u64 = operand_start + 2u64;
+            match left_bound != 3u64 || operand_start >= constraint_operands.length || s1 >= constraint_operands.length || s2 >= constraint_operands.length {
                 true -> false,
                 false ->
-                    cops[state].operand == 0u16 && cops[state].access == ACCESS_USE && cops[s1].operand == 1u16 && cops[s1].access == ACCESS_USE
-                        && cops[s2].operand == 2u16 && cops[s2].access == ACCESS_DEF && cops[s2].reg_class == out_class
+                    constraint_operands[operand_start].operand == 0u16 && constraint_operands[operand_start].access == ACCESS_USE && constraint_operands[s1].operand == 1u16
+                        && constraint_operands[s1].access == ACCESS_USE && constraint_operands[s2].operand == 2u16 && constraint_operands[s2].access == ACCESS_DEF
+                        && constraint_operands[s2].reg_class == output_class
             }
         },
         false -> {
-            let s1: u64 = state + 1u64;
-            match left_bound != 2u64 || state >= cops.length || s1 >= cops.length {
+            let s1: u64 = operand_start + 1u64;
+            match left_bound != 2u64 || operand_start >= constraint_operands.length || s1 >= constraint_operands.length {
                 true -> false,
                 false ->
-                    cops[state].operand == 0u16 && cops[state].access == ACCESS_USE && cops[s1].operand == 1u16 && cops[s1].access == ACCESS_DEF
-                        && cops[s1].reg_class == out_class
+                    constraint_operands[operand_start].operand == 0u16 && constraint_operands[operand_start].access == ACCESS_USE && constraint_operands[s1].operand == 1u16
+                        && constraint_operands[s1].access == ACCESS_DEF && constraint_operands[s1].reg_class == output_class
             }
         }
     };
@@ -1805,18 +1841,18 @@ machine load_constraint_shape_ok(
 // Helper: checks `integer_copy_row` (mirrors `rewrites::integer_copy_row`).
 machine copy_row_ok(
     row: LfConstraintRow,
-    cops: @[LfConstraintOp],
-    val_class: u16,
-    out_class: u16
+    constraint_operands: @[LfConstraintOp],
+    value_class: u16,
+    output_class: u16
 ) -> bool8 {
-    let state: u64 = row.ops_start as u64;
+    let operand_start: u64 = row.ops_start as u64;
     let left_bound: u64 = row.ops_len as u64;
-    let s1: u64 = state + 1u64;
-    transition left_bound != 2u64 || state >= cops.length || s1 >= cops.length {
+    let s1: u64 = operand_start + 1u64;
+    transition left_bound != 2u64 || operand_start >= constraint_operands.length || s1 >= constraint_operands.length {
         true -> false,
         false ->
-            cops[state].operand == 0u16 && cops[state].access == ACCESS_USE && cops[state].reg_class == val_class && cops[s1].operand == 1u16
-                && cops[s1].access == ACCESS_DEF && cops[s1].reg_class == out_class
+            constraint_operands[operand_start].operand == 0u16 && constraint_operands[operand_start].access == ACCESS_USE && constraint_operands[operand_start].reg_class == value_class
+                && constraint_operands[s1].operand == 1u16 && constraint_operands[s1].access == ACCESS_DEF && constraint_operands[s1].reg_class == output_class
     }
 }
 
@@ -1837,8 +1873,8 @@ machine scan_pred_consensus_loop(
     facts: @[BlockFacts],
     all_res: bool8,
     any_conf: bool8,
-    has_cand: bool8,
-    cand: u32
+    has_candidate: bool8,
+    candidate: u32
 ) -> PredConsensus
     requires start <= index && index <= end && end <= csr_preds.length
     terminates by end - index
@@ -1847,10 +1883,10 @@ machine scan_pred_consensus_loop(
         true ->
             PredConsensus {
                 all_resolved: all_res,
-                unanimous: all_res && !any_conf && has_cand,
+                unanimous: all_res && !any_conf && has_candidate,
                 any_conflict: any_conf,
-                has_candidate: has_cand,
-                candidate: cand
+                has_candidate: has_candidate,
+                candidate: candidate
             },
         false -> {
             let position: u64 = csr_preds[index];
@@ -1867,13 +1903,13 @@ machine scan_pred_consensus_loop(
                     let pr: bool8 = facts[position].resolved.some;
                     let pv: u32 = facts[position].resolved.value;
                     let next_all: bool8 = all_res && pr;
-                    let next_conf: bool8 = any_conf || pc || (pr && has_cand && pv != cand);
-                    let next_has: bool8 = has_cand || pr;
-                    let next_cand: u32 = match !has_cand && pr {
+                    let next_conf: bool8 = any_conf || pc || (pr && has_candidate && pv != candidate);
+                    let next_has: bool8 = has_candidate || pr;
+                    let next_candidate: u32 = match !has_candidate && pr {
                         true -> pv,
-                        false -> cand
+                        false -> candidate
                     };
-                    scan_pred_consensus_loop(csr_preds, start, end, index + 1u64, facts, next_all, next_conf, next_has, next_cand)
+                    scan_pred_consensus_loop(csr_preds, start, end, index + 1u64, facts, next_all, next_conf, next_has, next_candidate)
                 }
             }
         }
@@ -1884,26 +1920,26 @@ machine scan_pred_consensus_loop(
 // Phase 1 propagation pass: propagate unanimous predecessor values into deferred blocks.
 machine phase1_sweep_loop(
     deferred_blocks: @[u64],
-    def_count: u64,
+    definition_count: u64,
     index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     facts: @mutable [BlockFacts],
     progressed: bool8
 ) -> bool8
-    requires def_count <= deferred_blocks.length && index <= def_count
-    terminates by def_count - index
+    requires definition_count <= deferred_blocks.length && index <= definition_count
+    terminates by definition_count - index
 {
-    let outcome: bool8 = match index >= def_count {
+    let outcome: bool8 = match index >= definition_count {
         true -> progressed,
         false -> {
             let right: u64 = deferred_blocks[index];
             match right >= facts.length || facts[right].resolved.some {
-                true -> phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, progressed),
+                true -> phase1_sweep_loop(deferred_blocks, definition_count, index + 1u64, pred_offsets, csr_preds, facts, progressed),
                 false -> {
-                    let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, right);
+                    let span: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(pred_offsets, right);
                     match span.len == 0u64 || span.start > csr_preds.length || span.len > csr_preds.length - span.start {
-                        true -> phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, progressed),
+                        true -> phase1_sweep_loop(deferred_blocks, definition_count, index + 1u64, pred_offsets, csr_preds, facts, progressed),
                         false -> {
                             let pc: PredConsensus = scan_pred_consensus_loop(
                                 csr_preds,
@@ -1919,9 +1955,9 @@ machine phase1_sweep_loop(
                             match pc.unanimous {
                                 true -> {
                                     facts[right].resolved = OptU32 { some: true, value: pc.candidate };
-                                    phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, true)
+                                    phase1_sweep_loop(deferred_blocks, definition_count, index + 1u64, pred_offsets, csr_preds, facts, true)
                                 },
-                                false -> phase1_sweep_loop(deferred_blocks, def_count, index + 1u64, pred_offsets, csr_preds, facts, progressed)
+                                false -> phase1_sweep_loop(deferred_blocks, definition_count, index + 1u64, pred_offsets, csr_preds, facts, progressed)
                             }
                         }
                     }
@@ -1934,23 +1970,23 @@ machine phase1_sweep_loop(
 
 machine phase1_fixed_point(
     deferred_blocks: @[u64],
-    def_count: u64,
+    definition_count: u64,
     block_index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     facts: @mutable [BlockFacts],
     fuel: u64
 )
-    requires def_count <= deferred_blocks.length && block_index < facts.length
+    requires definition_count <= deferred_blocks.length && block_index < facts.length
     terminates by fuel
 {
     match fuel == 0u64 || facts[block_index].resolved.some {
         true -> {},
         false -> {
-            let prog: bool8 = phase1_sweep_loop(deferred_blocks, def_count, 0u64, pred_offsets, csr_preds, facts, false);
+            let prog: bool8 = phase1_sweep_loop(deferred_blocks, definition_count, 0u64, pred_offsets, csr_preds, facts, false);
             match !prog {
                 true -> {},
-                false -> phase1_fixed_point(deferred_blocks, def_count, block_index, pred_offsets, csr_preds, facts, fuel - 1u64)
+                false -> phase1_fixed_point(deferred_blocks, definition_count, block_index, pred_offsets, csr_preds, facts, fuel - 1u64)
             }
         }
     };
@@ -1965,7 +2001,7 @@ machine resolve_open_block(
     blocks: @[LfBlock],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    vregs: @[LfVreg],
+    virtual_registers: @[LfVreg],
     facts: @mutable [BlockFacts]
 ) -> bool8
     requires
@@ -1974,14 +2010,14 @@ machine resolve_open_block(
     let outcome: bool8 = match {
         right >= blocks.length || !facts[right].open || facts[right].conflicted -> false,
         _ -> {
-            let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, right);
+            let span: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(pred_offsets, right);
             match {
                 span.len == 0 || span.start > csr_preds.length || span.len > csr_preds.length - span.start -> false,
                 _ -> {
                     let pc: PredConsensus = scan_pred_consensus_loop(csr_preds, span.start, span.start + span.len, span.start, facts, true, false, false, 0);
                     let needs_parameter: bool8 = pc.all_resolved && !pc.unanimous;
                     let value: OptU32 = match needs_parameter {
-                        true -> merged_parameter(blocks[right].id, csr_preds, span.start, span.len, blocks, edges, edge_bindings, vregs, facts),
+                        true -> merged_parameter(blocks[right].id, csr_preds, span.start, span.len, blocks, edges, edge_bindings, virtual_registers, facts),
                         false -> OptU32 {
                                 some: pc.has_candidate && !pc.any_conflict,
                                 value: pc.candidate
@@ -2005,26 +2041,38 @@ machine resolve_open_block(
 
 machine phase2_sweep_loop(
     deferred_blocks: @[u64],
-    def_count: u64,
+    definition_count: u64,
     index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     blocks: @[LfBlock],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    vregs: @[LfVreg],
+    virtual_registers: @[LfVreg],
     facts: @mutable [BlockFacts],
     progressed: bool8
 ) -> bool8
-    requires def_count <= deferred_blocks.length && index <= def_count &&
+    requires definition_count <= deferred_blocks.length && index <= definition_count &&
     blocks.length <= facts.length
-    terminates by def_count - index
+    terminates by definition_count - index
 {
-    let outcome: bool8 = match index < def_count {
+    let outcome: bool8 = match index < definition_count {
         false -> progressed,
         true -> {
-            let changed: bool8 = resolve_open_block(deferred_blocks[index], pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts);
-            phase2_sweep_loop(deferred_blocks, def_count, index + 1, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, progressed || changed)
+            let changed: bool8 = resolve_open_block(deferred_blocks[index], pred_offsets, csr_preds, blocks, edges, edge_bindings, virtual_registers, facts);
+            phase2_sweep_loop(
+                deferred_blocks,
+                definition_count,
+                index + 1,
+                pred_offsets,
+                csr_preds,
+                blocks,
+                edges,
+                edge_bindings,
+                virtual_registers,
+                facts,
+                progressed || changed
+            )
         }
     };
     outcome
@@ -2032,17 +2080,17 @@ machine phase2_sweep_loop(
 
 machine phase2_fixed_point(
     deferred_blocks: @[u64],
-    def_count: u64,
+    definition_count: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     blocks: @[LfBlock],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    vregs: @[LfVreg],
+    virtual_registers: @[LfVreg],
     facts: @mutable [BlockFacts],
     fuel: u64
 )
-    requires def_count <= deferred_blocks.length
+    requires definition_count <= deferred_blocks.length
     requires
     blocks.length <= facts.length
     terminates by fuel
@@ -2050,10 +2098,34 @@ machine phase2_fixed_point(
     match fuel == 0u64 {
         true -> {},
         false -> {
-            let prog: bool8 = phase2_sweep_loop(deferred_blocks, def_count, 0u64, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, false);
+            let prog: bool8 = phase2_sweep_loop(
+                deferred_blocks,
+                definition_count,
+                0u64,
+                pred_offsets,
+                csr_preds,
+                blocks,
+                edges,
+                edge_bindings,
+                virtual_registers,
+                facts,
+                false
+            );
             match !prog {
                 true -> {},
-                false -> phase2_fixed_point(deferred_blocks, def_count, pred_offsets, csr_preds, blocks, edges, edge_bindings, vregs, facts, fuel - 1u64)
+                false ->
+                    phase2_fixed_point(
+                        deferred_blocks,
+                        definition_count,
+                        pred_offsets,
+                        csr_preds,
+                        blocks,
+                        edges,
+                        edge_bindings,
+                        virtual_registers,
+                        facts,
+                        fuel - 1u64
+                    )
             }
         }
     };
@@ -2079,27 +2151,31 @@ machine push_matching_edges_loop(
     index: u64,
     target_block_id: u32,
     crossed: @mutable [u64],
-    crossed_len: u64
+    crossed_length: u64
 ) -> PushPredEdgesResult
     requires es <= index && index <= ee && ee <= edges.length
-    requires crossed_len <= crossed.length
+    requires crossed_length <= crossed.length
     terminates by ee - index
 {
     let outcome: PushPredEdgesResult = match index >= ee {
-        true -> PushPredEdgesResult { status: LF_OK, crossed_len: crossed_len, pending_len: 0u64 },
+        true -> PushPredEdgesResult {
+                status: LF_OK,
+                crossed_len: crossed_length,
+                pending_len: 0u64
+            },
         false -> {
             match edges[index].to_block_id != target_block_id {
-                true -> push_matching_edges_loop(edges, es, ee, index + 1u64, target_block_id, crossed, crossed_len),
+                true -> push_matching_edges_loop(edges, es, ee, index + 1u64, target_block_id, crossed, crossed_length),
                 false -> {
-                    match crossed_len >= crossed.length {
+                    match crossed_length >= crossed.length {
                         true -> PushPredEdgesResult {
                                 status: LF_ERR_BUDGET_EXCEEDED,
-                                crossed_len: crossed_len,
+                                crossed_len: crossed_length,
                                 pending_len: 0u64
                             },
                         false -> {
-                            crossed[crossed_len] = index;
-                            push_matching_edges_loop(edges, es, ee, index + 1u64, target_block_id, crossed, crossed_len + 1u64)
+                            crossed[crossed_length] = index;
+                            push_matching_edges_loop(edges, es, ee, index + 1u64, target_block_id, crossed, crossed_length + 1u64)
                         }
                     }
                 }
@@ -2112,91 +2188,91 @@ machine push_matching_edges_loop(
 machine walk_one_predecessor(
     pred: u64,
     blocks: @[LfBlock],
-    insts: @[LfInstruction],
+    instructions: @[LfInstruction],
     edges: @[LfSuccessorEdge],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     fwd: ForwardedTarget,
     target_block_id: u32,
     facts: @mutable [BlockFacts],
     pending: @mutable [PendingBlock],
-    pending_len: u64,
+    pending_length: u64,
     crossed: @mutable [u64],
-    crossed_len: u64
+    crossed_length: u64
 ) -> PushPredEdgesResult
-    requires pending_len <= pending.length
-    requires crossed_len <= crossed.length
+    requires pending_length <= pending.length
+    requires crossed_length <= crossed.length
     ensures result.pending_len <= pending.length
     ensures result.crossed_len <= crossed.length
 {
     let outcome: PushPredEdgesResult = match pred < blocks.length && pred < facts.length {
         false -> PushPredEdgesResult {
                 status: LF_ERR_SOURCE_MISMATCH,
-                crossed_len: crossed_len,
-                pending_len: pending_len
+                crossed_len: crossed_length,
+                pending_len: pending_length
             },
         true -> {
             let pb: LfBlock = blocks[pred];
-            let term_idx: u64 = pb.terminator_inst_idx as u64;
+            let terminator_index: u64 = pb.terminator_inst_idx as u64;
             let es: u64 = pb.edges_start as u64;
             let el: u64 = pb.edges_len as u64;
-            match term_idx < insts.length && es <= edges.length && el <= edges.length - es {
+            match terminator_index < instructions.length && es <= edges.length && el <= edges.length - es {
                 false -> PushPredEdgesResult {
                         status: LF_ERR_SOURCE_MISMATCH,
-                        crossed_len: crossed_len,
-                        pending_len: pending_len
+                        crossed_len: crossed_length,
+                        pending_len: pending_length
                     },
                 true -> {
                     let tacc: CandidateAccessesResult = candidate_accesses(
                         fwd,
-                        insts[term_idx].id,
+                        instructions[terminator_index].id,
                         sorted_rows,
                         row_count,
                         all_accesses,
                         structural_places,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count
                     );
                     match tacc.interfered {
                         true -> PushPredEdgesResult {
                                 status: LF_ERR_ALIASING_WRITE,
-                                crossed_len: crossed_len,
-                                pending_len: pending_len
+                                crossed_len: crossed_length,
+                                pending_len: pending_length
                             },
                         false -> {
-                            let er: PushPredEdgesResult = push_matching_edges_loop(edges, es, es + el, es, target_block_id, crossed, crossed_len);
+                            let er: PushPredEdgesResult = push_matching_edges_loop(edges, es, es + el, es, target_block_id, crossed, crossed_length);
                             match {
                                 er.status != LF_OK || er.crossed_len > crossed.length ->
                                     PushPredEdgesResult {
                                         status: er.status,
-                                        crossed_len: crossed_len,
-                                        pending_len: pending_len
+                                        crossed_len: crossed_length,
+                                        pending_len: pending_length
                                     },
                                 facts[pred].visited -> PushPredEdgesResult {
                                         status: LF_OK,
                                         crossed_len: er.crossed_len,
-                                        pending_len: pending_len
+                                        pending_len: pending_length
                                     },
-                                pending_len < pending.length -> {
-                                    pending[pending_len] = PendingBlock { block: pred, end: pb.insts_len as u64 };
+                                pending_length < pending.length -> {
+                                    pending[pending_length] = PendingBlock { block: pred, end: pb.insts_len as u64 };
                                     PushPredEdgesResult {
                                         status: LF_OK,
                                         crossed_len: er.crossed_len,
-                                        pending_len: pending_len + 1u64
+                                        pending_len: pending_length + 1u64
                                     }
                                 },
                                 _ -> PushPredEdgesResult {
                                         status: LF_ERR_BUDGET_EXCEEDED,
                                         crossed_len: er.crossed_len,
-                                        pending_len: pending_len
+                                        pending_len: pending_length
                                     }
                             }
                         }
@@ -2212,44 +2288,44 @@ machine walk_predecessors_loop(
     csr_preds: @[u64],
     ps: u64,
     pe: u64,
-    idx: u64,
+    index: u64,
     blocks: @[LfBlock],
-    insts: @[LfInstruction],
+    instructions: @[LfInstruction],
     edges: @[LfSuccessorEdge],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     fwd: ForwardedTarget,
     target_block_id: u32,
     facts: @mutable [BlockFacts],
     pending: @mutable [PendingBlock],
-    pending_len: u64,
+    pending_length: u64,
     crossed: @mutable [u64],
-    crossed_len: u64
+    crossed_length: u64
 ) -> PushPredEdgesResult
-    requires ps <= idx && idx <= pe && pe <= csr_preds.length
-    requires pending_len <= pending.length
-    requires crossed_len <= crossed.length
+    requires ps <= index && index <= pe && pe <= csr_preds.length
+    requires pending_length <= pending.length
+    requires crossed_length <= crossed.length
     ensures result.pending_len <= pending.length
     ensures result.crossed_len <= crossed.length
-    terminates by pe - idx
+    terminates by pe - index
 {
-    let outcome: PushPredEdgesResult = match idx >= pe {
+    let outcome: PushPredEdgesResult = match index >= pe {
         true -> PushPredEdgesResult {
                 status: LF_OK,
-                crossed_len: crossed_len,
-                pending_len: pending_len
+                crossed_len: crossed_length,
+                pending_len: pending_length
             },
         false -> {
             let step: PushPredEdgesResult = walk_one_predecessor(
-                csr_preds[idx],
+                csr_preds[index],
                 blocks,
-                insts,
+                instructions,
                 edges,
                 all_accesses,
                 structural_places,
@@ -2257,15 +2333,15 @@ machine walk_predecessors_loop(
                 row_count,
                 carriers,
                 carrier_count,
-                inlined_ops,
+                inlined_operations,
                 inlined_count,
                 fwd,
                 target_block_id,
                 facts,
                 pending,
-                pending_len,
+                pending_length,
                 crossed,
-                crossed_len
+                crossed_length
             );
             match step.status != LF_OK {
                 true -> step,
@@ -2274,9 +2350,9 @@ machine walk_predecessors_loop(
                         csr_preds,
                         ps,
                         pe,
-                        idx + 1u64,
+                        index + 1u64,
                         blocks,
-                        insts,
+                        instructions,
                         edges,
                         all_accesses,
                         structural_places,
@@ -2284,7 +2360,7 @@ machine walk_predecessors_loop(
                         row_count,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count,
                         fwd,
                         target_block_id,
@@ -2319,68 +2395,68 @@ data WalkCfgStep [copy] {
 
 machine walk_cfg_step_err(
     status: u8,
-    walked_len: u64,
-    deferred_len: u64,
-    between_len: u64,
-    crossed_len: u64,
-    pending_len: u64
+    walked_length: u64,
+    deferred_length: u64,
+    between_length: u64,
+    crossed_length: u64,
+    pending_length: u64
 ) -> WalkCfgStep
-    ensures result.walked_len == walked_len
-    ensures result.deferred_len == deferred_len
-    ensures result.between_len == between_len
-    ensures result.crossed_len == crossed_len
-    ensures result.pending_len == pending_len
+    ensures result.walked_len == walked_length
+    ensures result.deferred_len == deferred_length
+    ensures result.between_len == between_length
+    ensures result.crossed_len == crossed_length
+    ensures result.pending_len == pending_length
 {
     WalkCfgStep {
         status: status,
-        walked_len: walked_len,
-        deferred_len: deferred_len,
-        between_len: between_len,
-        crossed_len: crossed_len,
-        pending_len: pending_len
+        walked_len: walked_length,
+        deferred_len: deferred_length,
+        between_len: between_length,
+        crossed_len: crossed_length,
+        pending_len: pending_length
     }
 }
 
 machine walk_cfg_expand_unresolved(
     cursor: u64,
-    cur_blk_id: u32,
+    current_block_id: u32,
     entry_block_id: u32,
     blocks: @[LfBlock],
-    insts: @[LfInstruction],
+    instructions: @[LfInstruction],
     edges: @[LfSuccessorEdge],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     fwd: ForwardedTarget,
     facts: @mutable [BlockFacts],
-    walked_len: u64,
+    walked_length: u64,
     deferred: @mutable [u64],
-    deferred_len: u64,
-    between_len: u64,
+    deferred_length: u64,
+    between_length: u64,
     crossed: @mutable [u64],
-    crossed_len: u64,
+    crossed_length: u64,
     pending: @mutable [PendingBlock],
     top: u64
 ) -> WalkCfgStep
-    requires walked_len < 18446744073709551615u64 && between_len < 18446744073709551615u64
-    requires deferred_len <= deferred.length && crossed_len <= crossed.length && top <= pending.length
-    ensures result.walked_len <= walked_len + 1u64
+    requires walked_length < 18446744073709551615u64 && between_length < 18446744073709551615u64
+    requires deferred_length <= deferred.length && crossed_length <= crossed.length && top <= pending.length
+    ensures result.walked_len <= walked_length + 1u64
     ensures result.deferred_len <= deferred.length
-    ensures result.between_len <= between_len + 1u64
+    ensures result.between_len <= between_length + 1u64
     ensures result.crossed_len <= crossed.length
     ensures result.pending_len <= pending.length
 {
-    let pspan: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, cursor);
-    let outcome: WalkCfgStep = match cur_blk_id != entry_block_id && pspan.len != 0u64 && pspan.start <= csr_preds.length && pspan.len <= csr_preds.length - pspan.start
-            && deferred_len < deferred.length {
-        false -> walk_cfg_step_err(LF_ERR_UNSUPPORTED_PAIR, walked_len, deferred_len, between_len, crossed_len, top),
+    let pspan: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(pred_offsets, cursor);
+    let outcome: WalkCfgStep = match current_block_id != entry_block_id && pspan.len != 0u64 && pspan.start <= csr_preds.length && pspan.len <= csr_preds.length - pspan.start
+            && deferred_length < deferred.length {
+        false -> walk_cfg_step_err(LF_ERR_UNSUPPORTED_PAIR, walked_length, deferred_length, between_length, crossed_length, top),
         true -> {
             let wp: PushPredEdgesResult = walk_predecessors_loop(
                 csr_preds,
@@ -2388,7 +2464,7 @@ machine walk_cfg_expand_unresolved(
                 pspan.start + pspan.len,
                 pspan.start,
                 blocks,
-                insts,
+                instructions,
                 edges,
                 all_accesses,
                 structural_places,
@@ -2396,25 +2472,25 @@ machine walk_cfg_expand_unresolved(
                 row_count,
                 carriers,
                 carrier_count,
-                inlined_ops,
+                inlined_operations,
                 inlined_count,
                 fwd,
-                cur_blk_id,
+                current_block_id,
                 facts,
                 pending,
                 top,
                 crossed,
-                crossed_len
+                crossed_length
             );
             match wp.status != LF_OK || wp.pending_len > pending.length || wp.crossed_len > crossed.length {
-                true -> walk_cfg_step_err(wp.status, walked_len, deferred_len, between_len, crossed_len, top),
+                true -> walk_cfg_step_err(wp.status, walked_length, deferred_length, between_length, crossed_length, top),
                 false -> {
-                    deferred[deferred_len] = cursor;
+                    deferred[deferred_length] = cursor;
                     WalkCfgStep {
                         status: LF_OK,
-                        walked_len: walked_len + 1u64,
-                        deferred_len: deferred_len + 1u64,
-                        between_len: between_len + 1u64,
+                        walked_len: walked_length + 1u64,
+                        deferred_len: deferred_length + 1u64,
+                        between_len: between_length + 1u64,
                         crossed_len: wp.crossed_len,
                         pending_len: wp.pending_len
                     }
@@ -2431,38 +2507,38 @@ machine walk_cfg_step_cursor(
     top: u64,
     blocks: @[LfBlock],
     entry_block_id: u32,
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
+    virtual_registers: @[LfVreg],
     edges: @[LfSuccessorEdge],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     fwd: ForwardedTarget,
     facts: @mutable [BlockFacts],
     walked: @mutable [u64],
-    walked_len: u64,
+    walked_length: u64,
     deferred: @mutable [u64],
-    deferred_len: u64,
+    deferred_length: u64,
     between: @mutable [BetweenRange],
-    between_len: u64,
+    between_length: u64,
     crossed: @mutable [u64],
-    crossed_len: u64,
+    crossed_length: u64,
     pending: @mutable [PendingBlock]
 ) -> WalkCfgStep
-    requires walked_len <= walked.length && deferred_len <= deferred.length
-    requires between_len <= between.length && crossed_len <= crossed.length
+    requires walked_length <= walked.length && deferred_length <= deferred.length
+    requires between_length <= between.length && crossed_length <= crossed.length
     requires top <= pending.length
     ensures result.walked_len <= walked.length
     ensures result.deferred_len <= deferred.length
@@ -2471,63 +2547,64 @@ machine walk_cfg_step_cursor(
     ensures result.pending_len <= pending.length
 {
     let outcome: WalkCfgStep = match {
-        !(cursor < blocks.length && cursor < facts.length) -> walk_cfg_step_err(LF_ERR_SOURCE_MISMATCH, walked_len, deferred_len, between_len, crossed_len, top),
-        facts[cursor].visited -> walk_cfg_step_err(LF_OK, walked_len, deferred_len, between_len, crossed_len, top),
-        walked_len < walked.length && between_len < between.length -> {
+        !(cursor < blocks.length && cursor < facts.length) ->
+            walk_cfg_step_err(LF_ERR_SOURCE_MISMATCH, walked_length, deferred_length, between_length, crossed_length, top),
+        facts[cursor].visited -> walk_cfg_step_err(LF_OK, walked_length, deferred_length, between_length, crossed_length, top),
+        walked_length < walked.length && between_length < between.length -> {
             facts[cursor].visited = true;
-            walked[walked_len] = cursor;
-            let cur_blk: LfBlock = blocks[cursor];
-            let bs: u64 = cur_blk.insts_start as u64;
-            let bl: u64 = cur_blk.insts_len as u64;
-            match cursor_end <= bl && bs <= insts.length && cursor_end <= insts.length - bs {
-                false -> walk_cfg_step_err(LF_ERR_SOURCE_MISMATCH, walked_len, deferred_len, between_len, crossed_len, top),
+            walked[walked_length] = cursor;
+            let current_block: LfBlock = blocks[cursor];
+            let bs: u64 = current_block.insts_start as u64;
+            let bl: u64 = current_block.insts_len as u64;
+            match cursor_end <= bl && bs <= instructions.length && cursor_end <= instructions.length - bs {
+                false -> walk_cfg_step_err(LF_ERR_SOURCE_MISMATCH, walked_length, deferred_length, between_length, crossed_length, top),
                 true -> {
                     let scan: BlockBackScanResult = scan_block_backwards_loop(
-                        insts,
-                        ops,
-                        vregs,
+                        instructions,
+                        operands,
+                        virtual_registers,
                         all_accesses,
                         structural_places,
                         constraint_rows,
-                        constraint_ops,
+                        constraint_operands,
                         has_store64_key,
                         store64_key,
                         sorted_rows,
                         row_count,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count,
                         fwd,
                         bs,
                         cursor_end
                     );
                     match {
-                        scan.status != LF_OK -> walk_cfg_step_err(scan.status, walked_len, deferred_len, between_len, crossed_len, top),
+                        scan.status != LF_OK -> walk_cfg_step_err(scan.status, walked_length, deferred_length, between_length, crossed_length, top),
                         scan.found -> {
                             facts[cursor].resolved = OptU32 { some: true, value: scan.value_vreg };
-                            between[between_len] = BetweenRange {
+                            between[between_length] = BetweenRange {
                                 block: cursor,
                                 start: scan.between_start as u64,
                                 end: cursor_end
                             };
                             WalkCfgStep {
                                 status: LF_OK,
-                                walked_len: walked_len + 1u64,
-                                deferred_len: deferred_len,
-                                between_len: between_len + 1u64,
-                                crossed_len: crossed_len,
+                                walked_len: walked_length + 1u64,
+                                deferred_len: deferred_length,
+                                between_len: between_length + 1u64,
+                                crossed_len: crossed_length,
                                 pending_len: top
                             }
                         },
                         _ -> {
-                            between[between_len] = BetweenRange { block: cursor, start: 0u64, end: cursor_end };
+                            between[between_length] = BetweenRange { block: cursor, start: 0u64, end: cursor_end };
                             walk_cfg_expand_unresolved(
                                 cursor,
-                                cur_blk.id,
+                                current_block.id,
                                 entry_block_id,
                                 blocks,
-                                insts,
+                                instructions,
                                 edges,
                                 all_accesses,
                                 structural_places,
@@ -2535,18 +2612,18 @@ machine walk_cfg_step_cursor(
                                 row_count,
                                 carriers,
                                 carrier_count,
-                                inlined_ops,
+                                inlined_operations,
                                 inlined_count,
                                 pred_offsets,
                                 csr_preds,
                                 fwd,
                                 facts,
-                                walked_len,
+                                walked_length,
                                 deferred,
-                                deferred_len,
-                                between_len,
+                                deferred_length,
+                                between_length,
                                 crossed,
-                                crossed_len,
+                                crossed_length,
                                 pending,
                                 top
                             )
@@ -2555,7 +2632,7 @@ machine walk_cfg_step_cursor(
                 }
             }
         },
-        _ -> walk_cfg_step_err(LF_ERR_BUDGET_EXCEEDED, walked_len, deferred_len, between_len, crossed_len, top)
+        _ -> walk_cfg_step_err(LF_ERR_BUDGET_EXCEEDED, walked_length, deferred_length, between_length, crossed_length, top)
     };
     outcome
 }
@@ -2563,62 +2640,62 @@ machine walk_cfg_step_cursor(
 machine walk_cfg_backward_loop(
     blocks: @[LfBlock],
     entry_block_id: u32,
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
+    virtual_registers: @[LfVreg],
     edges: @[LfSuccessorEdge],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     fwd: ForwardedTarget,
     facts: @mutable [BlockFacts],
     walked: @mutable [u64],
-    walked_len: u64,
+    walked_length: u64,
     deferred: @mutable [u64],
-    deferred_len: u64,
+    deferred_length: u64,
     between: @mutable [BetweenRange],
-    between_len: u64,
+    between_length: u64,
     crossed: @mutable [u64],
-    crossed_len: u64,
+    crossed_length: u64,
     pending: @mutable [PendingBlock],
-    pending_len: u64,
+    pending_length: u64,
     fuel: u64
 ) -> WalkCfgResult
-    requires walked_len <= walked.length && deferred_len <= deferred.length
-    requires between_len <= between.length && crossed_len <= crossed.length
-    requires pending_len <= pending.length
+    requires walked_length <= walked.length && deferred_length <= deferred.length
+    requires between_length <= between.length && crossed_length <= crossed.length
+    requires pending_length <= pending.length
     terminates by fuel
 {
     let outcome: WalkCfgResult = match {
-        pending_len == 0u64 ->
+        pending_length == 0u64 ->
             WalkCfgResult {
                 status: LF_OK,
-                walked_len: walked_len,
-                deferred_len: deferred_len,
-                between_len: between_len,
-                crossed_len: crossed_len
+                walked_len: walked_length,
+                deferred_len: deferred_length,
+                between_len: between_length,
+                crossed_len: crossed_length
             },
         fuel == 0u64 ->
             WalkCfgResult {
                 status: LF_ERR_BUDGET_EXCEEDED,
-                walked_len: walked_len,
-                deferred_len: deferred_len,
-                between_len: between_len,
-                crossed_len: crossed_len
+                walked_len: walked_length,
+                deferred_len: deferred_length,
+                between_len: between_length,
+                crossed_len: crossed_length
             },
         _ -> {
-            let top: u64 = pending_len - 1u64;
+            let top: u64 = pending_length - 1u64;
             let cursor: u64 = pending[top].block;
             let cursor_end: u64 = pending[top].end;
             let step: WalkCfgStep = walk_cfg_step_cursor(
@@ -2627,34 +2704,34 @@ machine walk_cfg_backward_loop(
                 top,
                 blocks,
                 entry_block_id,
-                insts,
-                ops,
-                vregs,
+                instructions,
+                operands,
+                virtual_registers,
                 edges,
                 all_accesses,
                 structural_places,
                 constraint_rows,
-                constraint_ops,
+                constraint_operands,
                 has_store64_key,
                 store64_key,
                 sorted_rows,
                 row_count,
                 carriers,
                 carrier_count,
-                inlined_ops,
+                inlined_operations,
                 inlined_count,
                 pred_offsets,
                 csr_preds,
                 fwd,
                 facts,
                 walked,
-                walked_len,
+                walked_length,
                 deferred,
-                deferred_len,
+                deferred_length,
                 between,
-                between_len,
+                between_length,
                 crossed,
-                crossed_len,
+                crossed_length,
                 pending
             );
             match step.status != LF_OK {
@@ -2670,21 +2747,21 @@ machine walk_cfg_backward_loop(
                     walk_cfg_backward_loop(
                         blocks,
                         entry_block_id,
-                        insts,
-                        ops,
-                        vregs,
+                        instructions,
+                        operands,
+                        virtual_registers,
                         edges,
                         all_accesses,
                         structural_places,
                         constraint_rows,
-                        constraint_ops,
+                        constraint_operands,
                         has_store64_key,
                         store64_key,
                         sorted_rows,
                         row_count,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count,
                         pred_offsets,
                         csr_preds,
@@ -2710,23 +2787,23 @@ machine walk_cfg_backward_loop(
 
 machine mark_open_blocks_loop(
     deferred: @[u64],
-    def_count: u64,
+    definition_count: u64,
     index: u64,
     facts: @mutable [BlockFacts]
 )
-    requires def_count <= deferred.length && index <= def_count
-    terminates by def_count - index
+    requires definition_count <= deferred.length && index <= definition_count
+    terminates by definition_count - index
 {
-    match index >= def_count {
+    match index >= definition_count {
         true -> {},
         false -> {
             let right: u64 = deferred[index];
             match right < facts.length {
                 true -> {
                     facts[right].open = !facts[right].resolved.some;
-                    mark_open_blocks_loop(deferred, def_count, index + 1u64, facts)
+                    mark_open_blocks_loop(deferred, definition_count, index + 1u64, facts)
                 },
-                false -> mark_open_blocks_loop(deferred, def_count, index + 1u64, facts)
+                false -> mark_open_blocks_loop(deferred, definition_count, index + 1u64, facts)
             }
         }
     };
@@ -2734,18 +2811,18 @@ machine mark_open_blocks_loop(
 
 machine check_crossed_edges_loop(
     crossed: @[u64],
-    crossed_len: u64,
+    crossed_length: u64,
     index: u64,
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    payload_params: @[u32],
+    payload_parameters: @[u32],
     facts: @[BlockFacts],
     output: u32
 ) -> u8
-    requires crossed_len <= crossed.length && index <= crossed_len
-    terminates by crossed_len - index
+    requires crossed_length <= crossed.length && index <= crossed_length
+    terminates by crossed_length - index
 {
-    let outcome: u8 = match index >= crossed_len {
+    let outcome: u8 = match index >= crossed_length {
         true -> LF_OK,
         false -> {
             let ei: u64 = crossed[index];
@@ -2761,7 +2838,7 @@ machine check_crossed_edges_loop(
                             let st: u8 = edge_preserves(
                                 edge,
                                 edge_bindings,
-                                payload_params,
+                                payload_parameters,
                                 facts[fb].resolved.some,
                                 facts[fb].resolved.value,
                                 facts[tb].via_parameter,
@@ -2770,7 +2847,8 @@ machine check_crossed_edges_loop(
                             );
                             match st != LF_OK {
                                 true -> st,
-                                false -> check_crossed_edges_loop(crossed, crossed_len, index + 1u64, edges, edge_bindings, payload_params, facts, output)
+                                false ->
+                                    check_crossed_edges_loop(crossed, crossed_length, index + 1u64, edges, edge_bindings, payload_parameters, facts, output)
                             }
                         }
                     }
@@ -2782,24 +2860,24 @@ machine check_crossed_edges_loop(
 }
 
 machine check_inst_range_untouched_loop(
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
     index: u64,
     end: u64,
     has_carried: bool8,
     carried: u32,
     output: u32
 ) -> u8
-    requires index <= end && end <= insts.length
+    requires index <= end && end <= instructions.length
     terminates by end - index
 {
     let outcome: u8 = match index >= end {
         true -> LF_OK,
         false -> {
-            let st: u8 = registers_untouched(insts[index], ops, has_carried, carried, output);
+            let st: u8 = registers_untouched(instructions[index], operands, has_carried, carried, output);
             match st != LF_OK {
                 true -> st,
-                false -> check_inst_range_untouched_loop(insts, ops, index + 1u64, end, has_carried, carried, output)
+                false -> check_inst_range_untouched_loop(instructions, operands, index + 1u64, end, has_carried, carried, output)
             }
         }
     };
@@ -2808,18 +2886,18 @@ machine check_inst_range_untouched_loop(
 
 machine check_between_ranges_loop(
     between: @[BetweenRange],
-    between_len: u64,
+    between_length: u64,
     index: u64,
     blocks: @[LfBlock],
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
     facts: @[BlockFacts],
     output: u32
 ) -> u8
-    requires between_len <= between.length && index <= between_len
-    terminates by between_len - index
+    requires between_length <= between.length && index <= between_length
+    terminates by between_length - index
 {
-    let outcome: u8 = match index >= between_len {
+    let outcome: u8 = match index >= between_length {
         true -> LF_OK,
         false -> {
             let br: BetweenRange = between[index];
@@ -2828,26 +2906,27 @@ machine check_between_ranges_loop(
                 false -> {
                     let bs: u64 = blocks[br.block].insts_start as u64;
                     let bl: u64 = blocks[br.block].insts_len as u64;
-                    match bs <= insts.length && br.start <= br.end && br.end <= bl && br.end <= insts.length - bs && bs <= 18446744073709551615u64 - br.start && bs <= 18446744073709551615u64 - br.end {
+                    match bs <= instructions.length && br.start <= br.end && br.end <= bl && br.end <= instructions.length - bs && bs <= 18446744073709551615u64 - br.start
+                            && bs <= 18446744073709551615u64 - br.end {
                         false -> LF_ERR_SOURCE_MISMATCH,
                         true -> {
                             let r_s: u64 = bs + br.start;
                             let r_e: u64 = bs + br.end;
-                            match r_s > r_e || r_e > insts.length {
+                            match r_s > r_e || r_e > instructions.length {
                                 true -> LF_ERR_SOURCE_MISMATCH,
                                 false -> {
-                                    let st: u8 = check_inst_range_untouched_loop(
-                                        insts,
-                                        ops,
+                                    let status: u8 = check_inst_range_untouched_loop(
+                                        instructions,
+                                        operands,
                                         r_s,
                                         r_e,
                                         facts[br.block].resolved.some,
                                         facts[br.block].resolved.value,
                                         output
                                     );
-                                    match st != LF_OK {
-                                        true -> st,
-                                        false -> check_between_ranges_loop(between, between_len, index + 1u64, blocks, insts, ops, facts, output)
+                                    match status != LF_OK {
+                                        true -> status,
+                                        false -> check_between_ranges_loop(between, between_length, index + 1u64, blocks, instructions, operands, facts, output)
                                     }
                                 }
                             }
@@ -2862,46 +2941,53 @@ machine check_between_ranges_loop(
 
 machine check_walked_terminators_loop(
     walked: @[u64],
-    walked_len: u64,
+    walked_length: u64,
     index: u64,
     head_block: u64,
     head_looped: bool8,
     blocks: @[LfBlock],
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
     facts: @[BlockFacts],
     output: u32
 ) -> u8
-    requires walked_len <= walked.length && index <= walked_len
-    terminates by walked_len - index
+    requires walked_length <= walked.length && index <= walked_length
+    terminates by walked_length - index
 {
-    let outcome: u8 = match index >= walked_len {
+    let outcome: u8 = match index >= walked_length {
         true -> LF_OK,
         false -> {
             let right: u64 = walked[index];
             match right == head_block && !head_looped {
-                true -> check_walked_terminators_loop(walked, walked_len, index + 1u64, head_block, head_looped, blocks, insts, ops, facts, output),
+                true ->
+                    check_walked_terminators_loop(walked, walked_length, index + 1u64, head_block, head_looped, blocks, instructions, operands, facts, output),
                 false -> {
                     match right >= blocks.length || right >= facts.length {
                         true -> LF_ERR_SOURCE_MISMATCH,
                         false -> {
                             let ti: u64 = blocks[right].terminator_inst_idx as u64;
-                            match ti >= insts.length {
+                            match ti >= instructions.length {
                                 true -> LF_ERR_SOURCE_MISMATCH,
                                 false -> {
-                                    let st: u8 = registers_untouched(insts[ti], ops, facts[right].resolved.some, facts[right].resolved.value, output);
-                                    match st != LF_OK {
-                                        true -> st,
+                                    let status: u8 = registers_untouched(
+                                        instructions[ti],
+                                        operands,
+                                        facts[right].resolved.some,
+                                        facts[right].resolved.value,
+                                        output
+                                    );
+                                    match status != LF_OK {
+                                        true -> status,
                                         false ->
                                             check_walked_terminators_loop(
                                                 walked,
-                                                walked_len,
+                                                walked_length,
                                                 index + 1u64,
                                                 head_block,
                                                 head_looped,
                                                 blocks,
-                                                insts,
-                                                ops,
+                                                instructions,
+                                                operands,
                                                 facts,
                                                 output
                                             )
@@ -2924,25 +3010,25 @@ data CopyPredResult [copy] {
 
 machine copy_pred_slice_loop(
     csr_preds: @[u64],
-    src_start: u64,
-    src_end: u64,
-    src_idx: u64,
+    source_start: u64,
+    source_end: u64,
+    source_index: u64,
     destination: @mutable [u64],
-    dst_pos: u64
+    destination_position: u64
 ) -> CopyPredResult
-    requires src_start <= src_idx && src_idx <= src_end && src_end <= csr_preds.length
-    requires dst_pos <= destination.length
+    requires source_start <= source_index && source_index <= source_end && source_end <= csr_preds.length
+    requires destination_position <= destination.length
     ensures result.pos <= destination.length
-    terminates by src_end - src_idx
+    terminates by source_end - source_index
 {
-    let outcome: CopyPredResult = match src_idx >= src_end {
-        true -> CopyPredResult { ok: true, pos: dst_pos },
+    let outcome: CopyPredResult = match source_index >= source_end {
+        true -> CopyPredResult { ok: true, pos: destination_position },
         false -> {
-            match dst_pos >= destination.length {
-                true -> CopyPredResult { ok: false, pos: dst_pos },
+            match destination_position >= destination.length {
+                true -> CopyPredResult { ok: false, pos: destination_position },
                 false -> {
-                    destination[dst_pos] = csr_preds[src_idx];
-                    copy_pred_slice_loop(csr_preds, src_start, src_end, src_idx + 1u64, destination, dst_pos + 1u64)
+                    destination[destination_position] = csr_preds[source_index];
+                    copy_pred_slice_loop(csr_preds, source_start, source_end, source_index + 1u64, destination, destination_position + 1u64)
                 }
             }
         }
@@ -2952,34 +3038,44 @@ machine copy_pred_slice_loop(
 
 machine build_deferred_pred_csr_loop(
     deferred: @[u64],
-    def_count: u64,
+    definition_count: u64,
     index: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
-    def_pred_offsets: @mutable [u64],
-    def_pred_blocks: @mutable [u64],
+    definition_pred_offsets: @mutable [u64],
+    definition_pred_blocks: @mutable [u64],
     cursor: u64
 ) -> bool8
-    requires def_count <= deferred.length && index <= def_count && def_count < def_pred_offsets.length
-    requires cursor <= def_pred_blocks.length
-    terminates by def_count - index
+    requires definition_count <= deferred.length && index <= definition_count && definition_count < definition_pred_offsets.length
+    requires cursor <= definition_pred_blocks.length
+    terminates by definition_count - index
 {
-    let outcome: bool8 = match index >= def_count {
+    let outcome: bool8 = match index >= definition_count {
         true -> {
-            def_pred_offsets[def_count] = cursor;
+            definition_pred_offsets[definition_count] = cursor;
             true
         },
         false -> {
-            def_pred_offsets[index] = cursor;
+            definition_pred_offsets[index] = cursor;
             let right: u64 = deferred[index];
-            let span: |fi|::RowSpan = |fi|::lookup_csr_predecessors(pred_offsets, right);
+            let span: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(pred_offsets, right);
             let cpy: CopyPredResult = match span.start <= csr_preds.length && span.len <= csr_preds.length - span.start {
-                true -> copy_pred_slice_loop(csr_preds, span.start, span.start + span.len, span.start, def_pred_blocks, cursor),
+                true -> copy_pred_slice_loop(csr_preds, span.start, span.start + span.len, span.start, definition_pred_blocks, cursor),
                 false -> CopyPredResult { ok: true, pos: cursor }
             };
             match !cpy.ok {
                 true -> false,
-                false -> build_deferred_pred_csr_loop(deferred, def_count, index + 1u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, cpy.pos)
+                false ->
+                    build_deferred_pred_csr_loop(
+                        deferred,
+                        definition_count,
+                        index + 1u64,
+                        pred_offsets,
+                        csr_preds,
+                        definition_pred_offsets,
+                        definition_pred_blocks,
+                        cpy.pos
+                    )
             }
         }
     };
@@ -3007,52 +3103,52 @@ machine verify_finalize_head_tail(
     head_looped: bool8,
     tail_start: u64,
     tail_end: u64,
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     fwd: ForwardedTarget,
-    val_vreg: u32,
-    out_vreg: u32
+    value_virtual_register: u32,
+    output_virtual_register: u32
 ) -> u8
-    requires tail_start <= tail_end && tail_end <= insts.length
+    requires tail_start <= tail_end && tail_end <= instructions.length
 {
     let outcome: u8 = match head_looped {
         false -> LF_OK,
         true -> {
             let tail_st: u8 = audit_head_tail_loop(
-                insts,
-                ops,
+                instructions,
+                operands,
                 all_accesses,
                 structural_places,
                 constraint_rows,
-                constraint_ops,
+                constraint_operands,
                 has_store64_key,
                 store64_key,
                 sorted_rows,
                 row_count,
                 carriers,
                 carrier_count,
-                inlined_ops,
+                inlined_operations,
                 inlined_count,
                 fwd,
-                val_vreg,
+                value_virtual_register,
                 tail_start,
                 tail_end
             );
             match tail_st != LF_OK {
                 true -> tail_st,
-                false -> check_inst_range_untouched_loop(insts, ops, tail_start, tail_end, true, val_vreg, out_vreg)
+                false -> check_inst_range_untouched_loop(instructions, operands, tail_start, tail_end, true, value_virtual_register, output_virtual_register)
             }
         }
     };
@@ -3063,40 +3159,52 @@ machine verify_finalize_paths_and_copy(
     blocks: @[LfBlock],
     block_index: u64,
     head_looped: bool8,
-    val_vreg: u32,
-    out_vreg: u32,
-    out_reg_class: u16,
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
+    value_virtual_register: u32,
+    output_virtual_register: u32,
+    output_register_class: u16,
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
+    virtual_registers: @[LfVreg],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    payload_params: @[u32],
+    payload_parameters: @[u32],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     copy_key: u32,
     walked: @[u64],
-    walked_len: u64,
+    walked_length: u64,
     between: @[BetweenRange],
-    between_len: u64,
+    between_length: u64,
     crossed: @[u64],
-    crossed_len: u64,
+    crossed_length: u64,
     facts: @[BlockFacts]
 ) -> u8
-    requires walked_len <= walked.length && between_len <= between.length && crossed_len <= crossed.length
+    requires walked_length <= walked.length && between_length <= between.length && crossed_length <= crossed.length
 {
-    let val_idx: u64 = val_vreg as u64;
+    let value_index: u64 = value_virtual_register as u64;
     let outcome: u8 = match {
-        val_vreg == out_vreg -> LF_ERR_UNSUPPORTED_USE,
-        val_idx < vregs.length && vregs[val_idx].id == val_vreg -> {
-            let e_st: u8 = check_crossed_edges_loop(crossed, crossed_len, 0u64, edges, edge_bindings, payload_params, facts, out_vreg);
+        value_virtual_register == output_virtual_register -> LF_ERR_UNSUPPORTED_USE,
+        value_index < virtual_registers.length && virtual_registers[value_index].id == value_virtual_register -> {
+            let e_st: u8 = check_crossed_edges_loop(crossed, crossed_length, 0u64, edges, edge_bindings, payload_parameters, facts, output_virtual_register);
             let b_st: u8 = match e_st == LF_OK {
                 false -> e_st,
-                true -> check_between_ranges_loop(between, between_len, 0u64, blocks, insts, ops, facts, out_vreg)
+                true -> check_between_ranges_loop(between, between_length, 0u64, blocks, instructions, operands, facts, output_virtual_register)
             };
             let t_st: u8 = match b_st == LF_OK {
                 false -> b_st,
-                true -> check_walked_terminators_loop(walked, walked_len, 0u64, block_index, head_looped, blocks, insts, ops, facts, out_vreg)
+                true ->
+                    check_walked_terminators_loop(
+                        walked,
+                        walked_length,
+                        0u64,
+                        block_index,
+                        head_looped,
+                        blocks,
+                        instructions,
+                        operands,
+                        facts,
+                        output_virtual_register
+                    )
             };
             match t_st != LF_OK {
                 true -> t_st,
@@ -3105,9 +3213,9 @@ machine verify_finalize_paths_and_copy(
                     let cci: u64 = ccrow.value as u64;
                     match ccrow.some && cci < constraint_rows.length && copy_row_ok(
                             constraint_rows[cci],
-                            constraint_ops,
-                            vregs[val_idx].reg_class,
-                            out_reg_class
+                            constraint_operands,
+                            virtual_registers[value_index].reg_class,
+                            output_register_class
                         ) {
                         true -> LF_OK,
                         false -> LF_ERR_CONSTRAINT_MISMATCH
@@ -3125,71 +3233,71 @@ machine finalize_load_forwarding(
     block_index: u64,
     load_index: u64,
     load_id: u32,
-    load_access_pos: u64,
+    load_access_position: u64,
     hbs: u64,
     hbl: u64,
     fwd: ForwardedTarget,
-    out_vreg: u32,
-    out_reg_class: u16,
-    val_vreg: u32,
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
+    output_virtual_register: u32,
+    output_register_class: u16,
+    value_virtual_register: u32,
+    instructions: @[LfInstruction],
+    operands: @[LfOperand],
+    virtual_registers: @[LfVreg],
     edges: @[LfSuccessorEdge],
     edge_bindings: @[LfEdgeBinding],
-    payload_params: @[u32],
+    payload_parameters: @[u32],
     all_accesses: @[LfMemoryAccess],
     structural_places: @[StructuralPlaceDecl],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
+    constraint_operands: @[LfConstraintOp],
     copy_key: u32,
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
-    inlined_ops: @[u64],
+    inlined_operations: @[u64],
     inlined_count: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
     deferred: @[u64],
-    deferred_len: u64,
+    deferred_length: u64,
     walked: @[u64],
-    walked_len: u64,
+    walked_length: u64,
     between: @[BetweenRange],
-    between_len: u64,
+    between_length: u64,
     crossed: @[u64],
-    crossed_len: u64,
+    crossed_length: u64,
     facts: @mutable [BlockFacts],
-    def_pred_offsets: @mutable [u64],
-    def_pred_blocks: @mutable [u64],
-    def_idx_scratch: @mutable [u64],
+    definition_pred_offsets: @mutable [u64],
+    definition_pred_blocks: @mutable [u64],
+    definition_index_scratch: @mutable [u64],
     seen_scratch: @mutable [bool8],
     stack_scratch: @mutable [u64]
 ) -> AdmissionResult {
-    let outcome: AdmissionResult = match block_index >= blocks.length || block_index > U32_MAX_U64 || load_index > U32_MAX_U64 || deferred_len > deferred.length
-            || walked_len > walked.length || between_len > between.length || crossed_len > crossed.length || hbs > U32_MAX_U64 || hbl > U32_MAX_U64
+    let outcome: AdmissionResult = match block_index >= blocks.length || block_index > U32_MAX_U64 || load_index > U32_MAX_U64 || deferred_length > deferred.length
+            || walked_length > walked.length || between_length > between.length || crossed_length > crossed.length || hbs > U32_MAX_U64 || hbl > U32_MAX_U64
             || load_index >= hbl {
         true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
         false -> {
             let tail_start: u64 = hbs + load_index + 1u64;
             let tail_end: u64 = hbs + hbl;
             match {
-                tail_start > tail_end || tail_end > insts.length -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-                deferred_len >= def_pred_offsets.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length || stack_scratch.length < blocks.length ->
+                tail_start > tail_end || tail_end > instructions.length -> fail_admission(LF_ERR_SOURCE_MISMATCH),
+                deferred_length >= definition_pred_offsets.length || definition_index_scratch.length < blocks.length || seen_scratch.length < blocks.length || stack_scratch.length < blocks.length ->
                     fail_admission(LF_ERR_BUDGET_EXCEEDED),
-                !build_deferred_pred_csr_loop(deferred, deferred_len, 0u64, pred_offsets, csr_preds, def_pred_offsets, def_pred_blocks, 0u64) ->
+                !build_deferred_pred_csr_loop(deferred, deferred_length, 0u64, pred_offsets, csr_preds, definition_pred_offsets, definition_pred_blocks, 0u64) ->
                     fail_admission(LF_ERR_BUDGET_EXCEEDED),
                 _ -> {
-                    let head_looped: bool8 = |fi|::is_head_block_in_deferred_cycle(
+                    let head_looped: bool8 = |forwarding_index|::is_head_block_in_deferred_cycle(
                         blocks.length,
                         block_index,
                         deferred,
-                        deferred_len,
-                        def_pred_offsets,
-                        def_pred_blocks,
-                        def_idx_scratch,
+                        deferred_length,
+                        definition_pred_offsets,
+                        definition_pred_blocks,
+                        definition_index_scratch,
                         seen_scratch,
                         stack_scratch
                     );
@@ -3197,23 +3305,23 @@ machine finalize_load_forwarding(
                         head_looped,
                         tail_start,
                         tail_end,
-                        insts,
-                        ops,
+                        instructions,
+                        operands,
                         all_accesses,
                         structural_places,
                         constraint_rows,
-                        constraint_ops,
+                        constraint_operands,
                         has_store64_key,
                         store64_key,
                         sorted_rows,
                         row_count,
                         carriers,
                         carrier_count,
-                        inlined_ops,
+                        inlined_operations,
                         inlined_count,
                         fwd,
-                        val_vreg,
-                        out_vreg
+                        value_virtual_register,
+                        output_virtual_register
                     );
                     let path_st: u8 = match tail_st == LF_OK {
                         false -> tail_st,
@@ -3222,24 +3330,24 @@ machine finalize_load_forwarding(
                                 blocks,
                                 block_index,
                                 head_looped,
-                                val_vreg,
-                                out_vreg,
-                                out_reg_class,
-                                insts,
-                                ops,
-                                vregs,
+                                value_virtual_register,
+                                output_virtual_register,
+                                output_register_class,
+                                instructions,
+                                operands,
+                                virtual_registers,
                                 edges,
                                 edge_bindings,
-                                payload_params,
+                                payload_parameters,
                                 constraint_rows,
-                                constraint_ops,
+                                constraint_operands,
                                 copy_key,
                                 walked,
-                                walked_len,
+                                walked_length,
                                 between,
-                                between_len,
+                                between_length,
                                 crossed,
-                                crossed_len,
+                                crossed_length,
                                 @facts[..]
                             )
                     };
@@ -3257,9 +3365,9 @@ machine finalize_load_forwarding(
                                 block_index: block_index as u32,
                                 load_index: load_index as u32,
                                 load_id: load_id,
-                                value_vreg: val_vreg,
-                                output_vreg: out_vreg,
-                                load_access_pos: load_access_pos,
+                                value_vreg: value_virtual_register,
+                                output_vreg: output_virtual_register,
+                                load_access_pos: load_access_position,
                                 copy_constraint_key: copy_key,
                                 rewritten_kind: rw_kind,
                                 head_looped: head_looped
@@ -3286,19 +3394,19 @@ machine load_target(
     read_acc: LfMemoryAccess,
     indexed: bool8,
     width: u32,
-    carriers: @[|fi|::ConstantCarrier]
+    carriers: @[|forwarding_index|::ConstantCarrier]
 ) -> ForwardedTarget {
-    let raw_off: u32 = read_acc.byte_offset;
-    let seq_const: |cb|::OptU64 = match indexed {
-        true -> |fi|::lookup_unique_constant(carriers, carriers.length, read_acc.index_value_id),
-        false -> |cb|::OptU64 { some: false, value: 0u64 }
+    let raw_offset: u32 = read_acc.byte_offset;
+    let sequence_const: |codec_bytes|::OptU64 = match indexed {
+        true -> |forwarding_index|::lookup_unique_constant(carriers, carriers.length, read_acc.index_value_id),
+        false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
     };
-    let landed_ok: bool8 = indexed && seq_const.some && seq_const.value <= U64_MAX - (raw_off as u64) && (raw_off as u64) + seq_const.value <= U32_MAX_U64;
+    let landed_ok: bool8 = indexed && sequence_const.some && sequence_const.value <= U64_MAX - (raw_offset as u64) && (raw_offset as u64) + sequence_const.value <= U32_MAX_U64;
     ForwardedTarget {
         place: read_acc.place,
         byte_offset: match landed_ok {
-            true -> ((raw_off as u64) + seq_const.value) as u32,
-            false -> raw_off
+            true -> ((raw_offset as u64) + sequence_const.value) as u32,
+            false -> raw_offset
         },
         byte_count: match landed_ok {
             true -> 1u32,
@@ -3310,18 +3418,18 @@ machine load_target(
 }
 
 machine load_candidate(
-    load_inst: LfInstruction,
+    load_instruction: LfInstruction,
     ops: @[LfOperand],
     vregs: @[LfVreg],
     all_accesses: @[LfMemoryAccess],
     constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
-    sorted_rows: @[|fi|::InstAccessEntry],
-    carriers: @[|fi|::ConstantCarrier],
-    inlined_ops: @[u64]
+    constraint_operands: @[LfConstraintOp],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
+    carriers: @[|forwarding_index|::ConstantCarrier],
+    inlined_operations: @[u64]
 ) -> LoadCandidate {
-    let indexed: bool8 = load_inst.kind == IK_LOAD8_INDEXED;
-    let width: u32 = match load_inst.kind {
+    let indexed: bool8 = load_instruction.kind == IK_LOAD8_INDEXED;
+    let width: u32 = match load_instruction.kind {
         1u8 -> 1u32, // IK_LOAD8
         2u8 -> 2u32, // IK_LOAD16
         3u8 -> 4u32, // IK_LOAD32
@@ -3329,10 +3437,10 @@ machine load_candidate(
         5u8 -> 1u32, // IK_LOAD8_INDEXED
         _ -> 0u32
     };
-    let outcome: LoadCandidate = match load_inst.in_normalized_foreign_call || width == 0u32 {
+    let outcome: LoadCandidate = match load_instruction.in_normalized_foreign_call || width == 0u32 {
         true -> LoadCandidate { status: LF_ERR_UNSUPPORTED_INSTRUCTION, .. },
         false -> {
-            let span: |fi|::RowSpan = |fi|::lookup_instruction_rows(sorted_rows, sorted_rows.length, load_inst.id);
+            let span: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(sorted_rows, sorted_rows.length, load_instruction.id);
             match {
                 span.len == 0u64 -> LoadCandidate { status: LF_ERR_UNSUPPORTED_INSTRUCTION, .. },
                 span.len != 1u64 || span.start >= sorted_rows.length -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
@@ -3344,13 +3452,17 @@ machine load_candidate(
                             let read: LfMemoryAccess = all_accesses[position];
                             let compatible: bool8 = match indexed {
                                 true -> read.role == ROLE_READ_BYTE_SEQUENCE,
-                                false -> read.role == ROLE_READ_PLACE && read.byte_offset == load_inst.byte_offset
+                                false -> read.role == ROLE_READ_PLACE && read.byte_offset == load_instruction.byte_offset
                             };
-                            match !compatible || read.byte_count != width || |fi|::is_inlined_origin_sorted(inlined_ops, inlined_ops.length, read.origin) {
+                            match !compatible || read.byte_count != width || |forwarding_index|::is_inlined_origin_sorted(
+                                    inlined_operations,
+                                    inlined_operations.length,
+                                    read.origin
+                                ) {
                                 true -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
                                 false -> {
                                     let target: ForwardedTarget = load_target(read, indexed, width, carriers);
-                                    check_output(load_inst, ops, vregs, constraint_rows, constraint_ops, indexed, position, target)
+                                    check_output(load_instruction, ops, vregs, constraint_rows, constraint_operands, indexed, position, target)
                                 }
                             }
                         }
@@ -3362,26 +3474,26 @@ machine load_candidate(
     outcome
 
     machine check_output(
-        inst: LfInstruction,
-        ops: @[LfOperand],
-        vregs: @[LfVreg],
+        instruction: LfInstruction,
+        operands: @[LfOperand],
+        virtual_registers: @[LfVreg],
         rows: @[LfConstraintRow],
         constraints: @[LfConstraintOp],
         indexed: bool8,
         position: u64,
         target: ForwardedTarget
     ) -> LoadCandidate {
-        let def: SingleDefResult = single_def(inst, ops);
-        let slot: u64 = def.vreg as u64;
+        let definition: SingleDefResult = single_def(instruction, operands);
+        let slot: u64 = definition.vreg as u64;
         let outcome: LoadCandidate = match {
-            def.status != LF_OK -> LoadCandidate { status: def.status, .. },
-            slot >= vregs.length || vregs[slot].id != def.vreg -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
+            definition.status != LF_OK -> LoadCandidate { status: definition.status, .. },
+            slot >= virtual_registers.length || virtual_registers[slot].id != definition.vreg -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
             _ -> {
-                let output: LfVreg = vregs[slot];
-                match output.origin_kind != ORIGIN_INST_RESULT || output.origin_id != inst.id {
+                let output: LfVreg = virtual_registers[slot];
+                match output.origin_kind != ORIGIN_INST_RESULT || output.origin_id != instruction.id {
                     true -> LoadCandidate { status: LF_ERR_UNSUPPORTED_USE, .. },
                     false -> {
-                        let row: OptU32 = find_constraint_row_loop(rows, inst.constraint_key, 0u64);
+                        let row: OptU32 = find_constraint_row_loop(rows, instruction.constraint_key, 0u64);
                         let at: u64 = row.value as u64;
                         match !row.some || at >= rows.length || !load_constraint_shape_ok(indexed, rows[at], constraints, output.reg_class) {
                             true -> LoadCandidate { status: LF_ERR_CONSTRAINT_MISMATCH, .. },
@@ -3420,9 +3532,9 @@ public machine admit_load_forwarding(
     copy_key: u32,
     has_store64_key: bool8,
     store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
+    sorted_rows: @[|forwarding_index|::InstAccessEntry],
     row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
+    carriers: @[|forwarding_index|::ConstantCarrier],
     carrier_count: u64,
     inlined_ops: @[u64],
     inlined_count: u64,
@@ -3444,7 +3556,7 @@ public machine admit_load_forwarding(
     let outcome: AdmissionResult = match {
         blocks.length == 0u64 || block_index >= blocks.length || row_count > sorted_rows.length || carrier_count > carriers.length || inlined_count > inlined_ops.length ->
             fail_admission(LF_ERR_SOURCE_MISMATCH),
-        !|fi|::is_inlined_ops_sorted(inlined_ops, inlined_count) -> fail_admission(LF_ERR_SOURCE_MISMATCH),
+        !|forwarding_index|::is_inlined_ops_sorted(inlined_ops, inlined_count) -> fail_admission(LF_ERR_SOURCE_MISMATCH),
         facts.length < blocks.length || walked.length < blocks.length || deferred.length < blocks.length || pending.length == 0u64 || def_pred_offsets.length <= blocks.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length || stack_scratch.length < blocks.length ->
             fail_admission(LF_ERR_BUDGET_EXCEEDED),
         _ -> {
@@ -3454,16 +3566,16 @@ public machine admit_load_forwarding(
                 true -> 0u64,
                 false -> carrier_count
             };
-            let head_blk: LfBlock = blocks[block_index];
-            let hbs: u64 = head_blk.insts_start as u64;
-            let hbl: u64 = head_blk.insts_len as u64;
+            let head_block: LfBlock = blocks[block_index];
+            let hbs: u64 = head_block.insts_start as u64;
+            let hbl: u64 = head_block.insts_len as u64;
             match load_index >= hbl || hbs > insts.length || hbl > insts.length - hbs || block_index > U32_MAX_U64 || load_index > U32_MAX_U64
                     || hbs + load_index >= insts.length {
                 true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
                 false -> {
-                    let load_inst: LfInstruction = insts[hbs + load_index];
+                    let load_instruction: LfInstruction = insts[hbs + load_index];
                     let candidate: LoadCandidate = load_candidate(
-                        load_inst,
+                        load_instruction,
                         ops,
                         vregs,
                         all_accesses,
@@ -3539,7 +3651,7 @@ public machine admit_load_forwarding(
                                                 blocks,
                                                 block_index,
                                                 load_index,
-                                                load_inst.id,
+                                                load_instruction.id,
                                                 candidate.access_pos,
                                                 hbs,
                                                 hbl,

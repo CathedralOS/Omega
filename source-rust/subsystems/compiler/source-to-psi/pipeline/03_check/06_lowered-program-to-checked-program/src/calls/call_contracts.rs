@@ -1194,11 +1194,11 @@ pub(crate) fn invocation_with_inputs<'a>(
                         ResultFormal::Scalar(result.id)
                     }
                     terminal_psi::BoundaryMachineResult::Structural(_) => {
-                        let (place, ty) =
+                        let (place, value_type) =
                             boundary.structural_contract_result().ok_or_else(|| {
                                 refuse("internal compiler error: boundary composite result is missing its contract ID")
                             })?;
-                        ResultFormal::Structural(place, ty)
+                        ResultFormal::Structural(place, value_type)
                     }
                 },
                 crash_routes: &boundary.crash_routes,

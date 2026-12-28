@@ -4,7 +4,7 @@
 // `selected_rewrites/vector_promotion/external_coalescing.rs`.
 
 use {address_mode_fold}/address_mode_fold.omg as mode;
-use external_coalescing.omg as ec;
+use external_coalescing.omg;
 
 public const INST_OTHER_PURE: u8 = 0u8;
 public const INST_OTHER_IMPURE: u8 = 1u8;
@@ -16,8 +16,8 @@ public const INST_PACKED_LOAD256: u8 = 6u8;
 public const INST_PACKED_STORE256: u8 = 7u8;
 
 public data CopyQuad [copy] {
-    lo: |ec|::CopyHalf;
-    hi: |ec|::CopyHalf;
+    lo: |external_coalescing|::CopyHalf;
+    hi: |external_coalescing|::CopyHalf;
     load_ptr: u32;
     store_ptr: u32;
     is_vec256: bool8;
@@ -96,7 +96,7 @@ machine member(
 }
 
 machine check_span_loop(
-    insts: @[CopyBlockInst],
+    instructions: @[CopyBlockInst],
     key: u64,
     end_exclusive: u64,
     load_min: u64,
@@ -105,23 +105,23 @@ machine check_span_loop(
     store_max: u64,
     quads: @[CopyQuad]
 ) -> bool8
-    requires quads.length > 0 && end_exclusive <= insts.length && key <= end_exclusive
+    requires quads.length > 0 && end_exclusive <= instructions.length && key <= end_exclusive
     terminates by end_exclusive - key
 {
     let outcome: bool8 = match key < end_exclusive {
         true -> {
             let q0: CopyQuad = quads[0];
             match member(quads, key, 0) {
-                true -> check_span_loop(insts, key + 1u64, end_exclusive, load_min, load_max, store_min, store_max, quads),
+                true -> check_span_loop(instructions, key + 1u64, end_exclusive, load_min, load_max, store_min, store_max, quads),
                 false -> {
-                    let mid: CopyBlockInst = insts[key];
+                    let mid: CopyBlockInst = instructions[key];
                     let mid_is_pure: bool8 = mid.kind_tag == INST_OTHER_PURE;
                     let mid_is_load_before_stores: bool8 = mid.kind_tag == INST_LOAD64 && key < store_min;
-                    let redefs_load_ptr: bool8 = mid.has_def && mid.def_vreg == q0.load_ptr && key >= load_min && key <= load_max;
-                    let redefs_store_ptr: bool8 = mid.has_def && mid.def_vreg == q0.store_ptr && key >= store_min && key <= store_max;
-                    match (!mid_is_pure && !mid_is_load_before_stores) || redefs_load_ptr || redefs_store_ptr {
+                    let redefs_load_pointer: bool8 = mid.has_def && mid.def_vreg == q0.load_ptr && key >= load_min && key <= load_max;
+                    let redefs_store_pointer: bool8 = mid.has_def && mid.def_vreg == q0.store_ptr && key >= store_min && key <= store_max;
+                    match (!mid_is_pure && !mid_is_load_before_stores) || redefs_load_pointer || redefs_store_pointer {
                         true -> false,
-                        false -> check_span_loop(insts, key + 1u64, end_exclusive, load_min, load_max, store_min, store_max, quads)
+                        false -> check_span_loop(instructions, key + 1u64, end_exclusive, load_min, load_max, store_min, store_max, quads)
                     }
                 }
             }
@@ -139,8 +139,8 @@ machine ranges_disjoint_32(
 }
 
 machine oct_addrs_disjoint_32(
-    source: |ec|::CopyAddr,
-    destination: |ec|::CopyAddr
+    source: |external_coalescing|::CopyAddr,
+    destination: |external_coalescing|::CopyAddr
 ) -> bool8 {
     let outcome: bool8 = match source.is_frame && destination.is_frame {
         true ->
@@ -188,8 +188,16 @@ public machine match_32byte_copy_oct(
     arch: u8
 ) -> CopyOctMatchResult {
     let no_match: CopyOctMatchResult = CopyOctMatchResult { matched: false, q0_is_a: false };
-    let asc: bool8 = |ec|::copy_addrs_contiguous(qa.lo.src, qb.lo.src, 16u32) && |ec|::copy_addrs_contiguous(qa.lo.dst, qb.lo.dst, 16u32);
-    let desc: bool8 = |ec|::copy_addrs_contiguous(qb.lo.src, qa.lo.src, 16u32) && |ec|::copy_addrs_contiguous(qb.lo.dst, qa.lo.dst, 16u32);
+    let asc: bool8 = |external_coalescing|::copy_addrs_contiguous(qa.lo.src, qb.lo.src, 16u32) && |external_coalescing|::copy_addrs_contiguous(
+        qa.lo.dst,
+        qb.lo.dst,
+        16u32
+    );
+    let desc: bool8 = |external_coalescing|::copy_addrs_contiguous(qb.lo.src, qa.lo.src, 16u32) && |external_coalescing|::copy_addrs_contiguous(
+        qb.lo.dst,
+        qa.lo.dst,
+        16u32
+    );
     let outcome: CopyOctMatchResult = match !(asc || desc) {
         true -> no_match,
         false -> {
@@ -227,7 +235,7 @@ public machine match_32byte_copy_oct(
                     let min_i: u64 = min_u64(load_min, store_min);
                     let max_i: u64 = max_u64(load_max, store_max);
                     let overlap_safe: bool8 = load_max < store_min || oct_addrs_disjoint_32(q0.lo.src, q0.lo.dst);
-                    match !indices_distinct_and_ordered || !overlap_safe || max_i >= insts.length || max_i - min_i > |ec|::MAX_EXTERNAL_COALESCE_WINDOW * 2u64 {
+                    match !indices_distinct_and_ordered || !overlap_safe || max_i >= insts.length || max_i - min_i > |external_coalescing|::MAX_EXTERNAL_COALESCE_WINDOW * 2u64 {
                         true -> no_match,
                         false -> {
                             let quads: [CopyQuad; 2] = [q0, q1];
@@ -260,19 +268,19 @@ public data CopyEdit [copy] {
 }
 
 machine available_half(
-    insts: @[CopyBlockInst],
+    instructions: @[CopyBlockInst],
     edits: @[CopyEdit],
-    half: |ec|::CopyHalf,
+    half: |external_coalescing|::CopyHalf,
     quad: CopyQuad
 ) -> bool8 {
     let load: u64 = half.load_idx;
     let store: u64 = half.store_idx;
     let outcome: bool8 = match {
-        load >= store || store >= insts.length || store >= edits.length -> false,
+        load >= store || store >= instructions.length || store >= edits.length -> false,
         !(edits[load] in CopyEdit::Keep) || !(edits[store] in CopyEdit::Keep) -> false,
         _ -> {
-            let read: CopyBlockInst = insts[load];
-            let write: CopyBlockInst = insts[store];
+            let read: CopyBlockInst = instructions[load];
+            let write: CopyBlockInst = instructions[store];
             read.kind_tag == INST_LOAD64 && write.kind_tag == INST_STORE64 && read.has_def && !write.has_def && read.def_vreg == write.val_vreg
                 && read.ptr_vreg == quad.load_ptr && write.ptr_vreg == quad.store_ptr && read.byte_offset == half.load_off && write.byte_offset == half.store_off
         }
@@ -281,34 +289,34 @@ machine available_half(
 }
 
 machine available(
-    insts: @[CopyBlockInst],
+    instructions: @[CopyBlockInst],
     edits: @[CopyEdit],
     quad: CopyQuad,
     arch: u8
 ) -> bool8 {
-    let lo: |ec|::CopyHalf = quad.lo;
-    let hi: |ec|::CopyHalf = quad.hi;
+    let lo: |external_coalescing|::CopyHalf = quad.lo;
+    let hi: |external_coalescing|::CopyHalf = quad.hi;
     let first: u64 = min_u64(lo.load_idx, hi.load_idx);
     let last: u64 = max_u64(lo.store_idx, hi.store_idx);
     let outcome: bool8 = match {
         !distinct_4_u64(lo.load_idx, hi.load_idx, lo.store_idx, hi.store_idx) -> false,
-        !available_half(insts, edits, lo, quad) || !available_half(insts, edits, hi, quad) -> false,
-        !|ec|::copy_addrs_contiguous(lo.src, hi.src, 8) || !|ec|::copy_addrs_contiguous(lo.dst, hi.dst, 8) -> false,
-        last >= insts.length || first >= last || last - first > |ec|::MAX_EXTERNAL_COALESCE_WINDOW -> false,
+        !available_half(instructions, edits, lo, quad) || !available_half(instructions, edits, hi, quad) -> false,
+        !|external_coalescing|::copy_addrs_contiguous(lo.src, hi.src, 8) || !|external_coalescing|::copy_addrs_contiguous(lo.dst, hi.dst, 8) -> false,
+        last >= instructions.length || first >= last || last - first > |external_coalescing|::MAX_EXTERNAL_COALESCE_WINDOW -> false,
         !|mode|::offset_admitted(arch, lo.load_off, 16, |mode|::OffsetUse::Packed) || !|mode|::offset_admitted(arch, lo.store_off, 16, |mode|::OffsetUse::Packed) ->
             false,
         // Wide pairs are checked together so their lanes may interleave.
         quad.is_vec256 -> true,
         _ -> {
             let single: [CopyQuad; 1] = [quad];
-            check_span_loop(insts, first, last + 1, first, max_u64(lo.load_idx, hi.load_idx), min_u64(lo.store_idx, hi.store_idx), last, @single[..])
+            check_span_loop(instructions, first, last + 1, first, max_u64(lo.load_idx, hi.load_idx), min_u64(lo.store_idx, hi.store_idx), last, @single[..])
         }
     };
     outcome
 }
 
 machine partner(
-    insts: @[CopyBlockInst],
+    instructions: @[CopyBlockInst],
     edits: @[CopyEdit],
     arch: u8,
     first: CopyQuad,
@@ -322,13 +330,13 @@ machine partner(
         false -> OctPartnerFound { .. },
         true -> {
             let other: CopyQuad = quads[index];
-            let check: CopyOctMatchResult = match other.is_vec256 && available(insts, edits, other, arch) {
-                true -> match_32byte_copy_oct(first, other, insts, arch),
+            let check: CopyOctMatchResult = match other.is_vec256 && available(instructions, edits, other, arch) {
+                true -> match_32byte_copy_oct(first, other, instructions, arch),
                 false -> CopyOctMatchResult { .. }
             };
             match check.matched {
                 true -> OctPartnerFound { found: true, partner_idx: index, q0_is_a: check.q0_is_a },
-                false -> partner(insts, edits, arch, first, quads, index + 1)
+                false -> partner(instructions, edits, arch, first, quads, index + 1)
             }
         }
     };
@@ -342,9 +350,9 @@ data Merged [copy] {
 }
 
 machine reserve(
-    insts: @[CopyBlockInst],
+    instructions: @[CopyBlockInst],
     edits: @mutable [CopyEdit],
-    halves: @[|ec|::CopyHalf],
+    halves: @[|external_coalescing|::CopyHalf],
     index: u64,
     merged: Merged
 ) -> Merged
@@ -356,17 +364,17 @@ machine reserve(
         true -> {
             let load: u64 = halves[index].load_idx;
             let store: u64 = halves[index].store_idx;
-            match load < insts.length && store < insts.length && load < edits.length && store < edits.length {
+            match load < instructions.length && store < instructions.length && load < edits.length && store < edits.length {
                 false -> Merged { last: 18446744073709551615u64, .. },
                 true -> {
                     edits[load] = CopyEdit::Remove;
                     edits[store] = CopyEdit::Remove;
                     let next: Merged = Merged {
-                        load: merged.load | insts[load].provenance_mask,
-                        store: merged.store | insts[store].provenance_mask,
+                        load: merged.load | instructions[load].provenance_mask,
+                        store: merged.store | instructions[store].provenance_mask,
                         last: max_u64(merged.last, store)
                     };
-                    reserve(insts, edits, halves, index + 1, next)
+                    reserve(instructions, edits, halves, index + 1, next)
                 }
             }
         }
@@ -375,25 +383,25 @@ machine reserve(
 }
 
 machine widen(
-    insts: @[CopyBlockInst],
+    instructions: @[CopyBlockInst],
     edits: @mutable [CopyEdit],
-    halves: @[|ec|::CopyHalf],
+    halves: @[|external_coalescing|::CopyHalf],
     low: CopyQuad,
     result: @mutable CopyBlockRewriteResult
 ) -> bool8 {
     let id: u32 = result.next_instruction_id;
-    let temp: u32 = result.next_vreg_id;
+    let temporary: u32 = result.next_vreg_id;
     let wide: bool8 = halves.length == 4;
     let width: u32 = match wide {
         true -> 32u32,
         false -> 16u32
     };
     let load: u64 = low.lo.load_idx;
-    let merged: Merged = reserve(insts, edits, halves, 0, Merged { .. });
+    let merged: Merged = reserve(instructions, edits, halves, 0, Merged { .. });
     let store: u64 = merged.last;
     let outcome: bool8 = match {
-        id > 4294967293u32 || temp == 4294967295u32 -> false,
-        load >= insts.length || store >= insts.length || load >= edits.length || store >= edits.length -> false,
+        id > 4294967293u32 || temporary == 4294967295u32 -> false,
+        load >= instructions.length || store >= instructions.length || load >= edits.length || store >= edits.length -> false,
         _ -> {
             let read: CopyBlockInst = CopyBlockInst {
                 instruction_id: id,
@@ -403,13 +411,13 @@ machine widen(
                 },
                 byte_offset: low.lo.load_off,
                 ptr_vreg: low.load_ptr,
-                val_vreg: temp,
+                val_vreg: temporary,
                 has_def: true,
-                def_vreg: temp,
+                def_vreg: temporary,
                 provenance_mask: merged.load,
-                mem_access_bytes: match insts[load].mem_access_bytes == 8 {
+                mem_access_bytes: match instructions[load].mem_access_bytes == 8 {
                     true -> width,
-                    false -> insts[load].mem_access_bytes
+                    false -> instructions[load].mem_access_bytes
                 }
             };
             let write: CopyBlockInst = CopyBlockInst {
@@ -420,18 +428,18 @@ machine widen(
                 },
                 byte_offset: low.lo.store_off,
                 ptr_vreg: low.store_ptr,
-                val_vreg: temp,
+                val_vreg: temporary,
                 provenance_mask: merged.store,
-                mem_access_bytes: match insts[store].mem_access_bytes == 8 {
+                mem_access_bytes: match instructions[store].mem_access_bytes == 8 {
                     true -> width,
-                    false -> insts[store].mem_access_bytes
+                    false -> instructions[store].mem_access_bytes
                 },
                 ..
             };
             edits[load] = CopyEdit::Replace { row: read };
             edits[store] = CopyEdit::Replace { row: write };
             result.next_instruction_id = id + 2;
-            result.next_vreg_id = temp + 1;
+            result.next_vreg_id = temporary + 1;
             result.changed = true;
             match wide {
                 true -> {
@@ -448,7 +456,7 @@ machine widen(
 }
 
 machine plan(
-    insts: @[CopyBlockInst],
+    instructions: @[CopyBlockInst],
     quads: @[CopyQuad],
     arch: u8,
     wide: bool8,
@@ -464,13 +472,13 @@ machine plan(
         _ -> {
             let quotient: CopyQuad = quads[index];
             let ok: bool8 = match {
-                quotient.is_vec256 != wide || !available(insts, @edits[..], quotient, arch) -> true,
+                quotient.is_vec256 != wide || !available(instructions, @edits[..], quotient, arch) -> true,
                 !wide -> {
-                    let halves: [|ec|::CopyHalf; 2] = [quotient.lo, quotient.hi];
-                    widen(insts, edits, @halves[..], quotient, result)
+                    let halves: [|external_coalescing|::CopyHalf; 2] = [quotient.lo, quotient.hi];
+                    widen(instructions, edits, @halves[..], quotient, result)
                 },
                 _ -> {
-                    let pair: OctPartnerFound = partner(insts, @edits[..], arch, quotient, quads, index + 1);
+                    let pair: OctPartnerFound = partner(instructions, @edits[..], arch, quotient, quads, index + 1);
                     match {
                         !pair.found -> true,
                         pair.partner_idx >= quads.length -> false,
@@ -484,15 +492,15 @@ machine plan(
                                 true -> other,
                                 false -> quotient
                             };
-                            let halves: [|ec|::CopyHalf; 4] = [low.lo, low.hi, high.lo, high.hi];
-                            widen(insts, edits, @halves[..], low, result)
+                            let halves: [|external_coalescing|::CopyHalf; 4] = [low.lo, low.hi, high.lo, high.hi];
+                            widen(instructions, edits, @halves[..], low, result)
                         }
                     }
                 }
             };
             match ok {
                 false -> false,
-                true -> plan(insts, quads, arch, wide, edits, result, index + 1)
+                true -> plan(instructions, quads, arch, wide, edits, result, index + 1)
             }
         }
     };
@@ -516,26 +524,26 @@ machine reset(
 }
 
 machine compact(
-    insts: @mutable [CopyBlockInst],
+    instructions: @mutable [CopyBlockInst],
     edits: @[CopyEdit],
     index: u64,
     kept: u64
 ) -> u64
-    requires kept <= index && index <= insts.length && insts.length <= edits.length
-    terminates by insts.length - index
+    requires kept <= index && index <= instructions.length && instructions.length <= edits.length
+    terminates by instructions.length - index
 {
-    let outcome: u64 = match index < insts.length {
+    let outcome: u64 = match index < instructions.length {
         false -> kept,
         true ->
             match edits[index] {
-                CopyEdit::Remove -> compact(insts, edits, index + 1, kept),
+                CopyEdit::Remove -> compact(instructions, edits, index + 1, kept),
                 CopyEdit::Keep -> {
-                    insts[kept] = insts[index];
-                    compact(insts, edits, index + 1, kept + 1)
+                    instructions[kept] = instructions[index];
+                    compact(instructions, edits, index + 1, kept + 1)
                 },
                 CopyEdit::Replace { row } -> {
-                    insts[kept] = row;
-                    compact(insts, edits, index + 1, kept + 1)
+                    instructions[kept] = row;
+                    compact(instructions, edits, index + 1, kept + 1)
                 }
             }
     };

@@ -8,12 +8,12 @@ use {stage02_declaration_targets_and_domains}/domain_homes_and_static_namespaces
 use {stage02_namespace_resolution}/declaration_and_trait_scopes.omg as n_nsres;
 use {stage02_namespace_validation}/evidence_and_imports.omg as n_nsval;
 use {stage02_runtime_callables_and_predicates}/type_predicates.omg as n_pred;
-use {stage02_tables}/handle_map.omg as n_tab;
-use {stage02_top_level_declarations}/declaration_child_matching.omg as n_top;
+use {stage02_tables}/handle_map.omg;
+use {stage02_top_level_declarations}/declaration_child_matching.omg;
 use {stage02_type_reference_resolution}/type_reference_resolution.omg as n_tref_ep;
-use domain_projections.omg as dp;
-use symbol_table_extension.omg as ste;
-use template_subjects.omg as ts;
+use domain_projections.omg;
+use symbol_table_extension.omg;
+use template_subjects.omg;
 
 public machine names_spelled_integer_bits(
     spelling: @[u8]
@@ -101,13 +101,13 @@ public machine names_handle_key_lt(
     b_idx: u32,
     b_gen: u32
 ) -> bool8 {
-    |n_tab|::hkey_lt(|n_tab|::HandleKey { arena_index: a_idx, generation: a_gen }, |n_tab|::HandleKey { arena_index: b_idx, generation: b_gen })
+    |handle_map|::hkey_lt(|handle_map|::HandleKey { arena_index: a_idx, generation: a_gen }, |handle_map|::HandleKey { arena_index: b_idx, generation: b_gen })
 }
 
 public machine names_expected_trait_binder_kind(
     binder_kind: u32
 ) -> u32 {
-    |n_top|::expected_trait_or_callable_binder_kind(binder_kind)
+    |declaration_child_matching|::expected_trait_or_callable_binder_kind(binder_kind)
 }
 
 public machine names_classify_trait_slot_flags(
@@ -118,9 +118,9 @@ public machine names_classify_trait_slot_flags(
 }
 
 public machine names_sym_key_is_valid(
-    key: |dp|::SymKey
+    key: |domain_projections|::SymKey
 ) -> bool8 {
-    |dp|::sym_key_is_valid(key)
+    |domain_projections|::sym_key_is_valid(key)
 }
 
 public machine names_classify_root_extension_entry(
@@ -128,74 +128,80 @@ public machine names_classify_root_extension_entry(
     has_alias: bool8,
     has_lexical_parent: bool8
 ) -> u8 {
-    |ste|::classify_root_extension_entry(kind, has_alias, has_lexical_parent)
+    |symbol_table_extension|::classify_root_extension_entry(kind, has_alias, has_lexical_parent)
 }
 
 public machine names_dp_finalize_slices(
-    edges: @mutable [|dp|::DomainProjectionEdge],
+    edges: @mutable [|domain_projections|::DomainProjectionEdge],
     byte_length: u64,
-    scratch: @mutable [|dp|::DomainProjectionEdge]
+    scratch: @mutable [|domain_projections|::DomainProjectionEdge]
 )
     requires byte_length <= edges.length && byte_length <= scratch.length
-    reaches none {
-    |dp|::dp_finalize_slices(edges, byte_length, scratch);
+    reaches none
+{
+    |domain_projections|::dp_finalize_slices(edges, byte_length, scratch);
 }
 
 public machine names_dp_range_for_domain_slice(
-    edges: @[|dp|::DomainProjectionEdge],
+    edges: @[|domain_projections|::DomainProjectionEdge],
     byte_length: u64,
-    domain: |dp|::SymKey
-) -> |dp|::DomainRange
+    domain: |domain_projections|::SymKey
+) -> |domain_projections|::DomainRange
     requires byte_length <= edges.length
     ensures result.start <= result.end && result.end <= byte_length
-    reaches none {
-    |dp|::dp_range_for_domain_slice(edges, byte_length, domain)
+    reaches none
+{
+    |domain_projections|::dp_range_for_domain_slice(edges, byte_length, domain)
 }
 
 public machine names_dp_check_exact_single_publisher_slice(
-    edges: @[|dp|::DomainProjectionEdge],
+    edges: @[|domain_projections|::DomainProjectionEdge],
     byte_length: u64,
-    domain: |dp|::SymKey,
-    prior_first: |dp|::SymKey
-) -> |dp|::SinglePublisherVerdict
+    domain: |domain_projections|::SymKey,
+    prior_first: |domain_projections|::SymKey
+) -> |domain_projections|::SinglePublisherVerdict
     requires byte_length <= edges.length
-    reaches none {
-    |dp|::dp_check_exact_single_publisher_slice(edges, byte_length, domain, prior_first)
+    reaches none
+{
+    |domain_projections|::dp_check_exact_single_publisher_slice(edges, byte_length, domain, prior_first)
 }
 
 public machine names_ts_insert_slice(
-    rows: @mutable [|ts|::TemplateSubjectRow],
+    rows: @mutable [|template_subjects|::TemplateSubjectRow],
     byte_length: u64,
     pool: @[u8],
     name_start: u32,
     name_len: u32,
-    subject: |dp|::SymKey
-) -> |ts|::TemplateSubjectInsertResult
+    subject: |domain_projections|::SymKey
+) -> |template_subjects|::TemplateSubjectInsertResult
     requires byte_length <= rows.length
     ensures result.new_len <= rows.length
-    reaches none {
-    |ts|::ts_insert_slice(rows, byte_length, pool, name_start, name_len, subject)
+    reaches none
+{
+    |template_subjects|::ts_insert_slice(rows, byte_length, pool, name_start, name_len, subject)
 }
 
 public machine names_ts_get_slice(
-    rows: @[|ts|::TemplateSubjectRow],
+    rows: @[|template_subjects|::TemplateSubjectRow],
     byte_length: u64,
     pool: @[u8],
     query: @[u8]
-) -> |ts|::TemplateSubjectLookup
+) -> |template_subjects|::TemplateSubjectLookup
     requires byte_length <= rows.length
-    reaches none {
-    |ts|::ts_get_slice(rows, byte_length, pool, query)
+    reaches none
+{
+    |template_subjects|::ts_get_slice(rows, byte_length, pool, query)
 }
 
 public machine names_ts_finalize_slices(
-    rows: @mutable [|ts|::TemplateSubjectRow],
+    rows: @mutable [|template_subjects|::TemplateSubjectRow],
     byte_length: u64,
     pool: @[u8],
-    scratch: @mutable [|ts|::TemplateSubjectRow]
+    scratch: @mutable [|template_subjects|::TemplateSubjectRow]
 ) -> u64
     requires byte_length <= rows.length && byte_length <= scratch.length
     ensures result <= byte_length
-    reaches none {
-    |ts|::ts_finalize_slices(rows, byte_length, pool, scratch)
+    reaches none
+{
+    |template_subjects|::ts_finalize_slices(rows, byte_length, pool, scratch)
 }

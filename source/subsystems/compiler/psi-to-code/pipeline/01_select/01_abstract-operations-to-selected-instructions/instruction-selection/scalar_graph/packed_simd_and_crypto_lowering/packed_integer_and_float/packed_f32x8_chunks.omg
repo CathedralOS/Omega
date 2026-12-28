@@ -1331,11 +1331,11 @@ machine emit_f32_chunks_128_fallback(
                                 state,
                                 |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad64ZeroExtend, 0u32, pointer_0, lo_in, 0u64)
                             );
-                            let lo_out: u32 = |pif_core|::allocate_register(state);
+                            let lo_output: u32 = |pif_core|::allocate_register(state);
                             _ = |pif_core|::emit_instruction(
                                 instructions,
                                 state,
-                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, lo_in, lo_out, 0u64)
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, lo_in, lo_output, 0u64)
                             );
                             _ = |pif_core|::emit_memory_access(
                                 memory_accesses,
@@ -1352,7 +1352,7 @@ machine emit_f32_chunks_128_fallback(
                             _ = |pif_core|::emit_instruction(
                                 instructions,
                                 state,
-                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, lo_out, 0u64)
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, lo_output, 0u64)
                             );
 
                             let hi_in: u32 = |pif_core|::allocate_register(state);
@@ -1374,11 +1374,11 @@ machine emit_f32_chunks_128_fallback(
                                 state,
                                 |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad64ZeroExtend, 0u32, pointer_0, hi_in, 8u64)
                             );
-                            let hi_out: u32 = |pif_core|::allocate_register(state);
+                            let hi_output: u32 = |pif_core|::allocate_register(state);
                             _ = |pif_core|::emit_instruction(
                                 instructions,
                                 state,
-                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, hi_in, hi_out, 0u64)
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, hi_in, hi_output, 0u64)
                             );
                             _ = |pif_core|::emit_memory_access(
                                 memory_accesses,
@@ -1395,7 +1395,7 @@ machine emit_f32_chunks_128_fallback(
                             _ = |pif_core|::emit_instruction(
                                 instructions,
                                 state,
-                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, hi_out, 16u64)
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, hi_output, 16u64)
                             );
                             state.result_register = destination;
                             state.diagnostic

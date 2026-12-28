@@ -73,9 +73,9 @@ impl MemoryArena {
             None
         };
         if let Some(Ok(blob_index)) = lookup {
-            let addr = NULL_GUARD_END + u64::from(self.interned_blobs[blob_index].0);
-            if addr.is_multiple_of(align) {
-                return addr;
+            let address = NULL_GUARD_END + u64::from(self.interned_blobs[blob_index].0);
+            if address.is_multiple_of(align) {
+                return address;
             }
         }
         let current = NULL_GUARD_END + self.static_bytes.len() as u64;
@@ -138,7 +138,7 @@ impl MemoryArena {
     }
 
     pub fn globals(&self, layout: &MemoryLayout) -> Vec<Global> {
-        let addr_ty = self.addr_val_type();
+        let address_type = self.addr_val_type();
         let make_addr_const = |address: u64| {
             if self.is_memory64 {
                 ConstExpr::i64(address as i64)
@@ -149,14 +149,14 @@ impl MemoryArena {
         let mut globals = vec![
             Global {
                 ty: GlobalType {
-                    val_type: addr_ty,
+                    val_type: address_type,
                     mutable: true,
                 },
                 init: make_addr_const(layout.stack_base),
             },
             Global {
                 ty: GlobalType {
-                    val_type: addr_ty,
+                    val_type: address_type,
                     mutable: true,
                 },
                 init: make_addr_const(layout.heap_base),
@@ -235,23 +235,23 @@ mod tests {
     #[test]
     fn intern_static_deduplicates_zero_copy_and_respects_alignment() {
         let mut arena = MemoryArena::new(false, false, None);
-        let addr_alpha = arena.intern_static(b"hello", 1);
-        assert_eq!(addr_alpha, NULL_GUARD_END);
+        let address_alpha = arena.intern_static(b"hello", 1);
+        assert_eq!(address_alpha, NULL_GUARD_END);
         assert_eq!(arena.static_data_len(), 5);
 
         // Identical slice with compatible alignment reuses existing address without growing static_bytes.
-        let addr_alpha_dup = arena.intern_static(b"hello", 4);
-        assert_eq!(addr_alpha_dup, addr_alpha);
+        let address_alpha_dup = arena.intern_static(b"hello", 4);
+        assert_eq!(address_alpha_dup, address_alpha);
         assert_eq!(arena.static_data_len(), 5);
 
         // Distinct 1-byte slice at unaligned offset 1029.
-        let addr_odd = arena.intern_static(b"x", 1);
-        assert_eq!(addr_odd, NULL_GUARD_END + 5);
+        let address_odd = arena.intern_static(b"x", 1);
+        assert_eq!(address_odd, NULL_GUARD_END + 5);
         assert_eq!(arena.static_data_len(), 6);
 
         // Same bytes requiring stricter alignment (8) cannot reuse offset 1029; allocates at 1032.
-        let addr_odd_aligned = arena.intern_static(b"x", 8);
-        assert_eq!(addr_odd_aligned, NULL_GUARD_END + 8);
+        let address_odd_aligned = arena.intern_static(b"x", 8);
+        assert_eq!(address_odd_aligned, NULL_GUARD_END + 8);
         assert_eq!(arena.static_data_len(), 9);
     }
 }

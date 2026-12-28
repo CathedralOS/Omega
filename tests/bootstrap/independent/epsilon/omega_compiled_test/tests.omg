@@ -1,7 +1,7 @@
 // Pure unit tests for `epsilon_omega_compiled_test` (`omega run --tests`).
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use omega_compiled_test.omg as compiled_mod;
+use {omega}/language/core/collections/byte_observation.omg;
+use omega_compiled_test.omg;
 
 public trait OmegaCompiledUnitTests {
     machine run()
@@ -13,7 +13,8 @@ public trait OmegaCompiledUnitTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -27,29 +28,35 @@ machine fill_zeros(
     byte_index: u64
 )
     terminates?
-    reaches none {
+    reaches none
+{
     transition byte_index >= target.length {
         true -> {},
         false -> fill_zeros_advance(target, byte_index)
     }
 
-    machine fill_zeros_advance(target: @mutable [u8], byte_index: u64)
-    terminates?
-    reaches none
-        requires byte_index < target.length {
-            target [byte_index] = 0u8;
-            fill_zeros(target, byte_index + 1u64)
-        }
+    machine fill_zeros_advance(
+        target: @mutable [u8],
+        byte_index: u64
+    )
+        terminates?
+        reaches none
+        requires byte_index < target.length
+    {
+        target [byte_index] = 0u8;
+        fill_zeros(target, byte_index + 1u64)
+    }
 }
 
 public machine test_check_refusal_frames()
     satisfies OmegaCompiledUnitTests::run
     terminates?
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_diag: [u8; 5] = [0u8, 1u8, 0u8, 0u8, 0u8];
-    require_true(|compiled_mod|::check_refusal_bytes(@empty_diag[..], false));
-    require_true(!|compiled_mod|::check_refusal_bytes(@empty_diag[..], true));
+    require_true(|omega_compiled_test|::check_refusal_bytes(@empty_diag[..], false));
+    require_true(!|omega_compiled_test|::check_refusal_bytes(@empty_diag[..], true));
 
     mutable frame40: [u8; 45];
     fill_zeros(@mutable frame40[..], 0u64);
@@ -64,10 +71,10 @@ public machine test_check_refusal_frames()
     frame40[12] = 0u8;
     frame40[13] = 2u8;
     frame40[14] = 1u8;
-    require_true(|compiled_mod|::check_refusal_bytes(@frame40[..], true));
+    require_true(|omega_compiled_test|::check_refusal_bytes(@frame40[..], true));
 
     frame40[13] = 1u8;
-    require_true(!|compiled_mod|::check_refusal_bytes(@frame40[..], true));
+    require_true(!|omega_compiled_test|::check_refusal_bytes(@frame40[..], true));
 
     mutable frame48: [u8; 53];
     fill_zeros(@mutable frame48[..], 0u64);
@@ -82,9 +89,9 @@ public machine test_check_refusal_frames()
     frame48[12] = 0u8;
     frame48[13] = 1u8;
     frame48[14] = 4u8;
-    require_true(|compiled_mod|::check_refusal_bytes(@frame48[..], true));
+    require_true(|omega_compiled_test|::check_refusal_bytes(@frame48[..], true));
 
     let bad_hdr: [u8; 5] = [0u8, 3u8, 0u8, 0u8, 0u8];
-    require_true(!|compiled_mod|::check_refusal_bytes(@bad_hdr[..], false));
-    let _: bool8 = |byte_obs|::no_nul("omega");
+    require_true(!|omega_compiled_test|::check_refusal_bytes(@bad_hdr[..], false));
+    let _: bool8 = |byte_observation|::no_nul("omega");
 }

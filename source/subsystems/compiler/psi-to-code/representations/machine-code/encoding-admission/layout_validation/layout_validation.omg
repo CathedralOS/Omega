@@ -260,7 +260,7 @@ machine set_u8(
 
 machine wire_fallthrough_loop(
     nodes: @[BlockGraphNode],
-    entry_pos: u64,
+    entry_position: u64,
     index: u64,
     following: @mutable [u64],
     preceding: @mutable [u64]
@@ -273,18 +273,18 @@ machine wire_fallthrough_loop(
         false -> {
             let node: BlockGraphNode = nodes[index];
             match node.term_kind == TERM_CONDITIONAL {
-                false -> wire_fallthrough_loop(nodes, entry_pos, index + 1u64, following, preceding),
+                false -> wire_fallthrough_loop(nodes, entry_position, index + 1u64, following, preceding),
                 true -> {
-                    let dest: u64 = find_block_pos(nodes, node.fallthrough_block_id);
-                    match dest == NONE_POS || dest == index || dest == entry_pos {
+                    let destination: u64 = find_block_pos(nodes, node.fallthrough_block_id);
+                    match destination == NONE_POS || destination == index || destination == entry_position {
                         true -> false,
                         false ->
-                            match get_u64(preceding, dest) != NONE_POS {
+                            match get_u64(preceding, destination) != NONE_POS {
                                 true -> false,
                                 false -> {
-                                    set_u64(preceding, dest, index);
-                                    set_u64(following, index, dest);
-                                    wire_fallthrough_loop(nodes, entry_pos, index + 1u64, following, preceding)
+                                    set_u64(preceding, destination, index);
+                                    set_u64(following, index, destination);
+                                    wire_fallthrough_loop(nodes, entry_position, index + 1u64, following, preceding)
                                 }
                             }
                     }
@@ -331,16 +331,16 @@ machine count_edges_loop(
                 false ->
                     match node.term_kind == TERM_JUMP {
                         true -> {
-                            let dest: u64 = find_block_pos(nodes, node.taken_block_id);
-                            match dest != NONE_POS && dest < nodes.length {
+                            let destination: u64 = find_block_pos(nodes, node.taken_block_id);
+                            match destination != NONE_POS && destination < nodes.length {
                                 false -> CountEdgesResult { ok: false, has_jump: false },
                                 true -> {
-                                    let prev_deg: u64 = get_u64(in_degree, dest);
-                                    match prev_deg < 0xffffffffffffffffu64 {
+                                    let previous_deg: u64 = get_u64(in_degree, destination);
+                                    match previous_deg < 0xffffffffffffffffu64 {
                                         false -> CountEdgesResult { ok: false, has_jump: false },
                                         true -> {
-                                            set_u64(in_degree, dest, prev_deg + 1u64);
-                                            set_u64(jump_target, index, dest);
+                                            set_u64(in_degree, destination, previous_deg + 1u64);
+                                            set_u64(jump_target, index, destination);
                                             count_edges_loop(nodes, index + 1u64, true, in_degree, jump_target)
                                         }
                                     }
@@ -448,24 +448,22 @@ machine init_chains_loop(
 
 machine try_link_jump(
     source: u64,
-    dest: u64,
-    entry_pos: u64,
+    destination: u64,
+    entry_position: u64,
     following: @mutable [u64],
     preceding: @mutable [u64],
     chain_head: @mutable [u64],
     chain_tail: @mutable [u64]
 ) {
-    let skip: bool8 = get_u64(following, source) != NONE_POS || dest == entry_pos || dest == source || get_u64(preceding, dest) != NONE_POS || get_u64(
-        chain_head,
-        source
-    ) == dest;
+    let skip: bool8 = get_u64(following, source) != NONE_POS || destination == entry_position || destination == source || get_u64(preceding, destination) != NONE_POS
+        || get_u64(chain_head, source) == destination;
     match skip {
         true -> {},
         false -> {
             let head: u64 = get_u64(chain_head, source);
-            let tail: u64 = get_u64(chain_tail, dest);
-            set_u64(following, source, dest);
-            set_u64(preceding, dest, source);
+            let tail: u64 = get_u64(chain_tail, destination);
+            set_u64(following, source, destination);
+            set_u64(preceding, destination, source);
             set_u64(chain_tail, head, tail);
             set_u64(chain_head, tail, head);
         }
@@ -474,7 +472,7 @@ machine try_link_jump(
 
 machine link_jumps_pass(
     count: u64,
-    entry_pos: u64,
+    entry_position: u64,
     pass_kind: u64,
     source: u64,
     in_degree: @mutable [u64],
@@ -490,11 +488,11 @@ machine link_jumps_pass(
     match source >= count {
         true -> {},
         false -> {
-            let dest: u64 = get_u64(jump_target, source);
-            match dest != NONE_POS {
+            let destination: u64 = get_u64(jump_target, source);
+            match destination != NONE_POS {
                 true -> {
                     let eligible: bool8 = match pass_kind == 0u64 {
-                        true -> get_u64(in_degree, dest) == 1u64,
+                        true -> get_u64(in_degree, destination) == 1u64,
                         false ->
                             match pass_kind == 1u64 {
                                 true -> get_u64(preceding, source) == NONE_POS,
@@ -503,14 +501,14 @@ machine link_jumps_pass(
                     };
                     match eligible {
                         true -> {
-                            try_link_jump(source, dest, entry_pos, following, preceding, chain_head, chain_tail);
+                            try_link_jump(source, destination, entry_position, following, preceding, chain_head, chain_tail);
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            link_jumps_pass(count, entry_pos, pass_kind, source + 1u64, in_degree, jump_target, following, preceding, chain_head, chain_tail)
+            link_jumps_pass(count, entry_position, pass_kind, source + 1u64, in_degree, jump_target, following, preceding, chain_head, chain_tail)
         }
     };
 }
@@ -527,7 +525,7 @@ machine emit_chain_loop(
     steps: u64,
     following: @mutable [u64],
     visited: @mutable [u8],
-    out_order: @mutable [u64]
+    output_order: @mutable [u64]
 ) -> EmitChainResult
     terminates by steps
 {
@@ -537,13 +535,13 @@ machine emit_chain_loop(
             match steps == 0u64 {
                 true -> EmitChainResult { ok: false, written: written },
                 false ->
-                    match get_u8(visited, current) != 0u8 || current >= nodes.length || written >= out_order.length {
+                    match get_u8(visited, current) != 0u8 || current >= nodes.length || written >= output_order.length {
                         true -> EmitChainResult { ok: false, written: written },
                         false -> {
                             set_u8(visited, current, 1u8);
-                            out_order[written] = nodes[current].block_id;
+                            output_order[written] = nodes[current].block_id;
                             let next: u64 = get_u64(following, current);
-                            emit_chain_loop(nodes, next, written + 1u64, steps - 1u64, following, visited, out_order)
+                            emit_chain_loop(nodes, next, written + 1u64, steps - 1u64, following, visited, output_order)
                         }
                     }
             }
@@ -553,13 +551,13 @@ machine emit_chain_loop(
 
 machine emit_other_roots_loop(
     nodes: @[BlockGraphNode],
-    entry_pos: u64,
+    entry_position: u64,
     index: u64,
     written: u64,
     following: @mutable [u64],
     preceding: @mutable [u64],
     visited: @mutable [u8],
-    out_order: @mutable [u64]
+    output_order: @mutable [u64]
 ) -> EmitChainResult
     requires index <= nodes.length
     terminates by nodes.length - index
@@ -567,13 +565,13 @@ machine emit_other_roots_loop(
     let selected_outcome: EmitChainResult = match index >= nodes.length {
         true -> EmitChainResult { ok: true, written: written },
         false ->
-            match index != entry_pos && get_u64(preceding, index) == NONE_POS {
-                false -> emit_other_roots_loop(nodes, entry_pos, index + 1u64, written, following, preceding, visited, out_order),
+            match index != entry_position && get_u64(preceding, index) == NONE_POS {
+                false -> emit_other_roots_loop(nodes, entry_position, index + 1u64, written, following, preceding, visited, output_order),
                 true -> {
-                    let outcome: EmitChainResult = emit_chain_loop(nodes, index, written, nodes.length, following, visited, out_order);
+                    let outcome: EmitChainResult = emit_chain_loop(nodes, index, written, nodes.length, following, visited, output_order);
                     match outcome.ok {
                         false -> outcome,
-                        true -> emit_other_roots_loop(nodes, entry_pos, index + 1u64, outcome.written, following, preceding, visited, out_order)
+                        true -> emit_other_roots_loop(nodes, entry_position, index + 1u64, outcome.written, following, preceding, visited, output_order)
                     }
                 }
             }
@@ -584,17 +582,17 @@ machine emit_other_roots_loop(
 machine emit_order_from_chains(
     nodes: @[BlockGraphNode],
     count: u64,
-    entry_pos: u64,
+    entry_position: u64,
     following: @mutable [u64],
     preceding: @mutable [u64],
     visited: @mutable [u8],
-    out_order: @mutable [u64]
+    output_order: @mutable [u64]
 ) -> OrderResult {
-    let first: EmitChainResult = emit_chain_loop(nodes, entry_pos, 0u64, count, following, visited, out_order);
+    let first: EmitChainResult = emit_chain_loop(nodes, entry_position, 0u64, count, following, visited, output_order);
     let outcome: OrderResult = match first.ok {
         false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
         true -> {
-            let rest: EmitChainResult = emit_other_roots_loop(nodes, entry_pos, 0u64, first.written, following, preceding, visited, out_order);
+            let rest: EmitChainResult = emit_other_roots_loop(nodes, entry_position, 0u64, first.written, following, preceding, visited, output_order);
             match rest.ok && rest.written == count {
                 true -> OrderResult { status: STATUS_OK, count: rest.written },
                 false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 }
@@ -638,31 +636,31 @@ public machine derive_block_order(
                     match has_duplicate_block_ids(nodes) {
                         true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                         false -> {
-                            let entry_pos: u64 = find_block_pos(nodes, entry_block_id);
-                            match entry_pos == NONE_POS || entry_pos >= count {
+                            let entry_position: u64 = find_block_pos(nodes, entry_block_id);
+                            match entry_position == NONE_POS || entry_position >= count {
                                 true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                 false -> {
-                                    let single_bad: bool8 = policy == POLICY_SINGLE_ENTRY_BLOCK_V1 && (count != 1u64 || nodes[entry_pos].term_kind != TERM_RETURN);
+                                    let single_bad: bool8 = policy == POLICY_SINGLE_ENTRY_BLOCK_V1 && (count != 1u64 || nodes[entry_position].term_kind != TERM_RETURN);
                                     match single_bad {
                                         true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                         false -> {
                                             init_arrays_loop(count, 0u64, following, preceding, in_degree, jump_target, chain_head, chain_tail, visited);
-                                            match wire_fallthrough_loop(nodes, entry_pos, 0u64, following, preceding) {
+                                            match wire_fallthrough_loop(nodes, entry_position, 0u64, following, preceding) {
                                                 false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                                 true ->
-                                                    match get_u64(preceding, entry_pos) != NONE_POS {
+                                                    match get_u64(preceding, entry_position) != NONE_POS {
                                                         true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                                         false -> {
-                                                            let edge_res: CountEdgesResult = count_edges_loop(nodes, 0u64, false, in_degree, jump_target);
-                                                            match !edge_res.ok {
+                                                            let edge_result: CountEdgesResult = count_edges_loop(nodes, 0u64, false, in_degree, jump_target);
+                                                            match !edge_result.ok {
                                                                 true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                                                 false ->
-                                                                    match !edge_res.has_jump {
+                                                                    match !edge_result.has_jump {
                                                                         true ->
                                                                             emit_order_from_chains(
                                                                                 nodes,
                                                                                 count,
-                                                                                entry_pos,
+                                                                                entry_position,
                                                                                 following,
                                                                                 preceding,
                                                                                 visited,
@@ -682,7 +680,7 @@ public machine derive_block_order(
                                                                                 true -> {
                                                                                     link_jumps_pass(
                                                                                         count,
-                                                                                        entry_pos,
+                                                                                        entry_position,
                                                                                         0u64,
                                                                                         0u64,
                                                                                         in_degree,
@@ -694,7 +692,7 @@ public machine derive_block_order(
                                                                                     );
                                                                                     link_jumps_pass(
                                                                                         count,
-                                                                                        entry_pos,
+                                                                                        entry_position,
                                                                                         1u64,
                                                                                         0u64,
                                                                                         in_degree,
@@ -706,7 +704,7 @@ public machine derive_block_order(
                                                                                     );
                                                                                     link_jumps_pass(
                                                                                         count,
-                                                                                        entry_pos,
+                                                                                        entry_position,
                                                                                         2u64,
                                                                                         0u64,
                                                                                         in_degree,
@@ -720,7 +718,7 @@ public machine derive_block_order(
                                                                                     emit_order_from_chains(
                                                                                         nodes,
                                                                                         count,
-                                                                                        entry_pos,
+                                                                                        entry_position,
                                                                                         following,
                                                                                         preceding,
                                                                                         visited,

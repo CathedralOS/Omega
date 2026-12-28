@@ -3,8 +3,8 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // belongs to the successor. Retain its spelling without looking it up as
 // an identifier in the Build program.
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -39,14 +39,14 @@ public machine retain(
 machine product_path(
     source: @|spelling_pool|::StringPool,
     table: @|exprs|::ExpressionTable,
-    handle: |rel|::PageHandle,
+    handle: |relocation|::PageHandle,
     names: @mutable |symbols|::NamePool
 ) -> u32 {
-    let id: u64 = handle.arena_index as u64;
+    let handle_index: u64 = handle.arena_index as u64;
     let outcome: u32 = match {
-        id == 0 || id > table.count || id > table.nodes.length -> 0,
+        handle_index == 0 || handle_index > table.count || handle_index > table.nodes.length -> 0,
         _ ->
-            match |exprs|::expr_nodes_get(table, id - 1) {
+            match |exprs|::expr_nodes_get(table, handle_index - 1) {
                 |exprs|::ExpressionNode::Name { members,.. } -> {
                     let first: u64 = members.start.arena_index as u64;
                     let count: u64 = members.count as u64;
@@ -55,14 +55,14 @@ machine product_path(
                     match {
                         first == 0 || count == 0 || base >= end || end > table.path_members.length || end > table.path_count as u64 -> 0,
                         _ -> {
-                            mutable arena: |ids|::IdentifierTextArena = |ids|::IdentifierTextArena {
+                            mutable arena: |identifiers|::IdentifierTextArena = |identifiers|::IdentifierTextArena {
                                 owned_len: table.path_text.owned_len,
                                 owned_bytes: table.path_text.owned_bytes
                             };
-                            let fragment: @[|ids|::Identifier] = @|exprs|::expr_path_members_slice(table)[base..end];
-                            let path: |ids|::Identifier = match fragment.length >= 1 {
-                                true -> |ids|::pooled_path(source, @mutable arena, fragment),
-                                false -> |ids|::ident_missing()
+                            let fragment: @[|identifiers|::Identifier] = @|exprs|::expr_path_members_slice(table)[base..end];
+                            let path: |identifiers|::Identifier = match fragment.length >= 1 {
+                                true -> |identifiers|::pooled_path(source, @mutable arena, fragment),
+                                false -> |identifiers|::ident_missing()
                             };
                             intern_path(source, @arena, path, names)
                         }
@@ -84,23 +84,24 @@ public machine retain_description(
     names: @mutable |symbols|::NamePool
 ) -> |types|::ProductOperands {
     let empty: |types|::ProductOperands = |types|::ProductOperands { .. };
-    let args: |rel|::PageHandleSpan = site.arguments;
-    let index: u64 = args.start.arena_index as u64;
-    let generation: u32 = args.start.generation;
+    let arguments: |relocation|::PageHandleSpan = site.arguments;
+    let index: u64 = arguments.start.arena_index as u64;
+    let generation: u32 = arguments.start.generation;
     let outcome: |types|::ProductOperands = match {
-        args.count != 1 || generation == 0 || generation != site.callee.generation -> empty,
+        arguments.count != 1 || generation == 0 || generation != site.callee.generation -> empty,
         index == 0 || index > table.handle_count as u64 || index > table.expression_handles.length -> empty,
         _ -> {
-            let handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(table, index - 1);
-            let id: u64 = handle.arena_index as u64;
+            let handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(table, index - 1);
+            let handle_index: u64 = handle.arena_index as u64;
             match {
-                handle.generation != generation || id == 0 || id > table.count || id > table.nodes.length || id > table.spans.length -> empty,
+                handle.generation != generation || handle_index == 0 || handle_index > table.count || handle_index > table.nodes.length || handle_index > table.spans.length ->
+                    empty,
                 _ ->
-                    match |exprs|::expr_nodes_get(table, id - 1) {
+                    match |exprs|::expr_nodes_get(table, handle_index - 1) {
                         |exprs|::ExpressionNode::Name { members, extra } -> {
                             let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(table, extra);
-                            let written: |rel|::SyntaxSourceSpan = |exprs|::expr_spans_get(table, id - 1);
-                            let target: |rel|::SyntaxSourceSpan = site.target.source_span;
+                            let written: |relocation|::SyntaxSourceSpan = |exprs|::expr_spans_get(table, handle_index - 1);
+                            let target: |relocation|::SyntaxSourceSpan = site.target.source_span;
                             match {
                                 |exprs|::has_application(application) || application.member.arena_index != 0 || members.start.generation != generation -> empty,
                                 written.source_id != target.source_id || target.span.end >= written.span.start || written.span.start >= written.span.end || written.span.end > source.length ->
@@ -135,13 +136,13 @@ public machine retain_product(
     with_provider: bool8,
     names: @mutable |symbols|::NamePool
 ) -> |types|::ProductOperands {
-    let span: |rel|::PageHandleSpan = site.machine_arguments;
+    let span: |relocation|::PageHandleSpan = site.machine_arguments;
     let first: u64 = span.start.arena_index as u64;
     let expected: u32 = match with_provider {
         true -> 2,
         false -> 1
     };
-    let target: |rel|::SyntaxSourceSpan = site.target.source_span;
+    let target: |relocation|::SyntaxSourceSpan = site.target.source_span;
     let outcome: |types|::ProductOperands = match {
         span.count != expected || first == 0 || span.start.generation != site.callee.generation -> |types|::ProductOperands { .. },
         first > table.static_count || first > table.static_arguments.length || first > table.static_argument_ends.length -> |types|::ProductOperands { .. },
@@ -188,15 +189,15 @@ public machine retain_product(
                     path.start.generation != generation || first == 0 || first > used || used > table.path_members.length -> empty,
                     path.count == 0 || (path.count as u64) > used - first + 1 || end >= source.length -> empty,
                     _ -> {
-                        let start: |rel|::SyntaxSourceSpan = |exprs|::expr_path_members_get(table, first - 1).source_span;
+                        let start: |relocation|::SyntaxSourceSpan = |exprs|::expr_path_members_get(table, first - 1).source_span;
                         match start.source_id == source_id && after < start.span.start && start.span.start < start.span.end && start.span.end <= end {
                             false -> empty,
                             true -> {
-                                mutable arena: |ids|::IdentifierTextArena = |ids|::IdentifierTextArena {
+                                mutable arena: |identifiers|::IdentifierTextArena = |identifiers|::IdentifierTextArena {
                                     owned_len: table.path_text.owned_len,
                                     owned_bytes: table.path_text.owned_bytes
                                 };
-                                let name: |ids|::Identifier = |exprs|::pooled_selected_name(
+                                let name: |identifiers|::Identifier = |exprs|::pooled_selected_name(
                                     source,
                                     @mutable arena,
                                     item,
@@ -205,7 +206,7 @@ public machine retain_product(
                                 );
                                 |types|::ProductOperand {
                                     name: intern_path(source, @arena, name, names),
-                                    written: |rel|::SyntaxSpan { start: start.span.start, end: end as u32 },
+                                    written: |relocation|::SyntaxSpan { start: start.span.start, end: end as u32 },
                                     applied: |exprs|::has_application(application) || application.member.arena_index != 0
                                 }
                             }
@@ -243,12 +244,12 @@ public machine test_requirement(
 
 machine intern_path(
     source: @|spelling_pool|::StringPool,
-    arena: @|ids|::IdentifierTextArena,
-    path: |ids|::Identifier,
+    arena: @|identifiers|::IdentifierTextArena,
+    path: |identifiers|::Identifier,
     names: @mutable |symbols|::NamePool
 ) -> u32 {
     let outcome: u32 = match path.kind {
-        |ids|::IDENT_KIND_SOURCE_BACKED -> {
+        |identifiers|::IDENT_KIND_SOURCE_BACKED -> {
             let start: u64 = path.source_span.span.start as u64;
             let limit: u64 = path.source_span.span.end as u64;
             match start < limit && limit <= source.length {
@@ -256,7 +257,7 @@ machine intern_path(
                 false -> 0
             }
         },
-        |ids|::IDENT_KIND_OWNED -> {
+        |identifiers|::IDENT_KIND_OWNED -> {
             let start: u64 = path.owned_start as u64;
             let length: u64 = path.owned_len as u64;
             match length > 0 && start <= arena.owned_bytes.length && length <= arena.owned_bytes.length - start {

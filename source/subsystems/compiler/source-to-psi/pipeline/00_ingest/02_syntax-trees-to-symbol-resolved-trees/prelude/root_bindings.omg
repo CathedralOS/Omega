@@ -2,14 +2,14 @@
 // Path operands stay on the immutable expression page. The resolver visits
 // only the builder and, for descriptions, the implementation expression.
 use {syntax_trees_text}/expressions/values.omg as expressions;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_display_and_root_bindings}/root_binding_rules.omg as grammar;
 use {stage02_body_lowering}/statement_lowering.omg as dispatch;
 
 public data Binding [copy] {
     case Ordinary;
-    case Invalid(span: |rel|::SyntaxSpan);
-    case Selected(builder: |rel|::PageHandle, implementation: |rel|::PageHandle, path: bool8, description: bool8);
+    case Invalid(span: |relocation|::SyntaxSpan);
+    case Selected(builder: |relocation|::PageHandle, implementation: |relocation|::PageHandle, path: bool8, description: bool8);
 }
 
 public machine select(
@@ -28,21 +28,21 @@ public machine select(
         has_build_record_owner: record_owner,
         ..
     });
-    let at: u64 = call.arguments.start.arena_index as u64;
-    let end: u64 = at + 2;
-    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    let arguments_index: u64 = call.arguments.start.arena_index as u64;
+    let end: u64 = arguments_index + 2;
+    let span: |relocation|::SyntaxSpan = call.target.source_span.span;
     let outcome: Binding = match {
         plan.kind != |dispatch|::CALL_LOWER_ROOT_BINDING -> Binding::Ordinary,
-        block_value || at == 0 || call.arguments.count != 3 || end >(table.handle_count as u64) || end > table.expression_handles.length ->
+        block_value || arguments_index == 0 || call.arguments.count != 3 || end >(table.handle_count as u64) || end > table.expression_handles.length ->
             Binding::Invalid { span: span },
         _ -> {
-            let slot: |rel|::PageHandle = |expressions|::expr_expression_handles_get(table, at);
-            let implementation: |rel|::PageHandle = |expressions|::expr_expression_handles_get(table, at + 1);
+            let slot: |relocation|::PageHandle = |expressions|::expr_expression_handles_get(table, arguments_index);
+            let implementation: |relocation|::PageHandle = |expressions|::expr_expression_handles_get(table, arguments_index + 1);
             let checked: |grammar|::RootBindingValidation = |grammar|::validate_operands(table, candidate, slot, implementation);
             match checked.status {
                 0 ->
                     Binding::Selected {
-                        builder: |expressions|::expr_expression_handles_get(table, at - 1),
+                        builder: |expressions|::expr_expression_handles_get(table, arguments_index - 1),
                         implementation: implementation,
                         path: checked.uses_path_impl,
                         description: checked.uses_described_impl
@@ -58,15 +58,15 @@ public machine select(
 
 machine location(
     table: @|expressions|::ExpressionTable,
-    handle: |rel|::PageHandle,
-    fallback: |rel|::SyntaxSpan
-) -> |rel|::SyntaxSpan {
-    let at: u64 = handle.arena_index as u64;
-    let outcome: |rel|::SyntaxSpan = match at > 0 && at <= table.count && at <= table.spans.length && |expressions|::expr_spans_get(table, at - 1).span.start < |expressions|::expr_spans_get(
+    handle: |relocation|::PageHandle,
+    fallback: |relocation|::SyntaxSpan
+) -> |relocation|::SyntaxSpan {
+    let handle_index: u64 = handle.arena_index as u64;
+    let outcome: |relocation|::SyntaxSpan = match handle_index > 0 && handle_index <= table.count && handle_index <= table.spans.length && |expressions|::expr_spans_get(
             table,
-            at - 1
-        ).span.end {
-        true -> |expressions|::expr_spans_get(table, at - 1).span,
+            handle_index - 1
+        ).span.start < |expressions|::expr_spans_get(table, handle_index - 1).span.end {
+        true -> |expressions|::expr_spans_get(table, handle_index - 1).span,
         false -> fallback
     };
     outcome

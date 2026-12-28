@@ -293,7 +293,7 @@ mod tests {
         let svc7 = ServiceId::new(7).unwrap();
 
         let place = PlaceId::new(1).unwrap();
-        let arg = StructuralArgument::whole(place, StructuralAccess::SharedBorrow);
+        let argument = StructuralArgument::whole(place, StructuralAccess::SharedBorrow);
         let value = ValueId::new(1).unwrap();
         let operations = vec![
             Operation::unsuspended(
@@ -307,10 +307,10 @@ mod tests {
                 OperationKind::ActivateTaskRegister {
                     service: svc4,
                     entries: 1,
-                    gdt: arg.clone(),
-                    task_state: arg.clone(),
+                    gdt: argument.clone(),
+                    task_state: argument.clone(),
                     selector: value,
-                    scratch: arg.clone(),
+                    scratch: argument.clone(),
                 },
             ),
             Operation::unsuspended(
@@ -320,9 +320,9 @@ mod tests {
                     service: svc5,
                     entries: 1,
                     kind: SegmentReload::Code,
-                    gdt: arg.clone(),
+                    gdt: argument.clone(),
                     selector: value,
-                    scratch: arg.clone(),
+                    scratch: argument.clone(),
                 },
             ),
             Operation::unsuspended(
@@ -339,7 +339,7 @@ mod tests {
                 OperationKind::GlobalDescriptorTable {
                     service: svc7,
                     operation: AsmGlobalDescriptorTableOperation::Store,
-                    source: arg,
+                    source: argument,
                 },
             ),
         ];

@@ -435,7 +435,7 @@ impl<'a> Scope<'a> {
                 }
             };
             let element_carrier = comparison_scalar(declarations, element_type)?;
-            let (index_expr, index_carrier) =
+            let (index_expression, index_carrier) =
                 self.arithmetic_operand(declarations, indexed.index, 0)?;
             if !matches!(
                 index_carrier,
@@ -447,7 +447,7 @@ impl<'a> Scope<'a> {
                 Expression::Indexed {
                     meaning: PackageReviewContractOperatorMeaning::Builtin,
                     collection: Box::new(collection_expr),
-                    index: Box::new(index_expr),
+                    index: Box::new(index_expression),
                 },
                 element_carrier,
             ));
@@ -478,7 +478,7 @@ impl<'a> Scope<'a> {
                 use review_evidence::record::{
                     PackageReviewArithmeticDomain, PackageReviewCastForm, PackageReviewTypeIdentity,
                 };
-                let (value_expr, value_carrier) =
+                let (value_expression, value_carrier) =
                     self.arithmetic_operand(declarations, cast.value, 0)?;
                 let target_carrier = comparison_scalar(declarations, cast.target_type)?;
                 let is_numeric = |carrier: OperandType| {
@@ -524,7 +524,7 @@ impl<'a> Scope<'a> {
                 };
                 return Ok((
                     Expression::Cast {
-                        value: Box::new(value_expr),
+                        value: Box::new(value_expression),
                         target: PackageReviewTypeIdentity { canonical },
                         arithmetic_domain,
                         semantic_domain: None,
@@ -655,7 +655,7 @@ impl<'a> Scope<'a> {
                         return Err(unavailable("an indexed collection element type"));
                     }
                 };
-                let (index_expr, index_carrier) =
+                let (index_expression, index_carrier) =
                     self.arithmetic_operand(declarations, indexed.index, 0)?;
                 if !matches!(
                     index_carrier,
@@ -667,7 +667,7 @@ impl<'a> Scope<'a> {
                     Expression::Indexed {
                         meaning: PackageReviewContractOperatorMeaning::Builtin,
                         collection: Box::new(collection),
-                        index: Box::new(index_expr),
+                        index: Box::new(index_expression),
                     },
                     comparison_scalar(declarations, element_type)?,
                 ));
@@ -940,7 +940,7 @@ impl<'a> Scope<'a> {
                                 return Err(unavailable("a checked predicate operand"));
                             }
                         };
-                        let (index_expr, index_carrier) =
+                        let (index_expression, index_carrier) =
                             self.arithmetic_operand(declarations, indexed.index, 0)?;
                         if !matches!(
                             index_carrier,
@@ -952,7 +952,7 @@ impl<'a> Scope<'a> {
                             Expression::Indexed {
                                 meaning: PackageReviewContractOperatorMeaning::Builtin,
                                 collection: Box::new(collection_expr),
-                                index: Box::new(index_expr),
+                                index: Box::new(index_expression),
                             },
                             element_type,
                         )
@@ -1262,7 +1262,7 @@ pub(super) fn constant_operand(
                 PackageReviewConstMeaning::Evaluated(number.to_string())
             } else {
                 let owner_path = public_owner.unwrap_or("");
-                let expr = super::super::extent::target_dependent_const_expression(
+                let expression = super::super::extent::target_dependent_const_expression(
                     declarations,
                     files,
                     owner_path,
@@ -1270,12 +1270,12 @@ pub(super) fn constant_operand(
                     0,
                 )
                 .map_err(|_| unavailable("the evaluated constant in a predicate"))?;
-                PackageReviewConstMeaning::TargetDependent(expr)
+                PackageReviewConstMeaning::TargetDependent(expression)
             }
         }
         _ => {
             let owner_path = public_owner.unwrap_or("");
-            let expr = super::super::extent::target_dependent_const_expression(
+            let expression = super::super::extent::target_dependent_const_expression(
                 declarations,
                 files,
                 owner_path,
@@ -1283,7 +1283,7 @@ pub(super) fn constant_operand(
                 0,
             )
             .map_err(|_| unavailable("the evaluated constant in a predicate"))?;
-            PackageReviewConstMeaning::TargetDependent(expr)
+            PackageReviewConstMeaning::TargetDependent(expression)
         }
     };
     Ok(Some((
@@ -1667,13 +1667,13 @@ pub(super) fn comparison_field(
     if let TypeReferenceNode::Generic { arguments, .. } = ast.type_references.type_reference(owner)
         && let TypeReferenceNode::Named(param_name) = ast.type_references.type_reference(field_type)
     {
-        let type_args = ast.type_references.type_reference_handles(*arguments);
+        let type_arguments = ast.type_references.type_reference_handles(*arguments);
         if let Some(position) = ast
             .items
             .type_parameters(data.type_parameters)
             .iter()
             .position(|param| param.name.as_str(ast) == param_name.as_str(ast))
-            && let Some(&substituted) = type_args.get(position)
+            && let Some(&substituted) = type_arguments.get(position)
         {
             field_type = substituted;
         }

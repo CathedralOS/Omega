@@ -295,8 +295,8 @@ pub fn calling_abi_extent_dependencies(
     // the decisions for backing parameters, in their original order.
     let mut callbacks = StorageVisits::new(module.types.structural_types.len());
     let mut parents = CallbackCursorStack::default();
-    let mut first_word = 0u64;
-    let mut remaining_words = Vec::new();
+    let mut first_callback_mask = 0u64;
+    let mut remaining_callback_masks = Vec::new();
     for (position, parameter) in storage.parameters.iter().enumerate() {
         let Some(backing) = parameter.callback_backing else {
             continue;
@@ -306,12 +306,12 @@ pub fn calling_abi_extent_dependencies(
         }
         let bit = 1u64 << (position % 64);
         if position < 64 {
-            first_word |= bit;
+            first_callback_mask |= bit;
         } else {
-            if remaining_words.is_empty() {
-                remaining_words = vec![0u64; storage.parameters.len().div_ceil(64) - 1];
+            if remaining_callback_masks.is_empty() {
+                remaining_callback_masks = vec![0u64; storage.parameters.len().div_ceil(64) - 1];
             }
-            remaining_words[position / 64 - 1] |= bit;
+            remaining_callback_masks[position / 64 - 1] |= bit;
         }
     }
     let parameters = storage
@@ -323,9 +323,9 @@ pub fn calling_abi_extent_dependencies(
                 (parameter.access == StructuralAccess::Owned).then_some(parameter.structural_type);
             let backing = parameter.callback_backing.filter(|_| {
                 let word = if position < 64 {
-                    first_word
+                    first_callback_mask
                 } else {
-                    remaining_words
+                    remaining_callback_masks
                         .get(position / 64 - 1)
                         .copied()
                         .unwrap_or_default()

@@ -480,8 +480,8 @@ public machine cmp_ne(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    let eq: |mask|::Mask<u16, 8> = cmp_eq(left, right);
-    |mask|::not_u16x8(@eq)
+    let equal_mask: |mask|::Mask<u16, 8> = cmp_eq(left, right);
+    |mask|::not_u16x8(@equal_mask)
 }
 
 public machine cmp_gt(
@@ -597,8 +597,8 @@ public machine clamp(
 ) -> |simd|::Lanes<u16, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let bounded_lo: |simd|::Lanes<u16, 8> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<u16, 8> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine shift_elements_left(

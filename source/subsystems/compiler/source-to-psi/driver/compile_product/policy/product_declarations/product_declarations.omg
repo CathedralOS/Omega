@@ -378,8 +378,8 @@ machine contains_sorted_u64(
                 match half < span && half < values.length - lo {
                     false -> false,
                     true -> {
-                        let mid: u64 = lo + half;
-                        let value: u64 = values[mid];
+                        let midpoint: u64 = lo + half;
+                        let value: u64 = values[midpoint];
                         match value == target {
                             true -> true,
                             false ->
@@ -387,7 +387,7 @@ machine contains_sorted_u64(
                                     true -> {
                                         let remaining: u64 = span - half;
                                         match remaining >= 1u64 {
-                                            true -> walk(values, mid + 1u64, remaining - 1u64, target),
+                                            true -> walk(values, midpoint + 1u64, remaining - 1u64, target),
                                             false -> false
                                         }
                                     },
@@ -643,25 +643,25 @@ public machine admit_service_audits(
                     matched.status != DECL_OK -> refused(matched.status),
                     formation_index >= formations.length -> refused(DECL_OCCURRENCE_MISSING),
                     _ -> {
-                        let sym: u64 = formations[formation_index].primary_symbol_id;
+                        let symbol_id: u64 = formations[formation_index].primary_symbol_id;
                         match count < services.length {
                             true -> {
-                                services[count] = sym;
+                                services[count] = symbol_id;
                                 walk_executed(valid_activation, formations, events, index + 1, services, count + 1, false)
                             },
                             false -> {
-                                let dedup_len: u64 = match sorted_unique {
+                                let dedup_length: u64 = match sorted_unique {
                                     true -> count,
                                     false -> sort_and_dedup_u64(services, count)
                                 };
-                                match contains_sorted_u64(@services[..], dedup_len, sym) {
-                                    true -> walk_executed(valid_activation, formations, events, index + 1, services, dedup_len, true),
+                                match contains_sorted_u64(@services[..], dedup_length, symbol_id) {
+                                    true -> walk_executed(valid_activation, formations, events, index + 1, services, dedup_length, true),
                                     false -> {
-                                        match dedup_len < services.length {
+                                        match dedup_length < services.length {
                                             false -> refused(DECL_CAPACITY_EXCEEDED),
                                             true -> {
-                                                services[dedup_len] = sym;
-                                                walk_executed(valid_activation, formations, events, index + 1, services, dedup_len + 1, false)
+                                                services[dedup_length] = symbol_id;
+                                                walk_executed(valid_activation, formations, events, index + 1, services, dedup_length + 1, false)
                                             }
                                         }
                                     }
@@ -938,11 +938,11 @@ public machine admit_test_groups(
         {
             let outcome: bool8 = match probes < slots.length {
                 true -> {
-                    let enc: u16 = slots[slot];
-                    match enc > 0u16 {
+                    let encoded_slot: u16 = slots[slot];
+                    match encoded_slot > 0u16 {
                         false -> false,
                         true -> {
-                            let stored: u64 = (enc - 1u16) as u64;
+                            let stored: u64 = (encoded_slot - 1u16) as u64;
                             match stored < count && groups[stored].requirement_symbol_id == req && groups[stored].closed_requirement_symbol_id == closed {
                                 true -> true,
                                 false -> step(groups, count, slots, mask, req, closed, (slot + 1u64) & mask, probes + 1u64)
@@ -991,13 +991,13 @@ public machine admit_test_groups(
         {
             match probes < slots.length {
                 true -> {
-                    let enc: u16 = slots[slot];
-                    match enc > 0u16 {
+                    let encoded_slot: u16 = slots[slot];
+                    match encoded_slot > 0u16 {
                         false -> {
                             slots[slot] = (index as u16) + 1u16;
                         },
                         true -> {
-                            let stored: u64 = (enc - 1u16) as u64;
+                            let stored: u64 = (encoded_slot - 1u16) as u64;
                             match stored < index && groups[stored].requirement_symbol_id == req && groups[stored].closed_requirement_symbol_id == closed {
                                 true -> {},
                                 false -> step(groups, index, req, closed, slots, mask, (slot + 1u64) & mask, probes + 1u64)

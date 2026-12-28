@@ -92,12 +92,12 @@ public machine predecessor(
     }
 
     machine advance(
-        prev: |nat|::Nat,
+        previous: |nat|::Nat,
         factor: |nat|::Nat,
         divisor: |nat|::Nat,
         spare: |nat|::Nat
     ) -> |nat|::Nat {
-        let rest: |nat|::Nat = predecessor(prev, factor, divisor, |nat|::add(spare, divisor));
+        let rest: |nat|::Nat = predecessor(previous, factor, divisor, |nat|::add(spare, divisor));
         let multiplier: |nat|::Nat = |nat|::add(spare, |nat|::add(|nat|::add(factor, factor), factor));
         |nat|::add(rest, |nat|::mul(multiplier, |nat|::Nat::Succ { prev: rest }))
     }

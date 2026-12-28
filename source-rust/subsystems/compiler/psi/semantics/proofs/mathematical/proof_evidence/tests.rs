@@ -415,9 +415,9 @@ fn a_proof_evidence_carries_native_inductive_elimination() {
         declaration: 0,
         levels: Vec::new(),
     });
-    let succ_ty = pi(&mut arena, nat_head, nat_head);
+    let succ_type = pi(&mut arena, nat_head, nat_head);
     let signature =
-        crate::declare_inductive_family(&mut arena, 0, 0, 0, type_zero, &[nat_head, succ_ty]);
+        crate::declare_inductive_family(&mut arena, 0, 0, 0, type_zero, &[nat_head, succ_type]);
 
     let zero = arena.insert(Term::Constant {
         declaration: 1,
@@ -447,13 +447,13 @@ fn a_proof_evidence_carries_native_inductive_elimination() {
             let n = variable(&mut arena, 0);
             arena.insert(term!(Apply => p => n))
         };
-        let ret_ty = {
+        let return_type = {
             let p = variable(&mut arena, 3);
             let n = variable(&mut arena, 1);
             let sn = arena.insert(term!(Apply => succ => n));
             arena.insert(term!(Apply => p => sn))
         };
-        let inner = pi(&mut arena, ih_ty, ret_ty);
+        let inner = pi(&mut arena, ih_ty, return_type);
         pi(&mut arena, nat_head, inner)
     };
 
@@ -547,8 +547,8 @@ fn a_proof_evidence_is_parametric_over_its_level_arity() {
     );
 }
 
-fn instantiated_identity_type(arena: &mut TermArena, u: Level) -> TermHandle {
-    let type_u = arena.insert(Term::Sort(Sort::Type(u)));
+fn instantiated_identity_type(arena: &mut TermArena, level: Level) -> TermHandle {
+    let type_u = arena.insert(Term::Sort(Sort::Type(level)));
     let bound_a = variable(arena, 0);
     let inner_a = variable(arena, 1);
     let inner_pi = pi(arena, bound_a, inner_a);
@@ -637,15 +637,15 @@ fn inductive_level_arity_overflow_and_malformed_prefix_headers_fail_closed() {
     // rather than wrapping `level_arity + 1` to `0` and admitting an unbound recursor level.
     let void_const = arena.insert(term!(Constant => 0 => Vec::new()));
     let motive_sort = arena.insert(Term::Sort(Sort::Type(Level::Parameter(u32::MAX))));
-    let motive_ty = pi(&mut arena, void_const, motive_sort);
+    let motive_type = pi(&mut arena, void_const, motive_sort);
     let v0 = variable(&mut arena, 0);
     let v1 = variable(&mut arena, 1);
     let motive_applied = arena.insert(term!(Apply => v1 => v0));
     let major_pi = pi(&mut arena, void_const, motive_applied);
-    let wrapped_rec_ty = pi(&mut arena, motive_ty, major_pi);
+    let wrapped_rec_type = pi(&mut arena, motive_type, major_pi);
     let overflow_block = vec![
         Declaration::inductive(u32::MAX, 0, 0, type_zero),
-        Declaration::recursor(0, 0, wrapped_rec_ty),
+        Declaration::recursor(0, 0, wrapped_rec_type),
     ];
     assert_eq!(
         crate::check_signature(&mut arena, &overflow_block, &mut default_budget()).unwrap_err(),
@@ -710,7 +710,7 @@ fn abstraction_rejects_inductive_declarations_and_preserves_recursor_iota_in_jud
     let rec_motive = arena.insert(term!(Apply => unit_rec => motive));
     let rec_minor = arena.insert(term!(Apply => rec_motive => two));
     let computed_two = arena.insert(term!(Apply => rec_minor => tt));
-    let judgment_ty = arena.insert(Term::Id {
+    let judgment_type = arena.insert(Term::Id {
         ty: computed_two,
         left: zero,
         right: zero,
@@ -722,7 +722,7 @@ fn abstraction_rejects_inductive_declarations_and_preserves_recursor_iota_in_jud
             signature: &signature,
             level_arity: 0,
             context: &[],
-            ty: judgment_ty,
+            ty: judgment_type,
         },
         &[3],
         &mut default_budget(),

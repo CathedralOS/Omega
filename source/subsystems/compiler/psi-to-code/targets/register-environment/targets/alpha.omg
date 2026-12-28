@@ -4,8 +4,8 @@
 // The same ABI supplies argument homes and call clobbers to the plan evaluator.
 
 use {backend_target}/alpha_abi.omg as abi;
-use {backend_register_model}/register_vocabulary.omg as rv;
-use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/register_vocabulary.omg;
+use {backend_register_model}/register_model.omg;
 
 public const ALPHA_REGISTER_COUNT: u64 = |abi|::REGISTER_COUNT;
 public const ALPHA_ARGUMENT_FIRST: u8 = |abi|::ARGUMENT_FIRST;
@@ -21,10 +21,10 @@ public data AlphaRegisterLookup [copy] {
 }
 
 public data AlphaPhysicalModel {
-    units: [|rv|::RegisterUnit; 256];
-    views: [|rv|::RegisterView; 256];
-    classes: [|rv|::RegisterClass; 1];
-    convention: |rm|::PreservationConvention;
+    units: [|register_vocabulary|::RegisterUnit; 256];
+    views: [|register_vocabulary|::RegisterView; 256];
+    classes: [|register_vocabulary|::RegisterClass; 1];
+    convention: |register_model|::PreservationConvention;
     name_pool: [u8; 1280];
     name_len: u64;
     // The validator and identity encoder resolve all unit ranges in one
@@ -65,12 +65,12 @@ machine append_literal(
     pool: @mutable [u8],
     cursor: u64,
     source: @[u8]
-) -> |rv|::SliceRange
+) -> |register_vocabulary|::SliceRange
     requires cursor <= pool.length && source.length <= pool.length - cursor
     reaches none
 {
     copy_bytes(pool, cursor, source, 0u64);
-    |rv|::SliceRange { start: cursor, end: cursor + source.length }
+    |register_vocabulary|::SliceRange { start: cursor, end: cursor + source.length }
 
     machine copy_bytes(
         destination: @mutable [u8],
@@ -96,22 +96,22 @@ machine append_reg_name(
     pool: @mutable [u8],
     cursor: u64,
     register: u64
-) -> |rv|::SliceRange
+) -> |register_vocabulary|::SliceRange
     requires register <= 255u64 && cursor <= 1276u64 && pool.length == 1280u64
     reaches none
 {
     pool[cursor] = 114u8; // 'r'
-    let outcome: |rv|::SliceRange = match register < 10u64 {
+    let outcome: |register_vocabulary|::SliceRange = match register < 10u64 {
         true -> {
             pool[cursor + 1u64] = (48u64 + register) as u8;
-            |rv|::SliceRange { start: cursor, end: cursor + 2u64 }
+            |register_vocabulary|::SliceRange { start: cursor, end: cursor + 2u64 }
         },
         false ->
             match register < 100u64 {
                 true -> {
                     pool[cursor + 1u64] = (48u64 + (register / 10u64)) as u8;
                     pool[cursor + 2u64] = (48u64 + (register % 10u64)) as u8;
-                    |rv|::SliceRange { start: cursor, end: cursor + 3u64 }
+                    |register_vocabulary|::SliceRange { start: cursor, end: cursor + 3u64 }
                 },
                 false -> {
                     let hundreds: u64 = register / 100u64;
@@ -119,7 +119,7 @@ machine append_reg_name(
                     pool[cursor + 1u64] = (48u64 + hundreds) as u8;
                     pool[cursor + 2u64] = (48u64 + (remaining / 10u64)) as u8;
                     pool[cursor + 3u64] = (48u64 + (remaining % 10u64)) as u8;
-                    |rv|::SliceRange { start: cursor, end: cursor + 4u64 }
+                    |register_vocabulary|::SliceRange { start: cursor, end: cursor + 4u64 }
                 }
             }
     };
@@ -134,32 +134,32 @@ public machine build_alpha_physical_register_model(
 )
     reaches none
 {
-    let class_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
-    let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "alpha");
-    let end_name_len: u64 = fill_regs(out, 0u64, 10u64);
-    out.name_len = end_name_len;
+    let class_name: |register_vocabulary|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
+    let conv_name: |register_vocabulary|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "alpha");
+    let end_name_length: u64 = fill_regs(out, 0u64, 10u64);
+    out.name_len = end_name_length;
 
-    out.classes[0u64] = |rv|::RegisterClass {
+    out.classes[0u64] = |register_vocabulary|::RegisterClass {
         id: 0u16,
         name: class_name,
-        views: |rv|::SliceRange { start: 0u64, end: ALPHA_REGISTER_COUNT }
+        views: |register_vocabulary|::SliceRange { start: 0u64, end: ALPHA_REGISTER_COUNT }
     };
-    out.convention = |rm|::PreservationConvention {
+    out.convention = |register_model|::PreservationConvention {
         name: conv_name,
-        argument_views: |rv|::SliceRange {
+        argument_views: |register_vocabulary|::SliceRange {
             start: ALPHA_ARGUMENT_FIRST as u64,
             end: ALPHA_ARGUMENT_END as u64
         },
-        result_views: |rv|::SliceRange { start: 0, end: 1 },
-        caller_saved: |rv|::SliceRange {
+        result_views: |register_vocabulary|::SliceRange { start: 0, end: 1 },
+        caller_saved: |register_vocabulary|::SliceRange {
             start: ALPHA_REGISTER_COUNT,
             end: ALPHA_REGISTER_COUNT + ALPHA_CALLER_SAVED_COUNT
         },
-        callee_saved: |rv|::SliceRange {
+        callee_saved: |register_vocabulary|::SliceRange {
             start: |abi|::CALLEE_SAVED_FIRST as u64,
             end: |abi|::CALLEE_SAVED_END as u64
         },
-        fixed: |rv|::SliceRange { start: 1, end: 3 },
+        fixed: |register_vocabulary|::SliceRange { start: 1, end: 3 },
         stack_alignment: ALPHA_STACK_ALIGNMENT,
         red_zone_bytes: 0
     };
@@ -177,32 +177,32 @@ public machine build_alpha_physical_register_model(
         let outcome: u64 = match index >= ALPHA_REGISTER_COUNT {
             true -> name_cursor,
             false -> {
-                let reg_u16: u16 = index as u16;
-                let reg_u8: u8 = index as u8;
-                let name_range: |rv|::SliceRange = append_reg_name(@mutable model.name_pool[..], name_cursor, index);
-                let next_idx: u64 = index + 1u64;
-                let max_next_cursor: u64 = 10u64 + next_idx * 4u64;
+                let register_u16: u16 = index as u16;
+                let register_u8: u8 = index as u8;
+                let name_range: |register_vocabulary|::SliceRange = append_reg_name(@mutable model.name_pool[..], name_cursor, index);
+                let next_index: u64 = index + 1u64;
+                let max_next_cursor: u64 = 10u64 + next_index * 4u64;
                 let next_name_cursor: u64 = match name_range.end <= max_next_cursor {
                     true -> name_range.end,
                     false -> max_next_cursor
                 };
-                model.view_unit_pool[index] = reg_u16;
-                model.class_view_pool[index] = reg_u16;
-                model.units[index] = |rv|::RegisterUnit {
-                    id: reg_u16,
+                model.view_unit_pool[index] = register_u16;
+                model.class_view_pool[index] = register_u16;
+                model.units[index] = |register_vocabulary|::RegisterUnit {
+                    id: register_u16,
                     name: name_range,
                     bits: 64u16,
-                    kind: |rv|::UNIT_KIND_INTEGER_LANE
+                    kind: |register_vocabulary|::UNIT_KIND_INTEGER_LANE
                 };
-                let alloc: bool8 = alpha_view_is_allocatable(reg_u8);
-                model.views[index] = |rv|::RegisterView {
-                    id: reg_u16,
+                let alloc: bool8 = alpha_view_is_allocatable(register_u8);
+                model.views[index] = |register_vocabulary|::RegisterView {
+                    id: register_u16,
                     name: name_range,
                     class_id: 0u16,
-                    units: |rv|::SliceRange { start: index, end: index + 1u64 },
-                    write_units: |rv|::SliceRange { start: index, end: index + 1u64 },
+                    units: |register_vocabulary|::SliceRange { start: index, end: index + 1u64 },
+                    write_units: |register_vocabulary|::SliceRange { start: index, end: index + 1u64 },
                     bits: 64u16,
-                    write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+                    write_semantics: |register_vocabulary|::WRITE_SEM_EXACT_VIEW,
                     allocatable: alloc
                 };
                 match index < ALPHA_CALLER_SAVED_COUNT {

@@ -3,19 +3,20 @@
 //   composition program   -> reads a compiler observation from stdin and writes runnable Delta
 
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
-use {epsilon_bootstrap_common}/composition.omg as comp;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {epsilon_bootstrap_common}/composition.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine main()
     blocks?
     terminates?
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |process_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |byte_buffer|::arg_list_collect() {
         |byte_buffer|::ArgListOutcome::Failed -> {
             |byte_buffer|::write_stderr_line("composition: failed to read arguments");
@@ -29,11 +30,11 @@ public machine main()
                 },
                 false -> {
                     let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
-                    let span_0: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
-                    match span_0.valid && span_0.start <= arena_raw.length && span_0.length <= arena_raw.length - span_0.start {
+                    let command_span: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
+                    match command_span.valid && command_span.start <= arena_raw.length && command_span.length <= arena_raw.length - command_span.start {
                         false -> 2i32,
                         true -> {
-                            let cmd: @[u8] = @arena_raw[span_0.start..span_0.start + span_0.length];
+                            let cmd: @[u8] = @arena_raw[command_span.start..command_span.start + command_span.length];
                             let is_compiler: bool8 = |byte_buffer|::bytes_equal(cmd, "compiler");
                             let is_program: bool8 = |byte_buffer|::bytes_equal(cmd, "program");
                             match is_compiler || is_program {
@@ -57,9 +58,10 @@ public machine main()
     ) -> i32
         blocks?
         terminates?
-        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: i32 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
@@ -90,13 +92,14 @@ public machine main()
     ) -> i32
         blocks?
         terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: i32 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } ->
-                match blocks? |comp|::compiler_source(repo_root, false, "", move out_init) {
+                match blocks? |composition|::compiler_source(repo_root, false, "", move out_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         |byte_buffer|::write_stderr_line("composition: failed to materialize compiler source");
@@ -122,9 +125,10 @@ public machine main()
     ) -> i32
         blocks?
         terminates?
-        reaches |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: i32 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as in_init } ->
@@ -143,7 +147,11 @@ public machine main()
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } -> {
                                 let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                                 let obs_len: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
-                                let linked: |byte_buffer|::BufferGrowOutcome = blocks? |comp|::linked_program(repo_root, @obs_raw[0..obs_len], move out_init);
+                                let linked: |byte_buffer|::BufferGrowOutcome = blocks? |composition|::linked_program(
+                                    repo_root,
+                                    @obs_raw[0..obs_len],
+                                    move out_init
+                                );
                                 |byte_buffer|::buffer_close(move obs_buf);
                                 match linked {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {

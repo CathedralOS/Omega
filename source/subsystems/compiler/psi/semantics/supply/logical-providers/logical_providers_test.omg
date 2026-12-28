@@ -1,4 +1,4 @@
-use logical_providers.omg as lp;
+use logical_providers.omg;
 use conservation.omg as cons;
 use {psi_interfaces_provider_contracts}/providers.omg as contracts;
 use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as forwarding;
@@ -51,8 +51,8 @@ public machine chosen_candidates_partition_and_demand_test()
     crashes? Trap
 {
     // Sorted by (provider, owner, requirement, source_callable).
-    mutable rows: [|lp|::CandidateRow; 4];
-    rows[0u64] = |lp|::CandidateRow {
+    mutable rows: [|logical_providers|::CandidateRow; 4];
+    rows[0u64] = |logical_providers|::CandidateRow {
         provider: 1u32,
         owner: 10u32,
         requirement: 100u32,
@@ -61,7 +61,7 @@ public machine chosen_candidates_partition_and_demand_test()
         boundary_id: 1u32,
         belongs_to_schema: true
     };
-    rows[1u64] = |lp|::CandidateRow {
+    rows[1u64] = |logical_providers|::CandidateRow {
         provider: 2u32,
         owner: 20u32,
         requirement: 100u32,
@@ -70,7 +70,7 @@ public machine chosen_candidates_partition_and_demand_test()
         boundary_id: 2u32,
         belongs_to_schema: true
     };
-    rows[2u64] = |lp|::CandidateRow {
+    rows[2u64] = |logical_providers|::CandidateRow {
         provider: 2u32,
         owner: 20u32,
         requirement: 101u32,
@@ -79,7 +79,7 @@ public machine chosen_candidates_partition_and_demand_test()
         boundary_id: 3u32,
         belongs_to_schema: true
     };
-    rows[3u64] = |lp|::CandidateRow {
+    rows[3u64] = |logical_providers|::CandidateRow {
         provider: 3u32,
         owner: 30u32,
         requirement: 100u32,
@@ -89,36 +89,36 @@ public machine chosen_candidates_partition_and_demand_test()
         belongs_to_schema: true
     };
 
-    let chosen: |lp|::SliceRange = |lp|::chosen_candidates_range(@rows[..], 2u32, 20u32);
+    let chosen: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@rows[..], 2u32, 20u32);
     expect(chosen.begin == 1u64 && chosen.end == 3u64);
 
-    let req101: |lp|::SliceRange = |lp|::requirement_candidates_range(@rows[..], chosen, 101u32);
-    expect(req101.begin == 2u64 && req101.end == 3u64);
+    let slice_range: |logical_providers|::SliceRange = |logical_providers|::requirement_candidates_range(@rows[..], chosen, 101u32);
+    expect(slice_range.begin == 2u64 && slice_range.end == 3u64);
 
     mutable schema_methods: [u32; 2];
     schema_methods[0u64] = 100u32;
     schema_methods[1u64] = 101u32;
 
-    mutable reached: [|lp|::ReachedBoundary; 1];
-    reached[0u64] = |lp|::ReachedBoundary { boundary_id: 3u32, requirement_id: 999u32 };
+    mutable reached: [|logical_providers|::ReachedBoundary; 1];
+    reached[0u64] = |logical_providers|::ReachedBoundary { boundary_id: 3u32, requirement_id: 999u32 };
 
     // Demanded through chosen candidate matching boundary_id 3 -> requirement 101.
-    expect(|lp|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[..]));
+    expect(|logical_providers|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[..]));
 
     // Empty reached fast-path returns false.
-    expect(!|lp|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[0u64..0u64]));
+    expect(!|logical_providers|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[0u64..0u64]));
 
     // Unrelated boundary is not demanded.
-    reached[0u64] = |lp|::ReachedBoundary { boundary_id: 99u32, requirement_id: 999u32 };
-    expect(!|lp|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[..]));
+    reached[0u64] = |logical_providers|::ReachedBoundary { boundary_id: 99u32, requirement_id: 999u32 };
+    expect(!|logical_providers|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[..]));
 }
 
 public machine method_realization_selection_and_errors_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
-    mutable rows: [|lp|::CandidateRow; 2];
-    rows[0u64] = |lp|::CandidateRow {
+    mutable rows: [|logical_providers|::CandidateRow; 2];
+    rows[0u64] = |logical_providers|::CandidateRow {
         provider: 1u32,
         owner: 10u32,
         requirement: 100u32,
@@ -127,7 +127,7 @@ public machine method_realization_selection_and_errors_test()
         boundary_id: 1u32,
         belongs_to_schema: true
     };
-    rows[1u64] = |lp|::CandidateRow {
+    rows[1u64] = |logical_providers|::CandidateRow {
         provider: 1u32,
         owner: 10u32,
         requirement: 100u32,
@@ -137,17 +137,17 @@ public machine method_realization_selection_and_errors_test()
         belongs_to_schema: true
     };
 
-    let single: |lp|::SliceRange = |lp|::SliceRange { begin: 0u64, end: 1u64 };
-    let both: |lp|::SliceRange = |lp|::SliceRange { begin: 0u64, end: 2u64 };
-    let empty: |lp|::SliceRange = |lp|::SliceRange { begin: 0u64, end: 0u64 };
+    let single: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 1u64 };
+    let both: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 2u64 };
+    let empty: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 0u64 };
 
     // Unique checked realization succeeds.
-    let ok: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let ok: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         single,
         false,
         0u32,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         true,
         7u32,
         false,
@@ -155,15 +155,15 @@ public machine method_realization_selection_and_errors_test()
         false,
         false
     );
-    expect(ok.status == |lp|::SEL_OK_CHECKED && ok.chosen_callable == 500u32);
+    expect(ok.status == |logical_providers|::SEL_OK_CHECKED && ok.chosen_callable == 500u32);
 
     // Cross-package adapter closure refused.
-    let xpkg: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let xpkg: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         single,
         false,
         0u32,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         true,
         99u32,
         false,
@@ -171,89 +171,101 @@ public machine method_realization_selection_and_errors_test()
         false,
         false
     );
-    expect(xpkg.status == |lp|::SEL_ERR_CROSS_PACKAGE);
+    expect(xpkg.status == |logical_providers|::SEL_ERR_CROSS_PACKAGE);
 
     // Lifetime family refused.
-    let lf: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let lf: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         single,
         false,
         0u32,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
         true,
         false,
         true
     );
-    expect(lf.status == |lp|::SEL_ERR_LIFETIME_FAMILY);
+    expect(lf.status == |logical_providers|::SEL_ERR_LIFETIME_FAMILY);
 
     // Competing exact realizations refused.
-    let comp: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let comp: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         both,
         false,
         0u32,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
         true,
         false,
         false
     );
-    expect(comp.status == |lp|::SEL_ERR_COMPETING_REALIZATIONS);
+    expect(comp.status == |logical_providers|::SEL_ERR_COMPETING_REALIZATIONS);
 
     // External + checked conflict refused; external alone succeeds.
-    let conf: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let conf: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         single,
         true,
         900u32,
         7u32,
         false,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
         true,
         false,
         false
     );
-    expect(conf.status == |lp|::SEL_ERR_CONFLICT_EXTERNAL_AND_CHECKED);
+    expect(conf.status == |logical_providers|::SEL_ERR_CONFLICT_EXTERNAL_AND_CHECKED);
 
-    let ext: |lp|::MethodSelectionResult = |lp|::select_method_realization(@rows[..], empty, true, 900u32, 7u32, true, 7u32, false, true, false, false);
-    expect(ext.status == |lp|::SEL_OK_EXTERNAL && ext.chosen_callable == 900u32);
+    let ext: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
+        @rows[..],
+        empty,
+        true,
+        900u32,
+        7u32,
+        true,
+        7u32,
+        false,
+        true,
+        false,
+        false
+    );
+    expect(ext.status == |logical_providers|::SEL_OK_EXTERNAL && ext.chosen_callable == 900u32);
 
     // Unreached generic template skipped; reached template without row refused.
-    let skip: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let skip: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         empty,
         false,
         0u32,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         true,
         false,
         false,
         false
     );
-    expect(skip.status == |lp|::SEL_OK_SKIPPED_TEMPLATE);
+    expect(skip.status == |logical_providers|::SEL_OK_SKIPPED_TEMPLATE);
 
-    let miss: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let miss: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         empty,
         false,
         0u32,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         true,
         true,
         false,
         false
     );
-    expect(miss.status == |lp|::SEL_ERR_MISSING_ROW);
+    expect(miss.status == |logical_providers|::SEL_ERR_MISSING_ROW);
 }
 
 public machine conservation_formal_places_and_guarantees_test()
@@ -337,7 +349,7 @@ public machine conservation_formal_places_and_guarantees_test()
 
     // Duplicate formal place (result repeats param 10) rejected.
     refs[0u64] = |contracts|::ProviderParameterRefinement { boundary_index: 0u32, candidate_index: 0u32 };
-    let dup: |cons|::FormalMapResult = |cons|::build_formal_places(
+    let formal_map_result: |cons|::FormalMapResult = |cons|::build_formal_places(
         @b_params[..],
         @a_params[..],
         @refs[..],
@@ -348,22 +360,22 @@ public machine conservation_formal_places_and_guarantees_test()
         5u32,
         @mutable mappings[..]
     );
-    expect(dup.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE);
+    expect(formal_map_result.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE);
 }
 
 public machine sealed_external_prefilter_and_competing_tail_scan_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
-    let supplies: [|lp|::ExternalSupplyEntry; 2] = [
-        |lp|::ExternalSupplyEntry {
+    let supplies: [|logical_providers|::ExternalSupplyEntry; 2] = [
+        |logical_providers|::ExternalSupplyEntry {
             has_sealed_intrinsic: false,
             has_owner: true,
             owner_declaration: 10u32,
             owner_identity: 1u32,
-            owner_package: |lp|::NO_PACKAGE
+            owner_package: |logical_providers|::NO_PACKAGE
         },
-        |lp|::ExternalSupplyEntry {
+        |logical_providers|::ExternalSupplyEntry {
             has_sealed_intrinsic: true,
             has_owner: true,
             owner_declaration: 20u32,
@@ -371,13 +383,13 @@ public machine sealed_external_prefilter_and_competing_tail_scan_test()
             owner_package: 7u32
         }
     ];
-    expect(!|lp|::has_sealed_external_for_choice(@supplies[..], 10u32, 1u32, |lp|::NO_PACKAGE));
-    expect(|lp|::has_sealed_external_for_choice(@supplies[..], 20u32, 2u32, 7u32));
-    expect(!|lp|::has_sealed_external_for_choice(@supplies[..], 20u32, 2u32, 8u32));
+    expect(!|logical_providers|::has_sealed_external_for_choice(@supplies[..], 10u32, 1u32, |logical_providers|::NO_PACKAGE));
+    expect(|logical_providers|::has_sealed_external_for_choice(@supplies[..], 20u32, 2u32, 7u32));
+    expect(!|logical_providers|::has_sealed_external_for_choice(@supplies[..], 20u32, 2u32, 8u32));
 
     // Leading non-schema row is ignored; single matching tail row succeeds without false competition.
-    let rows: [|lp|::CandidateRow; 3] = [
-        |lp|::CandidateRow {
+    let rows: [|logical_providers|::CandidateRow; 3] = [
+        |logical_providers|::CandidateRow {
             provider: 1u32,
             owner: 10u32,
             requirement: 100u32,
@@ -386,7 +398,7 @@ public machine sealed_external_prefilter_and_competing_tail_scan_test()
             boundary_id: 1u32,
             belongs_to_schema: false
         },
-        |lp|::CandidateRow {
+        |logical_providers|::CandidateRow {
             provider: 1u32,
             owner: 10u32,
             requirement: 100u32,
@@ -395,7 +407,7 @@ public machine sealed_external_prefilter_and_competing_tail_scan_test()
             boundary_id: 2u32,
             belongs_to_schema: true
         },
-        |lp|::CandidateRow {
+        |logical_providers|::CandidateRow {
             provider: 1u32,
             owner: 10u32,
             requirement: 100u32,
@@ -405,21 +417,21 @@ public machine sealed_external_prefilter_and_competing_tail_scan_test()
             belongs_to_schema: true
         }
     ];
-    let all: |lp|::SliceRange = |lp|::SliceRange { begin: 0u64, end: 3u64 };
-    let outcome: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+    let all: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 3u64 };
+    let outcome: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
         @rows[..],
         all,
         false,
         0u32,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
-        |lp|::NO_PACKAGE,
+        |logical_providers|::NO_PACKAGE,
         false,
         true,
         false,
         false
     );
-    expect(outcome.status == |lp|::SEL_OK_CHECKED && outcome.chosen_callable == 500u32);
+    expect(outcome.status == |logical_providers|::SEL_OK_CHECKED && outcome.chosen_callable == 500u32);
 }
 
 public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
@@ -427,8 +439,8 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
     crashes? Trap
 {
     // Unsorted candidate rows fail closed on chosen_candidates_range and requirement_candidates_range.
-    let unsorted_prov: [|lp|::CandidateRow; 2] = [
-        |lp|::CandidateRow {
+    let unsorted_prov: [|logical_providers|::CandidateRow; 2] = [
+        |logical_providers|::CandidateRow {
             provider: 2u32,
             owner: 10u32,
             requirement: 100u32,
@@ -437,7 +449,7 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
             boundary_id: 1u32,
             belongs_to_schema: true
         },
-        |lp|::CandidateRow {
+        |logical_providers|::CandidateRow {
             provider: 1u32,
             owner: 10u32,
             requirement: 100u32,
@@ -447,11 +459,11 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
             belongs_to_schema: true
         }
     ];
-    let bad_chosen: |lp|::SliceRange = |lp|::chosen_candidates_range(@unsorted_prov[..], 2u32, 10u32);
+    let bad_chosen: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@unsorted_prov[..], 2u32, 10u32);
     expect(bad_chosen.begin == 0u64 && bad_chosen.end == 0u64);
 
-    let unsorted_req: [|lp|::CandidateRow; 2] = [
-        |lp|::CandidateRow {
+    let unsorted_requirements: [|logical_providers|::CandidateRow; 2] = [
+        |logical_providers|::CandidateRow {
             provider: 1u32,
             owner: 10u32,
             requirement: 200u32,
@@ -460,7 +472,7 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
             boundary_id: 1u32,
             belongs_to_schema: true
         },
-        |lp|::CandidateRow {
+        |logical_providers|::CandidateRow {
             provider: 1u32,
             owner: 10u32,
             requirement: 100u32,
@@ -470,8 +482,12 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
             belongs_to_schema: true
         }
     ];
-    let bad_req: |lp|::SliceRange = |lp|::requirement_candidates_range(@unsorted_req[..], |lp|::SliceRange { begin: 0u64, end: 2u64 }, 200u32);
-    expect(bad_req.begin == 0u64 && bad_req.end == 0u64);
+    let invalid_requirement_range: |logical_providers|::SliceRange = |logical_providers|::requirement_candidates_range(
+        @unsorted_requirements[..],
+        |logical_providers|::SliceRange { begin: 0u64, end: 2u64 },
+        200u32
+    );
+    expect(invalid_requirement_range.begin == 0u64 && invalid_requirement_range.end == 0u64);
 
     // Atomic build_formal_places: duplicate formal place leaves caller's out slice untouched.
     let b_params: [|cons|::ParamSlot; 2] = [
@@ -487,8 +503,8 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
         |contracts|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 1u32 }
     ];
     let sentinel: |cons|::FormalMapping = |cons|::FormalMapping { formal_place: 777u32, actual_place: 888u32 };
-    mutable out: [|cons|::FormalMapping; 3] = [sentinel, sentinel, sentinel];
-    let dup_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+    mutable output: [|cons|::FormalMapping; 3] = [sentinel, sentinel, sentinel];
+    let duplicate_result: |cons|::FormalMapResult = |cons|::build_formal_places(
         @b_params[..],
         @a_params[..],
         @refs[..],
@@ -497,10 +513,10 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
         5u32,
         300u32,
         5u32,
-        @mutable out[..]
+        @mutable output[..]
     );
-    expect(dup_res.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && dup_res.count == 0u64);
-    expect(out[0u64].formal_place == 777u32 && out[1u64].formal_place == 777u32 && out[2u64].formal_place == 777u32);
+    expect(duplicate_result.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && duplicate_result.count == 0u64);
+    expect(output[0u64].formal_place == 777u32 && output[1u64].formal_place == 777u32 && output[2u64].formal_place == 777u32);
 
     // Unsorted mappings fail closed in match_declared_guarantees.
     let unsorted_maps: [|cons|::FormalMapping; 2] = [
@@ -520,12 +536,12 @@ public machine test_empty_provider_catalogs()
     let empty_maps: [|cons|::FormalMapping; 0] = [];
     expect(|cons|::match_declared_guarantees(@empty_clauses[..], @empty_maps[..], @empty_clauses[..]) == |cons|::CONS_NO_GUARANTEES);
 
-    let empty_rows: [|lp|::CandidateRow; 0] = [];
-    let rng: |lp|::SliceRange = |lp|::chosen_candidates_range(@empty_rows[..], 1u32, 2u32);
+    let empty_rows: [|logical_providers|::CandidateRow; 0] = [];
+    let rng: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@empty_rows[..], 1u32, 2u32);
     expect(rng.begin == 0u64 && rng.end == 0u64);
 
-    let empty_supplies: [|lp|::ExternalSupplyEntry; 0] = [];
-    expect(!|lp|::has_sealed_external_for_choice(@empty_supplies[..], 1u32, 2u32, 3u32));
+    let empty_supplies: [|logical_providers|::ExternalSupplyEntry; 0] = [];
+    expect(!|logical_providers|::has_sealed_external_for_choice(@empty_supplies[..], 1u32, 2u32, 3u32));
 }
 
 machine fill_conservation_params(
@@ -597,7 +613,7 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
 
     // 1. Reverse-ordered 64 params + result place 74u32 -> 65 sorted mappings via O(N log N) heapsort.
     fill_conservation_params(@mutable b_params[..], @mutable a_params[..], @mutable refs[..], 0u64, 64u64, true);
-    let rev_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+    let reversed_parameters_result: |cons|::FormalMapResult = |cons|::build_formal_places(
         @b_params[..],
         @a_params[..],
         @refs[..],
@@ -608,12 +624,12 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
         9u32,
         @mutable out[..]
     );
-    expect(rev_res.status == |cons|::CONS_OK && rev_res.count == 65u64);
+    expect(reversed_parameters_result.status == |cons|::CONS_OK && reversed_parameters_result.count == 65u64);
     verify_sorted_formal_mappings(@out[..], 0u64, 65u64);
 
     // 2. Strictly-ascending 64 params + result place 74u32 -> O(N) dup fast path + O(N) sorted fast path.
     fill_conservation_params(@mutable b_params[..], @mutable a_params[..], @mutable refs[..], 0u64, 64u64, false);
-    let asc_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+    let asc_result: |cons|::FormalMapResult = |cons|::build_formal_places(
         @b_params[..],
         @a_params[..],
         @refs[..],
@@ -624,11 +640,11 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
         9u32,
         @mutable out[..]
     );
-    expect(asc_res.status == |cons|::CONS_OK && asc_res.count == 65u64);
+    expect(asc_result.status == |cons|::CONS_OK && asc_result.count == 65u64);
     verify_sorted_formal_mappings(@out[..], 0u64, 65u64);
 
     // 3. Strictly-ascending params with result colliding at place 42u32 -> rejected via O(log N) binary search, atomic.
-    let dup_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+    let duplicate_result: |cons|::FormalMapResult = |cons|::build_formal_places(
         @b_params[..],
         @a_params[..],
         @refs[..],
@@ -639,7 +655,7 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
         9u32,
         @mutable out[..]
     );
-    expect(dup_res.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && dup_res.count == 0u64);
+    expect(duplicate_result.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && duplicate_result.count == 0u64);
 }
 
 public machine test_provider_promises_and_actual_returns()

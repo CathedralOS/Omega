@@ -2,7 +2,7 @@
 // predecessor inheritance, then solve them with the packed-vector worklist.
 use cfg.omg;
 use chunk_liveness.omg as flow;
-use vectors/vec256-promotion/vec256_promotion.omg as vp;
+use vectors/vec256-promotion/vec256_promotion.omg;
 
 public data SlotAccess [copy] {
     block: u64;
@@ -38,9 +38,9 @@ public machine compute(
     targets: @[u64],
     incoming: @[u64],
     order: @[u64],
-    spans: @[|vp|::BlockSpan],
-    instructions: @[|vp|::InstOp],
-    chunks: @[|vp|::ChunkDesc],
+    spans: @[|vec256_promotion|::BlockSpan],
+    instructions: @[|vec256_promotion|::InstOp],
+    chunks: @[|vec256_promotion|::ChunkDesc],
     reads: @[SlotAccess],
     written: @mutable [u32],
     words: @mutable [|flow|::ChunkWord],
@@ -83,7 +83,7 @@ machine reset(
 }
 
 public machine ordered(
-    chunks: @[|vp|::ChunkDesc],
+    chunks: @[|vec256_promotion|::ChunkDesc],
     index: u64
 ) -> bool8
     requires index <= chunks.length
@@ -93,8 +93,8 @@ public machine ordered(
         index == chunks.length -> true,
         index == 0 -> ordered(chunks, index + 1),
         _ -> {
-            let left: |vp|::ChunkDesc = chunks[index - 1];
-            let right: |vp|::ChunkDesc = chunks[index];
+            let left: |vec256_promotion|::ChunkDesc = chunks[index - 1];
+            let right: |vec256_promotion|::ChunkDesc = chunks[index];
             match left.slot_id < right.slot_id || (left.slot_id == right.slot_id && left.chunk_offset < right.chunk_offset) {
                 true -> ordered(chunks, index + 1),
                 false -> false
@@ -107,7 +107,7 @@ public machine ordered(
 // Chunks are canonical (slot, offset) pairs. Find the first chunk for
 // a slot once per access and only visit that slot's run.
 public machine lower_bound(
-    chunks: @[|vp|::ChunkDesc],
+    chunks: @[|vec256_promotion|::ChunkDesc],
     slot: u32,
     lo: u64,
     hi: u64
@@ -119,10 +119,10 @@ public machine lower_bound(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match chunks[mid].slot_id < slot {
-                true -> lower_bound(chunks, slot, mid + 1, hi),
-                false -> lower_bound(chunks, slot, lo, mid)
+            let midpoint: u64 = lo + (hi - lo) / 2;
+            match chunks[midpoint].slot_id < slot {
+                true -> lower_bound(chunks, slot, midpoint + 1, hi),
+                false -> lower_bound(chunks, slot, lo, midpoint)
             }
         }
     };
@@ -132,7 +132,7 @@ public machine lower_bound(
 machine mark_reads(
     reads: @[SlotAccess],
     block_count: u64,
-    chunks: @[|vp|::ChunkDesc],
+    chunks: @[|vec256_promotion|::ChunkDesc],
     stride: u64,
     words: @mutable [|flow|::ChunkWord],
     entry_index: u64
@@ -154,7 +154,7 @@ machine mark_reads(
     outcome
 
     machine mark_slot(
-        chunks: @[|vp|::ChunkDesc],
+        chunks: @[|vec256_promotion|::ChunkDesc],
         entry_index: u64,
         slot: u32,
         base: u64,
@@ -177,9 +177,9 @@ machine mark_reads(
 }
 
 machine summarize(
-    spans: @[|vp|::BlockSpan],
-    instructions: @[|vp|::InstOp],
-    chunks: @[|vp|::ChunkDesc],
+    spans: @[|vec256_promotion|::BlockSpan],
+    instructions: @[|vec256_promotion|::InstOp],
+    chunks: @[|vec256_promotion|::ChunkDesc],
     stride: u64,
     written: @mutable [u32],
     words: @mutable [|flow|::ChunkWord],
@@ -226,30 +226,30 @@ machine summarize(
 }
 
 machine scan(
-    ops: @[|vp|::InstOp],
-    chunks: @[|vp|::ChunkDesc],
+    operations: @[|vec256_promotion|::InstOp],
+    chunks: @[|vec256_promotion|::ChunkDesc],
     written: @mutable [u32],
     words: @mutable [|flow|::ChunkWord],
     base: u64,
     index: u64
 ) -> bool8
-    requires index <= ops.length && chunks.length <= written.length
-    terminates by ops.length - index
+    requires index <= operations.length && chunks.length <= written.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match index < ops.length {
+    let outcome: bool8 = match index < operations.length {
         false -> true,
         true -> {
-            let operation: |vp|::InstOp = ops[index];
-            let load: bool8 = |vp|::is_load(operation.kind);
-            let store: bool8 = |vp|::is_store(operation.kind) || operation.kind == |vp|::OP_SCALAR_CLOBBER;
+            let operation: |vec256_promotion|::InstOp = operations[index];
+            let load: bool8 = |vec256_promotion|::is_load(operation.kind);
+            let store: bool8 = |vec256_promotion|::is_store(operation.kind) || operation.kind == |vec256_promotion|::OP_SCALAR_CLOBBER;
             let ok: bool8 = match {
-                operation.kind > |vp|::OP_PACKED_STORE128 || !|vp|::valid_width(operation) -> false,
+                operation.kind > |vec256_promotion|::OP_PACKED_STORE128 || !|vec256_promotion|::valid_width(operation) -> false,
                 !load && !store -> true,
                 _ -> apply_access(operation, store, chunks, written, words, base, lower_bound(chunks, operation.slot_id, 0, chunks.length))
             };
             match ok {
                 false -> false,
-                true -> scan(ops, chunks, written, words, base, index + 1)
+                true -> scan(operations, chunks, written, words, base, index + 1)
             }
         }
     };
@@ -257,9 +257,9 @@ machine scan(
 }
 
 machine apply_access(
-    operation: |vp|::InstOp,
+    operation: |vec256_promotion|::InstOp,
     store: bool8,
-    chunks: @[|vp|::ChunkDesc],
+    chunks: @[|vec256_promotion|::ChunkDesc],
     written: @mutable [u32],
     words: @mutable [|flow|::ChunkWord],
     base: u64,
@@ -273,7 +273,7 @@ machine apply_access(
         entry_index == chunks.length || chunks[entry_index].slot_id != operation.slot_id -> true,
         index >= words.length -> false,
         _ -> {
-            let mask: u32 = |vp|::overlap_mask_32(chunks[entry_index].chunk_offset, operation.offset, operation.access_bytes);
+            let mask: u32 = |vec256_promotion|::overlap_mask_32(chunks[entry_index].chunk_offset, operation.offset, operation.access_bytes);
             let bit: u64 = chunk_bit(entry_index);
             match store {
                 true -> {

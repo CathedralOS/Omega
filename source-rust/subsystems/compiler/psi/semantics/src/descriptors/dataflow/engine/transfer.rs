@@ -501,8 +501,8 @@ impl<'a> DescriptorDataflow<'a> {
         let Some(projection) = projection else {
             return storage();
         };
-        let ty = self.resolved_location(machine, state, source, reads)?.1?;
-        let value = if self.is_descriptor(ty) {
+        let value_type = self.resolved_location(machine, state, source, reads)?.1?;
+        let value = if self.is_descriptor(value_type) {
             let held = self.read_with_depth(machine, state, source, reads);
             // A descriptor in an element of an incoming view, such as
             // `partitions[selected].records`, reads as the entry contents
@@ -1389,12 +1389,12 @@ impl<'a> DescriptorDataflow<'a> {
             // Ordinary observed calls keep canonical definition/contract
             // handling. This account has no normal observation to refill
             // the retired result, including when a loop reuses its home.
-            let ty = *machine
+            let value_type = *machine
                 .place_types
                 .get(&result.root)
                 .ok_or("the call result has no declared storage type")?;
             self.slot_kind
-                .owned_slots_indexed(&self.type_index, result.root, ty)
+                .owned_slots_indexed(&self.type_index, result.root, value_type)
                 .ok_or("the call result's borrowed fields cannot be identified")?;
             after.slots_mut().replace_subtree(result.clone(), None);
             after.retire_contents_under(result);

@@ -310,38 +310,40 @@ fn wasm_policies_evaluate_stack_placed_calls_without_hardware_registers() {
 fn wasm_canonical_abi_entry_plan_drives_flat_and_indirect_decisions() {
     use crate::{CANONICAL_ABI_MAX_FLAT_PARAMS, CallSignature, evaluate_wasm_canonical_abi_entry};
 
-    let flat_sig = CallSignature {
+    let flat_signature = CallSignature {
         parameters: vec![ValueShape::integer(4, 4); CANONICAL_ABI_MAX_FLAT_PARAMS],
         result: Some(ValueShape::integer(4, 4)),
     };
     let flat_counts = [1usize; CANONICAL_ABI_MAX_FLAT_PARAMS];
-    let flat_plan = evaluate_wasm_canonical_abi_entry(&flat_sig, &flat_counts, 1, false, false)
-        .expect("flat canonical ABI plan");
+    let flat_plan =
+        evaluate_wasm_canonical_abi_entry(&flat_signature, &flat_counts, 1, false, false)
+            .expect("flat canonical ABI plan");
     assert!(!flat_plan.indirect_params);
     assert!(!flat_plan.indirect_result);
     assert!(!flat_plan.needs_memory);
     assert_eq!(flat_plan.flat_param_count, CANONICAL_ABI_MAX_FLAT_PARAMS);
     assert_eq!(flat_plan.flat_result_count, 1);
 
-    let indirect_sig = CallSignature {
+    let indirect_signature = CallSignature {
         parameters: vec![ValueShape::integer(4, 4); CANONICAL_ABI_MAX_FLAT_PARAMS + 1],
         result: Some(ValueShape::integer(8, 4)),
     };
     let indirect_counts = [1usize; CANONICAL_ABI_MAX_FLAT_PARAMS + 1];
     let indirect_plan =
-        evaluate_wasm_canonical_abi_entry(&indirect_sig, &indirect_counts, 2, false, true)
+        evaluate_wasm_canonical_abi_entry(&indirect_signature, &indirect_counts, 2, false, true)
             .expect("indirect canonical ABI plan");
     assert!(indirect_plan.indirect_params);
     assert!(indirect_plan.indirect_result);
     assert!(indirect_plan.needs_memory);
 
-    let mem_only = evaluate_wasm_canonical_abi_entry(&flat_sig, &flat_counts, 1, true, false)
+    let mem_only = evaluate_wasm_canonical_abi_entry(&flat_signature, &flat_counts, 1, true, false)
         .expect("memory-bearing canonical ABI plan");
     assert!(!mem_only.indirect_params);
     assert!(mem_only.needs_memory);
 
     assert!(
-        evaluate_wasm_canonical_abi_entry(&flat_sig, &flat_counts[..2], 1, false, false).is_err()
+        evaluate_wasm_canonical_abi_entry(&flat_signature, &flat_counts[..2], 1, false, false)
+            .is_err()
     );
 }
 
@@ -515,11 +517,12 @@ fn riscv_integer_calls_fill_a0_through_a7_and_spill_by_word() {
     plan.parameters[0].locations[0] = ValueLocation::register(MachineRegister::RiscvX(5), 0, 8);
     assert!(validate_call_plan(&plan, &signature).is_err());
     // LP64D float arguments use fa0..fa7, then a0..a7, then stack; float results use fa0.
-    let float_sig = call_signature(vec![ValueShape::float(8); 10], Some(ValueShape::float(4)));
-    let float_plan = evaluate_call_plan(policy, &float_sig).unwrap();
-    for (idx, number) in (10..18).enumerate() {
+    let float_signature =
+        call_signature(vec![ValueShape::float(8); 10], Some(ValueShape::float(4)));
+    let float_plan = evaluate_call_plan(policy, &float_signature).unwrap();
+    for (parameter_index, number) in (10..18).enumerate() {
         assert_eq!(
-            float_plan.parameters[idx].locations,
+            float_plan.parameters[parameter_index].locations,
             [ValueLocation::register(
                 MachineRegister::RiscvF(number),
                 0,
@@ -542,8 +545,8 @@ fn riscv_integer_calls_fill_a0_through_a7_and_spill_by_word() {
 
     // LP64D aggregates > 16 bytes pass via caller-copy indirect pointer and return via a0 sret.
     let large = ValueShape::integer(24, 8);
-    let large_sig = call_signature(vec![large, ValueShape::integer(8, 8)], Some(large));
-    let large_plan = evaluate_call_plan(policy, &large_sig).unwrap();
+    let large_signature = call_signature(vec![large, ValueShape::integer(8, 8)], Some(large));
+    let large_plan = evaluate_call_plan(policy, &large_signature).unwrap();
     assert_eq!(
         large_plan.result.as_ref().unwrap().locations,
         [ValueLocation::indirect(
@@ -638,10 +641,10 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
         nine.parameters[8].locations,
         [ValueLocation::stack(0, 0, 8, 8)]
     );
-    let mut bad_ninth_reg = nine;
-    bad_ninth_reg.parameters[8].locations[0] =
+    let mut bad_ninth_register = nine;
+    bad_ninth_register.parameters[8].locations[0] =
         ValueLocation::register(MachineRegister::Alpha(24), 0, 8);
-    assert!(validate_call_plan(&bad_ninth_reg, &integer_signature(9)).is_err());
+    assert!(validate_call_plan(&bad_ninth_register, &integer_signature(9)).is_err());
 
     let overflow_mixed = call_signature(
         vec![
@@ -690,7 +693,7 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
     );
     validate_call_plan(&overflow_plan, &overflow_mixed).unwrap();
 
-    let float_sig = call_signature(
+    let float_signature = call_signature(
         vec![
             ValueShape::float(4),
             ValueShape::float(8),
@@ -705,7 +708,7 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
         ],
         Some(ValueShape::float(8)),
     );
-    let float_plan = evaluate_call_plan(CallingPolicy::Alpha, &float_sig).unwrap();
+    let float_plan = evaluate_call_plan(CallingPolicy::Alpha, &float_signature).unwrap();
     assert_eq!(
         float_plan.parameters[0].locations,
         [ValueLocation::register(MachineRegister::Alpha(16), 0, 4)]
@@ -726,10 +729,10 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
         float_plan.result.as_ref().unwrap().locations,
         [ValueLocation::register(MachineRegister::Alpha(0), 0, 8)]
     );
-    validate_call_plan(&float_plan, &float_sig).unwrap();
+    validate_call_plan(&float_plan, &float_signature).unwrap();
 
-    let vector_sig = call_signature(vec![ValueShape::vector128(16)], None);
-    assert!(evaluate_call_plan(CallingPolicy::Alpha, &vector_sig).is_err());
+    let vector_signature = call_signature(vec![ValueShape::vector128(16)], None);
+    assert!(evaluate_call_plan(CallingPolicy::Alpha, &vector_signature).is_err());
 
     let aggregate = call_signature(
         vec![
@@ -821,16 +824,16 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
             alignment: 1,
         }]
     );
-    let mut wrong_ptr_reg = borrowed_plan.clone();
-    wrong_ptr_reg.parameters[0].locations[0] = ValueLocation::Indirect {
+    let mut wrong_pointer_register = borrowed_plan.clone();
+    wrong_pointer_register.parameters[0].locations[0] = ValueLocation::Indirect {
         pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(24)),
         copy_stack_byte_offset: None,
         byte_size: 24,
         alignment: 8,
     };
-    assert!(validate_call_plan(&wrong_ptr_reg, &borrowed).is_err());
-    let mut stack_ptr = borrowed_plan;
-    stack_ptr.parameters[0].locations[0] = ValueLocation::Indirect {
+    assert!(validate_call_plan(&wrong_pointer_register, &borrowed).is_err());
+    let mut stack_pointer = borrowed_plan;
+    stack_pointer.parameters[0].locations[0] = ValueLocation::Indirect {
         pointer: IndirectPointerLocation::Stack {
             stack_byte_offset: 0,
             alignment: 8,
@@ -839,7 +842,7 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
         byte_size: 24,
         alignment: 8,
     };
-    assert!(validate_call_plan(&stack_ptr, &borrowed).is_err());
+    assert!(validate_call_plan(&stack_pointer, &borrowed).is_err());
 }
 
 #[test]

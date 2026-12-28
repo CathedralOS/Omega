@@ -1,6 +1,6 @@
 // Pure unit tests for `epsilon_compile_test` (`omega run --tests`).
 
-use tables.omg as compile_mod;
+use tables.omg;
 
 public trait CompileTestUnitTests {
     machine run()
@@ -12,7 +12,8 @@ public trait CompileTestUnitTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -25,11 +26,12 @@ public machine test_controls_and_refusal_tables()
     satisfies CompileTestUnitTests::run
     terminates?
     reaches none
-    crashes? Trap {
-    require_true(|compile_mod|::CONTROLS_COUNT == 26u64);
-    require_true(|compile_mod|::KEYWORD_CODE_COUNT == 16u64);
-    require_true(|compile_mod|::scalar_control_is_trap(2u64) && |compile_mod|::scalar_control_trap_code(2u64) == 1u8);
-    require_true(!|compile_mod|::scalar_control_is_trap(0u64) && |compile_mod|::scalar_control_value(0u64) == 5i32);
-    require_true(|compile_mod|::scalar_control_value(25u64) == -2147483648i32);
-    require_true(|compile_mod|::keyword_code(0u64) == 10u8 && |compile_mod|::keyword_code(15u64) == 26u8);
+    crashes? Trap
+{
+    require_true(|tables|::CONTROLS_COUNT == 26u64);
+    require_true(|tables|::KEYWORD_CODE_COUNT == 16u64);
+    require_true(|tables|::scalar_control_is_trap(2u64) && |tables|::scalar_control_trap_code(2u64) == 1u8);
+    require_true(!|tables|::scalar_control_is_trap(0u64) && |tables|::scalar_control_value(0u64) == 5i32);
+    require_true(|tables|::scalar_control_value(25u64) == -2147483648i32);
+    require_true(|tables|::keyword_code(0u64) == 10u8 && |tables|::keyword_code(15u64) == 26u8);
 }

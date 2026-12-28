@@ -72,38 +72,38 @@ impl GenericParameters {
     pub(super) fn param_by_index(
         &self,
         owner: u32,
-        param_index: u32,
+        parameter_index: u32,
     ) -> Option<&GenericParamEntry> {
         self.for_owner(owner)
-            .find(|entry| entry.param_index == param_index)
+            .find(|entry| entry.param_index == parameter_index)
     }
 
     #[inline]
-    pub(super) fn param_index_for(&self, owner: u32, param_index: u32) -> Option<usize> {
+    pub(super) fn param_index_for(&self, owner: u32, parameter_index: u32) -> Option<usize> {
         self.owner_indices(owner)
-            .find(|&index| self.entries[index].param_index == param_index)
+            .find(|&index| self.entries[index].param_index == parameter_index)
     }
 
     #[inline]
     pub(super) fn get_mut_by_owner_and_index(
         &mut self,
         owner: u32,
-        param_index: u32,
+        parameter_index: u32,
     ) -> Option<&mut GenericParamEntry> {
-        let index = self.param_index_for(owner, param_index)?;
+        let index = self.param_index_for(owner, parameter_index)?;
         Some(&mut self.entries[index])
     }
 
     #[inline]
-    pub(super) fn is_const_param(&self, owner: u32, param_index: u32) -> bool {
+    pub(super) fn is_const_param(&self, owner: u32, parameter_index: u32) -> bool {
         self.for_owner(owner)
-            .any(|entry| entry.param_index == param_index && entry.is_const)
+            .any(|entry| entry.param_index == parameter_index && entry.is_const)
     }
 
     #[inline]
-    pub(super) fn is_owner_param_symbol(&self, owner: u32, param_symbol_raw: u32) -> bool {
+    pub(super) fn is_owner_param_symbol(&self, owner: u32, parameter_symbol_raw: u32) -> bool {
         self.for_owner(owner)
-            .any(|entry| entry.param_symbol.map(SymbolId::raw) == Some(param_symbol_raw))
+            .any(|entry| entry.param_symbol.map(SymbolId::raw) == Some(parameter_symbol_raw))
     }
 
     #[inline]
@@ -164,13 +164,13 @@ impl GenericParameters {
     pub(super) fn backfill_param_symbol(
         &mut self,
         owner: u32,
-        param_index: u32,
+        parameter_index: u32,
         symbol: SymbolId,
     ) -> SymbolId {
         let mut canonical = symbol;
         for index in self.by_owner.indices(owner) {
             let entry = &mut self.entries[index];
-            if entry.param_index == param_index {
+            if entry.param_index == parameter_index {
                 if let Some(existing) = entry.param_symbol {
                     canonical = existing;
                 } else {
@@ -335,14 +335,14 @@ pub(super) fn type_id_from_float_format(format: FloatFormat) -> TypeId {
 /// Builds `(generic_param_symbol_raw, concrete_type_id)` pairs for `owner_symbol` given
 /// positional `type_arguments` (covering both type and const generic parameters).
 pub(super) fn generic_bindings_for_owner(
-    generic_params: &GenericParameters,
+    generic_parameters: &GenericParameters,
     owner_symbol: u32,
     type_arguments: &[u32],
 ) -> Vec<(u32, TypeId)> {
     if type_arguments.is_empty() {
         return Vec::new();
     }
-    let parameters = generic_params.for_owner(owner_symbol);
+    let parameters = generic_parameters.for_owner(owner_symbol);
     let mut public_count = 0;
     let mut const_count = 0;
     for parameter in parameters.clone() {
@@ -586,7 +586,7 @@ fn substitute_arguments<T>(
 /// against `actual`.
 pub(super) fn infer_generic_bindings(
     pool: &mut TypePool,
-    generic_params: &GenericParameters,
+    generic_parameters: &GenericParameters,
     owner_symbol: u32,
     formal: TypeId,
     actual: TypeId,
@@ -594,7 +594,7 @@ pub(super) fn infer_generic_bindings(
 ) {
     infer_generic_bindings_bounded(
         pool,
-        generic_params,
+        generic_parameters,
         owner_symbol,
         formal,
         actual,
@@ -605,7 +605,7 @@ pub(super) fn infer_generic_bindings(
 
 fn infer_generic_bindings_bounded(
     pool: &mut TypePool,
-    generic_params: &GenericParameters,
+    generic_parameters: &GenericParameters,
     owner_symbol: u32,
     formal: TypeId,
     actual: TypeId,
@@ -620,10 +620,11 @@ fn infer_generic_bindings_bounded(
     };
     match formal_row.kind {
         TypeKind::GenericParam => {
-            let param_sym = formal_row.data_first;
-            let belongs_to_owner = generic_params.is_owner_param_symbol(owner_symbol, param_sym);
-            if belongs_to_owner && !bindings.iter().any(|&(sym, _)| sym == param_sym) {
-                bindings.push((param_sym, actual));
+            let parameter_symbol = formal_row.data_first;
+            let belongs_to_owner =
+                generic_parameters.is_owner_param_symbol(owner_symbol, parameter_symbol);
+            if belongs_to_owner && !bindings.iter().any(|&(sym, _)| sym == parameter_symbol) {
+                bindings.push((parameter_symbol, actual));
             }
         }
         TypeKind::Reference if actual_row.kind == TypeKind::Reference => {
@@ -633,7 +634,7 @@ fn infer_generic_bindings_bounded(
             ) {
                 infer_generic_bindings_bounded(
                     pool,
-                    generic_params,
+                    generic_parameters,
                     owner_symbol,
                     f_inner,
                     a_inner,
@@ -649,7 +650,7 @@ fn infer_generic_bindings_bounded(
             ) {
                 infer_generic_bindings_bounded(
                     pool,
-                    generic_params,
+                    generic_parameters,
                     owner_symbol,
                     f_elem,
                     a_elem,
@@ -663,7 +664,7 @@ fn infer_generic_bindings_bounded(
                 && let FixedArrayExtent::Literal(length) = pool.array_extent(actual)
             {
                 let belongs_to_owner =
-                    generic_params.is_owner_param_symbol(owner_symbol, symbol_slot);
+                    generic_parameters.is_owner_param_symbol(owner_symbol, symbol_slot);
                 if belongs_to_owner && !bindings.iter().any(|&(sym, _)| sym == symbol_slot) {
                     let extent_type = pool.intern_const_u64(length);
                     bindings.push((symbol_slot, extent_type));
@@ -675,7 +676,7 @@ fn infer_generic_bindings_bounded(
             ) {
                 infer_generic_bindings_bounded(
                     pool,
-                    generic_params,
+                    generic_parameters,
                     owner_symbol,
                     f_elem,
                     a_elem,
@@ -703,7 +704,7 @@ fn infer_generic_bindings_bounded(
                 {
                     infer_generic_bindings_bounded(
                         pool,
-                        generic_params,
+                        generic_parameters,
                         owner_symbol,
                         formal_ty,
                         actual_ty,
@@ -719,8 +720,8 @@ fn infer_generic_bindings_bounded(
         {
             let formal_start = formal_row.data_first as usize;
             let actual_start = actual_row.data_first as usize;
-            let param_count = formal_row.data_second as usize;
-            for position in 0..param_count {
+            let parameter_count = formal_row.data_second as usize;
+            for position in 0..parameter_count {
                 let (Some(&formal_raw), Some(&actual_raw)) = (
                     pool.arguments.get(formal_start + position),
                     pool.arguments.get(actual_start + position),
@@ -732,7 +733,7 @@ fn infer_generic_bindings_bounded(
                 {
                     infer_generic_bindings_bounded(
                         pool,
-                        generic_params,
+                        generic_parameters,
                         owner_symbol,
                         formal_param,
                         actual_param,
@@ -747,7 +748,7 @@ fn infer_generic_bindings_bounded(
             ) {
                 infer_generic_bindings_bounded(
                     pool,
-                    generic_params,
+                    generic_parameters,
                     owner_symbol,
                     formal_ret,
                     actual_ret,
@@ -763,8 +764,8 @@ fn infer_generic_bindings_bounded(
         {
             let formal_start = formal_row.data_second as usize;
             let actual_start = actual_row.data_second as usize;
-            let arg_count = formal_row.data_third as usize;
-            for position in 0..arg_count {
+            let argument_count = formal_row.data_third as usize;
+            for position in 0..argument_count {
                 let (Some(&formal_raw), Some(&actual_raw)) = (
                     pool.arguments.get(formal_start + position),
                     pool.arguments.get(actual_start + position),
@@ -776,7 +777,7 @@ fn infer_generic_bindings_bounded(
                 {
                     infer_generic_bindings_bounded(
                         pool,
-                        generic_params,
+                        generic_parameters,
                         owner_symbol,
                         formal_ty,
                         actual_ty,

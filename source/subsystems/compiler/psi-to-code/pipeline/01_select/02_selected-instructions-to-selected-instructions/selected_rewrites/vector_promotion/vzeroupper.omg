@@ -1,7 +1,7 @@
 // Place VZeroUpper only on paths that have executed wide vector code.
 // Each old instruction and the terminator have one settlement position.
-use instruction.omg as inst;
-use ymm_module.omg as ym;
+use instruction.omg;
+use ymm_module.omg;
 
 public data Position [copy] {
     zero_before: bool8;
@@ -25,19 +25,19 @@ public data Effect [copy] {
 }
 
 public machine effect(
-    item: |inst|::BlockInstructionItem,
-    policies: @[|ym|::Policy]
+    item: |instruction|::BlockInstructionItem,
+    policies: @[|ymm_module|::Policy]
 ) -> Effect {
     let outcome: Effect = match {
-        item.kind_tag == |inst|::INST_VZEROUPPER -> Effect::Clear,
-        |inst|::foreign_boundary(item) -> Effect::Foreign,
-        |inst|::is_call(item.kind_tag) -> {
+        item.kind_tag == |instruction|::INST_VZEROUPPER -> Effect::Clear,
+        |instruction|::foreign_boundary(item) -> Effect::Foreign,
+        |instruction|::is_call(item.kind_tag) -> {
             match item.target {
-                |inst|::Target::Direct { index } -> {
+                |instruction|::Target::Direct { index } -> {
                     match index < policies.length {
                         false -> Effect::Invalid,
                         true -> {
-                            let contract: |ym|::Policy = policies[index];
+                            let contract: |ymm_module|::Policy = policies[index];
                             match {
                                 contract.requires_clean_entry -> Effect::CleanEntry,
                                 item.wide || (contract.may_dirty_ymm && !contract.emit_before_return) -> Effect::Dirty,
@@ -58,12 +58,12 @@ public machine effect(
 const LIMIT: u64 = 4294967295u64;
 
 public machine rewrite(
-    input: @[|inst|::BlockInstructionItem],
-    policies: @[|ym|::Policy],
+    input: @[|instruction|::BlockInstructionItem],
+    policies: @[|ymm_module|::Policy],
     entry_dirty: bool8,
     clean_exit: bool8,
     next_id: u32,
-    output: @mutable [|inst|::BlockInstructionItem],
+    output: @mutable [|instruction|::BlockInstructionItem],
     positions: @mutable [Position]
 ) -> Result {
     let invalid: Result = Result { next_id: next_id, .. };
@@ -90,7 +90,7 @@ public machine rewrite(
 // A matching save belongs to this call only if no intervening instruction
 // changed the state. Never move a clear above the operation that dirtied it.
 machine anchor(
-    input: @[|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
     floor: u64,
     end: u64,
     operation: u32,
@@ -103,8 +103,8 @@ machine anchor(
         false -> fallback,
         true -> {
             let slot: u64 = end - 1;
-            let item: |inst|::BlockInstructionItem = input[slot];
-            match item.kind_tag == |inst|::INST_SAVE_FLOATING_CONTROL && item.has_boundary_operation && item.boundary_operation_id == operation {
+            let item: |instruction|::BlockInstructionItem = input[slot];
+            match item.kind_tag == |instruction|::INST_SAVE_FLOATING_CONTROL && item.has_boundary_operation && item.boundary_operation_id == operation {
                 true -> slot,
                 false -> anchor(input, floor, slot, operation, fallback)
             }
@@ -114,8 +114,8 @@ machine anchor(
 }
 
 machine scan(
-    input: @[|inst|::BlockInstructionItem],
-    policies: @[|ym|::Policy],
+    input: @[|instruction|::BlockInstructionItem],
+    policies: @[|ymm_module|::Policy],
     positions: @mutable [Position],
     index: u64,
     floor: u64,
@@ -138,7 +138,7 @@ machine scan(
             }
         },
         true -> {
-            let item: |inst|::BlockInstructionItem = input[index];
+            let item: |instruction|::BlockInstructionItem = input[index];
             match effect(item, policies) {
                 Effect::Invalid -> Result { .. },
                 Effect::Preserve -> scan(input, policies, positions, index + 1, floor, dirty, clean_exit, added),
@@ -155,7 +155,7 @@ machine scan(
                     match dirty {
                         false -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added),
                         true -> {
-                            let slot: u64 = match item.kind_tag == |inst|::INST_NORMALIZED_FOREIGN_CALL && item.has_boundary_operation {
+                            let slot: u64 = match item.kind_tag == |instruction|::INST_NORMALIZED_FOREIGN_CALL && item.has_boundary_operation {
                                 true -> anchor(input, floor, index, item.boundary_operation_id, index),
                                 false -> index
                             };
@@ -177,9 +177,9 @@ machine scan(
 }
 
 machine emit(
-    input: @[|inst|::BlockInstructionItem],
+    input: @[|instruction|::BlockInstructionItem],
     positions: @mutable [Position],
-    output: @mutable [|inst|::BlockInstructionItem],
+    output: @mutable [|instruction|::BlockInstructionItem],
     entry_index: u64,
     cursor: u64,
     id: u32,
@@ -194,7 +194,11 @@ machine emit(
         _ -> {
             let out: u64 = match clear && cursor < output.length {
                 true -> {
-                    output[cursor] = |inst|::BlockInstructionItem { instruction_id: id, kind_tag: |inst|::INST_VZEROUPPER, .. };
+                    output[cursor] = |instruction|::BlockInstructionItem {
+                        instruction_id: id,
+                        kind_tag: |instruction|::INST_VZEROUPPER,
+                        ..
+                    };
                     cursor + 1
                 },
                 false -> cursor

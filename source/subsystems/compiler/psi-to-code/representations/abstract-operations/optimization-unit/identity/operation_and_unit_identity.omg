@@ -4,9 +4,9 @@
 // catalogs, and optimization-unit/function framing into `DomainDigestEncoder` with zero heap
 // allocation and proved `terminates by` bounds.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use identity/identity_and_unoptimized.omg as iu;
-use identity/proposition_identity.omg as pi;
+use {wire}/hashes/digest_encoder.omg;
+use identity/identity_and_unoptimized.omg;
+use identity/proposition_identity.omg;
 
 // --- MemoryOrdering & Atomic wire tags (atomic.rs:16-172) ---
 public const MEM_ORD_NONE: u8 = 1u8;
@@ -114,7 +114,7 @@ public const FN_RES_STRUCTURAL: u8 = 3u8;
 
 public data WireAbstractResult [copy] {
     value_id: u64;
-    scalar_type: |pi|::WireScalarType;
+    scalar_type: |proposition_identity|::WireScalarType;
 }
 
 public data WireResidencySource [copy] {
@@ -152,8 +152,8 @@ public data WireRamFieldCodec [copy] {
     byte_offset: u64;
     transfer_width_bits: u16;
     is_structural: bool8;
-    logical_scalar: |pi|::WireScalarType;
-    stored_scalar: |pi|::WireScalarType;
+    logical_scalar: |proposition_identity|::WireScalarType;
+    stored_scalar: |proposition_identity|::WireScalarType;
     structural_type: u64;
 }
 
@@ -244,13 +244,13 @@ public data WireAccessViewPlanRow [copy] {
 // --- Atomic encoders (atomic.rs:16-177) ---
 
 public machine encode_memory_ordering(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     ord: u8
 ) -> bool8 {
     let outcome: bool8 = match ord < MEM_ORD_NONE || ord > MEM_ORD_GLOBAL {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, ord);
+            |digest_encoder|::dde_byte(enc, ord);
             true
         }
     };
@@ -258,15 +258,15 @@ public machine encode_memory_ordering(
 }
 
 public machine encode_abstract_result(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     outcome: WireAbstractResult
 ) -> bool8 {
-    |de|::dde_u64(enc, outcome.value_id);
-    |pi|::encode_scalar_type(enc, outcome.scalar_type)
+    |digest_encoder|::dde_u64(enc, outcome.value_id);
+    |proposition_identity|::encode_scalar_type(enc, outcome.scalar_type)
 }
 
 public machine encode_atomic_event(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     evt: WireAtomicEvent,
     loc_raw_bytes: @[u8],
     outcome_raw_bytes: @[u8]
@@ -276,8 +276,8 @@ public machine encode_atomic_event(
             match evt.fence_ord < ATOMIC_FENCE_RECEIVE || evt.fence_ord > ATOMIC_FENCE_RECEIVE_PUBLISH {
                 true -> false,
                 false -> {
-                    |de|::dde_byte(enc, ATOMIC_EVT_FENCE);
-                    |de|::dde_byte(enc, evt.fence_ord);
+                    |digest_encoder|::dde_byte(enc, ATOMIC_EVT_FENCE);
+                    |digest_encoder|::dde_byte(enc, evt.fence_ord);
                     true
                 }
             }
@@ -290,22 +290,22 @@ public machine encode_atomic_event(
                 false -> {
                     match {
                         evt.kind == ATOMIC_EVT_LOAD -> {
-                            |de|::dde_byte(enc, ATOMIC_EVT_LOAD);
-                            |de|::dde_u64(enc, evt.loc_root);
-                            |de|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
+                            |digest_encoder|::dde_byte(enc, ATOMIC_EVT_LOAD);
+                            |digest_encoder|::dde_u64(enc, evt.loc_root);
+                            |digest_encoder|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
                             match !encode_memory_ordering(enc, evt.ordering_a) {
                                 true -> false,
                                 false -> encode_abstract_result(enc, evt.abstract_res)
                             }
                         },
                         evt.kind == ATOMIC_EVT_STORE -> {
-                            |de|::dde_byte(enc, ATOMIC_EVT_STORE);
-                            |de|::dde_u64(enc, evt.loc_root);
-                            |de|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
+                            |digest_encoder|::dde_byte(enc, ATOMIC_EVT_STORE);
+                            |digest_encoder|::dde_u64(enc, evt.loc_root);
+                            |digest_encoder|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
                             match !encode_memory_ordering(enc, evt.ordering_a) {
                                 true -> false,
                                 false -> {
-                                    |de|::dde_u64(enc, evt.val_a);
+                                    |digest_encoder|::dde_u64(enc, evt.val_a);
                                     true
                                 }
                             }
@@ -314,14 +314,14 @@ public machine encode_atomic_event(
                             match evt.rmw_op < ATOMIC_RMW_ADD || evt.rmw_op > ATOMIC_RMW_AND {
                                 true -> false,
                                 false -> {
-                                    |de|::dde_byte(enc, ATOMIC_EVT_RMW);
-                                    |de|::dde_u64(enc, evt.loc_root);
-                                    |de|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
-                                    |de|::dde_byte(enc, evt.rmw_op);
+                                    |digest_encoder|::dde_byte(enc, ATOMIC_EVT_RMW);
+                                    |digest_encoder|::dde_u64(enc, evt.loc_root);
+                                    |digest_encoder|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
+                                    |digest_encoder|::dde_byte(enc, evt.rmw_op);
                                     match !encode_memory_ordering(enc, evt.ordering_a) {
                                         true -> false,
                                         false -> {
-                                            |de|::dde_u64(enc, evt.val_a);
+                                            |digest_encoder|::dde_u64(enc, evt.val_a);
                                             encode_abstract_result(enc, evt.abstract_res)
                                         }
                                     }
@@ -329,26 +329,26 @@ public machine encode_atomic_event(
                             }
                         },
                         evt.kind == ATOMIC_EVT_SWAP -> {
-                            |de|::dde_byte(enc, ATOMIC_EVT_SWAP);
-                            |de|::dde_u64(enc, evt.loc_root);
-                            |de|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
+                            |digest_encoder|::dde_byte(enc, ATOMIC_EVT_SWAP);
+                            |digest_encoder|::dde_u64(enc, evt.loc_root);
+                            |digest_encoder|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
                             match !encode_memory_ordering(enc, evt.ordering_a) {
                                 true -> false,
                                 false -> {
-                                    |de|::dde_u64(enc, evt.val_a);
+                                    |digest_encoder|::dde_u64(enc, evt.val_a);
                                     encode_abstract_result(enc, evt.abstract_res)
                                 }
                             }
                         },
                         evt.kind == ATOMIC_EVT_CAS -> {
-                            |de|::dde_byte(enc, ATOMIC_EVT_CAS);
-                            |de|::dde_u64(enc, evt.loc_root);
-                            |de|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
+                            |digest_encoder|::dde_byte(enc, ATOMIC_EVT_CAS);
+                            |digest_encoder|::dde_u64(enc, evt.loc_root);
+                            |digest_encoder|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
                             match !encode_memory_ordering(enc, evt.ordering_a) || !encode_memory_ordering(enc, evt.ordering_b) {
                                 true -> false,
                                 false -> {
-                                    |de|::dde_u64(enc, evt.val_a);
-                                    |de|::dde_u64(enc, evt.val_b);
+                                    |digest_encoder|::dde_u64(enc, evt.val_a);
+                                    |digest_encoder|::dde_u64(enc, evt.val_b);
                                     encode_abstract_result(enc, evt.abstract_res)
                                 }
                             }
@@ -358,18 +358,18 @@ public machine encode_atomic_event(
                                     || evt.cas_obs > CAS_OBS_NON_OBSERVING || evt.cas_outcome < CAS_OUTCOME_EXCHANGE || evt.cas_outcome > CAS_OUTCOME_TRY_EXCHANGE_ONCE {
                                 true -> false,
                                 false -> {
-                                    |de|::dde_byte(enc, ATOMIC_EVT_CAS_ONCE);
-                                    |de|::dde_u64(enc, evt.loc_root);
-                                    |de|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
+                                    |digest_encoder|::dde_byte(enc, ATOMIC_EVT_CAS_ONCE);
+                                    |digest_encoder|::dde_u64(enc, evt.loc_root);
+                                    |digest_encoder|::dde_raw(enc, @loc_raw_bytes[state..state + left_bound]);
                                     match !encode_memory_ordering(enc, evt.ordering_a) || !encode_memory_ordering(enc, evt.ordering_b) {
                                         true -> false,
                                         false -> {
-                                            |de|::dde_u64(enc, evt.val_a);
-                                            |de|::dde_u64(enc, evt.val_b);
-                                            |de|::dde_raw(enc, outcome_raw_bytes);
-                                            |de|::dde_byte(enc, evt.cas_attempt);
-                                            |de|::dde_byte(enc, evt.cas_obs);
-                                            |de|::dde_byte(enc, evt.cas_outcome);
+                                            |digest_encoder|::dde_u64(enc, evt.val_a);
+                                            |digest_encoder|::dde_u64(enc, evt.val_b);
+                                            |digest_encoder|::dde_raw(enc, outcome_raw_bytes);
+                                            |digest_encoder|::dde_byte(enc, evt.cas_attempt);
+                                            |digest_encoder|::dde_byte(enc, evt.cas_obs);
+                                            |digest_encoder|::dde_byte(enc, evt.cas_outcome);
                                             true
                                         }
                                     }
@@ -386,7 +386,7 @@ public machine encode_atomic_event(
 }
 
 machine encode_residency_sources_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     sources: @[WireResidencySource],
     index: u64,
     end: u64
@@ -401,13 +401,13 @@ machine encode_residency_sources_loop(
             let source: WireResidencySource = sources[index];
             match {
                 source.kind == RES_SRC_INITIAL -> {
-                    |de|::dde_byte(enc, RES_SRC_INITIAL);
-                    encode_residency_sources_loop(enc, sources, index + 1u64, end)
+                    |digest_encoder|::dde_byte(digest_encoder, RES_SRC_INITIAL);
+                    encode_residency_sources_loop(digest_encoder, sources, index + 1u64, end)
                 },
                 source.kind == RES_SRC_WRITE || source.kind == RES_SRC_AFTER_EFFECT -> {
-                    |de|::dde_byte(enc, source.kind);
-                    |de|::dde_u64(enc, source.operation_id);
-                    encode_residency_sources_loop(enc, sources, index + 1u64, end)
+                    |digest_encoder|::dde_byte(digest_encoder, source.kind);
+                    |digest_encoder|::dde_u64(digest_encoder, source.operation_id);
+                    encode_residency_sources_loop(digest_encoder, sources, index + 1u64, end)
                 },
                 _ -> false
             }
@@ -417,18 +417,18 @@ machine encode_residency_sources_loop(
 }
 
 public machine encode_atomic_residency_edge(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     edge: WireResidencyEdge,
     sources: @[WireResidencySource]
 ) -> bool8 {
     let outcome: bool8 = match {
         edge.kind == RES_EDGE_NONE || edge.kind == RES_EDGE_INITIAL -> {
-            |de|::dde_byte(enc, edge.kind);
+            |digest_encoder|::dde_byte(enc, edge.kind);
             true
         },
         edge.kind == RES_EDGE_WRITE || edge.kind == RES_EDGE_AFTER_EFFECT -> {
-            |de|::dde_byte(enc, edge.kind);
-            |de|::dde_u64(enc, edge.operation_id);
+            |digest_encoder|::dde_byte(enc, edge.kind);
+            |digest_encoder|::dde_u64(enc, edge.operation_id);
             true
         },
         edge.kind == RES_EDGE_ALTERNATIVES -> {
@@ -437,8 +437,8 @@ public machine encode_atomic_residency_edge(
             match state > sources.length || left_bound > sources.length - state {
                 true -> false,
                 false -> {
-                    |de|::dde_byte(enc, RES_EDGE_ALTERNATIVES);
-                    |de|::dde_u64(enc, left_bound);
+                    |digest_encoder|::dde_byte(enc, RES_EDGE_ALTERNATIVES);
+                    |digest_encoder|::dde_u64(enc, left_bound);
                     encode_residency_sources_loop(enc, sources, state, state + left_bound)
                 }
             }
@@ -459,14 +459,14 @@ machine packed_int_unary_has_imm(
 }
 
 public machine encode_packed_int_unary(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8,
     imm: u8
 ) -> bool8 {
     let outcome: bool8 = match tag > 81u8 {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, tag);
+            |digest_encoder|::dde_byte(enc, tag);
             encode_imm_if_needed(enc, packed_int_unary_has_imm(tag), imm);
             true
         }
@@ -475,18 +475,18 @@ public machine encode_packed_int_unary(
 }
 
 machine encode_imm_if_needed(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     needed: bool8,
-    imm: u8
+    immediate_value: u8
 ) {
     transition needed {
-        true -> |de|::dde_byte(enc, imm),
+        true -> |digest_encoder|::dde_byte(digest_encoder, immediate_value),
         false -> {}
     }
 }
 
 public machine encode_packed_int_binary(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8,
     imm: u8,
     shuffle_lanes: [u8; 8]
@@ -494,12 +494,12 @@ public machine encode_packed_int_binary(
     let outcome: bool8 = match tag > 157u8 {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, tag);
+            |digest_encoder|::dde_byte(enc, tag);
             match tag == 2u8 {
-                true -> |de|::dde_raw(enc, @shuffle_lanes[..]),
+                true -> |digest_encoder|::dde_raw(enc, @shuffle_lanes[..]),
                 false ->
                     match tag == 67u8 || tag == 148u8 || tag == 149u8 {
-                        true -> |de|::dde_byte(enc, imm),
+                        true -> |digest_encoder|::dde_byte(enc, imm),
                         false -> {}
                     }
             };
@@ -510,14 +510,14 @@ public machine encode_packed_int_binary(
 }
 
 public machine encode_packed_float_unary(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8,
     control: u8
 ) -> bool8 {
     let outcome: bool8 = match tag > 26u8 {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, tag);
+            |digest_encoder|::dde_byte(enc, tag);
             encode_imm_if_needed(enc, tag == 7u8, control);
             true
         }
@@ -526,13 +526,13 @@ public machine encode_packed_float_unary(
 }
 
 public machine encode_packed_float_binary(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8
 ) -> bool8 {
     let outcome: bool8 = match tag > 26u8 || tag == 3u8 || tag == 7u8 {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, tag);
+            |digest_encoder|::dde_byte(enc, tag);
             true
         }
     };
@@ -540,13 +540,13 @@ public machine encode_packed_float_binary(
 }
 
 public machine encode_packed_int_ternary(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8
 ) -> bool8 {
     let outcome: bool8 = match tag > 9u8 {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, tag);
+            |digest_encoder|::dde_byte(enc, tag);
             true
         }
     };
@@ -554,13 +554,13 @@ public machine encode_packed_int_ternary(
 }
 
 public machine encode_packed_float_ternary(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8
 ) -> bool8 {
     let outcome: bool8 = match tag != 0u8 && tag != 3u8 && tag != 5u8 && tag != 6u8 && tag != 7u8 {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, tag);
+            |digest_encoder|::dde_byte(enc, tag);
             true
         }
     };
@@ -568,14 +568,14 @@ public machine encode_packed_float_ternary(
 }
 
 public machine encode_int_arithmetic(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     arith: WireIntArithmetic
 ) -> bool8 {
     let outcome: bool8 = match arith.operator > ARITH_OP_REM || arith.policy > OVERFLOW_SATURATING {
         true -> false,
         false -> {
-            |de|::dde_byte(enc, arith.operator);
-            |de|::dde_byte(enc, arith.policy);
+            |digest_encoder|::dde_byte(enc, arith.operator);
+            |digest_encoder|::dde_byte(enc, arith.policy);
             encode_opt_u64(enc, arith.has_obligation, arith.obligation_id);
             true
         }
@@ -584,21 +584,21 @@ public machine encode_int_arithmetic(
 }
 
 machine encode_opt_u64(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     some: bool8,
     value: u64
 ) {
     match some {
         true -> {
-            |de|::dde_byte(enc, 1u8);
-            |de|::dde_u64(enc, value);
+            |digest_encoder|::dde_byte(digest_encoder, 1u8);
+            |digest_encoder|::dde_u64(digest_encoder, value);
         },
-        false -> |de|::dde_byte(enc, 0u8)
+        false -> |digest_encoder|::dde_byte(digest_encoder, 0u8)
     };
 }
 
 public machine encode_element_view_region(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     kind: u8,
     arg0: u64,
     arg1: u64,
@@ -606,20 +606,20 @@ public machine encode_element_view_region(
 ) -> bool8 {
     let outcome: bool8 = match {
         kind == EV_REGION_WHOLE_COLLECTION -> {
-            |de|::dde_byte(enc, EV_REGION_WHOLE_COLLECTION);
+            |digest_encoder|::dde_byte(enc, EV_REGION_WHOLE_COLLECTION);
             true
         },
         kind == EV_REGION_WHOLE_REPR -> {
-            |de|::dde_byte(enc, EV_REGION_WHOLE_REPR);
-            |de|::dde_u64(enc, arg0);
-            |de|::dde_u64(enc, arg1);
+            |digest_encoder|::dde_byte(enc, EV_REGION_WHOLE_REPR);
+            |digest_encoder|::dde_u64(enc, arg0);
+            |digest_encoder|::dde_u64(enc, arg1);
             true
         },
         kind == EV_REGION_REPR_BYTES -> {
-            |de|::dde_byte(enc, EV_REGION_REPR_BYTES);
-            |de|::dde_u64(enc, arg0);
-            |de|::dde_u64(enc, arg1);
-            |de|::dde_u64(enc, arg2);
+            |digest_encoder|::dde_byte(enc, EV_REGION_REPR_BYTES);
+            |digest_encoder|::dde_u64(enc, arg0);
+            |digest_encoder|::dde_u64(enc, arg1);
+            |digest_encoder|::dde_u64(enc, arg2);
             true
         },
         _ -> false
@@ -628,7 +628,7 @@ public machine encode_element_view_region(
 }
 
 machine encode_ram_fields_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     fields: @[WireRamFieldCodec],
     index: u64,
     end: u64
@@ -641,20 +641,23 @@ machine encode_ram_fields_loop(
         true -> true,
         false -> {
             let field: WireRamFieldCodec = fields[index];
-            |de|::dde_u32(enc, field.access_slot);
-            |de|::dde_u64(enc, field.source_field);
-            |de|::dde_u64(enc, field.byte_offset);
-            |de|::dde_u16(enc, field.transfer_width_bits);
+            |digest_encoder|::dde_u32(digest_encoder, field.access_slot);
+            |digest_encoder|::dde_u64(digest_encoder, field.source_field);
+            |digest_encoder|::dde_u64(digest_encoder, field.byte_offset);
+            |digest_encoder|::dde_u16(digest_encoder, field.transfer_width_bits);
             match field.is_structural {
                 true -> {
-                    |de|::dde_byte(enc, 255u8);
-                    |de|::dde_u64(enc, field.structural_type);
-                    encode_ram_fields_loop(enc, fields, index + 1u64, end)
+                    |digest_encoder|::dde_byte(digest_encoder, 255u8);
+                    |digest_encoder|::dde_u64(digest_encoder, field.structural_type);
+                    encode_ram_fields_loop(digest_encoder, fields, index + 1u64, end)
                 },
                 false -> {
-                    match !|pi|::encode_scalar_type(enc, field.logical_scalar) || !|pi|::encode_scalar_type(enc, field.stored_scalar) {
+                    match !|proposition_identity|::encode_scalar_type(digest_encoder, field.logical_scalar) || !|proposition_identity|::encode_scalar_type(
+                            digest_encoder,
+                            field.stored_scalar
+                        ) {
                         true -> false,
-                        false -> encode_ram_fields_loop(enc, fields, index + 1u64, end)
+                        false -> encode_ram_fields_loop(digest_encoder, fields, index + 1u64, end)
                     }
                 }
             }
@@ -664,7 +667,7 @@ machine encode_ram_fields_loop(
 }
 
 public machine encode_access_ref_backing(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     right: WireAccessRefBacking,
     fields: @[WireRamFieldCodec]
 ) -> bool8 {
@@ -675,38 +678,38 @@ public machine encode_access_ref_backing(
             match state > fields.length || left_bound > fields.length - state {
                 true -> false,
                 false -> {
-                    |de|::dde_byte(enc, ACCESS_BACKING_ORDINARY_RAM);
-                    |de|::dde_u64(enc, right.schema);
-                    |de|::dde_u64(enc, right.carrier);
-                    |de|::dde_u64(enc, right.source_byte_length);
-                    |de|::dde_u64(enc, right.base_modulus);
-                    |de|::dde_u64(enc, right.base_residue);
-                    |de|::dde_u64(enc, left_bound);
+                    |digest_encoder|::dde_byte(enc, ACCESS_BACKING_ORDINARY_RAM);
+                    |digest_encoder|::dde_u64(enc, right.schema);
+                    |digest_encoder|::dde_u64(enc, right.carrier);
+                    |digest_encoder|::dde_u64(enc, right.source_byte_length);
+                    |digest_encoder|::dde_u64(enc, right.base_modulus);
+                    |digest_encoder|::dde_u64(enc, right.base_residue);
+                    |digest_encoder|::dde_u64(enc, left_bound);
                     encode_ram_fields_loop(enc, fields, state, state + left_bound)
                 }
             }
         },
         right.kind == ACCESS_BACKING_RESIDENT -> {
-            |de|::dde_byte(enc, ACCESS_BACKING_RESIDENT);
-            |de|::dde_u64(enc, right.owner);
-            |de|::dde_u64(enc, right.schema);
-            |de|::dde_u64(enc, right.carrier);
-            |de|::dde_u64(enc, right.role_base);
-            |de|::dde_u64(enc, right.role_length);
-            |de|::dde_u64(enc, right.role_granted);
-            |de|::dde_u64(enc, right.role_resident);
-            |de|::dde_raw(enc, @right.slot_commitment[..]);
+            |digest_encoder|::dde_byte(enc, ACCESS_BACKING_RESIDENT);
+            |digest_encoder|::dde_u64(enc, right.owner);
+            |digest_encoder|::dde_u64(enc, right.schema);
+            |digest_encoder|::dde_u64(enc, right.carrier);
+            |digest_encoder|::dde_u64(enc, right.role_base);
+            |digest_encoder|::dde_u64(enc, right.role_length);
+            |digest_encoder|::dde_u64(enc, right.role_granted);
+            |digest_encoder|::dde_u64(enc, right.role_resident);
+            |digest_encoder|::dde_raw(enc, @right.slot_commitment[..]);
             true
         },
         right.kind == ACCESS_BACKING_BORROWED_EXTENT -> {
-            |de|::dde_byte(enc, ACCESS_BACKING_BORROWED_EXTENT);
-            |de|::dde_u64(enc, right.owner);
-            |de|::dde_u64(enc, right.schema);
-            |de|::dde_u64(enc, right.carrier);
-            |de|::dde_u64(enc, right.role_base);
-            |de|::dde_u64(enc, right.role_length);
-            |de|::dde_u64(enc, right.role_granted);
-            |de|::dde_raw(enc, @right.slot_commitment[..]);
+            |digest_encoder|::dde_byte(enc, ACCESS_BACKING_BORROWED_EXTENT);
+            |digest_encoder|::dde_u64(enc, right.owner);
+            |digest_encoder|::dde_u64(enc, right.schema);
+            |digest_encoder|::dde_u64(enc, right.carrier);
+            |digest_encoder|::dde_u64(enc, right.role_base);
+            |digest_encoder|::dde_u64(enc, right.role_length);
+            |digest_encoder|::dde_u64(enc, right.role_granted);
+            |digest_encoder|::dde_raw(enc, @right.slot_commitment[..]);
             true
         },
         _ -> false
@@ -717,7 +720,7 @@ public machine encode_access_ref_backing(
 // --- Unit encoding: accepted facts, structural inputs, access-view plans (unit_encoding.rs) ---
 
 public machine encode_accepted_obligation_fact(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     fact: WireAcceptedFact,
     prop_pool: @[u8],
     recv_pool: @[u8]
@@ -726,27 +729,27 @@ public machine encode_accepted_obligation_fact(
     let pl: u64 = fact.prop_len as u64;
     let rs: u64 = fact.recv_start as u64;
     let rl: u64 = fact.recv_len as u64;
-    let outcome: bool8 = match fact.owner_kind > |iu|::FACT_OWNER_TERMINATOR || ps > prop_pool.length || pl > prop_pool.length - ps || (fact.has_scalar_receiving
-            && (rs > recv_pool.length || rl > recv_pool.length - rs)) {
+    let outcome: bool8 = match fact.owner_kind > |identity_and_unoptimized|::FACT_OWNER_TERMINATOR || ps > prop_pool.length || pl > prop_pool.length - ps
+            || (fact.has_scalar_receiving && (rs > recv_pool.length || rl > recv_pool.length - rs)) {
         true -> false,
         false -> {
-            |de|::dde_raw(enc, @fact.identity[..]);
-            |de|::dde_u16(enc, fact.vocabulary_marker);
-            |de|::dde_raw(enc, @fact.program_fingerprint[..]);
-            |de|::dde_raw(enc, @fact.proof_bundle_fingerprint[..]);
-            |de|::dde_u64(enc, fact.machine_id);
-            |de|::dde_byte(enc, fact.owner_kind);
-            |de|::dde_u64(enc, fact.owner_id);
-            |de|::dde_u64(enc, fact.obligation_id);
-            |de|::dde_bytes(enc, @prop_pool[ps..ps + pl]);
+            |digest_encoder|::dde_raw(enc, @fact.identity[..]);
+            |digest_encoder|::dde_u16(enc, fact.vocabulary_marker);
+            |digest_encoder|::dde_raw(enc, @fact.program_fingerprint[..]);
+            |digest_encoder|::dde_raw(enc, @fact.proof_bundle_fingerprint[..]);
+            |digest_encoder|::dde_u64(enc, fact.machine_id);
+            |digest_encoder|::dde_byte(enc, fact.owner_kind);
+            |digest_encoder|::dde_u64(enc, fact.owner_id);
+            |digest_encoder|::dde_u64(enc, fact.obligation_id);
+            |digest_encoder|::dde_bytes(enc, @prop_pool[ps..ps + pl]);
             match fact.has_scalar_receiving {
                 true -> {
-                    |de|::dde_byte(enc, 1u8);
-                    |de|::dde_bytes(enc, @recv_pool[rs..rs + rl]);
+                    |digest_encoder|::dde_byte(enc, 1u8);
+                    |digest_encoder|::dde_bytes(enc, @recv_pool[rs..rs + rl]);
                     true
                 },
                 false -> {
-                    |de|::dde_byte(enc, 0u8);
+                    |digest_encoder|::dde_byte(enc, 0u8);
                     true
                 }
             }
@@ -756,7 +759,7 @@ public machine encode_accepted_obligation_fact(
 }
 
 machine encode_seq_bounds_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     rows: @[WireOwnedSeqBound],
     index: u64
 )
@@ -767,15 +770,15 @@ machine encode_seq_bounds_loop(
         true -> {},
         false -> {
             let range_value: WireOwnedSeqBound = rows[index];
-            |de|::dde_u64(enc, range_value.type_id);
-            |de|::dde_u64(enc, range_value.bound);
-            encode_seq_bounds_loop(enc, rows, index + 1u64)
+            |digest_encoder|::dde_u64(digest_encoder, range_value.type_id);
+            |digest_encoder|::dde_u64(digest_encoder, range_value.bound);
+            encode_seq_bounds_loop(digest_encoder, rows, index + 1u64)
         }
     };
 }
 
 machine encode_u64_ids_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     ids: @[u64],
     index: u64
 )
@@ -785,14 +788,14 @@ machine encode_u64_ids_loop(
     match index >= ids.length {
         true -> {},
         false -> {
-            |de|::dde_u64(enc, ids[index]);
-            encode_u64_ids_loop(enc, ids, index + 1u64)
+            |digest_encoder|::dde_u64(digest_encoder, ids[index]);
+            encode_u64_ids_loop(digest_encoder, ids, index + 1u64)
         }
     };
 }
 
 machine encode_exec_owners_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     rows: @[WireExecOwner],
     index: u64
 )
@@ -803,16 +806,16 @@ machine encode_exec_owners_loop(
         true -> {},
         false -> {
             let range_value: WireExecOwner = rows[index];
-            |de|::dde_u64(enc, range_value.type_id);
-            |de|::dde_u32(enc, range_value.bytes);
-            |de|::dde_u16(enc, range_value.alignment);
-            encode_exec_owners_loop(enc, rows, index + 1u64)
+            |digest_encoder|::dde_u64(digest_encoder, range_value.type_id);
+            |digest_encoder|::dde_u32(digest_encoder, range_value.bytes);
+            |digest_encoder|::dde_u16(digest_encoder, range_value.alignment);
+            encode_exec_owners_loop(digest_encoder, rows, index + 1u64)
         }
     };
 }
 
 machine encode_referents_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     rows: @[WireReferentRow],
     index: u64
 )
@@ -823,54 +826,54 @@ machine encode_referents_loop(
         true -> {},
         false -> {
             let row: WireReferentRow = rows[index];
-            |de|::dde_u64(enc, row.id);
-            |de|::dde_u32(enc, row.identity);
-            |de|::dde_bool(enc, row.foreign_descriptor == true);
-            |de|::dde_bool(enc, row.abstract_opaque == true);
-            encode_referents_loop(enc, rows, index + 1u64)
+            |digest_encoder|::dde_u64(digest_encoder, row.id);
+            |digest_encoder|::dde_u32(digest_encoder, row.identity);
+            |digest_encoder|::dde_bool(digest_encoder, row.foreign_descriptor == true);
+            |digest_encoder|::dde_bool(digest_encoder, row.abstract_opaque == true);
+            encode_referents_loop(digest_encoder, rows, index + 1u64)
         }
     };
 }
 
 public machine encode_unit_structural_inputs(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     seq_bounds: @[WireOwnedSeqBound],
     package_witnesses: @[u64],
     exec_owners: @[WireExecOwner],
     referents: @[WireReferentRow],
     quotient_bytes: @[u8]
 ) {
-    |de|::dde_u64(enc, seq_bounds.length);
+    |digest_encoder|::dde_u64(enc, seq_bounds.length);
     encode_seq_bounds_loop(enc, seq_bounds, 0u64);
-    |de|::dde_u64(enc, package_witnesses.length);
+    |digest_encoder|::dde_u64(enc, package_witnesses.length);
     encode_u64_ids_loop(enc, package_witnesses, 0u64);
-    |de|::dde_u64(enc, exec_owners.length);
+    |digest_encoder|::dde_u64(enc, exec_owners.length);
     encode_exec_owners_loop(enc, exec_owners, 0u64);
-    |de|::dde_u64(enc, referents.length);
+    |digest_encoder|::dde_u64(enc, referents.length);
     encode_referents_loop(enc, referents, 0u64);
-    |de|::dde_bytes(enc, quotient_bytes);
+    |digest_encoder|::dde_bytes(enc, quotient_bytes);
 }
 
 machine encode_accessor_ops_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
-    ops: @[WireAccessorOpRow],
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    operations: @[WireAccessorOpRow],
     index: u64,
     end: u64
 ) -> bool8
     requires index <= end
-    requires end <= ops.length
+    requires end <= operations.length
     terminates by end - index
 {
     let outcome: bool8 = match index >= end {
         true -> true,
         false -> {
-            let operation: WireAccessorOpRow = ops[index];
+            let operation: WireAccessorOpRow = operations[index];
             match operation.kind > ACCESSOR_SWAP {
                 true -> false,
                 false -> {
-                    |de|::dde_u64(enc, operation.boundary_id);
-                    |de|::dde_byte(enc, operation.kind);
-                    encode_accessor_ops_loop(enc, ops, index + 1u64, end)
+                    |digest_encoder|::dde_u64(digest_encoder, operation.boundary_id);
+                    |digest_encoder|::dde_byte(digest_encoder, operation.kind);
+                    encode_accessor_ops_loop(digest_encoder, operations, index + 1u64, end)
                 }
             }
         }
@@ -879,9 +882,9 @@ machine encode_accessor_ops_loop(
 }
 
 machine encode_access_view_fields_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     fields: @[WireAccessViewFieldRow],
-    ops: @[WireAccessorOpRow],
+    operations: @[WireAccessorOpRow],
     index: u64,
     end: u64
 ) -> bool8
@@ -895,17 +898,17 @@ machine encode_access_view_fields_loop(
             let field: WireAccessViewFieldRow = fields[index];
             let state: u64 = field.ops_start as u64;
             let left_bound: u64 = field.ops_len as u64;
-            match state > ops.length || left_bound > ops.length - state {
+            match state > operations.length || left_bound > operations.length - state {
                 true -> false,
                 false -> {
-                    |de|::dde_u32(enc, field.access_slot);
-                    |de|::dde_u32(enc, field.view_field);
-                    |de|::dde_u32(enc, field.schema_field);
-                    |de|::dde_u64(enc, field.accessor_id);
-                    |de|::dde_u64(enc, left_bound);
-                    match !encode_accessor_ops_loop(enc, ops, state, state + left_bound) {
+                    |digest_encoder|::dde_u32(digest_encoder, field.access_slot);
+                    |digest_encoder|::dde_u32(digest_encoder, field.view_field);
+                    |digest_encoder|::dde_u32(digest_encoder, field.schema_field);
+                    |digest_encoder|::dde_u64(digest_encoder, field.accessor_id);
+                    |digest_encoder|::dde_u64(digest_encoder, left_bound);
+                    match !encode_accessor_ops_loop(digest_encoder, operations, state, state + left_bound) {
                         true -> false,
-                        false -> encode_access_view_fields_loop(enc, fields, ops, index + 1u64, end)
+                        false -> encode_access_view_fields_loop(digest_encoder, fields, operations, index + 1u64, end)
                     }
                 }
             }
@@ -915,10 +918,10 @@ machine encode_access_view_fields_loop(
 }
 
 machine encode_access_view_plans_loop(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     plans: @[WireAccessViewPlanRow],
     fields: @[WireAccessViewFieldRow],
-    ops: @[WireAccessorOpRow],
+    operations: @[WireAccessorOpRow],
     index: u64
 ) -> bool8
     requires index <= plans.length
@@ -933,17 +936,17 @@ machine encode_access_view_plans_loop(
             match state > fields.length || left_bound > fields.length - state {
                 true -> false,
                 false -> {
-                    |de|::dde_u64(enc, position.carrier);
-                    |de|::dde_u64(enc, position.schema);
-                    |de|::dde_u32(enc, position.view_identity);
-                    |de|::dde_u32(enc, position.policy_identity);
-                    |de|::dde_u32(enc, position.policy_plan_machine_identity);
-                    |de|::dde_u32(enc, position.schema_identity);
-                    |de|::dde_raw(enc, @position.commitment[..]);
-                    |de|::dde_u64(enc, left_bound);
-                    match !encode_access_view_fields_loop(enc, fields, ops, state, state + left_bound) {
+                    |digest_encoder|::dde_u64(digest_encoder, position.carrier);
+                    |digest_encoder|::dde_u64(digest_encoder, position.schema);
+                    |digest_encoder|::dde_u32(digest_encoder, position.view_identity);
+                    |digest_encoder|::dde_u32(digest_encoder, position.policy_identity);
+                    |digest_encoder|::dde_u32(digest_encoder, position.policy_plan_machine_identity);
+                    |digest_encoder|::dde_u32(digest_encoder, position.schema_identity);
+                    |digest_encoder|::dde_raw(digest_encoder, @position.commitment[..]);
+                    |digest_encoder|::dde_u64(digest_encoder, left_bound);
+                    match !encode_access_view_fields_loop(digest_encoder, fields, operations, state, state + left_bound) {
                         true -> false,
-                        false -> encode_access_view_plans_loop(enc, plans, fields, ops, index + 1u64)
+                        false -> encode_access_view_plans_loop(digest_encoder, plans, fields, operations, index + 1u64)
                     }
                 }
             }
@@ -953,18 +956,18 @@ machine encode_access_view_plans_loop(
 }
 
 public machine encode_access_view_plans(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     plans: @[WireAccessViewPlanRow],
     fields: @[WireAccessViewFieldRow],
     ops: @[WireAccessorOpRow]
 ) -> bool8 {
-    |de|::dde_u64(enc, plans.length);
+    |digest_encoder|::dde_u64(enc, plans.length);
     encode_access_view_plans_loop(enc, plans, fields, ops, 0u64)
 }
 
 public machine init_abstract_functions_digest(
-    enc: @mutable |de|::DomainDigestEncoder
+    enc: @mutable |digest_encoder|::DomainDigestEncoder
 ) {
     let domain: [u8; 28] = "omega.abstract-functions.v1\0";
-    |de|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_init(enc, @domain[..]);
 }

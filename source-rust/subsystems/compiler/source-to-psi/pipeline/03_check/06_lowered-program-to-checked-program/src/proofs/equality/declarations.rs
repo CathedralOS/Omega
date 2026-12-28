@@ -495,7 +495,8 @@ pub(crate) fn check_identity_table(
     })?;
     const EMPTY_LICENSE_SLOT: u32 = u32::MAX;
     let mut licenses: Vec<License> = Vec::new();
-    let mut license_slot_by_decl: Vec<u32> = vec![EMPTY_LICENSE_SLOT; declarations.signature.len()];
+    let mut license_slot_by_declaration: Vec<u32> =
+        vec![EMPTY_LICENSE_SLOT; declarations.signature.len()];
     let mut distributions: Vec<Distribution> = Vec::new();
     let mut unit_laws: Vec<TermHandle> = Vec::new();
     let mut declaration_suppliers: Vec<Option<(u32, u32)>> =
@@ -591,7 +592,7 @@ pub(crate) fn check_identity_table(
             use terminal_check_tables::mathematics::OperandLaw;
             match shape {
                 OperandLaw::Commutes => {
-                    if let Some(license_index) = license_slot_by_decl
+                    if let Some(license_index) = license_slot_by_declaration
                         .get(operation_decl as usize)
                         .copied()
                         .filter(|&slot| slot != EMPTY_LICENSE_SLOT)
@@ -606,7 +607,8 @@ pub(crate) fn check_identity_table(
                             associates: None,
                             commutes: Some(law_term),
                         });
-                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize)
+                        if let Some(slot) =
+                            license_slot_by_declaration.get_mut(operation_decl as usize)
                             && let Ok(encoded) = u32::try_from(license_index)
                             && encoded != EMPTY_LICENSE_SLOT
                         {
@@ -615,7 +617,7 @@ pub(crate) fn check_identity_table(
                     }
                 }
                 OperandLaw::Associates { left_nested_first } => {
-                    if let Some(license_index) = license_slot_by_decl
+                    if let Some(license_index) = license_slot_by_declaration
                         .get(operation_decl as usize)
                         .copied()
                         .filter(|&slot| slot != EMPTY_LICENSE_SLOT)
@@ -632,7 +634,8 @@ pub(crate) fn check_identity_table(
                             associates: Some((law_term, left_nested_first)),
                             commutes: None,
                         });
-                        if let Some(slot) = license_slot_by_decl.get_mut(operation_decl as usize)
+                        if let Some(slot) =
+                            license_slot_by_declaration.get_mut(operation_decl as usize)
                             && let Ok(encoded) = u32::try_from(license_index)
                             && encoded != EMPTY_LICENSE_SLOT
                         {
@@ -784,20 +787,24 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         self.products.insert(product.record, product);
     }
 
-    pub(super) fn entry(&mut self, key: Named, ty: TermHandle) -> Result<TermHandle, &'static str> {
+    pub(super) fn entry(
+        &mut self,
+        key: Named,
+        value_type: TermHandle,
+    ) -> Result<TermHandle, &'static str> {
         if let Some(index) = self.known(&key) {
             let Term::Constant { declaration, .. } = self.arena.get(self.entries[index].1) else {
                 return Err("a named signature entry has no declaration");
             };
             if !self
                 .arena
-                .structurally_equal(self.signature[declaration as usize].ty, ty)
+                .structurally_equal(self.signature[declaration as usize].ty, value_type)
             {
                 return Err("the same signature entry has two different types");
             }
             return Ok(self.entries[index].1);
         }
-        self.declare(key, Declaration::assumption(0, ty))
+        self.declare(key, Declaration::assumption(0, value_type))
     }
 
     pub(super) fn declare(
@@ -994,18 +1001,18 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 .map_err(|_| "sum declaration exceeds the signature")?;
             self.signature
                 .extend(data.declarations(&mut self.arena, first));
-            let ty = self.arena.insert(Term::Constant {
+            let value_type = self.arena.insert(Term::Constant {
                 declaration: first,
                 levels: Vec::new(),
             });
-            self.push_entry(key, ty);
-            let terms = finite_sum::Sum::of(&mut self.arena, data, first, ty);
+            self.push_entry(key, value_type);
+            let terms = finite_sum::Sum::of(&mut self.arena, data, first, value_type);
             self.insert_sum(FiniteSum {
                 record,
                 cases: cases.iter().map(|case| case.id).collect(),
                 terms,
             });
-            return Ok(ty);
+            return Ok(value_type);
         }
         let Some(fields) = self.product_fields(record) else {
             return self.entry(key, universe);
@@ -1105,8 +1112,8 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 )
                 .is_some_and(|tip| tip.id == storage)
             {
-                let ty = self.carrier(written)?;
-                return self.entry(Named::BorrowedPlace(root, path.to_vec()), ty);
+                let value_type = self.carrier(written)?;
+                return self.entry(Named::BorrowedPlace(root, path.to_vec()), value_type);
             }
             // Paths through sum cases, referents, or non-product roots cannot
             // project from a product tuple; rebuild directly at `written`.
@@ -1117,7 +1124,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                     .product(FieldCarrier::Clause(ClauseCarrier::Structural(enclosing)))?
                     .is_some();
             if binders.is_empty() && !pure_record_projection {
-                let ty = self.carrier(written)?;
+                let value_type = self.carrier(written)?;
                 if (self.product(FieldCarrier::Clause(written))?.is_some()
                     || matches!(written, ClauseCarrier::Structural(sum) if self.find_sum_position(sum).is_some()))
                     && let Some(contents) =
@@ -1125,11 +1132,11 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 {
                     return Ok(contents);
                 }
-                return self.entry(Named::Field(root, path.to_vec()), ty);
+                return self.entry(Named::Field(root, path.to_vec()), value_type);
             }
             ClauseCarrier::Structural(enclosing)
         };
-        let ty = self.carrier(carrier)?;
+        let value_type = self.carrier(carrier)?;
         let whole = if let Some(position) = binders
             .iter()
             .position(|known| *known == LawInput::Structural(root))
@@ -1146,7 +1153,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         {
             contents
         } else {
-            self.entry(Named::Input(root), ty)?
+            self.entry(Named::Input(root), value_type)?
         };
         let (term, carrier) = self.field_path(whole, carrier, path)?;
         if carrier != written {
@@ -1175,14 +1182,16 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 path,
                 scalar,
             ) else {
-                let ty = self.field_carrier(carrier)?;
-                return self.entry(Named::Field(root, path.clone()), ty).map(Some);
+                let value_type = self.field_carrier(carrier)?;
+                return self
+                    .entry(Named::Field(root, path.clone()), value_type)
+                    .map(Some);
             };
             let term = self.scalar(&held, &[])?;
             self.contents.push(held);
             return Ok(Some(term));
         }
-        let ty = self.field_carrier(carrier)?;
+        let value_type = self.field_carrier(carrier)?;
         if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
             && let Some(position) = self.find_sum_position(record)
         {
@@ -1206,7 +1215,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                     }
                 }
             }
-            let value = self.entry(key, ty)?;
+            let value = self.entry(key, value_type)?;
             for (id, test) in named {
                 let tested = self.arena.apply_arguments(test, &[value]);
                 if self.record_case_value(id, tested) {
@@ -1217,8 +1226,10 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
             return Ok(Some(value));
         }
         let Some(fields) = self.product(carrier)?.map(|product| product.fields.clone()) else {
-            let ty = self.field_carrier(carrier)?;
-            return self.entry(Named::Field(root, path.clone()), ty).map(Some);
+            let value_type = self.field_carrier(carrier)?;
+            return self
+                .entry(Named::Field(root, path.clone()), value_type)
+                .map(Some);
         };
         let mut components = Vec::with_capacity(fields.len());
         for field in fields {
@@ -1268,7 +1279,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         term: &ScalarTerm,
         binders: &[LawInput],
     ) -> Result<TermHandle, &'static str> {
-        let ty = self.carrier(ClauseCarrier::Scalar(term.scalar_type()))?;
+        let value_type = self.carrier(ClauseCarrier::Scalar(term.scalar_type()))?;
         match term {
             ScalarTerm::DeclarationApplication {
                 declaration,
@@ -1281,7 +1292,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                     domains.push(ClauseCarrier::Scalar(argument.scalar_type()));
                     terms.push(self.scalar(argument, binders)?);
                 }
-                self.application(*declaration, ty, &domains, &terms)
+                self.application(*declaration, value_type, &domains, &terms)
             }
             ScalarTerm::IntegerEqual {
                 scalar_type,
@@ -1316,15 +1327,15 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 scalar_type: ScalarType::Boolean,
             } => match self.unique_case_value(*id) {
                 CaseValueMatch::Unique(test) => Ok(test),
-                CaseValueMatch::None => self.entry(Named::Scalar(term.clone()), ty),
+                CaseValueMatch::None => self.entry(Named::Scalar(term.clone()), value_type),
                 CaseValueMatch::Ambiguous => {
                     Err("a Boolean observation names more than one sum case test")
                 }
             },
             semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::IeeeFloatLiteral(_) => {
-                self.entry(Named::Scalar(term.clone()), ty)
+                self.entry(Named::Scalar(term.clone()), value_type)
             }
-            _ if binders.is_empty() => self.entry(Named::Scalar(term.clone()), ty),
+            _ if binders.is_empty() => self.entry(Named::Scalar(term.clone()), value_type),
             ScalarTerm::Application { .. }
             | ScalarTerm::StructuralRead { .. }
             | ScalarTerm::Value { .. }
@@ -1592,11 +1603,11 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         let equality = self.integer_equality(scalar_type)?;
         let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
         // Under the binders `x` (1) and `y` (0), then the premise (0).
-        let first_arg = self.arena.insert(Term::Variable(1));
-        let second_arg = self.arena.insert(Term::Variable(0));
+        let first_argument = self.arena.insert(Term::Variable(1));
+        let second_argument = self.arena.insert(Term::Variable(0));
         let compared = self
             .arena
-            .apply_arguments(equality, &[first_arg, second_arg]);
+            .apply_arguments(equality, &[first_argument, second_argument]);
         let premise = self.arena.insert(Term::Id {
             ty: boolean,
             left: compared,
@@ -1910,10 +1921,10 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 .iter()
                 .position(|&known| known == binder)
                 .ok_or("law has a foreign formal")?;
-            let ty = self.carrier(formal.carrier)?;
+            let value_type = self.carrier(formal.carrier)?;
             if actuals[position]
-                .replace((ty, operand))
-                .is_some_and(|previous| previous != (ty, operand))
+                .replace((value_type, operand))
+                .is_some_and(|previous| previous != (value_type, operand))
             {
                 return Err("one formal received different values at a single citation");
             }

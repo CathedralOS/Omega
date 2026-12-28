@@ -126,13 +126,13 @@ impl Input {
     }
 }
 
-fn scalar_layout(ty: ScalarType) -> (u64, u64) {
-    let size = if let ScalarType::Integer(integer) = ty {
+fn scalar_layout(value_type: ScalarType) -> (u64, u64) {
+    let size = if let ScalarType::Integer(integer) = value_type {
         let bits = integer.bits().unwrap();
         assert!(matches!(bits, 8 | 16 | 32 | 64));
         u64::from(bits / 8)
     } else {
-        assert_eq!(ty, ScalarType::Boolean);
+        assert_eq!(value_type, ScalarType::Boolean);
         1
     };
     (size, size)
@@ -147,11 +147,11 @@ fn layout(
     field: Option<TerminalIdentityIndex>,
 ) -> (u64, u64) {
     assert!(depth < 32, "excessive masked layout depth");
-    let ty = &module.structural_type(id).unwrap().shape;
+    let value_type = &module.structural_type(id).unwrap().shape;
     if let StructuralTypeShape::Record {
         fields,
         storage: StructuralRecordStorage::Packed,
-    } = ty
+    } = value_type
     {
         let mut offset = 0u64;
         let mut alignment = 1;
@@ -194,14 +194,14 @@ fn layout(
         );
     }
     assert!(field.is_none());
-    if let StructuralTypeShape::FixedArray { element, length } = ty {
+    if let StructuralTypeShape::FixedArray { element, length } = value_type {
         let (size, alignment) = layout(module, *element, depth + 1, None);
         return (
             size.checked_mul(length.literal().unwrap()).unwrap(),
             alignment,
         );
     }
-    let StructuralTypeShape::PrimitiveScalar(scalar) = ty else {
+    let StructuralTypeShape::PrimitiveScalar(scalar) = value_type else {
         panic!("unsupported masked layout")
     };
     scalar_layout(*scalar)

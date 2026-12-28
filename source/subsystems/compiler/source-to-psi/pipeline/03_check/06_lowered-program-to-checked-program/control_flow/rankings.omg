@@ -122,15 +122,15 @@ machine lookup_binding_bsearch(
             },
         false -> {
             let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
+            let midpoint: u64 = lo + (span / 2u64);
+            match midpoint >= lo && midpoint < hi && (midpoint - lo) < span && (hi - (midpoint + 1u64)) < span {
                 true -> {
-                    let row: BindingRow = rows[mid];
+                    let row: BindingRow = rows[midpoint];
                     match row.obligation_id < obligation_id {
-                        true -> lookup_binding_bsearch(mid + 1u64, hi, obligation_id, component_id, rows),
+                        true -> lookup_binding_bsearch(midpoint + 1u64, hi, obligation_id, component_id, rows),
                         false ->
                             match row.obligation_id > obligation_id {
-                                true -> lookup_binding_bsearch(lo, mid, obligation_id, component_id, rows),
+                                true -> lookup_binding_bsearch(lo, midpoint, obligation_id, component_id, rows),
                                 false ->
                                     match row.component_id == component_id {
                                         true ->
@@ -240,16 +240,16 @@ machine find_rank_slot(
         true -> rank_count,
         false -> {
             let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
+            let midpoint: u64 = lo + (span / 2u64);
+            match midpoint >= lo && midpoint < hi && (midpoint - lo) < span && (hi - (midpoint + 1u64)) < span {
                 true -> {
-                    let current: u64 = rank_blocks[mid];
+                    let current: u64 = rank_blocks[midpoint];
                     match current < block_id {
-                        true -> find_rank_slot(rank_blocks, mid + 1u64, hi, rank_count, block_id),
+                        true -> find_rank_slot(rank_blocks, midpoint + 1u64, hi, rank_count, block_id),
                         false ->
                             match current > block_id {
-                                true -> find_rank_slot(rank_blocks, lo, mid, rank_count, block_id),
-                                false -> mid
+                                true -> find_rank_slot(rank_blocks, lo, midpoint, rank_count, block_id),
+                                false -> midpoint
                             }
                     }
                 },
@@ -422,11 +422,11 @@ machine prefix_sum_rank_offsets(
     let outcome: u64 = match slot >= rank_count {
         true -> running,
         false -> {
-            let deg: u64 = out_offsets[slot + 1u64];
+            let degree: u64 = out_offsets[slot + 1u64];
             out_cursor[slot] = running;
-            let next_running: u64 = match running <= 18446744073709551615u64 - deg {
+            let next_running: u64 = match running <= 18446744073709551615u64 - degree {
                 true -> {
-                    running + deg
+                    running + degree
                 },
                 false -> 18446744073709551615u64
             };
@@ -958,23 +958,23 @@ machine build_lex_prefix(
             let index: u64 = remaining - 1u64;
             match next_slot <= 18446744073709551611u64 && next_slot + 3u64 < out_nodes.length {
                 true -> {
-                    let lt_idx: u64 = next_slot;
-                    let eq_idx: u64 = next_slot + 1u64;
-                    let and_idx: u64 = next_slot + 2u64;
-                    let or_idx: u64 = next_slot + 3u64;
-                    out_nodes[lt_idx] = GoalNode {
+                    let less_than_index: u64 = next_slot;
+                    let equal_index: u64 = next_slot + 1u64;
+                    let and_index: u64 = next_slot + 2u64;
+                    let or_index: u64 = next_slot + 3u64;
+                    out_nodes[less_than_index] = GoalNode {
                         kind: GOAL_LT,
                         left: after_vals[index],
                         right: before_vals[index]
                     };
-                    out_nodes[eq_idx] = GoalNode {
+                    out_nodes[equal_index] = GoalNode {
                         kind: GOAL_EQ,
                         left: after_vals[index],
                         right: before_vals[index]
                     };
-                    out_nodes[and_idx] = GoalNode { kind: GOAL_AND, left: eq_idx, right: tail_root };
-                    out_nodes[or_idx] = GoalNode { kind: GOAL_OR, left: lt_idx, right: and_idx };
-                    build_lex_prefix(index, or_idx, next_slot + 4u64, after_vals, before_vals, out_nodes)
+                    out_nodes[and_index] = GoalNode { kind: GOAL_AND, left: equal_index, right: tail_root };
+                    out_nodes[or_index] = GoalNode { kind: GOAL_OR, left: less_than_index, right: and_index };
+                    build_lex_prefix(index, or_index, next_slot + 4u64, after_vals, before_vals, out_nodes)
                 },
                 false -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: next_slot }
             }

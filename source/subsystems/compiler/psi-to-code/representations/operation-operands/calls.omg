@@ -1,8 +1,8 @@
 // Call target operands and canonical wire encoding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/calls.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {wire}/codec_bytes.omg;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 
 // Canonical wire tags matching `AbstractCallTarget::visit_canonical_bytes`.
 public const CALL_TARGET_MACHINE: u8 = 0u8;
@@ -17,7 +17,7 @@ public data AbstractCallTarget [copy] {
 
 public data OptScalarTypeDesc [copy] {
     some: bool8;
-    value: |sc|::ScalarTypeDesc;
+    value: |scalars|::ScalarTypeDesc;
 }
 
 public data CanonicalBytesResult [copy] {
@@ -50,19 +50,19 @@ public machine call_target_callable(
 
 public machine call_target_machine_id(
     target: AbstractCallTarget
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     transition target.kind == CALL_TARGET_MACHINE {
-        true -> |cb|::OptU64 { some: true, value: target.machine_id },
-        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        true -> |codec_bytes|::OptU64 { some: true, value: target.machine_id },
+        _ -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
     }
 }
 
 public machine call_target_selector(
     target: AbstractCallTarget
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     transition target.kind == CALL_TARGET_CALLABLE {
-        true -> |cb|::OptU64 { some: true, value: target.callee },
-        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        true -> |codec_bytes|::OptU64 { some: true, value: target.callee },
+        _ -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
     }
 }
 
@@ -73,8 +73,8 @@ public machine call_target_operand_type(
         true ->
             OptScalarTypeDesc {
                 some: true,
-                value: |sc|::ScalarTypeDesc {
-                    kind: |sc|::SCALAR_TYPE_CALLABLE,
+                value: |scalars|::ScalarTypeDesc {
+                    kind: |scalars|::SCALAR_TYPE_CALLABLE,
                     int_carrier: 0u8,
                     int_sign: 0u8,
                     int_bits: 0u16,
@@ -85,8 +85,8 @@ public machine call_target_operand_type(
         _ ->
             OptScalarTypeDesc {
                 some: false,
-                value: |sc|::ScalarTypeDesc {
-                    kind: |sc|::SCALAR_TYPE_BOOLEAN,
+                value: |scalars|::ScalarTypeDesc {
+                    kind: |scalars|::SCALAR_TYPE_BOOLEAN,
                     int_carrier: 0u8,
                     int_sign: 0u8,
                     int_bits: 0u16,
@@ -107,7 +107,7 @@ public machine call_target_canonical_bytes(
                 true -> CanonicalBytesResult { ok: false, len: 0u64 },
                 _ -> {
                     out[0u64] = CALL_TARGET_MACHINE;
-                    let writer: |cb|::WriteResult = |cb|::write_u64(out, 1u64, target.machine_id);
+                    let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, 1u64, target.machine_id);
                     CanonicalBytesResult { ok: writer.ok == true, len: 9u64 }
                 }
             },
@@ -116,9 +116,12 @@ public machine call_target_canonical_bytes(
                 true -> CanonicalBytesResult { ok: false, len: 0u64 },
                 _ -> {
                     out[0u64] = CALL_TARGET_CALLABLE;
-                    let w1: |cb|::WriteResult = |cb|::write_u64(out, 1u64, target.callee);
-                    let w2: |cb|::WriteResult = |cb|::write_u64(out, 9u64, target.contract);
-                    CanonicalBytesResult { ok: w1.ok && w2.ok, len: 17u64 }
+                    let after_writing_target_callee: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, 1u64, target.callee);
+                    let after_writing_target_contract: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, 9u64, target.contract);
+                    CanonicalBytesResult {
+                        ok: after_writing_target_callee.ok && after_writing_target_contract.ok,
+                        len: 17u64
+                    }
                 }
             },
         _ -> CanonicalBytesResult { ok: false, len: 0u64 }

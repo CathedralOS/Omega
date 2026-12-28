@@ -788,11 +788,11 @@ pub(super) fn narrow_bound_raw(
 }
 
 pub(super) fn literal_raw_u128(term: &ScalarTerm, expected: IntegerType) -> Option<u128> {
-    let (ty, value) = term.integer_value()?;
-    if ty != expected {
+    let (value_type, value) = term.integer_value()?;
+    if value_type != expected {
         return None;
     }
-    let width = u32::from(ty.bits()?);
+    let width = u32::from(value_type.bits()?);
     if width == 0 || width > 128 {
         return None;
     }

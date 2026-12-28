@@ -1,7 +1,7 @@
 use {omega}/language/core/memory/layout.omg;
 use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/tagged.omg as tagged_geom;
-use tagged.omg as ft;
+use tagged.omg;
 
 public trait CompileTimeFixedLayoutsTaggedTests {
     machine run()
@@ -31,25 +31,25 @@ machine fixed_plan(
 
 machine resolve_tagged_plan_for_test(
     plan: @|layout|::LayoutPlan,
-    common_fields: @[|ft|::SchemaFieldSpec],
-    cases: @[|ft|::SchemaCaseSpec],
-    case_payload_fields: @[|ft|::SchemaFieldSpec],
+    common_fields: @[|tagged|::SchemaFieldSpec],
+    cases: @[|tagged|::SchemaCaseSpec],
+    case_payload_fields: @[|tagged|::SchemaFieldSpec],
     out_common: @mutable [|tagged_geom|::FieldRegion],
     out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
     out_payloads: @mutable [|tagged_geom|::FieldRegion]
-) -> |ft|::TaggedSumOutcome {
-    mutable tags: [|ft|::KeyValuePair; 16];
-    mutable offsets: [|ft|::KeyValuePair; 16];
+) -> |tagged|::TaggedSumOutcome {
+    mutable tags: [|tagged|::KeyValuePair; 16];
+    mutable offsets: [|tagged|::KeyValuePair; 16];
     mutable used_tags: [bool8; 16];
     mutable used_offsets: [bool8; 16];
     mutable field_order: [u64; 16];
     mutable case_order: [u64; 16];
     mutable live_scratch: [|tagged_geom|::ByteRange; 32];
     mutable tag_scratch: [u64; 16];
-    let outcome: |ft|::TaggedSumOutcome = match {
+    let outcome: |tagged|::TaggedSumOutcome = match {
         plan.entry_count > plan.entries.length ->
-            |ft|::TaggedSumOutcome {
-                error: |ft|::FIXED_TAGGED_ERR_CAPACITY,
+            |tagged|::TaggedSumOutcome {
+                error: |tagged|::FIXED_TAGGED_ERR_CAPACITY,
                 offending_key: 0u64,
                 storage: |geom|::storage_geometry(0u64, 1u64),
                 tag: |tagged_geom|::field_region(0u64, 0u64, 1u64),
@@ -58,7 +58,7 @@ machine resolve_tagged_plan_for_test(
                 payload_count: 0u64
             },
         plan.size_is_dynamic || !|geom|::is_aligned_pow2(plan.size_fixed, plan.align) ->
-            |ft|::TaggedSumOutcome {
+            |tagged|::TaggedSumOutcome {
                 error: |tagged_geom|::TAGGED_ERR_INVALID_EXTENT,
                 offending_key: 0u64,
                 storage: |geom|::storage_geometry(0u64, 1u64),
@@ -68,8 +68,8 @@ machine resolve_tagged_plan_for_test(
                 payload_count: 0u64
             },
         _ ->
-            |ft|::resolve_tagged_sum_layout_slice(
-                |ft|::ReturnedPlanHeader {
+            |tagged|::resolve_tagged_sum_layout_slice(
+                |tagged|::ReturnedPlanHeader {
                     size: plan.size_fixed,
                     align: plan.align,
                     entry_count: plan.entry_count
@@ -99,20 +99,20 @@ public machine test_semantic_order_restoration_and_validation()
     crashes? Trap
 {
     // Common fields given out of declaration_position order (keys 20 and 10).
-    let common: [|ft|::SchemaFieldSpec; 2] = [
-        |ft|::schema_field_spec(20u64, 1u64, 2u64, 2u64),
-        |ft|::schema_field_spec(10u64, 0u64, 1u64, 1u64)
+    let common: [|tagged|::SchemaFieldSpec; 2] = [
+        |tagged|::schema_field_spec(20u64, 1u64, 2u64, 2u64),
+        |tagged|::schema_field_spec(10u64, 0u64, 1u64, 1u64)
     ];
     // Cases given out of ordinal order (case key 200 ordinal 1, case key 100 ordinal 0).
-    let cases: [|ft|::SchemaCaseSpec; 2] = [
-        |ft|::schema_case_spec(200u64, 1u64, 0u64, 2u64),
-        |ft|::schema_case_spec(100u64, 0u64, 2u64, 1u64)
+    let cases: [|tagged|::SchemaCaseSpec; 2] = [
+        |tagged|::schema_case_spec(200u64, 1u64, 0u64, 2u64),
+        |tagged|::schema_case_spec(100u64, 0u64, 2u64, 1u64)
     ];
     // Case 200 payload fields out of declaration_position order; Case 100 has 1 payload field.
-    let payloads: [|ft|::SchemaFieldSpec; 3] = [
-        |ft|::schema_field_spec(202u64, 1u64, 4u64, 4u64),
-        |ft|::schema_field_spec(201u64, 0u64, 2u64, 2u64),
-        |ft|::schema_field_spec(101u64, 0u64, 8u64, 4u64)
+    let payloads: [|tagged|::SchemaFieldSpec; 3] = [
+        |tagged|::schema_field_spec(202u64, 1u64, 4u64, 4u64),
+        |tagged|::schema_field_spec(201u64, 0u64, 2u64, 2u64),
+        |tagged|::schema_field_spec(101u64, 0u64, 8u64, 4u64)
     ];
 
     // Layout: size 16, align 4.
@@ -123,20 +123,20 @@ public machine test_semantic_order_restoration_and_validation()
     // Case 200 (ord 1): tag 42, payload key 201 (decl 0) at offset 4 (2 bytes), key 202 (decl 1) at offset 8 (4 bytes).
     // Entries arrive in reverse/scrambled key order!
     mutable plan: |layout|::LayoutPlan = fixed_plan(7, 16);
-    plan.entries[0] = |ft|::returned_at_entry(202u64, 8u64);
-    plan.entries[1] = |ft|::returned_case_tag_entry(200u64, 0u64, 8u64, 42u64);
-    plan.entries[2] = |ft|::returned_at_entry(101u64, 4u64);
-    plan.entries[3] = |ft|::returned_at_entry(20u64, 2u64);
-    plan.entries[4] = |ft|::returned_case_tag_entry(100u64, 0u64, 8u64, 7u64);
-    plan.entries[5] = |ft|::returned_at_entry(10u64, 1u64);
-    plan.entries[6] = |ft|::returned_at_entry(201u64, 4u64);
+    plan.entries[0] = |tagged|::returned_at_entry(202u64, 8u64);
+    plan.entries[1] = |tagged|::returned_case_tag_entry(200u64, 0u64, 8u64, 42u64);
+    plan.entries[2] = |tagged|::returned_at_entry(101u64, 4u64);
+    plan.entries[3] = |tagged|::returned_at_entry(20u64, 2u64);
+    plan.entries[4] = |tagged|::returned_case_tag_entry(100u64, 0u64, 8u64, 7u64);
+    plan.entries[5] = |tagged|::returned_at_entry(10u64, 1u64);
+    plan.entries[6] = |tagged|::returned_at_entry(201u64, 4u64);
     // A duplicate in the inactive suffix must never enter key validation.
-    plan.entries[7] = |ft|::returned_at_entry(202, 0);
+    plan.entries[7] = |tagged|::returned_at_entry(202, 0);
     mutable out_common: [|tagged_geom|::FieldRegion; 4];
     mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 4];
     mutable out_payloads: [|tagged_geom|::FieldRegion; 8];
 
-    let outcome: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    let outcome: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @plan,
         @common[..],
         @cases[..],
@@ -145,7 +145,7 @@ public machine test_semantic_order_restoration_and_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(outcome.error == |ft|::FIXED_TAGGED_ERR_NONE);
+    require_true(outcome.error == |tagged|::FIXED_TAGGED_ERR_NONE);
     require_true(outcome.storage.byte_size == 16u64);
     require_true(outcome.storage.byte_alignment == 4u64);
     require_true(outcome.tag.offset == 0u64);
@@ -176,24 +176,24 @@ public machine test_reading_policy_shares_payload_storage_across_cases()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
     crashes? Trap
 {
-    let common: [|ft|::SchemaFieldSpec; 0] = [];
-    let cases: [|ft|::SchemaCaseSpec; 2] = [
-        |ft|::schema_case_spec(3, 1, 0, 1),
-        |ft|::schema_case_spec(9, 0, 1, 1)
+    let common: [|tagged|::SchemaFieldSpec; 0] = [];
+    let cases: [|tagged|::SchemaCaseSpec; 2] = [
+        |tagged|::schema_case_spec(3, 1, 0, 1),
+        |tagged|::schema_case_spec(9, 0, 1, 1)
     ];
-    let payloads: [|ft|::SchemaFieldSpec; 2] = [
-        |ft|::schema_field_spec(101, 0, 1, 1),
-        |ft|::schema_field_spec(102, 0, 1, 1)
+    let payloads: [|tagged|::SchemaFieldSpec; 2] = [
+        |tagged|::schema_field_spec(101, 0, 1, 1),
+        |tagged|::schema_field_spec(102, 0, 1, 1)
     ];
     mutable plan: |layout|::LayoutPlan = |layout|::LayoutPlan { size_fixed: 2, align: 1, entry_count: 4, .. };
-    plan.entries[0] = |ft|::returned_case_tag_entry(3, 0, 8, 7);
-    plan.entries[1] = |ft|::returned_case_tag_entry(9, 0, 8, 42);
-    plan.entries[2] = |ft|::returned_at_entry(101, 1);
-    plan.entries[3] = |ft|::returned_at_entry(102, 1);
+    plan.entries[0] = |tagged|::returned_case_tag_entry(3, 0, 8, 7);
+    plan.entries[1] = |tagged|::returned_case_tag_entry(9, 0, 8, 42);
+    plan.entries[2] = |tagged|::returned_at_entry(101, 1);
+    plan.entries[3] = |tagged|::returned_at_entry(102, 1);
     mutable out_common: [|tagged_geom|::FieldRegion; 0];
     mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 2];
     mutable out_payloads: [|tagged_geom|::FieldRegion; 2];
-    let result: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    let result: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @plan,
         @common[..],
         @cases[..],
@@ -202,7 +202,7 @@ public machine test_reading_policy_shares_payload_storage_across_cases()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(result.error == |ft|::FIXED_TAGGED_ERR_NONE && result.case_count == 2 && result.payload_count == 2);
+    require_true(result.error == |tagged|::FIXED_TAGGED_ERR_NONE && result.case_count == 2 && result.payload_count == 2);
     require_true(result.storage.byte_size == 2 && result.storage.byte_alignment == 1);
     require_true(result.tag.offset == 0 && result.tag.geometry.byte_size == 1);
     require_true(out_cases[0].tag == 42 && out_cases[0].payload_start == 0 && out_cases[0].payload_len == 1);
@@ -228,13 +228,13 @@ public machine test_returned_policy_extent_and_active_prefix()
         representation: |layout|::FieldPlan::Varint { tag: 1 }
     };
     mutable cases: [|tagged_geom|::CaseLayoutSlice; 2];
-    let result: |ft|::TaggedSumOutcome = resolve(@plan, @mutable cases);
-    require_true(result.error == |ft|::FIXED_TAGGED_ERR_NONE && result.case_count == 2);
+    let result: |tagged|::TaggedSumOutcome = resolve(@plan, @mutable cases);
+    require_true(result.error == |tagged|::FIXED_TAGGED_ERR_NONE && result.case_count == 2);
     require_true(cases[0].tag == 7 && cases[1].tag == 42);
     plan.entry_count = 3;
-    require_true(resolve(@plan, @mutable cases).error == |ft|::FIXED_TAGGED_ERR_INVALID_REPRESENTATION);
+    require_true(resolve(@plan, @mutable cases).error == |tagged|::FIXED_TAGGED_ERR_INVALID_REPRESENTATION);
     plan.entry_count = 65;
-    require_true(resolve(@plan, @mutable cases).error == |ft|::FIXED_TAGGED_ERR_CAPACITY);
+    require_true(resolve(@plan, @mutable cases).error == |tagged|::FIXED_TAGGED_ERR_CAPACITY);
     plan.entry_count = 2;
     plan.size_is_dynamic = true;
     require_true(resolve(@plan, @mutable cases).error == |tagged_geom|::TAGGED_ERR_INVALID_EXTENT);
@@ -248,11 +248,11 @@ public machine test_returned_policy_extent_and_active_prefix()
     machine resolve(
         plan: @|layout|::LayoutPlan,
         result_cases: @mutable [|tagged_geom|::CaseLayoutSlice; 2]
-    ) -> |ft|::TaggedSumOutcome {
-        let fields: [|ft|::SchemaFieldSpec; 0] = [];
-        let cases: [|ft|::SchemaCaseSpec; 2] = [
-            |ft|::schema_case_spec(111, 0, 0, 0),
-            |ft|::schema_case_spec(222, 1, 0, 0)
+    ) -> |tagged|::TaggedSumOutcome {
+        let fields: [|tagged|::SchemaFieldSpec; 0] = [];
+        let cases: [|tagged|::SchemaCaseSpec; 2] = [
+            |tagged|::schema_case_spec(111, 0, 0, 0),
+            |tagged|::schema_case_spec(222, 1, 0, 0)
         ];
         mutable common: [|tagged_geom|::FieldRegion; 0];
         mutable payload: [|tagged_geom|::FieldRegion; 0];
@@ -264,20 +264,20 @@ public machine test_key_errors_and_tag_validation()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
     crashes? Trap
 {
-    let empty_fields: [|ft|::SchemaFieldSpec; 0] = [];
-    let cases: [|ft|::SchemaCaseSpec; 2] = [
-        |ft|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
-        |ft|::schema_case_spec(2u64, 1u64, 1u64, 0u64)
+    let empty_fields: [|tagged|::SchemaFieldSpec; 0] = [];
+    let cases: [|tagged|::SchemaCaseSpec; 2] = [
+        |tagged|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
+        |tagged|::schema_case_spec(2u64, 1u64, 1u64, 0u64)
     ];
-    let payloads: [|ft|::SchemaFieldSpec; 1] = [|ft|::schema_field_spec(10u64, 0u64, 4u64, 4u64)];
+    let payloads: [|tagged|::SchemaFieldSpec; 1] = [|tagged|::schema_field_spec(10u64, 0u64, 4u64, 4u64)];
     mutable out_common: [|tagged_geom|::FieldRegion; 2];
     mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 4];
     mutable out_payloads: [|tagged_geom|::FieldRegion; 4];
 
     // 1. Invalid tag width (12 bits, not multiple of 8).
     mutable bad_width: |layout|::LayoutPlan = fixed_plan(1, 8);
-    bad_width.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 12u64, 0u64);
-    let second_value: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    bad_width.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 12u64, 0u64);
+    let second_value: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @bad_width,
         @empty_fields[..],
         @cases[..],
@@ -286,14 +286,14 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(second_value.error == |ft|::FIXED_TAGGED_ERR_INVALID_TAG_WIDTH);
+    require_true(second_value.error == |tagged|::FIXED_TAGGED_ERR_INVALID_TAG_WIDTH);
 
     // 2. Mismatched tag location across cases.
-    mutable mismatch_loc: |layout|::LayoutPlan = fixed_plan(2, 8);
-    mismatch_loc.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
-    mismatch_loc.entries[1] = |ft|::returned_case_tag_entry(2u64, 1u64, 8u64, 1u64);
-    let r2: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
-        @mismatch_loc,
+    mutable mismatch_local: |layout|::LayoutPlan = fixed_plan(2, 8);
+    mismatch_local.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
+    mismatch_local.entries[1] = |tagged|::returned_case_tag_entry(2u64, 1u64, 8u64, 1u64);
+    let r2: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+        @mismatch_local,
         @empty_fields[..],
         @cases[..],
         @payloads[..],
@@ -301,13 +301,13 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r2.error == |ft|::FIXED_TAGGED_ERR_MISMATCHED_TAG_LOCATION);
+    require_true(r2.error == |tagged|::FIXED_TAGGED_ERR_MISMATCHED_TAG_LOCATION);
 
     // 3. Duplicate case tag key.
     mutable dup_case: |layout|::LayoutPlan = fixed_plan(2, 8);
-    dup_case.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
-    dup_case.entries[1] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 1u64);
-    let r3: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    dup_case.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
+    dup_case.entries[1] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 1u64);
+    let third_tagged_sum_outcome: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @dup_case,
         @empty_fields[..],
         @cases[..],
@@ -316,16 +316,16 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r3.error == |ft|::FIXED_TAGGED_ERR_DUPLICATE_CASE_TAG);
-    require_true(r3.offending_key == 1u64);
+    require_true(third_tagged_sum_outcome.error == |tagged|::FIXED_TAGGED_ERR_DUPLICATE_CASE_TAG);
+    require_true(third_tagged_sum_outcome.offending_key == 1u64);
 
     // 4. Duplicate field key.
     mutable dup_field: |layout|::LayoutPlan = fixed_plan(4, 8);
-    dup_field.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
-    dup_field.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
-    dup_field.entries[2] = |ft|::returned_at_entry(10u64, 4u64);
-    dup_field.entries[3] = |ft|::returned_at_entry(10u64, 4u64);
-    let r4: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    dup_field.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
+    dup_field.entries[1] = |tagged|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
+    dup_field.entries[2] = |tagged|::returned_at_entry(10u64, 4u64);
+    dup_field.entries[3] = |tagged|::returned_at_entry(10u64, 4u64);
+    let fourth_tagged_sum_outcome: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @dup_field,
         @empty_fields[..],
         @cases[..],
@@ -334,13 +334,13 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r4.error == |ft|::FIXED_TAGGED_ERR_DUPLICATE_FIELD_KEY);
-    require_true(r4.offending_key == 10u64);
+    require_true(fourth_tagged_sum_outcome.error == |tagged|::FIXED_TAGGED_ERR_DUPLICATE_FIELD_KEY);
+    require_true(fourth_tagged_sum_outcome.offending_key == 10u64);
 
     // 5. Missing tag entirely.
     mutable no_tag: |layout|::LayoutPlan = fixed_plan(1, 8);
-    no_tag.entries[0] = |ft|::returned_at_entry(10u64, 4u64);
-    let r5: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    no_tag.entries[0] = |tagged|::returned_at_entry(10u64, 4u64);
+    let fifth_tagged_sum_outcome: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @no_tag,
         @empty_fields[..],
         @cases[..],
@@ -349,15 +349,15 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r5.error == |ft|::FIXED_TAGGED_ERR_MISSING_TAG);
+    require_true(fifth_tagged_sum_outcome.error == |tagged|::FIXED_TAGGED_ERR_MISSING_TAG);
 
     // 6. Unknown extra tag key.
     mutable extra_tag: |layout|::LayoutPlan = fixed_plan(4, 8);
-    extra_tag.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
-    extra_tag.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
-    extra_tag.entries[2] = |ft|::returned_case_tag_entry(99u64, 0u64, 8u64, 2u64);
-    extra_tag.entries[3] = |ft|::returned_at_entry(10u64, 4u64);
-    let r6: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    extra_tag.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
+    extra_tag.entries[1] = |tagged|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
+    extra_tag.entries[2] = |tagged|::returned_case_tag_entry(99u64, 0u64, 8u64, 2u64);
+    extra_tag.entries[3] = |tagged|::returned_at_entry(10u64, 4u64);
+    let sixth_tagged_sum_outcome: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @extra_tag,
         @empty_fields[..],
         @cases[..],
@@ -366,16 +366,16 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r6.error == |ft|::FIXED_TAGGED_ERR_UNKNOWN_TAG_KEY);
-    require_true(r6.offending_key == 99u64);
+    require_true(sixth_tagged_sum_outcome.error == |tagged|::FIXED_TAGGED_ERR_UNKNOWN_TAG_KEY);
+    require_true(sixth_tagged_sum_outcome.offending_key == 99u64);
 
     // 7. Unknown extra field key.
     mutable extra_field: |layout|::LayoutPlan = fixed_plan(4, 8);
-    extra_field.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
-    extra_field.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
-    extra_field.entries[2] = |ft|::returned_at_entry(10u64, 4u64);
-    extra_field.entries[3] = |ft|::returned_at_entry(77u64, 4u64);
-    let r7: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    extra_field.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
+    extra_field.entries[1] = |tagged|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
+    extra_field.entries[2] = |tagged|::returned_at_entry(10u64, 4u64);
+    extra_field.entries[3] = |tagged|::returned_at_entry(77u64, 4u64);
+    let seventh_tagged_sum_outcome: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @extra_field,
         @empty_fields[..],
         @cases[..],
@@ -384,8 +384,8 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r7.error == |ft|::FIXED_TAGGED_ERR_UNKNOWN_FIELD_KEY);
-    require_true(r7.offending_key == 77u64);
+    require_true(seventh_tagged_sum_outcome.error == |tagged|::FIXED_TAGGED_ERR_UNKNOWN_FIELD_KEY);
+    require_true(seventh_tagged_sum_outcome.offending_key == 77u64);
 
     // 8. Unsupported representation kind.
     mutable other_rep: |layout|::LayoutPlan = fixed_plan(1, 8);
@@ -393,7 +393,7 @@ public machine test_key_errors_and_tag_validation()
         key: 1,
         representation: |layout|::FieldPlan::Overlay { group: 1 }
     };
-    let r8: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    let eighth_tagged_sum_outcome: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @other_rep,
         @empty_fields[..],
         @cases[..],
@@ -402,29 +402,29 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r8.error == |ft|::FIXED_TAGGED_ERR_INVALID_REPRESENTATION);
+    require_true(eighth_tagged_sum_outcome.error == |tagged|::FIXED_TAGGED_ERR_INVALID_REPRESENTATION);
 }
 
 public machine test_geometry_overlap_and_duplicate_tag_values()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
     crashes? Trap
 {
-    let empty_fields: [|ft|::SchemaFieldSpec; 0] = [];
-    let cases: [|ft|::SchemaCaseSpec; 2] = [
-        |ft|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
-        |ft|::schema_case_spec(2u64, 1u64, 1u64, 0u64)
+    let empty_fields: [|tagged|::SchemaFieldSpec; 0] = [];
+    let cases: [|tagged|::SchemaCaseSpec; 2] = [
+        |tagged|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
+        |tagged|::schema_case_spec(2u64, 1u64, 1u64, 0u64)
     ];
-    let payloads: [|ft|::SchemaFieldSpec; 1] = [|ft|::schema_field_spec(10u64, 0u64, 4u64, 4u64)];
+    let payloads: [|tagged|::SchemaFieldSpec; 1] = [|tagged|::schema_field_spec(10u64, 0u64, 4u64, 4u64)];
     mutable out_common: [|tagged_geom|::FieldRegion; 2];
     mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 4];
     mutable out_payloads: [|tagged_geom|::FieldRegion; 4];
 
     // Payload overlaps tag at offset 0 -> delegated to tagged_sum_layout_validate.
     mutable overlap_entries: |layout|::LayoutPlan = fixed_plan(3, 8);
-    overlap_entries.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
-    overlap_entries.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
-    overlap_entries.entries[2] = |ft|::returned_at_entry(10u64, 0u64);
-    let r_ov: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    overlap_entries.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
+    overlap_entries.entries[1] = |tagged|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
+    overlap_entries.entries[2] = |tagged|::returned_at_entry(10u64, 0u64);
+    let r_ov: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @overlap_entries,
         @empty_fields[..],
         @cases[..],
@@ -437,10 +437,10 @@ public machine test_geometry_overlap_and_duplicate_tag_values()
 
     // Distinct case keys sharing the same wire tag value 5 -> TAGGED_ERR_DUPLICATE_TAG.
     mutable dup_wire_tag: |layout|::LayoutPlan = fixed_plan(3, 8);
-    dup_wire_tag.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 5u64);
-    dup_wire_tag.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 5u64);
-    dup_wire_tag.entries[2] = |ft|::returned_at_entry(10u64, 4u64);
-    let r_dt: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    dup_wire_tag.entries[0] = |tagged|::returned_case_tag_entry(1u64, 0u64, 8u64, 5u64);
+    dup_wire_tag.entries[1] = |tagged|::returned_case_tag_entry(2u64, 0u64, 8u64, 5u64);
+    dup_wire_tag.entries[2] = |tagged|::returned_at_entry(10u64, 4u64);
+    let r_dt: |tagged|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @dup_wire_tag,
         @empty_fields[..],
         @cases[..],
@@ -458,18 +458,18 @@ public machine test_unbounded_tagged_sum_layout_slices()
 {
     // 68 common fields (> MAX_SCHEMA_FIELDS = 64), 40 cases (> MAX_SCHEMA_CASES = 32),
     // 160 payload fields (> MAX_CASE_PAYLOAD_FIELDS = 128), 268 plan entries (> MAX_PLAN_ENTRIES = 64).
-    mutable common68: [|ft|::SchemaFieldSpec; 68];
-    mutable cases40: [|ft|::SchemaCaseSpec; 40];
-    mutable payloads160: [|ft|::SchemaFieldSpec; 160];
-    mutable entries268: [|ft|::ReturnedPlanEntry; 268];
+    mutable common68: [|tagged|::SchemaFieldSpec; 68];
+    mutable schema_case_specification_buffer: [|tagged|::SchemaCaseSpec; 40];
+    mutable payloads160: [|tagged|::SchemaFieldSpec; 160];
+    mutable entries268: [|tagged|::ReturnedPlanEntry; 268];
 
     fill_common68_reverse(@mutable common68[..], 0u64);
-    fill_cases40_reverse(@mutable cases40[..], 0u64);
+    fill_cases40_reverse(@mutable schema_case_specification_buffer[..], 0u64);
     fill_payloads160_reverse(@mutable payloads160[..], 0u64);
     fill_entries268_reverse(@mutable entries268[..], 0u64);
 
-    mutable tags_scratch: [|ft|::KeyValuePair; 40];
-    mutable offsets_scratch: [|ft|::KeyValuePair; 228];
+    mutable tags_scratch: [|tagged|::KeyValuePair; 40];
+    mutable offsets_scratch: [|tagged|::KeyValuePair; 228];
     mutable used_tags_scratch: [bool8; 40];
     mutable used_offsets_scratch: [bool8; 228];
     mutable field_order_scratch: [u64; 68];
@@ -485,12 +485,12 @@ public machine test_unbounded_tagged_sum_layout_slices()
     dirty_bools(@mutable used_tags_scratch[..], 0u64);
     dirty_bools(@mutable used_offsets_scratch[..], 0u64);
 
-    let plan: |ft|::ReturnedPlanHeader = |ft|::ReturnedPlanHeader { size: 88u64, align: 4u64, entry_count: 268u64 };
-    let outcome: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout_slice(
+    let plan: |tagged|::ReturnedPlanHeader = |tagged|::ReturnedPlanHeader { size: 88u64, align: 4u64, entry_count: 268u64 };
+    let outcome: |tagged|::TaggedSumOutcome = |tagged|::resolve_tagged_sum_layout_slice(
         plan,
         @entries268[..],
         @common68[..],
-        @cases40[..],
+        @schema_case_specification_buffer[..],
         @payloads160[..],
         @mutable tags_scratch[..],
         @mutable offsets_scratch[..],
@@ -504,7 +504,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(outcome.error == |ft|::FIXED_TAGGED_ERR_NONE);
+    require_true(outcome.error == |tagged|::FIXED_TAGGED_ERR_NONE);
     require_true(outcome.common_count == 68u64 && outcome.case_count == 40u64 && outcome.payload_count == 160u64);
     // Semantic declaration order restored: common[0] -> offset 4, common[67] -> offset 71.
     require_true(out_common[0u64].offset == 4u64 && out_common[67u64].offset == 71u64);
@@ -515,11 +515,11 @@ public machine test_unbounded_tagged_sum_layout_slices()
     require_true(out_payloads[156u64].offset == 72u64 && out_payloads[159u64].offset == 84u64);
 
     // Fail-closed twin 1: undersized tags_scratch (39 < 40) -> FIXED_TAGGED_ERR_CAPACITY.
-    let r_cap_tags: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout_slice(
+    let r_cap_tags: |tagged|::TaggedSumOutcome = |tagged|::resolve_tagged_sum_layout_slice(
         plan,
         @entries268[..],
         @common68[..],
-        @cases40[..],
+        @schema_case_specification_buffer[..],
         @payloads160[..],
         @mutable tags_scratch[0u64..39u64],
         @mutable offsets_scratch[..],
@@ -533,14 +533,14 @@ public machine test_unbounded_tagged_sum_layout_slices()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r_cap_tags.error == |ft|::FIXED_TAGGED_ERR_CAPACITY);
+    require_true(r_cap_tags.error == |tagged|::FIXED_TAGGED_ERR_CAPACITY);
 
     // Fail-closed twin 2: undersized case_order_scratch (39 < 40) -> FIXED_TAGGED_ERR_CAPACITY.
-    let r_cap_order: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout_slice(
+    let r_cap_order: |tagged|::TaggedSumOutcome = |tagged|::resolve_tagged_sum_layout_slice(
         plan,
         @entries268[..],
         @common68[..],
-        @cases40[..],
+        @schema_case_specification_buffer[..],
         @payloads160[..],
         @mutable tags_scratch[..],
         @mutable offsets_scratch[..],
@@ -554,15 +554,15 @@ public machine test_unbounded_tagged_sum_layout_slices()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r_cap_order.error == |ft|::FIXED_TAGGED_ERR_CAPACITY);
+    require_true(r_cap_order.error == |tagged|::FIXED_TAGGED_ERR_CAPACITY);
 
     // Fail-closed twin 3: payload on case 39 overlapping tag at offset 0 -> TAGGED_ERR_OVERLAPPING_FIELDS.
-    entries268[0u64] = |ft|::returned_at_entry(5000u64 + 159u64, 0u64);
-    let r_ov: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout_slice(
+    entries268[0u64] = |tagged|::returned_at_entry(5000u64 + 159u64, 0u64);
+    let r_ov: |tagged|::TaggedSumOutcome = |tagged|::resolve_tagged_sum_layout_slice(
         plan,
         @entries268[..],
         @common68[..],
-        @cases40[..],
+        @schema_case_specification_buffer[..],
         @payloads160[..],
         @mutable tags_scratch[..],
         @mutable offsets_scratch[..],
@@ -579,7 +579,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
     require_true(r_ov.error == |tagged_geom|::TAGGED_ERR_OVERLAPPING_FIELDS);
 
     machine fill_common68_reverse(
-        destination: @mutable [|ft|::SchemaFieldSpec],
+        destination: @mutable [|tagged|::SchemaFieldSpec],
         index: u64
     )
         requires destination.length == 68u64 && index <= 68u64
@@ -589,14 +589,14 @@ public machine test_unbounded_tagged_sum_layout_slices()
             true -> {},
             false -> {
                 let position: u64 = 67u64 - index;
-                destination[index] = |ft|::schema_field_spec(1000u64 + position, position, 1u64, 1u64);
+                destination[index] = |tagged|::schema_field_spec(1000u64 + position, position, 1u64, 1u64);
                 fill_common68_reverse(destination, index + 1u64)
             }
         };
     }
 
     machine fill_cases40_reverse(
-        destination: @mutable [|ft|::SchemaCaseSpec],
+        destination: @mutable [|tagged|::SchemaCaseSpec],
         index: u64
     )
         requires destination.length == 40u64 && index <= 40u64
@@ -606,14 +606,14 @@ public machine test_unbounded_tagged_sum_layout_slices()
             true -> {},
             false -> {
                 let ord: u64 = 39u64 - index;
-                destination[index] = |ft|::schema_case_spec(2000u64 + ord, ord, ord * 4u64, 4u64);
+                destination[index] = |tagged|::schema_case_spec(2000u64 + ord, ord, ord * 4u64, 4u64);
                 fill_cases40_reverse(destination, index + 1u64)
             }
         };
     }
 
     machine fill_payloads160_reverse(
-        destination: @mutable [|ft|::SchemaFieldSpec],
+        destination: @mutable [|tagged|::SchemaFieldSpec],
         index: u64
     )
         requires destination.length == 160u64 && index <= 160u64
@@ -625,14 +625,14 @@ public machine test_unbounded_tagged_sum_layout_slices()
                 let case_ord: u64 = index / 4u64;
                 let local_rev: u64 = 3u64 - (index % 4u64);
                 let global_id: u64 = case_ord * 4u64 + local_rev;
-                destination[index] = |ft|::schema_field_spec(5000u64 + global_id, local_rev, 4u64, 4u64);
+                destination[index] = |tagged|::schema_field_spec(5000u64 + global_id, local_rev, 4u64, 4u64);
                 fill_payloads160_reverse(destination, index + 1u64)
             }
         };
     }
 
     machine fill_entries268_reverse(
-        destination: @mutable [|ft|::ReturnedPlanEntry],
+        destination: @mutable [|tagged|::ReturnedPlanEntry],
         index: u64
     )
         requires destination.length == 268u64 && index <= 268u64
@@ -644,18 +644,18 @@ public machine test_unbounded_tagged_sum_layout_slices()
                 match index < 160u64 {
                     true -> {
                         let global_id: u64 = 159u64 - index;
-                        let local_pos: u64 = global_id % 4u64;
-                        destination[index] = |ft|::returned_at_entry(5000u64 + global_id, 72u64 + local_pos * 4u64);
+                        let local_position: u64 = global_id % 4u64;
+                        destination[index] = |tagged|::returned_at_entry(5000u64 + global_id, 72u64 + local_position * 4u64);
                     },
                     false ->
                         match index < 228u64 {
                             true -> {
-                                let common_pos: u64 = 227u64 - index;
-                                destination[index] = |ft|::returned_at_entry(1000u64 + common_pos, 4u64 + common_pos);
+                                let common_position: u64 = 227u64 - index;
+                                destination[index] = |tagged|::returned_at_entry(1000u64 + common_position, 4u64 + common_position);
                             },
                             false -> {
                                 let case_ord: u64 = 267u64 - index;
-                                destination[index] = |ft|::returned_case_tag_entry(2000u64 + case_ord, 0u64, 8u64, 100u64 + case_ord);
+                                destination[index] = |tagged|::returned_case_tag_entry(2000u64 + case_ord, 0u64, 8u64, 100u64 + case_ord);
                             }
                         }
                 };

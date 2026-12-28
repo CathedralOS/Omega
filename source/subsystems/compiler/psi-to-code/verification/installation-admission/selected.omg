@@ -270,40 +270,40 @@ machine intersect_preds_iter(
     doms: @[u64],
     reach_mask: u64,
     target: u64,
-    pred_idx: u64,
+    pred_index: u64,
     accumulator: u64
 ) -> u64
     requires
     blocks.length <= 64u64 &&
-    blocks.length <= doms.length && pred_idx <=
+    blocks.length <= doms.length && pred_index <=
     blocks.length
     terminates by
-    blocks.length - pred_idx
+    blocks.length - pred_index
 {
-    let outcome: u64 = match (pred_idx >= blocks.length) {
+    let outcome: u64 = match (pred_index >= blocks.length) {
         true -> accumulator,
         false -> {
-            let p_bit: u64 = bit_for_block(pred_idx);
+            let p_bit: u64 = bit_for_block(pred_index);
             match ((reach_mask & p_bit) == 0u64) {
-                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, accumulator),
+                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_index + 1u64, accumulator),
                 false -> {
-                    let pb: BlockSpec = blocks[pred_idx];
+                    let pb: BlockSpec = blocks[pred_index];
                     let s_start: u64 = pb.succ_start;
                     let s_len: u64 = pb.succ_len;
                     match (s_start > succs.length) {
-                        true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, accumulator),
+                        true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_index + 1u64, accumulator),
                         false -> {
                             match (s_len > succs.length - s_start) {
-                                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, accumulator),
+                                true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_index + 1u64, accumulator),
                                 false -> {
                                     let is_pred: bool8 = block_has_succ_iter(succs, s_start, s_len, target, 0u64);
                                     let next_acc: u64 = match is_pred {
                                         true -> {
-                                            accumulator & doms[pred_idx]
+                                            accumulator & doms[pred_index]
                                         },
                                         false -> accumulator
                                     };
-                                    intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, next_acc)
+                                    intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_index + 1u64, next_acc)
                                 }
                             }
                         }
@@ -495,13 +495,13 @@ machine find_owner_bsearch(
             match (half <= span_m1 && half < owners.length - low) {
                 false -> 18446744073709551615u64,
                 true -> {
-                    let mid: u64 = low + half;
-                    let current: InstructionOwner = owners[mid];
+                    let midpoint: u64 = low + half;
+                    let current: InstructionOwner = owners[midpoint];
                     match (owner_eq(current, target)) {
-                        true -> mid,
+                        true -> midpoint,
                         false -> {
                             match (owner_lt(current, target)) {
-                                true -> find_owner_bsearch(owners, target, mid + 1u64, span_m1 - half),
+                                true -> find_owner_bsearch(owners, target, midpoint + 1u64, span_m1 - half),
                                 false -> find_owner_bsearch(owners, target, low, half)
                             }
                         }

@@ -1775,8 +1775,8 @@ mod element_view_hardening_tests {
     fn write_element_view_scalar_enforces_domain_guest_storage_and_provenance_invalidation() {
         let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let u8_scalar = ScalarType::Integer(u8_type);
-        let record_ty = StructuralTypeId::new(1).unwrap();
-        let array_ty = StructuralTypeId::new(2).unwrap();
+        let record_type = StructuralTypeId::new(1).unwrap();
+        let array_type = StructuralTypeId::new(2).unwrap();
         let field_id = StructuralFieldId::new(1).unwrap();
         let field_name = TerminalIdentityIndex(1);
 
@@ -1790,7 +1790,7 @@ mod element_view_hardening_tests {
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: Default::default(),
-                id: record_ty,
+                id: record_type,
                 identity: Default::default(),
                 quotient_carrier: None,
                 owns_linear_claim: false,
@@ -1819,7 +1819,7 @@ mod element_view_hardening_tests {
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: Default::default(),
-                id: array_ty,
+                id: array_type,
                 identity: Default::default(),
                 quotient_carrier: None,
                 owns_linear_claim: false,
@@ -1829,7 +1829,7 @@ mod element_view_hardening_tests {
                 has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 shape: StructuralTypeShape::FixedArray {
-                    element: record_ty,
+                    element: record_type,
                     length: ArrayExtent::Literal(1),
                 },
                 scalar_restriction: None,
@@ -1844,7 +1844,7 @@ mod element_view_hardening_tests {
             None,
         )
         .unwrap();
-        let collection = TerminalStructuralValue::minted(10, array_ty, Vec::new());
+        let collection = TerminalStructuralValue::minted(10, array_type, Vec::new());
         let element_parent = StructuralRuntimePlace {
             opaque_identity: 10,
             path: vec![StructuralPathSegment::FixedIndex(0)],

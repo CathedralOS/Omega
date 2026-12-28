@@ -844,32 +844,32 @@ public machine scalar_type_to_wire(
 }
 
 public machine write_value_decl(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     value: ScalarValue
 ) -> |codec_bytes|::WriteResult {
-    |row_writer|::write_value_decl(out, offset, value)
+    |row_writer|::write_value_decl(output_bytes, offset, value)
 }
 
 public machine write_block(
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     rows: @[ScalarOperation],
     arguments: @[u64],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     block: ScalarBlock,
     guard: BooleanGuard
 ) -> |codec_bytes|::WriteResult {
-    |row_writer|::write_block(params, rows, arguments, out, offset, block, guard)
+    |row_writer|::write_block(parameters, rows, arguments, output_bytes, offset, block, guard)
 }
 
 public machine write_operation(
     arguments: @[u64],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     operation: ScalarOperation
 ) -> |codec_bytes|::WriteResult {
-    |row_writer|::write_operation(arguments, out, offset, operation)
+    |row_writer|::write_operation(arguments, output_bytes, offset, operation)
 }
 
 // Wide constants carry both words independently of call and proof IDs.
@@ -884,23 +884,23 @@ public machine integer_constant(
 }
 
 public machine write_integer_constant(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     operation: ScalarOperation
 ) -> |codec_bytes|::WriteResult {
-    |row_writer|::write_integer_constant(out, offset, operation)
+    |row_writer|::write_integer_constant(output_bytes, offset, operation)
 }
 
 // Erased arguments are empty. Unit calls also carry empty structural
 // argument and claim transfer lists before the requirement IDs.
 public machine write_call_tail(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     prefix: |codec_bytes|::WriteResult,
     unit_call: bool8,
     ids: |conditions|::Obligations,
     mask: u8
 ) -> |codec_bytes|::WriteResult {
-    |row_writer|::write_call_tail(out, prefix, unit_call, ids, mask)
+    |row_writer|::write_call_tail(output_bytes, prefix, unit_call, ids, mask)
 }
 
 // BlockRow integer operations with an OperationSafety site share the
@@ -1067,7 +1067,7 @@ public machine passes_arguments(
 // A comparison result remains a boolean after the owner changes.
 // Only a current comparison can establish a payload selection.
 public machine fresh_case_test(
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
     test: u64,
@@ -1076,7 +1076,7 @@ public machine fresh_case_test(
 ) -> bool8
     terminates by end
 {
-    |block_rows|::fresh_case_test(ops, records, record_rows, test, first, end)
+    |block_rows|::fresh_case_test(operations, records, record_rows, test, first, end)
 }
 
 // A zero offset means the caller supplied no records for that lane.
@@ -1128,13 +1128,13 @@ public data ResultBound [copy] {
 // the callee equation with those same caller identities substituted.
 public machine matches_result(
     table: @ScalarBlocks,
-    expr_rows: @[|conditions|::Term],
+    expression_rows: @[|conditions|::Term],
     bound: @ResultBound,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     value: u64,
     interval: |ranges|::ScalarInterval
 ) -> bool8 {
-    |contracts|::matches_result(table, expr_rows, bound, ops, value, interval)
+    |contracts|::matches_result(table, expression_rows, bound, operations, value, interval)
 }
 
 // Every normal edge must satisfy both the range and any exact equation.
@@ -1143,15 +1143,15 @@ public machine proves_normal_bound(
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    params: @[ScalarValue],
-    ops: @[ScalarOperation],
+    parameters: @[ScalarValue],
+    operations: @[ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
-    |contracts|::proves_normal_bound(bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, params, ops, arguments)
+    |contracts|::proves_normal_bound(bytes, body, table, block_rows, block_parameters, record_rows, rt_rows, rr_rows, parameters, operations, arguments)
 }
 
 public machine proves_normal_bound_with_expressions(
@@ -1159,17 +1159,31 @@ public machine proves_normal_bound_with_expressions(
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    expr_rows: @[|conditions|::Term],
-    params: @[ScalarValue],
-    ops: @[ScalarOperation],
+    expression_rows: @[|conditions|::Term],
+    parameters: @[ScalarValue],
+    operations: @[ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
     let none: [|conditions|::Comparison; 0] = [];
-    proves_normal_bound_with_facts(@none[..], bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, expr_rows, params, ops, arguments)
+    proves_normal_bound_with_facts(
+        @none[..],
+        bytes,
+        body,
+        table,
+        block_rows,
+        block_parameters,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        expression_rows,
+        parameters,
+        operations,
+        arguments
+    )
 }
 
 public machine proves_normal_bound_with_facts(
@@ -1178,13 +1192,13 @@ public machine proves_normal_bound_with_facts(
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    expr_rows: @[|conditions|::Term],
-    params: @[ScalarValue],
-    ops: @[ScalarOperation],
+    expression_rows: @[|conditions|::Term],
+    parameters: @[ScalarValue],
+    operations: @[ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
     |contracts|::proves_normal_bound_with_facts(
@@ -1193,13 +1207,13 @@ public machine proves_normal_bound_with_facts(
         body,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
-        expr_rows,
-        params,
-        ops,
+        expression_rows,
+        parameters,
+        operations,
         arguments
     )
 }
@@ -1288,17 +1302,17 @@ public machine block_index_span(
 // Loan releases have no result and leave the call as the last
 // executable operation. Linking and lowering use the same position.
 public machine final_call(
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     start: u64,
     end: u64
 ) -> u64
     terminates by end
 {
     let outcome: u64 = match {
-        start >= end || end > ops.length -> ops.length,
-        ops[end - 1].kind == |structural|::OP_RELEASE_REFERENCE -> final_call(ops, start, end - 1),
-        direct_call(ops[end - 1].kind) -> end - 1,
-        _ -> ops.length
+        start >= end || end > operations.length -> operations.length,
+        operations[end - 1].kind == |structural|::OP_RELEASE_REFERENCE -> final_call(operations, start, end - 1),
+        direct_call(operations[end - 1].kind) -> end - 1,
+        _ -> operations.length
     };
     outcome
 }
@@ -1446,10 +1460,10 @@ public machine impossible_crash_guard(
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
     body: @ScalarBodyResult,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     target: u64
 ) -> BooleanGuard {
-    |crash_guards|::impossible_crash_guard(table, block_rows, body, ops, target)
+    |crash_guards|::impossible_crash_guard(table, block_rows, body, operations, target)
 }
 
 public machine impossible_crash_guard_span(
@@ -1459,10 +1473,10 @@ public machine impossible_crash_guard_span(
     block_count: u64,
     entry_block: u64,
     operation_count: u64,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     target: u64
 ) -> BooleanGuard {
-    |crash_guards|::impossible_crash_guard_span(cases_table, block_rows, first_block, block_count, entry_block, operation_count, ops, target)
+    |crash_guards|::impossible_crash_guard_span(cases_table, block_rows, first_block, block_count, entry_block, operation_count, operations, target)
 }
 
 public machine declared_crash(
@@ -1490,12 +1504,12 @@ public machine proves_dispatch_arrival(
     owner: u64,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     body: @ScalarBodyResult,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
-    |crash_guards|::proves_dispatch_arrival(bytes, spans, owner, table, block_rows, block_params, body, ops, arguments)
+    |crash_guards|::proves_dispatch_arrival(bytes, spans, owner, table, block_rows, block_parameters, body, operations, arguments)
 }
 
 public machine proves_dispatch_arrival_with_records(
@@ -1504,12 +1518,12 @@ public machine proves_dispatch_arrival_with_records(
     owner: u64,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     locals: @|local_records|::Locals,
     body: @ScalarBodyResult,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
     |crash_guards|::proves_dispatch_arrival_with_records(
@@ -1518,30 +1532,30 @@ public machine proves_dispatch_arrival_with_records(
         owner,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         locals,
         body,
-        ops,
+        operations,
         arguments
     )
 }
 
 public machine proves_dispatch_arrival_with_ranges(
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     rr_rows: @[|inputs|::RecordResult],
     bytes: @[u8],
     spans: @[|proof_crash|::InvariantSpan],
     owner: u64,
     table: @mutable ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     locals: @|local_records|::Locals,
     body: @ScalarBodyResult,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     arguments: @[u64],
     parameter_facts: @[|conditions|::Comparison],
     first: u64,
@@ -1551,7 +1565,7 @@ public machine proves_dispatch_arrival_with_ranges(
         first > parameter_facts.length || fact_count > parameter_facts.length - first -> false,
         body.requirements.count > first || body.requirements.additional > first - body.requirements.count || body.requirements.nested > first - body.requirements.count - body.requirements.additional ->
             false,
-        !body.ok || body.operation_count > ops.length || body.parameter_count > params.length -> false,
+        !body.ok || body.operation_count > operations.length || body.parameter_count > parameters.length -> false,
         _ -> {
             // Bounds on a block parameter are induction hypotheses for its uses.
             // Every incoming argument, including the first, must still prove
@@ -1562,13 +1576,13 @@ public machine proves_dispatch_arrival_with_ranges(
                 body,
                 table,
                 block_rows,
-                block_params,
+                block_parameters,
                 record_rows,
                 rt_rows,
                 rr_rows,
                 arguments,
-                @params[..body.parameter_count],
-                @ops[..body.operation_count],
+                @parameters[..body.parameter_count],
+                @operations[..body.operation_count],
                 0
             );
             let count: u64 = match body.operation_count <= table.intervals.rows.length {
@@ -1585,13 +1599,13 @@ public machine proves_dispatch_arrival_with_ranges(
                 owner,
                 table,
                 block_rows,
-                block_params,
+                block_parameters,
                 record_rows,
                 rt_rows,
                 rr_rows,
                 locals,
                 body,
-                ops,
+                operations,
                 arguments
             )
         }
@@ -1605,13 +1619,13 @@ public machine proves_dispatch_arrival_with_rt(
     owner: u64,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     rt_rows: @[RuntimeIndex],
     body: @ScalarBodyResult,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
-    |crash_guards|::proves_dispatch_arrival_with_rt(bytes, spans, owner, table, block_rows, block_params, rt_rows, body, ops, arguments)
+    |crash_guards|::proves_dispatch_arrival_with_rt(bytes, spans, owner, table, block_rows, block_parameters, rt_rows, body, operations, arguments)
 }
 
 // A nested operand occupies leaves without allocating wire ValueIds.
@@ -1631,10 +1645,10 @@ public machine scalar_position(
 // consecutive run, but operations between calls can have their own IDs.
 public machine reserved_obligation(
     body: @ScalarBodyResult,
-    ops: @[ScalarOperation],
+    operations: @[ScalarOperation],
     id: u64
 ) -> bool8 {
-    |value_checks|::reserved_obligation(body, ops, id)
+    |value_checks|::reserved_obligation(body, operations, id)
 }
 
 // The normal result of a trapping operation uses the corresponding
@@ -1703,8 +1717,8 @@ public machine read(
     bytes: @[u8],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -1713,7 +1727,7 @@ public machine read(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -1724,8 +1738,8 @@ public machine read(
         bytes,
         start,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -1734,7 +1748,7 @@ public machine read(
         argument_start,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -1750,8 +1764,8 @@ public machine read_for_linking(
     bytes: @[u8],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -1760,7 +1774,7 @@ public machine read_for_linking(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -1771,8 +1785,8 @@ public machine read_for_linking(
         bytes,
         start,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -1781,7 +1795,7 @@ public machine read_for_linking(
         argument_start,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -1797,8 +1811,8 @@ public machine read_for_target(
     bytes: @[u8],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -1807,7 +1821,7 @@ public machine read_for_target(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -1824,8 +1838,8 @@ public machine read_for_target(
         @no_names[..],
         start,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -1834,7 +1848,7 @@ public machine read_for_target(
         argument_start,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -1854,7 +1868,7 @@ public machine read_for_target(
                 @body,
                 table,
                 @block_rows[..],
-                @block_params[..],
+                @block_parameters[..],
                 @record_rows[..],
                 @rt_rows[..],
                 @rr_rows[..],
@@ -1868,7 +1882,7 @@ public machine read_for_target(
                 @body,
                 table,
                 @block_rows[..],
-                @block_params[..],
+                @block_parameters[..],
                 @record_rows[..],
                 @rt_rows[..],
                 @rr_rows[..],
@@ -1888,8 +1902,8 @@ public machine read_with_records(
     identities: @[|names|::IdentitySlot],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -1898,7 +1912,7 @@ public machine read_with_records(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -1915,8 +1929,8 @@ public machine read_with_records(
         identities,
         start,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -1926,7 +1940,7 @@ public machine read_with_records(
         argument_start,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -1944,8 +1958,8 @@ public machine read_with_records_and_exits(
     identities: @[|names|::IdentitySlot],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -1955,7 +1969,7 @@ public machine read_with_records_and_exits(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -1972,8 +1986,8 @@ public machine read_with_records_and_exits(
         identities,
         start,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -1983,7 +1997,7 @@ public machine read_with_records_and_exits(
         argument_start,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2003,8 +2017,8 @@ public machine read_with_records_and_exits_into(
     identities: @[|names|::IdentitySlot],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2014,7 +2028,7 @@ public machine read_with_records_and_exits_into(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2040,8 +2054,8 @@ public machine read_with_records_and_exits_into(
         identities,
         start,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -2051,7 +2065,7 @@ public machine read_with_records_and_exits_into(
         argument_start,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2097,8 +2111,8 @@ public machine read_with_records_and_exits_reusing(
     identities: @[|names|::IdentitySlot],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2108,7 +2122,7 @@ public machine read_with_records_and_exits_reusing(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2194,7 +2208,7 @@ public machine read_with_records_and_exits_reusing(
     |array_reads|::reset_storage_definitions_prefix(arrays, prior_local_count);
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
     match {
-        decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
+        declaration_start >= declaration_end || declaration_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
         !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
         !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) -> {},
         !read_ranked_scc(bytes, @mutable cursor_position, @mutable body.has_ranked_scc) -> {},
@@ -2216,8 +2230,8 @@ public machine read_with_records_and_exits_reusing(
                         identities,
                         @mutable cursor_position,
                         machine_id,
-                        decl_start,
-                        decl_end,
+                        declaration_start,
+                        declaration_end,
                         parameter_types,
                         parameters,
                         operations,
@@ -2226,7 +2240,7 @@ public machine read_with_records_and_exits_reusing(
                         arguments,
                         table,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         rt_rows,
@@ -2252,8 +2266,8 @@ public machine read_with_records_and_exits_reusing(
                         identities,
                         @mutable cursor_position,
                         machine_id,
-                        decl_start,
-                        decl_end,
+                        declaration_start,
+                        declaration_end,
                         parameter_types,
                         parameters,
                         operations,
@@ -2262,7 +2276,7 @@ public machine read_with_records_and_exits_reusing(
                         arguments,
                         table,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         rt_rows,
@@ -2293,8 +2307,8 @@ machine read_body_small_formations(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2303,7 +2317,7 @@ machine read_body_small_formations(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2331,8 +2345,8 @@ machine read_body_small_formations(
         identities,
         cursor_position,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -2341,7 +2355,7 @@ machine read_body_small_formations(
         arguments,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2371,8 +2385,8 @@ machine read_body_large_formations(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2381,7 +2395,7 @@ machine read_body_large_formations(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2409,8 +2423,8 @@ machine read_body_large_formations(
         identities,
         cursor_position,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -2419,7 +2433,7 @@ machine read_body_large_formations(
         arguments,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2449,8 +2463,8 @@ machine read_body_after_formations(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2459,7 +2473,7 @@ machine read_body_after_formations(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2499,8 +2513,8 @@ machine read_body_after_formations(
                         identities,
                         cursor_position,
                         machine_id,
-                        decl_start,
-                        decl_end,
+                        declaration_start,
+                        declaration_end,
                         parameter_types,
                         parameters,
                         operations,
@@ -2509,7 +2523,7 @@ machine read_body_after_formations(
                         arguments,
                         table,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         rt_rows,
@@ -2540,8 +2554,8 @@ machine read_body_after_formations(
                         identities,
                         cursor_position,
                         machine_id,
-                        decl_start,
-                        decl_end,
+                        declaration_start,
+                        declaration_end,
                         parameter_types,
                         parameters,
                         operations,
@@ -2550,7 +2564,7 @@ machine read_body_after_formations(
                         arguments,
                         table,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         rt_rows,
@@ -2581,8 +2595,8 @@ machine read_body_after_formations(
                         identities,
                         cursor_position,
                         machine_id,
-                        decl_start,
-                        decl_end,
+                        declaration_start,
+                        declaration_end,
                         parameter_types,
                         parameters,
                         operations,
@@ -2591,7 +2605,7 @@ machine read_body_after_formations(
                         arguments,
                         table,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         rt_rows,
@@ -2626,8 +2640,8 @@ machine read_body_blocks_tiny(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2636,7 +2650,7 @@ machine read_body_blocks_tiny(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2667,8 +2681,8 @@ machine read_body_blocks_tiny(
         identities,
         cursor_position,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -2677,7 +2691,7 @@ machine read_body_blocks_tiny(
         arguments,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2710,8 +2724,8 @@ machine read_body_blocks_small(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2720,7 +2734,7 @@ machine read_body_blocks_small(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2753,8 +2767,8 @@ machine read_body_blocks_small(
         identities,
         cursor_position,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -2763,7 +2777,7 @@ machine read_body_blocks_small(
         arguments,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2796,8 +2810,8 @@ machine read_body_blocks_large(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2806,7 +2820,7 @@ machine read_body_blocks_large(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2839,8 +2853,8 @@ machine read_body_blocks_large(
         identities,
         cursor_position,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -2849,7 +2863,7 @@ machine read_body_blocks_large(
         arguments,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2886,8 +2900,8 @@ public machine read_with_records_and_exits_reusing_with_scratch(
     identities: @[|names|::IdentitySlot],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -2897,7 +2911,7 @@ public machine read_with_records_and_exits_reusing_with_scratch(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -2940,8 +2954,8 @@ public machine read_with_records_and_exits_reusing_with_scratch(
         identities,
         start,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -2951,7 +2965,7 @@ public machine read_with_records_and_exits_reusing_with_scratch(
         argument_start,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -2993,8 +3007,8 @@ machine read_with_arrival_facts(
     identities: @[|names|::IdentitySlot],
     start: u64,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -3004,7 +3018,7 @@ machine read_with_arrival_facts(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -3048,7 +3062,7 @@ machine read_with_arrival_facts(
     let initial_runtime_indices_count: u64 = table.runtime_indices.count;
     let initial_record_results_count: u64 = table.record_results.count;
     let initial_count: u64 = table.count;
-    let initial_param_count: u64 = table.param_count;
+    let initial_parameter_count: u64 = table.param_count;
     let initial_cases_count: u64 = table.cases.count;
     let initial_cases_used: u64 = table.cases.used;
     let initial_records_count: u64 = table.records.count;
@@ -3133,7 +3147,7 @@ machine read_with_arrival_facts(
     mutable tail_owner_edge: u64 = 0u64;
     mutable runtime_count: u64 = 0u64;
     match {
-        decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
+        declaration_start >= declaration_end || declaration_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
         !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
         !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) -> {},
         !read_ranked_scc(bytes, @mutable cursor_position, @mutable body.has_ranked_scc) -> {},
@@ -3154,8 +3168,8 @@ machine read_with_arrival_facts(
                 identities,
                 @mutable cursor_position,
                 machine_id,
-                decl_start,
-                decl_end,
+                declaration_start,
+                declaration_end,
                 parameter_types,
                 parameters,
                 operations,
@@ -3164,7 +3178,7 @@ machine read_with_arrival_facts(
                 arguments,
                 table,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 rt_rows,
@@ -3221,7 +3235,7 @@ machine read_with_arrival_facts(
             table.runtime_indices.count = initial_runtime_indices_count;
             table.record_results.count = initial_record_results_count;
             table.count = initial_count;
-            table.param_count = initial_param_count;
+            table.param_count = initial_parameter_count;
             table.cases.count = initial_cases_count;
             table.cases.used = initial_cases_used;
             table.records.count = initial_records_count;
@@ -3236,8 +3250,8 @@ machine read_with_arrival_facts(
                 identities,
                 start,
                 machine_id,
-                decl_start,
-                decl_end,
+                declaration_start,
+                declaration_end,
                 parameter_types,
                 parameters,
                 operations,
@@ -3247,7 +3261,7 @@ machine read_with_arrival_facts(
                 argument_start,
                 table,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 rt_rows,
@@ -3287,8 +3301,8 @@ machine read_body_blocks_core(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -3297,7 +3311,7 @@ machine read_body_blocks_core(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -3337,8 +3351,8 @@ machine read_body_blocks_core(
         identities,
         cursor_position,
         machine_id,
-        decl_start,
-        decl_end,
+        declaration_start,
+        declaration_end,
         parameter_types,
         parameters,
         operations,
@@ -3347,7 +3361,7 @@ machine read_body_blocks_core(
         arguments,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -3423,8 +3437,8 @@ machine read_body_blocks_core_with_flow(
     identities: @[|names|::IdentitySlot],
     cursor_position: @mutable |cursor|::Cursor,
     machine_id: u64,
-    decl_start: u64,
-    decl_end: u64,
+    declaration_start: u64,
+    declaration_end: u64,
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
@@ -3433,7 +3447,7 @@ machine read_body_blocks_core_with_flow(
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     block_rows: @mutable [ScalarBlock],
-    block_params: @mutable [ScalarValue],
+    block_parameters: @mutable [ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [RuntimeIndex],
@@ -3468,12 +3482,12 @@ machine read_body_blocks_core_with_flow(
     body: @mutable ScalarBodyResult
 ) {
     match {
-        !|block_rows|::read_blocks(qualifications, locals, bytes, cursor_position, operations, sites, arguments, table, block_rows, block_params, block_literals, record_rows, rt_rows, rr_rows, domain_rows, route_rows, block_transfers, body) -> {},
+        !|block_rows|::read_blocks(qualifications, locals, bytes, cursor_position, operations, sites, arguments, table, block_rows, block_parameters, block_literals, record_rows, rt_rows, rr_rows, domain_rows, route_rows, block_transfers, body) -> {},
         !|formations|::matches_external_exit_edges(@block_rows[..], body, exit_edges, 0) -> {},
         locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count -> {},
         !|sets|::empty(locals.roots) -> {},
         locals.ordered && !|block_rows|::ordered_homes(@block_rows[..], body.first_block, body.entry_block, body.block_count) -> {},
-        !|signatures|::signature(native_admission, operations, qualifications, contract, bytes, identities, cursor_position, decl_start, decl_end, parameter_types, parameters, @table.records, @record_rows[..], @mutable table.selections, selection_rows, locals, records, body) -> {},
+        !|signatures|::signature(native_admission, operations, qualifications, contract, bytes, identities, cursor_position, declaration_start, declaration_end, parameter_types, parameters, @table.records, @record_rows[..], @mutable table.selections, selection_rows, locals, records, body) -> {},
         !native_admission && (body.has_guarded_call || !|crash_routes|::unconditional(body.routes)) -> {},
         !prepare_flow_dispatch(table, block_rows, body, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, use_flow_scratch) -> {},
         (locals.count != 0 && body.cyclic && !|local_records|::cyclic_safe_locals(locals)) -> {},
@@ -3481,18 +3495,18 @@ machine read_body_blocks_core_with_flow(
         runtime_count > runtime_ids.length || !|formations|::matches_runtime_sites(@operations[..body.operation_count], @runtime_ids[..runtime_count], 0, 0, native_admission) -> {},
         !|contracts|::begin_clauses(bytes, cursor_position, @mutable body.result_bound) -> {},
         locals.count != 0 && !|array_reads|::define_array_parameters(@block_rows[..], body, locals, arrays, locals.count) -> {},
-        locals.count != 0 && !|array_reads|::check_array_reads(parameters, table, @block_rows[..], @block_params[..], @record_rows[..], rt_rows, @rr_rows[..], @block_transfers[..], body, @mutable operations[..body.operation_count], arrays, 0) -> {},
+        locals.count != 0 && !|array_reads|::check_array_reads(parameters, table, @block_rows[..], @block_parameters[..], @record_rows[..], rt_rows, @rr_rows[..], @block_transfers[..], body, @mutable operations[..body.operation_count], arrays, 0) -> {},
         !|policies|::resolve(bytes, identities, qualifications, machine_id, bindings) -> {},
-        !|value_checks|::check_values_with_scratch(bindings, bytes, locals, table, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], @block_transfers[..], body, parameters, operations, arguments, native_admission, definitions, 0) -> {},
+        !|value_checks|::check_values_with_scratch(bindings, bytes, locals, table, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], @rr_rows[..], @block_transfers[..], body, parameters, operations, arguments, native_admission, definitions, 0) -> {},
         !|policies|::complete(bindings) -> {},
         !|frames|::check_forwarded_loans(locals, body, @block_rows[..], record_rows, @operations[..body.operation_count]) -> {},
         body.call_obligation_count != 0 && !|sets|::empty(body.layout.byte_views) && !|byte_views|::bind_arguments(locals, table, @block_rows[..], record_rows, body, @mutable operations[..body.operation_count], body.operation_count) -> {},
-        !|contracts|::normal_clauses(locals, table, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], @block_transfers[..], arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], bytes, cursor_position, body, flow_stack) -> {},
-        qualifications.has_issuance && !|issuance|::valid(bytes, invariant, qualifications, machine_id, bindings, locals, body, block_rows, block_params, @operations[..]) -> {},
+        !|contracts|::normal_clauses(locals, table, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], @rr_rows[..], @block_transfers[..], arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], bytes, cursor_position, body, flow_stack) -> {},
+        qualifications.has_issuance && !|issuance|::valid(bytes, invariant, qualifications, machine_id, bindings, locals, body, block_rows, block_parameters, @operations[..]) -> {},
         !|row_fields|::count_is(bytes, cursor_position, 0) -> {},
         tail_count != 0 && body.layout.parameters.span.count != 0 && !|local_records|::cyclic_safe_locals(locals) -> {},
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> {},
-        !|formations|::validate_tails_slices_with_records(table, @block_rows[..], @block_params[..], @record_rows[..], @block_transfers[..], body, parameters, tail_edges, tail_callees, tail_count, tail_owner_edge, machine_id, heads) -> {},
+        !|formations|::validate_tails_slices_with_records(table, @block_rows[..], @block_parameters[..], @record_rows[..], @block_transfers[..], body, parameters, tail_edges, tail_callees, tail_count, tail_owner_edge, machine_id, heads) -> {},
         _ -> {
             match locals.count != 0 {
                 true -> |array_reads|::copy_frame_required_prefix(@arrays.storage[..], @mutable body.layout.frame_required[..], locals.count),
@@ -3506,16 +3520,16 @@ machine read_body_blocks_core_with_flow(
 }
 
 public machine signature_matches(
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     row: ScalarBlock,
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     count: u64,
     index: u64
 ) -> bool8
     requires index <= count
     terminates by count - index
 {
-    |formations|::signature_matches(block_params, row, params, count, index)
+    |formations|::signature_matches(block_parameters, row, parameters, count, index)
 }
 
 // Proof calls follow block order. Rust lower.rs orders formations by
@@ -3534,12 +3548,12 @@ public machine call_at(
     callee: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    params: @[ScalarValue],
-    ops: @[ScalarOperation],
+    parameters: @[ScalarValue],
+    operations: @[ScalarOperation],
     expected: @[ScalarValue],
     arguments: @[u64],
     op_index: u64,
@@ -3551,12 +3565,12 @@ public machine call_at(
         callee,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
-        params,
-        ops,
+        parameters,
+        operations,
         expected,
         arguments,
         op_index,
@@ -3570,14 +3584,14 @@ public machine call_at_with_pools(
     callee: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     selection_rows: @[|callbacks|::Selection],
     route_rows: @[|crash_routes|::RoutePredicates],
-    params: @[ScalarValue],
-    ops: @[ScalarOperation],
+    parameters: @[ScalarValue],
+    operations: @[ScalarOperation],
     expected: @[ScalarValue],
     arguments: @[u64],
     op_index: u64,
@@ -3589,14 +3603,14 @@ public machine call_at_with_pools(
         callee,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
         selection_rows,
         route_rows,
-        params,
-        ops,
+        parameters,
+        operations,
         expected,
         arguments,
         op_index,
@@ -3615,14 +3629,14 @@ public machine call_at_with_scratch(
     callee: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     selection_rows: @[|callbacks|::Selection],
     route_rows: @[|crash_routes|::RoutePredicates],
-    params: @[ScalarValue],
-    ops: @[ScalarOperation],
+    parameters: @[ScalarValue],
+    operations: @[ScalarOperation],
     expected: @[ScalarValue],
     arguments: @[u64],
     op_index: u64,
@@ -3639,14 +3653,14 @@ public machine call_at_with_scratch(
         callee,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
         selection_rows,
         route_rows,
-        params,
-        ops,
+        parameters,
+        operations,
         expected,
         arguments,
         op_index,
@@ -3661,12 +3675,12 @@ public machine result_interval(
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     arguments: @[u64],
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     prior: @[ScalarOperation],
     operation: ScalarOperation
 ) -> |ranges|::ScalarInterval {
@@ -3676,12 +3690,12 @@ public machine result_interval(
         body,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
         arguments,
-        params,
+        parameters,
         prior,
         prior,
         operation
@@ -3696,12 +3710,12 @@ public machine result_interval_at(
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     arguments: @[u64],
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     operations: @[ScalarOperation],
     index: u64
 ) -> |ranges|::ScalarInterval {
@@ -3713,12 +3727,12 @@ public machine result_interval_at(
                 body,
                 table,
                 block_rows,
-                block_params,
+                block_parameters,
                 record_rows,
                 rt_rows,
                 rr_rows,
                 arguments,
-                params,
+                parameters,
                 operations,
                 @operations[..index],
                 operations[index]
@@ -3729,19 +3743,19 @@ public machine result_interval_at(
 
 public machine literal_range(
     bits: u64,
-    ty: ScalarType
+    scalar_type: ScalarType
 ) -> |ranges|::ScalarInterval {
-    |range_evidence|::literal_range(bits, ty)
+    |range_evidence|::literal_range(bits, scalar_type)
 }
 
 public machine direct_range(
     caller: @|conditions|::Conditions,
     intervals: @[|ranges|::ScalarInterval],
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     prior: @[ScalarOperation],
     id: u64
 ) -> |ranges|::ScalarInterval {
-    |range_evidence|::direct_range(caller, intervals, params, prior, id)
+    |range_evidence|::direct_range(caller, intervals, parameters, prior, id)
 }
 
 // Trace only unambiguous incoming edges. A Boolean block parameter can
@@ -3750,7 +3764,7 @@ public machine direct_range(
 public machine guarded_range(
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     body: @ScalarBodyResult,
     prior: @[ScalarOperation],
     arguments: @[u64],
@@ -3758,14 +3772,14 @@ public machine guarded_range(
     id: u64,
     initial: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
-    |range_evidence|::guarded_range(table, block_rows, block_params, body, prior, arguments, block, id, initial)
+    |range_evidence|::guarded_range(table, block_rows, block_parameters, body, prior, arguments, block, id, initial)
 }
 
 public machine guarded_range_span(
     cases_table: @|cases|::Table,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
-    param_count: u64,
+    block_parameters: @[ScalarValue],
+    parameter_count: u64,
     first_block: u64,
     block_count: u64,
     entry_block: u64,
@@ -3778,8 +3792,8 @@ public machine guarded_range_span(
     |range_evidence|::guarded_range_span(
         cases_table,
         block_rows,
-        block_params,
-        param_count,
+        block_parameters,
+        parameter_count,
         first_block,
         block_count,
         entry_block,
@@ -3793,22 +3807,22 @@ public machine guarded_range_span(
 
 public machine term_range(
     term: |conditions|::Term,
-    ty: ScalarType,
+    scalar_type: ScalarType,
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
-    block_params: @[ScalarValue],
+    block_parameters: @[ScalarValue],
     caller: @ScalarBodyResult,
     arguments: @[u64],
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     prior: @[ScalarOperation]
 ) -> |ranges|::ScalarInterval {
-    |range_evidence|::term_range(term, ty, table, block_rows, block_params, caller, arguments, params, prior)
+    |range_evidence|::term_range(term, scalar_type, table, block_rows, block_parameters, caller, arguments, parameters, prior)
 }
 
 // Requirements and result equations use the same formal-to-actual binding.
 public machine substitute(
     term: |conditions|::Term,
-    params: @[ScalarValue],
+    parameters: @[ScalarValue],
     args: @[u64],
     table: @ScalarBlocks,
     block_rows: @[ScalarBlock],
@@ -3820,5 +3834,5 @@ public machine substitute(
     inputs: |inputs|::Span,
     prior: @[ScalarOperation]
 ) -> |conditions|::Term {
-    |call_linking|::substitute(term, params, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior)
+    |call_linking|::substitute(term, parameters, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior)
 }

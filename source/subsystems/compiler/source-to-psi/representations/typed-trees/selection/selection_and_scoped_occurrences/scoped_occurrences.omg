@@ -38,14 +38,15 @@ machine probe_chain_loop(
             match link == 0u32 {
                 true -> ChainProbe { found: false, has_tail: has_last, tail_idx: last_idx },
                 false -> {
-                    let row_idx: u64 = (link - 1u32) as u64;
-                    match row_idx < rows_len {
+                    let row_index: u64 = (link - 1u32) as u64;
+                    match row_index < rows_len {
                         false -> ChainProbe { found: false, has_tail: has_last, tail_idx: last_idx },
                         true -> {
-                            let row: ScopedOccurrenceRow = rows[row_idx];
+                            let row: ScopedOccurrenceRow = rows[row_index];
                             match row.owner_index == owner_index && row.owner_gen == owner_gen && row.ref_index == ref_index && row.ref_gen == ref_gen {
-                                true -> ChainProbe { found: true, has_tail: true, tail_idx: row_idx },
-                                false -> probe_chain_loop(rows, rows_len, row.next, owner_index, owner_gen, ref_index, ref_gen, true, row_idx, remaining - 1u64)
+                                true -> ChainProbe { found: true, has_tail: true, tail_idx: row_index },
+                                false ->
+                                    probe_chain_loop(rows, rows_len, row.next, owner_index, owner_gen, ref_index, ref_gen, true, row_index, remaining - 1u64)
                             }
                         }
                     }
@@ -86,8 +87,8 @@ public machine scoped_insert(
                                 ref_gen: ref_gen,
                                 next: 0u32
                             };
-                            let next_len: u64 = rows_len + 1u64;
-                            let appended: u32 = next_len as u32;
+                            let next_length: u64 = rows_len + 1u64;
+                            let appended: u32 = next_length as u32;
                             match probe.has_tail {
                                 false -> {
                                     heads[slot] = appended;
@@ -107,7 +108,7 @@ public machine scoped_insert(
                                         }
                                     }
                             };
-                            InsertOutcome { inserted: true, rows_len: next_len }
+                            InsertOutcome { inserted: true, rows_len: next_length }
                         }
                     }
             }
@@ -134,11 +135,11 @@ machine count_owners_loop(
             match link == 0u32 {
                 true -> accumulator,
                 false -> {
-                    let row_idx: u64 = (link - 1u32) as u64;
-                    match row_idx < rows_len {
+                    let row_index: u64 = (link - 1u32) as u64;
+                    match row_index < rows_len {
                         false -> accumulator,
                         true -> {
-                            let row: ScopedOccurrenceRow = rows[row_idx];
+                            let row: ScopedOccurrenceRow = rows[row_index];
                             let next_acc: u64 = match row.ref_index == ref_index && row.ref_gen == ref_gen {
                                 true ->
                                     match accumulator < rows_len {

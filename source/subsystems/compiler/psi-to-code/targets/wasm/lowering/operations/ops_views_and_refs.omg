@@ -9,8 +9,8 @@
 // - `LocalTee`-optimized byte-sequence literal descriptor emission
 // - Zero-scratch stack-direct reference store (`EstablishReference`)
 
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use lowering/atomics_and_memory64.omg as am;
+use {native_abstract_operations}/abstract_operation_program.omg;
+use lowering/atomics_and_memory64.omg;
 
 public const INT_CMP_EQUAL: u8 = 0u8;
 public const INT_CMP_LESS_THAN: u8 = 1u8;
@@ -48,29 +48,29 @@ public data ViewIndexRequest [copy] {
 }
 
 machine fail_stream(
-    text: |am|::EmitStreamResult
-) -> |am|::EmitStreamResult
+    text: |atomics_and_memory64|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     ensures !result.ok && result.count == text.count
 {
-    |am|::EmitStreamResult { ok: false, count: text.count }
+    |atomics_and_memory64|::EmitStreamResult { ok: false, count: text.count }
 }
 
 machine push_op(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult,
-    operation: |am|::WasmOp
-) -> |am|::EmitStreamResult
-    requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length
+    output_operations: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult,
+    operation: |atomics_and_memory64|::WasmOp
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires text.count <= output_operations.length
+    ensures result.count <= output_operations.length
 {
-    let outcome: |am|::EmitStreamResult = match !text.ok {
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match !text.ok {
         true -> text,
         false -> {
-            match text.count < out_ops.length {
+            match text.count < output_operations.length {
                 false -> fail_stream(text),
                 true -> {
-                    out_ops[text.count] = operation;
-                    |am|::EmitStreamResult { ok: true, count: text.count + 1u64 }
+                    output_operations[text.count] = operation;
+                    |atomics_and_memory64|::EmitStreamResult { ok: true, count: text.count + 1u64 }
                 }
             }
         }
@@ -79,78 +79,86 @@ machine push_op(
 }
 
 machine emit_addr_const(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult,
+    output_operations: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult,
     value: u64,
     is_memory64: bool8
-) -> |am|::EmitStreamResult
-    requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires text.count <= output_operations.length
+    ensures result.count <= output_operations.length
 {
-    let outcome: |am|::EmitStreamResult = match is_memory64 {
-        true -> push_op(out_ops, text, |am|::wasm_op_i64(|am|::OP_I64_CONST, value)),
-        false -> push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32))
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match is_memory64 {
+        true -> push_op(output_operations, text, |atomics_and_memory64|::wasm_op_i64(|atomics_and_memory64|::OP_I64_CONST, value)),
+        false -> push_op(output_operations, text, |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32))
     };
     outcome
 }
 
 machine emit_addr_add(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult,
+    output_operations: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult,
     is_memory64: bool8
-) -> |am|::EmitStreamResult
-    requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires text.count <= output_operations.length
+    ensures result.count <= output_operations.length
 {
-    let op_k: u8 = match is_memory64 {
-        true -> |am|::OP_I64_ADD,
-        false -> |am|::OP_I32_ADD
+    let operation_code: u8 = match is_memory64 {
+        true -> |atomics_and_memory64|::OP_I64_ADD,
+        false -> |atomics_and_memory64|::OP_I32_ADD
     };
-    push_op(out_ops, text, |am|::wasm_op_simple(op_k))
+    push_op(output_operations, text, |atomics_and_memory64|::wasm_op_simple(operation_code))
 }
 
 machine emit_addr_load(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult,
+    output_operations: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult,
     offset: u64,
     is_memory64: bool8
-) -> |am|::EmitStreamResult
-    requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires text.count <= output_operations.length
+    ensures result.count <= output_operations.length
 {
-    let op_k: u8 = match is_memory64 {
-        true -> |am|::OP_I64_LOAD,
-        false -> |am|::OP_I32_LOAD
+    let operation_code: u8 = match is_memory64 {
+        true -> |atomics_and_memory64|::OP_I64_LOAD,
+        false -> |atomics_and_memory64|::OP_I32_LOAD
     };
-    push_op(out_ops, text, |am|::wasm_op_mem(op_k, 0u32, offset))
+    push_op(output_operations, text, |atomics_and_memory64|::wasm_op_mem(operation_code, 0u32, offset))
 }
 
 machine emit_addr_store(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult,
+    output_operations: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult,
     offset: u64,
     is_memory64: bool8
-) -> |am|::EmitStreamResult
-    requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires text.count <= output_operations.length
+    ensures result.count <= output_operations.length
 {
-    let op_k: u8 = match is_memory64 {
-        true -> |am|::OP_I64_STORE,
-        false -> |am|::OP_I32_STORE
+    let operation_code: u8 = match is_memory64 {
+        true -> |atomics_and_memory64|::OP_I64_STORE,
+        false -> |atomics_and_memory64|::OP_I32_STORE
     };
-    push_op(out_ops, text, |am|::wasm_op_mem(op_k, 0u32, offset))
+    push_op(output_operations, text, |atomics_and_memory64|::wasm_op_mem(operation_code, 0u32, offset))
 }
 
 machine emit_trap_if_true(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult
-) -> |am|::EmitStreamResult
-    requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length
+    output_operations: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires text.count <= output_operations.length
+    ensures result.count <= output_operations.length
 {
-    let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
-    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
-    push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_END))
+    let stream_after_if: |atomics_and_memory64|::EmitStreamResult = push_op(
+        output_operations,
+        text,
+        |atomics_and_memory64|::wasm_op_block(|atomics_and_memory64|::OP_IF, |atomics_and_memory64|::BLOCK_EMPTY)
+    );
+    let stream_after_unreachable: |atomics_and_memory64|::EmitStreamResult = push_op(
+        output_operations,
+        stream_after_if,
+        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_UNREACHABLE)
+    );
+    push_op(output_operations, stream_after_unreachable, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_END))
 }
 
 machine is_power_of_two_u64(
@@ -181,33 +189,33 @@ machine trailing_zeros_u64(
 public machine emit_stride_mul(
     stride: u64,
     is_memory64: bool8,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-    let outcome: |am|::EmitStreamResult = match stride <= 1u64 {
-        true -> s0,
+    let initial_stream: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match stride <= 1u64 {
+        true -> initial_stream,
         false -> {
             match is_power_of_two_u64(stride) {
                 true -> {
                     let sh: u64 = trailing_zeros_u64(stride, 64u64);
-                    let s1: |am|::EmitStreamResult = emit_addr_const(out_ops, s0, sh, is_memory64);
-                    let shl_op: u8 = match is_memory64 {
-                        true -> |am|::OP_I64_SHL,
-                        false -> |am|::OP_I32_SHL
+                    let stream_after_address_const: |atomics_and_memory64|::EmitStreamResult = emit_addr_const(out_ops, initial_stream, sh, is_memory64);
+                    let shl_operation: u8 = match is_memory64 {
+                        true -> |atomics_and_memory64|::OP_I64_SHL,
+                        false -> |atomics_and_memory64|::OP_I32_SHL
                     };
-                    push_op(out_ops, s1, |am|::wasm_op_simple(shl_op))
+                    push_op(out_ops, stream_after_address_const, |atomics_and_memory64|::wasm_op_simple(shl_operation))
                 },
                 false -> {
-                    let s1: |am|::EmitStreamResult = emit_addr_const(out_ops, s0, stride, is_memory64);
-                    let mul_op: u8 = match is_memory64 {
-                        true -> |am|::OP_I64_MUL,
-                        false -> |am|::OP_I32_MUL
+                    let stream_after_address_const: |atomics_and_memory64|::EmitStreamResult = emit_addr_const(out_ops, initial_stream, stride, is_memory64);
+                    let mul_operation: u8 = match is_memory64 {
+                        true -> |atomics_and_memory64|::OP_I64_MUL,
+                        false -> |atomics_and_memory64|::OP_I32_MUL
                     };
-                    push_op(out_ops, s1, |am|::wasm_op_simple(mul_op))
+                    push_op(out_ops, stream_after_address_const, |atomics_and_memory64|::wasm_op_simple(mul_operation))
                 }
             }
         }
@@ -218,33 +226,33 @@ public machine emit_stride_mul(
 public machine emit_stride_div_u(
     stride: u64,
     is_memory64: bool8,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-    let outcome: |am|::EmitStreamResult = match stride <= 1u64 {
-        true -> s0,
+    let initial_stream: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match stride <= 1u64 {
+        true -> initial_stream,
         false -> {
             match is_power_of_two_u64(stride) {
                 true -> {
                     let sh: u64 = trailing_zeros_u64(stride, 64u64);
-                    let s1: |am|::EmitStreamResult = emit_addr_const(out_ops, s0, sh, is_memory64);
-                    let shr_op: u8 = match is_memory64 {
-                        true -> |am|::OP_I64_SHR_U,
-                        false -> |am|::OP_I32_SHR_U
+                    let stream_after_address_const: |atomics_and_memory64|::EmitStreamResult = emit_addr_const(out_ops, initial_stream, sh, is_memory64);
+                    let shr_operation: u8 = match is_memory64 {
+                        true -> |atomics_and_memory64|::OP_I64_SHR_U,
+                        false -> |atomics_and_memory64|::OP_I32_SHR_U
                     };
-                    push_op(out_ops, s1, |am|::wasm_op_simple(shr_op))
+                    push_op(out_ops, stream_after_address_const, |atomics_and_memory64|::wasm_op_simple(shr_operation))
                 },
                 false -> {
-                    let s1: |am|::EmitStreamResult = emit_addr_const(out_ops, s0, stride, is_memory64);
-                    let div_op: u8 = match is_memory64 {
-                        true -> |am|::OP_I64_DIV_U,
-                        false -> |am|::OP_I32_DIV_U
+                    let stream_after_address_const: |atomics_and_memory64|::EmitStreamResult = emit_addr_const(out_ops, initial_stream, stride, is_memory64);
+                    let div_operation: u8 = match is_memory64 {
+                        true -> |atomics_and_memory64|::OP_I64_DIV_U,
+                        false -> |atomics_and_memory64|::OP_I32_DIV_U
                     };
-                    push_op(out_ops, s1, |am|::wasm_op_simple(div_op))
+                    push_op(out_ops, stream_after_address_const, |atomics_and_memory64|::wasm_op_simple(div_operation))
                 }
             }
         }
@@ -256,25 +264,26 @@ public machine emit_stride_div_u(
 // mixed signed/unsigned comparison correction (`left_signed != right_signed`).
 public machine emit_integer_comparison_op(
     req: IntCompareRequest,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-    let outcome: |am|::EmitStreamResult = match !|ir|::is_integer(req.left_scalar_type) || !|ir|::is_integer(req.right_scalar_type) || req.cmp_kind > INT_CMP_LESS_OR_EQUAL {
-        true -> fail_stream(s0),
+    let initial_stream: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match !|abstract_operation_program|::is_integer(req.left_scalar_type) || !|abstract_operation_program|::is_integer(req.right_scalar_type)
+            || req.cmp_kind > INT_CMP_LESS_OR_EQUAL {
+        true -> fail_stream(initial_stream),
         false -> {
-            let left_signed: bool8 = |ir|::signed_integer(req.left_scalar_type);
-            let right_signed: bool8 = |ir|::signed_integer(req.right_scalar_type);
+            let left_signed: bool8 = |abstract_operation_program|::signed_integer(req.left_scalar_type);
+            let right_signed: bool8 = |abstract_operation_program|::signed_integer(req.right_scalar_type);
             let both_signed: bool8 = left_signed && right_signed;
-            let is_i64: bool8 = |ir|::integer_bits(req.left_scalar_type) > 32u16 || |ir|::integer_bits(req.right_scalar_type) > 32u16;
-            let cmp_op: u8 = match req.cmp_kind == INT_CMP_EQUAL {
+            let is_i64: bool8 = |abstract_operation_program|::integer_bits(req.left_scalar_type) > 32u16 || |abstract_operation_program|::integer_bits(req.right_scalar_type) > 32u16;
+            let cmp_operation: u8 = match req.cmp_kind == INT_CMP_EQUAL {
                 true ->
                     match is_i64 {
-                        true -> |am|::OP_I64_EQ,
-                        false -> |am|::OP_I32_EQ
+                        true -> |atomics_and_memory64|::OP_I64_EQ,
+                        false -> |atomics_and_memory64|::OP_I32_EQ
                     },
                 false ->
                     match req.cmp_kind == INT_CMP_LESS_THAN {
@@ -282,61 +291,89 @@ public machine emit_integer_comparison_op(
                             match is_i64 {
                                 false ->
                                     match both_signed {
-                                        true -> |am|::OP_I32_LT_S,
-                                        false -> |am|::OP_I32_LT_U
+                                        true -> |atomics_and_memory64|::OP_I32_LT_S,
+                                        false -> |atomics_and_memory64|::OP_I32_LT_U
                                     },
                                 true ->
                                     match both_signed {
-                                        true -> |am|::OP_I64_LT_S,
-                                        false -> |am|::OP_I64_LT_U
+                                        true -> |atomics_and_memory64|::OP_I64_LT_S,
+                                        false -> |atomics_and_memory64|::OP_I64_LT_U
                                     }
                             },
                         false ->
                             match is_i64 {
                                 false ->
                                     match both_signed {
-                                        true -> |am|::OP_I32_LE_S,
-                                        false -> |am|::OP_I32_LE_U
+                                        true -> |atomics_and_memory64|::OP_I32_LE_S,
+                                        false -> |atomics_and_memory64|::OP_I32_LE_U
                                     },
                                 true ->
                                     match both_signed {
-                                        true -> |am|::OP_I64_LE_S,
-                                        false -> |am|::OP_I64_LE_U
+                                        true -> |atomics_and_memory64|::OP_I64_LE_S,
+                                        false -> |atomics_and_memory64|::OP_I64_LE_U
                                     }
                             }
                     }
             };
-            let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.left_local));
-            let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.right_local));
-            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(cmp_op));
-            let s4: |am|::EmitStreamResult = match left_signed != right_signed {
-                false -> s3,
+            let stream_after_get_request_left_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                initial_stream,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.left_local)
+            );
+            let stream_after_get_request_right_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                stream_after_get_request_left_local,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.right_local)
+            );
+            let stream_after_comparison_operation: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                stream_after_get_request_right_local,
+                |atomics_and_memory64|::wasm_op_simple(cmp_operation)
+            );
+            let stream_after_get_signed_location: |atomics_and_memory64|::EmitStreamResult = match left_signed != right_signed {
+                false -> stream_after_comparison_operation,
                 true -> {
-                    let signed_loc: u32 = match left_signed {
+                    let signed_location: u32 = match left_signed {
                         true -> req.left_local,
                         false -> req.right_local
                     };
-                    let m1: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, signed_loc));
-                    let m2: |am|::EmitStreamResult = match is_i64 {
+                    let stream_after_get_signed_location_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        stream_after_comparison_operation,
+                        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, signed_location)
+                    );
+                    let stream_after_constant_0: |atomics_and_memory64|::EmitStreamResult = match is_i64 {
                         true -> {
-                            let z1: |am|::EmitStreamResult = push_op(out_ops, m1, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
-                            push_op(out_ops, z1, |am|::wasm_op_simple(|am|::OP_I64_LT_S))
+                            let stream_after_constant_0_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+                                out_ops,
+                                stream_after_get_signed_location_2,
+                                |atomics_and_memory64|::wasm_op_i64(|atomics_and_memory64|::OP_I64_CONST, 0u64)
+                            );
+                            push_op(out_ops, stream_after_constant_0_2, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_LT_S))
                         },
                         false -> {
-                            let z1: |am|::EmitStreamResult = push_op(out_ops, m1, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
-                            push_op(out_ops, z1, |am|::wasm_op_simple(|am|::OP_I32_LT_S))
+                            let stream_after_constant_0_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+                                out_ops,
+                                stream_after_get_signed_location_2,
+                                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_I32_CONST, 0u32)
+                            );
+                            push_op(out_ops, stream_after_constant_0_2, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I32_LT_S))
                         }
                     };
                     match left_signed && req.cmp_kind != INT_CMP_EQUAL {
-                        true -> push_op(out_ops, m2, |am|::wasm_op_simple(|am|::OP_I32_OR)),
+                        true -> push_op(out_ops, stream_after_constant_0, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I32_OR)),
                         false -> {
-                            let n1: |am|::EmitStreamResult = push_op(out_ops, m2, |am|::wasm_op_simple(|am|::OP_I32_EQZ));
-                            push_op(out_ops, n1, |am|::wasm_op_simple(|am|::OP_I32_AND))
+                            let stream_after_i32_eqz: |atomics_and_memory64|::EmitStreamResult = push_op(
+                                out_ops,
+                                stream_after_constant_0,
+                                |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I32_EQZ)
+                            );
+                            push_op(out_ops, stream_after_i32_eqz, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I32_AND))
                         }
                     }
                 }
             };
-            push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.dst_local))
+            push_op(out_ops, stream_after_get_signed_location, |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_SET, req.dst_local))
         }
     };
     outcome
@@ -347,74 +384,173 @@ public machine emit_integer_comparison_op(
 // descriptor `[ptr, len]` store. Assumes the source descriptor base address is on stack.
 public machine emit_subslice_bounds_and_descriptor(
     req: SubsliceRequest,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+    let initial_stream: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
     // 1. Fused `(end >_u length) | (start >_u end)` single trap.
-    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.end_local));
-    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.length_local));
-    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
-    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.start_local));
-    let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.end_local));
-    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
-    let s7: |am|::EmitStreamResult = push_op(out_ops, s6, |am|::wasm_op_simple(|am|::OP_I32_OR));
-    let s8: |am|::EmitStreamResult = emit_trap_if_true(out_ops, s7);
+    let stream_after_get_request_end_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        initial_stream,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.end_local)
+    );
+    let stream_after_get_request_length_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_end_local,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.length_local)
+    );
+    let stream_after_i64_gt_u: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_length_local,
+        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_GT_U)
+    );
+    let stream_after_get_request_start_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_i64_gt_u,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.start_local)
+    );
+    let stream_after_get_request_end_local_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_start_local,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.end_local)
+    );
+    let stream_after_i64_gt_u_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_end_local_2,
+        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_GT_U)
+    );
+    let stream_after_i32_or: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_i64_gt_u_2,
+        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I32_OR)
+    );
+    let stream_after_trap_if_true: |atomics_and_memory64|::EmitStreamResult = emit_trap_if_true(out_ops, stream_after_i32_or);
 
     // 2. Load source base pointer, add `start * stride`, save in `tmp_addr_a`.
-    let s9: |am|::EmitStreamResult = emit_addr_load(out_ops, s8, req.src_desc_offset, req.is_memory64);
-    let s10: |am|::EmitStreamResult = push_op(out_ops, s9, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.start_local));
-    let s11: |am|::EmitStreamResult = match s10.ok {
-        true -> emit_stride_mul(req.stride, req.is_memory64, out_ops, s10.count),
-        false -> s10
+    let stream_after_address_load: |atomics_and_memory64|::EmitStreamResult = emit_addr_load(
+        out_ops,
+        stream_after_trap_if_true,
+        req.src_desc_offset,
+        req.is_memory64
+    );
+    let stream_after_get_request_start_local_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_address_load,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.start_local)
+    );
+    let stream_after_s10_ok_check: |atomics_and_memory64|::EmitStreamResult = match stream_after_get_request_start_local_2.ok {
+        true -> emit_stride_mul(req.stride, req.is_memory64, out_ops, stream_after_get_request_start_local_2.count),
+        false -> stream_after_get_request_start_local_2
     };
-    let s12: |am|::EmitStreamResult = emit_addr_add(out_ops, s11, req.is_memory64);
-    let s13: |am|::EmitStreamResult = push_op(out_ops, s12, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.tmp_addr_a));
+    let stream_after_address_add: |atomics_and_memory64|::EmitStreamResult = emit_addr_add(out_ops, stream_after_s10_ok_check, req.is_memory64);
+    let stream_after_set_request_temporary_address_a: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_address_add,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_SET, req.tmp_addr_a)
+    );
 
     // 3. Compute `end - start`, narrow to address type, save in `tmp_addr_b`.
-    let s14: |am|::EmitStreamResult = push_op(out_ops, s13, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.end_local));
-    let s15: |am|::EmitStreamResult = push_op(out_ops, s14, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.start_local));
-    let s16: |am|::EmitStreamResult = push_op(out_ops, s15, |am|::wasm_op_simple(|am|::OP_I64_SUB));
-    let s17: |am|::EmitStreamResult = match s16.ok {
-        true -> |am|::emit_checked_u64_to_addr(req.is_memory64, req.tmp_i64_b, out_ops, s16.count),
-        false -> s16
+    let stream_after_get_request_end_local_3: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_set_request_temporary_address_a,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.end_local)
+    );
+    let stream_after_get_request_start_local_3: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_end_local_3,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.start_local)
+    );
+    let stream_after_i64_subtract: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_start_local_3,
+        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_SUB)
+    );
+    let stream_after_s16_ok_check: |atomics_and_memory64|::EmitStreamResult = match stream_after_i64_subtract.ok {
+        true -> |atomics_and_memory64|::emit_checked_u64_to_addr(req.is_memory64, req.tmp_i64_b, out_ops, stream_after_i64_subtract.count),
+        false -> stream_after_i64_subtract
     };
-    let s18: |am|::EmitStreamResult = push_op(out_ops, s17, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.tmp_addr_b));
+    let stream_after_set_request_temporary_address_b: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_s16_ok_check,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_SET, req.tmp_addr_b)
+    );
 
     // 4. Store `[ptr, len]` into `dst_ptr_local`.
-    let s19: |am|::EmitStreamResult = push_op(out_ops, s18, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.dst_ptr_local));
-    let s20: |am|::EmitStreamResult = push_op(out_ops, s19, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.tmp_addr_a));
-    let s21: |am|::EmitStreamResult = emit_addr_store(out_ops, s20, 0u64, req.is_memory64);
-    let s22: |am|::EmitStreamResult = push_op(out_ops, s21, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.dst_ptr_local));
-    let s23: |am|::EmitStreamResult = push_op(out_ops, s22, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.tmp_addr_b));
-    emit_addr_store(out_ops, s23, req.pointer_size, req.is_memory64)
+    let stream_after_get_request_destination_pointer_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_set_request_temporary_address_b,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.dst_ptr_local)
+    );
+    let stream_after_get_request_temporary_address_a: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_destination_pointer_local,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.tmp_addr_a)
+    );
+    let stream_after_address_store: |atomics_and_memory64|::EmitStreamResult = emit_addr_store(
+        out_ops,
+        stream_after_get_request_temporary_address_a,
+        0u64,
+        req.is_memory64
+    );
+    let stream_after_get_request_destination_pointer_local_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_address_store,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.dst_ptr_local)
+    );
+    let stream_after_get_request_temporary_address_b: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_destination_pointer_local_2,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.tmp_addr_b)
+    );
+    emit_addr_store(out_ops, stream_after_get_request_temporary_address_b, req.pointer_size, req.is_memory64)
 }
 
 // Emits bounds-checked element address calculation for `ElementViewRead`/`Write` and
 // `ByteSequenceRead`/`Write`. Assumes the source descriptor base address is on stack.
 public machine emit_view_element_addr(
     req: ViewIndexRequest,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.index_local));
-    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.length_local));
-    let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_GE_U));
-    let s4: |am|::EmitStreamResult = emit_trap_if_true(out_ops, s3);
-    let s5: |am|::EmitStreamResult = emit_addr_load(out_ops, s4, req.src_desc_offset, req.is_memory64);
-    let s6: |am|::EmitStreamResult = push_op(out_ops, s5, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.index_local));
-    let s7: |am|::EmitStreamResult = match s6.ok {
-        true -> emit_stride_mul(req.stride, req.is_memory64, out_ops, s6.count),
-        false -> s6
+    let initial_stream: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
+    let stream_after_get_request_index_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        initial_stream,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.index_local)
+    );
+    let stream_after_get_request_length_local: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_index_local,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.length_local)
+    );
+    let stream_after_i64_ge_u: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_get_request_length_local,
+        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_GE_U)
+    );
+    let stream_after_trap_if_true: |atomics_and_memory64|::EmitStreamResult = emit_trap_if_true(out_ops, stream_after_i64_ge_u);
+    let stream_after_address_load: |atomics_and_memory64|::EmitStreamResult = emit_addr_load(
+        out_ops,
+        stream_after_trap_if_true,
+        req.src_desc_offset,
+        req.is_memory64
+    );
+    let stream_after_get_request_index_local_2: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_address_load,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, req.index_local)
+    );
+    let stream_after_s6_ok_check: |atomics_and_memory64|::EmitStreamResult = match stream_after_get_request_index_local_2.ok {
+        true -> emit_stride_mul(req.stride, req.is_memory64, out_ops, stream_after_get_request_index_local_2.count),
+        false -> stream_after_get_request_index_local_2
     };
-    emit_addr_add(out_ops, s7, req.is_memory64)
+    emit_addr_add(out_ops, stream_after_s6_ok_check, req.is_memory64)
 }
 
 public data ByteAccessRequest [copy] {
@@ -436,10 +572,10 @@ public data ByteAccessOpcodeResult [copy] {
 machine byte_access_width(
     scalar_type: u8
 ) -> u64 {
-    let outcome: u64 = match |ir|::is_integer(scalar_type) && !|ir|::signed_integer(scalar_type) {
+    let outcome: u64 = match |abstract_operation_program|::is_integer(scalar_type) && !|abstract_operation_program|::signed_integer(scalar_type) {
         false -> 0u64,
         true -> {
-            let bits: u16 = |ir|::integer_bits(scalar_type);
+            let bits: u16 = |abstract_operation_program|::integer_bits(scalar_type);
             match bits {
                 8u16 -> 1u64,
                 32u16 -> 4u64,
@@ -457,9 +593,9 @@ public machine byte_access_load_opcode(
 ) -> ByteAccessOpcodeResult {
     let width: u64 = byte_access_width(scalar_type);
     transition width {
-        1u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_LOAD8_U },
-        4u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_LOAD },
-        8u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I64_LOAD },
+        1u64 -> ByteAccessOpcodeResult { ok: true, opcode: |atomics_and_memory64|::OP_I32_LOAD8_U },
+        4u64 -> ByteAccessOpcodeResult { ok: true, opcode: |atomics_and_memory64|::OP_I32_LOAD },
+        8u64 -> ByteAccessOpcodeResult { ok: true, opcode: |atomics_and_memory64|::OP_I64_LOAD },
         _ -> ByteAccessOpcodeResult { ok: false, opcode: 0u8 }
     }
 }
@@ -470,32 +606,36 @@ public machine byte_access_store_opcode(
 ) -> ByteAccessOpcodeResult {
     let width: u64 = byte_access_width(scalar_type);
     transition width {
-        1u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_STORE8 },
-        4u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I32_STORE },
-        8u64 -> ByteAccessOpcodeResult { ok: true, opcode: |am|::OP_I64_STORE },
+        1u64 -> ByteAccessOpcodeResult { ok: true, opcode: |atomics_and_memory64|::OP_I32_STORE8 },
+        4u64 -> ByteAccessOpcodeResult { ok: true, opcode: |atomics_and_memory64|::OP_I32_STORE },
+        8u64 -> ByteAccessOpcodeResult { ok: true, opcode: |atomics_and_memory64|::OP_I64_STORE },
         _ -> ByteAccessOpcodeResult { ok: false, opcode: 0u8 }
     }
 }
 
 machine push_value_as_i64(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult,
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult,
     local_index: u32,
     scalar_type: u8
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires text.count <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let outcome: |am|::EmitStreamResult = match !|ir|::is_integer(scalar_type) {
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match !|abstract_operation_program|::is_integer(scalar_type) {
         true -> fail_stream(text),
         false -> {
-            let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_index));
-            match |ir|::integer_bits(scalar_type) > 32u16 {
+            let s1: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                text,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, local_index)
+            );
+            match |abstract_operation_program|::integer_bits(scalar_type) > 32u16 {
                 true -> s1,
                 false ->
-                    match |ir|::signed_integer(scalar_type) {
-                        true -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_S)),
-                        false -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U))
+                    match |abstract_operation_program|::signed_integer(scalar_type) {
+                        true -> push_op(out_ops, s1, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_EXTEND_I32_S)),
+                        false -> push_op(out_ops, s1, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_EXTEND_I32_U))
                     }
             }
         }
@@ -504,28 +644,32 @@ machine push_value_as_i64(
 }
 
 machine push_value_as_addr(
-    out_ops: @mutable [|am|::WasmOp],
-    text: |am|::EmitStreamResult,
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    text: |atomics_and_memory64|::EmitStreamResult,
     local_index: u32,
     scalar_type: u8,
     is_memory64: bool8,
     tmp_i64_b: u32
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires text.count <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let outcome: |am|::EmitStreamResult = match !|ir|::is_integer(scalar_type) {
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match !|abstract_operation_program|::is_integer(scalar_type) {
         true -> fail_stream(text),
         false -> {
-            let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_index));
-            let is_i64: bool8 = |ir|::integer_bits(scalar_type) > 32u16;
+            let s1: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                text,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, local_index)
+            );
+            let is_i64: bool8 = |abstract_operation_program|::integer_bits(scalar_type) > 32u16;
             match {
                 is_i64 && !is_memory64 ->
                     match s1.ok {
-                        true -> |am|::emit_checked_u64_to_addr(false, tmp_i64_b, out_ops, s1.count),
+                        true -> |atomics_and_memory64|::emit_checked_u64_to_addr(false, tmp_i64_b, out_ops, s1.count),
                         false -> s1
                     },
-                !is_i64 && is_memory64 -> push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U)),
+                !is_i64 && is_memory64 -> push_op(out_ops, s1, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_EXTEND_I32_U)),
                 _ -> s1
             }
         }
@@ -538,34 +682,54 @@ machine push_value_as_addr(
 // before narrowing `index` to an address, and assumes the descriptor base address is on stack.
 public machine emit_byte_access_address(
     req: ByteAccessRequest,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
+    let s0: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
     let width: u64 = byte_access_width(req.scalar_type);
-    let outcome: |am|::EmitStreamResult = match (width == 0u64) || !|ir|::is_integer(req.index_scalar_type) || !|ir|::is_integer(req.length_scalar_type) {
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match (width == 0u64) || !|abstract_operation_program|::is_integer(req.index_scalar_type)
+            || !|abstract_operation_program|::is_integer(req.length_scalar_type) {
         true -> fail_stream(s0),
         false -> {
-            let s1: |am|::EmitStreamResult = push_value_as_i64(out_ops, s0, req.index_local, req.index_scalar_type);
-            let s2: |am|::EmitStreamResult = push_value_as_i64(out_ops, s1, req.length_local, req.length_scalar_type);
-            let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_GE_U));
-            let s4: |am|::EmitStreamResult = match width > 1u64 {
+            let s1: |atomics_and_memory64|::EmitStreamResult = push_value_as_i64(out_ops, s0, req.index_local, req.index_scalar_type);
+            let s2: |atomics_and_memory64|::EmitStreamResult = push_value_as_i64(out_ops, s1, req.length_local, req.length_scalar_type);
+            let s3: |atomics_and_memory64|::EmitStreamResult = push_op(out_ops, s2, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_GE_U));
+            let s4: |atomics_and_memory64|::EmitStreamResult = match width > 1u64 {
                 false -> s3,
                 true -> {
-                    let r1: |am|::EmitStreamResult = push_value_as_i64(out_ops, s3, req.length_local, req.length_scalar_type);
-                    let r2: |am|::EmitStreamResult = push_value_as_i64(out_ops, r1, req.index_local, req.index_scalar_type);
-                    let r3: |am|::EmitStreamResult = push_op(out_ops, r2, |am|::wasm_op_simple(|am|::OP_I64_SUB));
-                    let r4: |am|::EmitStreamResult = push_op(out_ops, r3, |am|::wasm_op_i64(|am|::OP_I64_CONST, width));
-                    let r5: |am|::EmitStreamResult = push_op(out_ops, r4, |am|::wasm_op_simple(|am|::OP_I64_LT_U));
-                    push_op(out_ops, r5, |am|::wasm_op_simple(|am|::OP_I32_OR))
+                    let r1: |atomics_and_memory64|::EmitStreamResult = push_value_as_i64(out_ops, s3, req.length_local, req.length_scalar_type);
+                    let r2: |atomics_and_memory64|::EmitStreamResult = push_value_as_i64(out_ops, r1, req.index_local, req.index_scalar_type);
+                    let r3: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        r2,
+                        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_SUB)
+                    );
+                    let r4: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        r3,
+                        |atomics_and_memory64|::wasm_op_i64(|atomics_and_memory64|::OP_I64_CONST, width)
+                    );
+                    let r5: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        r4,
+                        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_LT_U)
+                    );
+                    push_op(out_ops, r5, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I32_OR))
                 }
             };
-            let s5: |am|::EmitStreamResult = emit_trap_if_true(out_ops, s4);
-            let s6: |am|::EmitStreamResult = emit_addr_load(out_ops, s5, req.src_desc_offset, req.is_memory64);
-            let s7: |am|::EmitStreamResult = push_value_as_addr(out_ops, s6, req.index_local, req.index_scalar_type, req.is_memory64, req.tmp_i64_b);
+            let s5: |atomics_and_memory64|::EmitStreamResult = emit_trap_if_true(out_ops, s4);
+            let s6: |atomics_and_memory64|::EmitStreamResult = emit_addr_load(out_ops, s5, req.src_desc_offset, req.is_memory64);
+            let s7: |atomics_and_memory64|::EmitStreamResult = push_value_as_addr(
+                out_ops,
+                s6,
+                req.index_local,
+                req.index_scalar_type,
+                req.is_memory64,
+                req.tmp_i64_b
+            );
             emit_addr_add(out_ops, s7, req.is_memory64)
         }
     };
@@ -579,19 +743,37 @@ public machine emit_establish_byte_sequence_literal(
     pointer_size: u64,
     is_memory64: bool8,
     tmp_addr_a: u32,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-    let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, tmp_addr_a));
-    let s2: |am|::EmitStreamResult = emit_addr_const(out_ops, s1, ptr_addr, is_memory64);
-    let s3: |am|::EmitStreamResult = emit_addr_store(out_ops, s2, 0u64, is_memory64);
-    let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, tmp_addr_a));
-    let s5: |am|::EmitStreamResult = emit_addr_const(out_ops, s4, byte_len, is_memory64);
-    emit_addr_store(out_ops, s5, pointer_size, is_memory64)
+    let initial_stream: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
+    let stream_after_tee_temporary_address_a: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        initial_stream,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_TEE, tmp_addr_a)
+    );
+    let stream_after_address_const: |atomics_and_memory64|::EmitStreamResult = emit_addr_const(
+        out_ops,
+        stream_after_tee_temporary_address_a,
+        ptr_addr,
+        is_memory64
+    );
+    let stream_after_address_store: |atomics_and_memory64|::EmitStreamResult = emit_addr_store(out_ops, stream_after_address_const, 0u64, is_memory64);
+    let stream_after_get_temporary_address_a: |atomics_and_memory64|::EmitStreamResult = push_op(
+        out_ops,
+        stream_after_address_store,
+        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, tmp_addr_a)
+    );
+    let stream_after_address_const_2: |atomics_and_memory64|::EmitStreamResult = emit_addr_const(
+        out_ops,
+        stream_after_get_temporary_address_a,
+        byte_len,
+        is_memory64
+    );
+    emit_addr_store(out_ops, stream_after_address_const_2, pointer_size, is_memory64)
 }
 
 // Emits zero-scratch stack-direct `EstablishReference` assuming `[dst_ptr, src_ptr]`
@@ -600,19 +782,19 @@ public machine emit_establish_reference_direct(
     src_offset: u64,
     ref_addr_offset: u64,
     is_memory64: bool8,
-    out_ops: @mutable [|am|::WasmOp],
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64
-) -> |am|::EmitStreamResult
+) -> |atomics_and_memory64|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length
 {
-    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-    let s1: |am|::EmitStreamResult = match src_offset > 0u64 {
+    let initial_stream: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::EmitStreamResult { ok: true, count: start_cursor };
+    let stream_after_source_offset_check: |atomics_and_memory64|::EmitStreamResult = match src_offset > 0u64 {
         true -> {
-            let second_arg: |am|::EmitStreamResult = emit_addr_const(out_ops, s0, src_offset, is_memory64);
-            emit_addr_add(out_ops, second_arg, is_memory64)
+            let stream_after_address_const: |atomics_and_memory64|::EmitStreamResult = emit_addr_const(out_ops, initial_stream, src_offset, is_memory64);
+            emit_addr_add(out_ops, stream_after_address_const, is_memory64)
         },
-        false -> s0
+        false -> initial_stream
     };
-    emit_addr_store(out_ops, s1, ref_addr_offset, is_memory64)
+    emit_addr_store(out_ops, stream_after_source_offset_check, ref_addr_offset, is_memory64)
 }

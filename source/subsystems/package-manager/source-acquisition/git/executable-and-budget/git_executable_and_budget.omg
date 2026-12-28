@@ -108,15 +108,15 @@ public machine begin_launch(
             },
         false -> {
             let remaining_ms: u64 = budget.timeout_ms - elapsed_ms;
-            let cur_launches: u64 = budget.launches;
-            match (cur_launches >= budget.maximum_launches) {
+            let current_launches: u64 = budget.launches;
+            match (current_launches >= budget.maximum_launches) {
                 true -> LaunchOutcome {
                         err: ERR_GIT_COMMAND_LIMIT,
                         deadline: empty_deadline,
                         clock_reads: 1u64
                     },
                 false -> {
-                    budget.launches = cur_launches + 1u64;
+                    budget.launches = current_launches + 1u64;
                     let dl: GitCommandDeadline = git_command_deadline_new(remaining_ms, budget.timeout_ms);
                     LaunchOutcome { err: ERR_OK, deadline: dl, clock_reads: 1u64 }
                 }

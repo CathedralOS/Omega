@@ -79,9 +79,9 @@ impl Children {
         if let Self::Many(children) = self
             && let Some(children) = std::sync::Arc::get_mut(children)
         {
-            let len = children.len();
+            let child_count = children.len();
             let cap = children.capacity();
-            if cap >= 8 && cap > len + len / 8 {
+            if cap >= 8 && cap > child_count + child_count / 8 {
                 children.shrink_to_fit();
             }
         }

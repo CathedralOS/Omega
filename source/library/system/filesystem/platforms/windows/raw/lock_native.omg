@@ -1,4 +1,4 @@
-use filesystem/platforms/windows/raw/transfer_native.omg as transfer_io;
+use filesystem/platforms/windows/raw/transfer_native.omg;
 // Win32 locking borrows OVERLAPPED only on a classified synchronous object.
 // LockFileEx then completes before returning, including blocking acquisition;
 // an asynchronous request followed by a separate wait would not justify this
@@ -19,7 +19,7 @@ data WindowsNativeLockRequest {
 
 boundary trait WindowsFilesystemLockIo {
     machine acquire(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         flags: u32,
         reserved: u32,
         length_low: u32,
@@ -27,7 +27,7 @@ boundary trait WindowsFilesystemLockIo {
         request: @mutable WindowsNativeLockRequest
     ) -> i32
         reaches none
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
             && flags <= 3
             && reserved == 0
             && length_low == 4294967295
@@ -40,14 +40,14 @@ boundary trait WindowsFilesystemLockIo {
         blocks?;
 
     machine release(
-        handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
+        handle: i64 in |transfer_native|::WindowsSynchronousFileOrAbsent,
         offset_low: u32,
         offset_high: u32,
         length_low: u32,
         length_high: u32
     ) -> i32
         reaches none
-        requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
+        requires (handle as - |transfer_native|::WindowsSynchronousFileOrAbsent) != 0
             && offset_low == 0
             && offset_high == 0
             && length_low == 4294967295

@@ -2,7 +2,7 @@
 // `inet_lnaof` and `inet_makeaddr` from pre-encoded machine code.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/windows_provider.rs` 1:1.
 
-use headers.omg as hdr;
+use headers.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const PROVIDER_RDATA_LEN: u64 = 100u64;
@@ -64,23 +64,23 @@ machine copy_at(
     machine loop(
         source: @[u8],
         destination: @mutable [u8],
-        dst_pos: u64,
+        destination_position: u64,
         index: u64
     )
-        requires index <= source.length && dst_pos <= destination.length
+        requires index <= source.length && destination_position <= destination.length
         reaches none
         terminates by source.length - index
     {
-        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
+        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && destination_position <= destination.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(destination, dst_pos, |byte_obs|::load_u64_le(source, index));
-                loop (source, destination, dst_pos + 8u64, index + 8u64)
+                |byte_obs|::store_u64_le(destination, destination_position, |byte_obs|::load_u64_le(source, index));
+                loop (source, destination, destination_position + 8u64, index + 8u64)
             },
             false ->
-                match index < source.length && dst_pos < destination.length {
+                match index < source.length && destination_position < destination.length {
                     true -> {
-                        destination[dst_pos] = source[index];
-                        loop (source, destination, dst_pos + 1u64, index + 1u64)
+                        destination[destination_position] = source[index];
+                        loop (source, destination, destination_position + 1u64, index + 1u64)
                     },
                     false -> {}
                 }
@@ -175,20 +175,20 @@ public machine emit_windows_internet_provider(
     let outcome: ProviderEmitResult = match make_bytes.length > 4096u64 || host_bytes.length > 4096u64 {
         true -> ProviderEmitResult { ok: false, bytes_written: 0u64, rdata_file_off: 0u64 },
         false -> {
-            let text_len: u64 = make_bytes.length + host_bytes.length;
-            match text_len > 4096u64 {
+            let text_length: u64 = make_bytes.length + host_bytes.length;
+            match text_length > 4096u64 {
                 true -> ProviderEmitResult { ok: false, bytes_written: 0u64, rdata_file_off: 0u64 },
                 false -> {
                     let text_rva_make: u32 = 4096u32;
                     let text_rva_host: u32 = 4096u32 + (make_bytes.length as u32);
-                    let remaining: u64 = text_len & 511u64;
-                    let text_raw_len: u64 = match remaining == 0u64 {
-                        true -> text_len,
-                        false -> text_len + (512u64 - remaining)
+                    let remaining: u64 = text_length & 511u64;
+                    let text_raw_length: u64 = match remaining == 0u64 {
+                        true -> text_length,
+                        false -> text_length + (512u64 - remaining)
                     };
-                    let rdata_file_off: u64 = 512u64 + text_raw_len;
-                    let total_size: u64 = rdata_file_off + PROVIDER_RDATA_RAW_LEN;
-                    match total_size > out.length || 512u64 + text_len > out.length || make_bytes.length > out.length || 512u64 > out.length - make_bytes.length {
+                    let rdata_file_offset: u64 = 512u64 + text_raw_length;
+                    let total_size: u64 = rdata_file_offset + PROVIDER_RDATA_RAW_LEN;
+                    match total_size > out.length || 512u64 + text_length > out.length || make_bytes.length > out.length || 512u64 > out.length - make_bytes.length {
                         true -> ProviderEmitResult { ok: false, bytes_written: 0u64, rdata_file_off: 0u64 },
                         false -> {
                             zero_range(out, 0u64, total_size);
@@ -197,14 +197,14 @@ public machine emit_windows_internet_provider(
                             out[1] = 90u8; // 'Z'
                             put_u32(out, 60u64, 128u32);
                             copy_at("PE\0\0", out, 128u64);
-                            put_u16(out, 132u64, |hdr|::IMAGE_FILE_MACHINE_AMD64);
+                            put_u16(out, 132u64, |headers|::IMAGE_FILE_MACHINE_AMD64);
                             put_u16(out, 134u64, 2u16);
                             put_u16(out, 148u64, 240u16);
-                            put_u16(out, 150u64, |hdr|::FILE_CHAR_DLL);
+                            put_u16(out, 150u64, |headers|::FILE_CHAR_DLL);
                             let opt: u64 = 152u64;
-                            put_u16(out, opt, |hdr|::PE32_PLUS_MAGIC);
+                            put_u16(out, opt, |headers|::PE32_PLUS_MAGIC);
                             out[opt + 2u64] = 14u8;
-                            put_u32(out, opt + 4u64, text_raw_len as u32);
+                            put_u32(out, opt + 4u64, text_raw_length as u32);
                             put_u32(out, opt + 8u64, PROVIDER_RDATA_RAW_LEN as u32);
                             put_u32(out, opt + 20u64, 4096u32);
                             put_u64(out, opt + 24u64, PROVIDER_IMAGE_BASE);
@@ -224,7 +224,7 @@ public machine emit_windows_internet_provider(
                             put_u32(out, opt + 112u64, 8192u32); // 0x2000
                             put_u32(out, opt + 116u64, PROVIDER_RDATA_LEN as u32);
 
-                            write_section_raw(out, 392u64, ".text\0\0\0", text_len as u32, 4096u32, text_raw_len as u32, 512u32, |hdr|::SEC_CHAR_TEXT);
+                            write_section_raw(out, 392u64, ".text\0\0\0", text_length as u32, 4096u32, text_raw_length as u32, 512u32, |headers|::SEC_CHAR_TEXT);
                             write_section_raw(
                                 out,
                                 432u64,
@@ -232,8 +232,8 @@ public machine emit_windows_internet_provider(
                                 PROVIDER_RDATA_LEN as u32,
                                 8192u32,
                                 PROVIDER_RDATA_RAW_LEN as u32,
-                                rdata_file_off as u32,
-                                |hdr|::SEC_CHAR_RDATA
+                                rdata_file_offset as u32,
+                                |headers|::SEC_CHAR_RDATA
                             );
 
                             // .text payload (0x200..0x200 + text_len).
@@ -242,7 +242,7 @@ public machine emit_windows_internet_provider(
 
                             // .rdata export directory (rdata_file_off..rdata_file_off + 100).
                             // names_off=48, ordinals_off=56, str_lna=60 (11B), str_make=71 (14B), str_dll=85 (15B) -> 100B.
-                            let rd: u64 = rdata_file_off;
+                            let rd: u64 = rdata_file_offset;
                             put_u32(out, rd + 12u64, 8192u32 + 85u32); // dll name RVA
                             put_u32(out, rd + 16u64, 1u32); // ordinal base
                             put_u32(out, rd + 20u64, 2u32); // number of functions
@@ -263,7 +263,7 @@ public machine emit_windows_internet_provider(
                             ProviderEmitResult {
                                 ok: true,
                                 bytes_written: total_size,
-                                rdata_file_off: rdata_file_off
+                                rdata_file_off: rdata_file_offset
                             }
                         }
                     }

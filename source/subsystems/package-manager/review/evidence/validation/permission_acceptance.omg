@@ -2,9 +2,9 @@
 // Uses BLAKE3 content_identity digests and zero-allocation in-place sorted matching.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/permission_acceptance.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
-use encoding/policy/policy_rows.omg as pr;
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg;
+use encoding/policy/policy_rows.omg;
 
 const MAX_POOL_LEN: u64 = 1048576u64;
 
@@ -22,7 +22,7 @@ const TEXT_CMP_INVALID: u8 = 3u8;
 
 public data AcceptedPermissionRow [copy] {
     key_digest: [u8; 32];
-    canonical_text: |pr|::TextRange;
+    canonical_text: |policy_rows|::TextRange;
 }
 
 public data AcceptedEntryResult [copy] {
@@ -32,7 +32,7 @@ public data AcceptedEntryResult [copy] {
 
 public data TerminalPermissionAcceptanceHeader [copy] {
     schema_version: u16;
-    package: |sp|::PackageKeyIdentity;
+    package: |source_provenance|::PackageKeyIdentity;
     target: u8;
 }
 
@@ -45,12 +45,12 @@ public data CompareRowsResult [copy] {
 // --- Digest and text comparison helpers -------------------------------------
 
 machine text_range_valid(
-    range: |pr|::TextRange,
-    pool_len: u64
+    range: |policy_rows|::TextRange,
+    pool_length: u64
 ) -> bool8
     reaches none
 {
-    range.start <= MAX_POOL_LEN && range.len <= MAX_POOL_LEN && range.start <= pool_len && range.len <= pool_len - range.start
+    range.start <= MAX_POOL_LEN && range.len <= MAX_POOL_LEN && range.start <= pool_length && range.len <= pool_length - range.start
 }
 
 machine digest_cmp(
@@ -113,9 +113,9 @@ machine bytes_cmp(
 
 machine text_cmp(
     pool_a: @[u8],
-    left: |pr|::TextRange,
+    left: |policy_rows|::TextRange,
     pool_b: @[u8],
-    right: |pr|::TextRange
+    right: |policy_rows|::TextRange
 ) -> u8
     reaches none
 {
@@ -150,12 +150,12 @@ machine row_cmp(
 
 public machine check_acceptance_subject(
     header: TerminalPermissionAcceptanceHeader,
-    package: |sp|::PackageKeyIdentity,
+    package: |source_provenance|::PackageKeyIdentity,
     target: u8
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match header.schema_version != |pr|::PACKAGE_POLICY_ROW_VERSION {
+    let outcome: u8 = match header.schema_version != |policy_rows|::PACKAGE_POLICY_ROW_VERSION {
         true -> ACCEPT_ERR_OBSOLETE_SCHEMA,
         false ->
             match digest_cmp(package.digest, header.package.digest) != 0u8 || target != header.target {
@@ -167,7 +167,7 @@ public machine check_acceptance_subject(
 }
 
 public machine policy_row_accepted_entry(
-    row: |pr|::PackagePolicyRow,
+    row: |policy_rows|::PackagePolicyRow,
     key_pool: @[u8]
 ) -> AcceptedEntryResult
     reaches none
@@ -179,7 +179,7 @@ public machine policy_row_accepted_entry(
             AcceptedEntryResult {
                 valid: true,
                 entry: AcceptedPermissionRow {
-                    key_digest: |dde|::content_identity(@key_pool[row.key_bytes.start..end]),
+                    key_digest: |digest_encoder|::content_identity(@key_pool[row.key_bytes.start..end]),
                     canonical_text: row.canonical_text
                 }
             }
@@ -201,7 +201,7 @@ public machine policy_row_accepted_entry(
 public machine compare_permission_rows(
     accepted_rows: @[AcceptedPermissionRow],
     accepted_text_pool: @[u8],
-    candidate_rows: @[|pr|::PackagePolicyRow],
+    candidate_rows: @[|policy_rows|::PackagePolicyRow],
     candidate_key_pool: @[u8],
     candidate_text_pool: @[u8],
     scratch_cand: @mutable [AcceptedPermissionRow],
@@ -332,7 +332,7 @@ public machine compare_permission_rows(
     }
 
     machine candidate_rows_valid(
-        cands: @[|pr|::PackagePolicyRow],
+        cands: @[|policy_rows|::PackagePolicyRow],
         key_pool_len: u64,
         text_pool_len: u64,
         index: u64
@@ -343,12 +343,10 @@ public machine compare_permission_rows(
     {
         let outcome: bool8 = match index < cands.length {
             true -> {
-                let row: |pr|::PackagePolicyRow = cands[index];
-                let kind_ok: bool8 = row.kind <= |pr|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION;
-                let spans_ok: bool8 = !|pr|::row_kind_requires_runtime_consent(row.kind) || (text_range_valid(row.key_bytes, key_pool_len) && text_range_valid(
-                    row.canonical_text,
-                    text_pool_len
-                ));
+                let row: |policy_rows|::PackagePolicyRow = cands[index];
+                let kind_ok: bool8 = row.kind <= |policy_rows|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION;
+                let spans_ok: bool8 = !|policy_rows|::row_kind_requires_runtime_consent(row.kind) || (text_range_valid(row.key_bytes, key_pool_len)
+                    && text_range_valid(row.canonical_text, text_pool_len));
                 match kind_ok && spans_ok {
                     true -> candidate_rows_valid(cands, key_pool_len, text_pool_len, index + 1u64),
                     false -> false
@@ -440,7 +438,7 @@ public machine compare_permission_rows(
         accepted: @[AcceptedPermissionRow],
         acc_pool: @[u8],
         acc_sorted: bool8,
-        cands: @[|pr|::PackagePolicyRow],
+        cands: @[|policy_rows|::PackagePolicyRow],
         key_pool: @[u8],
         cand_pool: @[u8],
         out: @mutable [AcceptedPermissionRow],
@@ -464,9 +462,9 @@ public machine compare_permission_rows(
                     first_unaccepted_idx: first_unacc
                 },
             false -> {
-                let row: |pr|::PackagePolicyRow = cands[index];
+                let row: |policy_rows|::PackagePolicyRow = cands[index];
                 match {
-                    !|pr|::row_kind_requires_runtime_consent(row.kind) ->
+                    !|policy_rows|::row_kind_requires_runtime_consent(row.kind) ->
                         collect_consent_rows(accepted, acc_pool, acc_sorted, cands, key_pool, cand_pool, out, index + 1u64, written, unacc_count, first_unacc),
                     written >= out.length ->
                         CollectResult {
@@ -477,8 +475,8 @@ public machine compare_permission_rows(
                             first_unaccepted_idx: first_unacc
                         },
                     _ -> {
-                        let entry_res: AcceptedEntryResult = policy_row_accepted_entry(row, key_pool);
-                        match !entry_res.valid {
+                        let entry_result: AcceptedEntryResult = policy_row_accepted_entry(row, key_pool);
+                        match !entry_result.valid {
                             true ->
                                 CollectResult {
                                     invalid_span: true,
@@ -488,9 +486,9 @@ public machine compare_permission_rows(
                                     first_unaccepted_idx: first_unacc
                                 },
                             false -> {
-                                let entry: AcceptedPermissionRow = entry_res.entry;
+                                let entry: AcceptedPermissionRow = entry_result.entry;
                                 out[written] = entry;
-                                let is_component: bool8 = row.kind == |pr|::ROW_KIND_COMPONENT_ASSUMPTION;
+                                let is_component: bool8 = row.kind == |policy_rows|::ROW_KIND_COMPONENT_ASSUMPTION;
                                 let found: bool8 = match {
                                     !is_component -> true,
                                     acc_sorted -> accepted_contains_sorted(accepted, acc_pool, entry, cand_pool, 0u64, accepted.length),

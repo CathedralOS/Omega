@@ -2,7 +2,7 @@
 // entry alignment, and target profile mapping.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/isa.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 public const MACHO_ISA_NONE: u8 = 0u8;
 public const MACHO_ISA_AARCH64: u8 = 1u8;
@@ -14,13 +14,13 @@ public machine macho_isa_from_format(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match object_format == |tp|::FMT_MACHO {
+    let outcome: u8 = match object_format == |target_profile|::FMT_MACHO {
         false -> MACHO_ISA_NONE,
         true ->
-            match architecture == |tp|::ARCH_AARCH64 {
+            match architecture == |target_profile|::ARCH_AARCH64 {
                 true -> MACHO_ISA_AARCH64,
                 false ->
-                    match architecture == |tp|::ARCH_X86_64 {
+                    match architecture == |target_profile|::ARCH_X86_64 {
                         true -> MACHO_ISA_X86_64,
                         false -> MACHO_ISA_NONE
                     }
@@ -35,9 +35,9 @@ public machine macho_isa_target_profile(
     reaches none
 {
     transition isa {
-        1u8 -> |tp|::PROFILE_MACOS_ARM64,
-        2u8 -> |tp|::PROFILE_MACOS_X64,
-        _ -> |tp|::PROFILE_NONE
+        1u8 -> |target_profile|::PROFILE_MACOS_ARM64,
+        2u8 -> |target_profile|::PROFILE_MACOS_X64,
+        _ -> |target_profile|::PROFILE_NONE
     }
 }
 
@@ -50,17 +50,17 @@ public machine macho_isa_target_profile_for_platform(
     let outcome: u8 = match isa {
         1u8 ->
             match macho_platform {
-                1u8 -> |tp|::PROFILE_MACOS_ARM64,
-                2u8 -> |tp|::PROFILE_IOS_ARM64,
-                3u8 -> |tp|::PROFILE_IOS_ARM64_SIMULATOR,
-                _ -> |tp|::PROFILE_NONE
+                1u8 -> |target_profile|::PROFILE_MACOS_ARM64,
+                2u8 -> |target_profile|::PROFILE_IOS_ARM64,
+                3u8 -> |target_profile|::PROFILE_IOS_ARM64_SIMULATOR,
+                _ -> |target_profile|::PROFILE_NONE
             },
         2u8 ->
             match macho_platform {
-                1u8 -> |tp|::PROFILE_MACOS_X64,
-                _ -> |tp|::PROFILE_NONE
+                1u8 -> |target_profile|::PROFILE_MACOS_X64,
+                _ -> |target_profile|::PROFILE_NONE
             },
-        _ -> |tp|::PROFILE_NONE
+        _ -> |target_profile|::PROFILE_NONE
     };
     outcome
 }
@@ -71,7 +71,7 @@ public machine macho_platform_is_supported(
 ) -> bool8
     reaches none
 {
-    macho_isa_target_profile_for_platform(isa, macho_platform) != |tp|::PROFILE_NONE
+    macho_isa_target_profile_for_platform(isa, macho_platform) != |target_profile|::PROFILE_NONE
 }
 
 public machine macho_isa_cpu_type(

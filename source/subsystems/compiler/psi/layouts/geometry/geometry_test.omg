@@ -4,9 +4,9 @@
 use geometry.omg as geom;
 use packing.omg as pack;
 use tagged.omg as tag;
-use overlay.omg as ov;
-use scalar_fragments.omg as sf;
-use layout_reports.omg as rep;
+use overlay.omg;
+use scalar_fragments.omg;
+use layout_reports.omg;
 
 public trait LayoutGeometryTests {
     machine run()
@@ -32,34 +32,34 @@ machine test_overlay_nested_intersections()
     satisfies LayoutGeometryTests::run
     crashes? Trap
 {
-    let wide: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(0u64), |ov|::bit_pos_u64(32u64), 1u64, 0u64);
-    let low: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(0u64), |ov|::bit_pos_u64(8u64), 2u64, 0u64);
-    let high: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(16u64), |ov|::bit_pos_u64(24u64), 3u64, 0u64);
-    let empty: |ov|::FieldBits = |ov|::field_bits_ungrouped(|ov|::bit_pos_u64(2u64), |ov|::bit_pos_u64(2u64), 4u64);
+    let wide: |overlay|::FieldBits = |overlay|::field_bits_grouped(|overlay|::bit_pos_u64(0u64), |overlay|::bit_pos_u64(32u64), 1u64, 0u64);
+    let low: |overlay|::FieldBits = |overlay|::field_bits_grouped(|overlay|::bit_pos_u64(0u64), |overlay|::bit_pos_u64(8u64), 2u64, 0u64);
+    let high: |overlay|::FieldBits = |overlay|::field_bits_grouped(|overlay|::bit_pos_u64(16u64), |overlay|::bit_pos_u64(24u64), 3u64, 0u64);
+    let empty: |overlay|::FieldBits = |overlay|::field_bits_ungrouped(|overlay|::bit_pos_u64(2u64), |overlay|::bit_pos_u64(2u64), 4u64);
 
-    mutable ok_set: [|ov|::FieldBits; 4] = [high, wide, low, empty];
-    let first_value: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ok_set[..]);
-    require_true(!first_value.found);
+    mutable ok_set: [|overlay|::FieldBits; 4] = [high, wide, low, empty];
+    let conflicting_fields_result: |overlay|::ConflictResult = |overlay|::conflicting_fields(@mutable ok_set[..]);
+    require_true(!conflicting_fields_result.found);
 
     // Already-sorted inputs take the no-sort fast path and still skip empty spans.
-    mutable sorted_ok_set: [|ov|::FieldBits; 4] = [low, wide, empty, high];
-    let sorted_result: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable sorted_ok_set[..]);
+    mutable sorted_ok_set: [|overlay|::FieldBits; 4] = [low, wide, empty, high];
+    let sorted_result: |overlay|::ConflictResult = |overlay|::conflicting_fields(@mutable sorted_ok_set[..]);
     require_true(!sorted_result.found);
 
-    let wide_ungrp: |ov|::FieldBits = |ov|::field_bits_ungrouped(|ov|::bit_pos_u64(0u64), |ov|::bit_pos_u64(32u64), 1u64);
-    mutable ungrp_set: [|ov|::FieldBits; 3] = [high, low, wide_ungrp];
-    let second_value: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ungrp_set[..]);
-    require_true(second_value.found && second_value.first == 2u64 && second_value.second == 1u64);
+    let wide_ungrp: |overlay|::FieldBits = |overlay|::field_bits_ungrouped(|overlay|::bit_pos_u64(0u64), |overlay|::bit_pos_u64(32u64), 1u64);
+    mutable ungrp_set: [|overlay|::FieldBits; 3] = [high, low, wide_ungrp];
+    let conflicting_fields_result_2: |overlay|::ConflictResult = |overlay|::conflicting_fields(@mutable ungrp_set[..]);
+    require_true(conflicting_fields_result_2.found && conflicting_fields_result_2.first == 2u64 && conflicting_fields_result_2.second == 1u64);
 
-    let high_grp1: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(16u64), |ov|::bit_pos_u64(24u64), 3u64, 1u64);
-    mutable diff_grp_set: [|ov|::FieldBits; 3] = [wide, low, high_grp1];
-    let r2: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable diff_grp_set[..]);
-    require_true(r2.found && r2.first == 1u64 && r2.second == 3u64);
+    let high_grp1: |overlay|::FieldBits = |overlay|::field_bits_grouped(|overlay|::bit_pos_u64(16u64), |overlay|::bit_pos_u64(24u64), 3u64, 1u64);
+    mutable diff_grp_set: [|overlay|::FieldBits; 3] = [wide, low, high_grp1];
+    let conflict_result: |overlay|::ConflictResult = |overlay|::conflicting_fields(@mutable diff_grp_set[..]);
+    require_true(conflict_result.found && conflict_result.first == 1u64 && conflict_result.second == 3u64);
 
-    let same_owner: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(16u64), |ov|::bit_pos_u64(24u64), 1u64, 0u64);
-    mutable self_set: [|ov|::FieldBits; 2] = [wide, same_owner];
-    let r3: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable self_set[..]);
-    require_true(r3.found && r3.first == 1u64 && r3.second == 1u64);
+    let same_owner: |overlay|::FieldBits = |overlay|::field_bits_grouped(|overlay|::bit_pos_u64(16u64), |overlay|::bit_pos_u64(24u64), 1u64, 0u64);
+    mutable self_set: [|overlay|::FieldBits; 2] = [wide, same_owner];
+    let conflict_result_2: |overlay|::ConflictResult = |overlay|::conflicting_fields(@mutable self_set[..]);
+    require_true(conflict_result_2.found && conflict_result_2.first == 1u64 && conflict_result_2.second == 1u64);
 }
 
 // 1:1 port of `tagged.rs::tests::payloads_share_bytes_only_across_exclusive_cases`
@@ -69,15 +69,15 @@ machine test_tagged_payload_exclusivity()
 {
     let storage: |geom|::StorageGeometry = |geom|::storage_geometry(2u64, 1u64);
     let tag_reg: |tag|::FieldRegion = |tag|::field_region(0u64, 1u64, 1u64);
-    let b0: |tag|::FieldRegion = |tag|::field_region(0u64, 1u64, 1u64);
-    let b1: |tag|::FieldRegion = |tag|::field_region(1u64, 1u64, 1u64);
+    let field_region_2: |tag|::FieldRegion = |tag|::field_region(0u64, 1u64, 1u64);
+    let field_region_3: |tag|::FieldRegion = |tag|::field_region(1u64, 1u64, 1u64);
 
     let empty_common: [|tag|::FieldRegion; 0] = [];
     let cases_ok: [|tag|::CaseLayoutSlice; 2] = [
         |tag|::case_layout_slice(7u64, 0u64, 1u64),
         |tag|::case_layout_slice(42u64, 1u64, 1u64)
     ];
-    let payloads_ok: [|tag|::FieldRegion; 2] = [b1, b1];
+    let payloads_ok: [|tag|::FieldRegion; 2] = [field_region_3, field_region_3];
     mutable live_scratch: [|tag|::ByteRange; 8];
     mutable tag_scratch: [u64; 8];
 
@@ -96,7 +96,7 @@ machine test_tagged_payload_exclusivity()
         |tag|::case_layout_slice(7u64, 0u64, 1u64),
         |tag|::case_layout_slice(42u64, 1u64, 2u64)
     ];
-    let payloads_dup: [|tag|::FieldRegion; 3] = [b1, b1, b1];
+    let payloads_dup: [|tag|::FieldRegion; 3] = [field_region_3, field_region_3, field_region_3];
     require_true(|tag|::tagged_sum_layout_validate(
         storage,
         tag_reg,
@@ -108,7 +108,7 @@ machine test_tagged_payload_exclusivity()
     ) == |tag|::TAGGED_ERR_OVERLAPPING_FIELDS);
 
     // Common field at offset 1 overlaps payload at offset 1.
-    let common_1: [|tag|::FieldRegion; 1] = [b1];
+    let common_1: [|tag|::FieldRegion; 1] = [field_region_3];
     require_true(|tag|::tagged_sum_layout_validate(
         storage,
         tag_reg,
@@ -120,7 +120,7 @@ machine test_tagged_payload_exclusivity()
     ) == |tag|::TAGGED_ERR_OVERLAPPING_FIELDS);
 
     // Case payload at offset 0 overlaps tag at offset 0.
-    let payloads_hit_tag: [|tag|::FieldRegion; 2] = [b1, b0];
+    let payloads_hit_tag: [|tag|::FieldRegion; 2] = [field_region_3, field_region_2];
     require_true(|tag|::tagged_sum_layout_validate(
         storage,
         tag_reg,
@@ -140,13 +140,13 @@ machine test_tagged_read_write_and_distinct_tags()
 {
     let storage: |geom|::StorageGeometry = |geom|::storage_geometry(2u64, 1u64);
     let tag_reg: |tag|::FieldRegion = |tag|::field_region(0u64, 1u64, 1u64);
-    let b1: |tag|::FieldRegion = |tag|::field_region(1u64, 1u64, 1u64);
+    let field_region_2: |tag|::FieldRegion = |tag|::field_region(1u64, 1u64, 1u64);
     let empty_common: [|tag|::FieldRegion; 0] = [];
     let cases: [|tag|::CaseLayoutSlice; 2] = [
         |tag|::case_layout_slice(7u64, 0u64, 1u64),
         |tag|::case_layout_slice(42u64, 1u64, 1u64)
     ];
-    let payloads: [|tag|::FieldRegion; 2] = [b1, b1];
+    let payloads: [|tag|::FieldRegion; 2] = [field_region_2, field_region_2];
 
     mutable out_common: [u64; 1];
     mutable out_case_ranges: [|geom|::U64SliceRange; 2];
@@ -164,23 +164,23 @@ machine test_tagged_read_write_and_distinct_tags()
         @mutable out_case_tags[..]
     );
 
-    let t0: |geom|::TagLookupResult = |geom|::tag_for_case(header, @out_case_tags[..], 0u64);
-    let t1: |geom|::TagLookupResult = |geom|::tag_for_case(header, @out_case_tags[..], 1u64);
-    let c42: |geom|::TagLookupResult = |geom|::case_for_tag(header, @out_case_tags[..], 42u64);
-    let c1: |geom|::TagLookupResult = |geom|::case_for_tag(header, @out_case_tags[..], 1u64);
-    require_true(t0.found && t0.value == 7u64 && t1.found && t1.value == 42u64);
-    require_true(c42.found && c42.value == 1u64 && !c1.found);
+    let tag_lookup_result: |geom|::TagLookupResult = |geom|::tag_for_case(header, @out_case_tags[..], 0u64);
+    let tag_lookup_result_2: |geom|::TagLookupResult = |geom|::tag_for_case(header, @out_case_tags[..], 1u64);
+    let tag_lookup_result_3: |geom|::TagLookupResult = |geom|::case_for_tag(header, @out_case_tags[..], 42u64);
+    let tag_lookup_result_4: |geom|::TagLookupResult = |geom|::case_for_tag(header, @out_case_tags[..], 1u64);
+    require_true(tag_lookup_result.found && tag_lookup_result.value == 7u64 && tag_lookup_result_2.found && tag_lookup_result_2.value == 42u64);
+    require_true(tag_lookup_result_3.found && tag_lookup_result_3.value == 1u64 && !tag_lookup_result_4.found);
 
     mutable image: [u8; 2] = [0u8, 255u8];
     require_true(|geom|::write_tag(header, @out_case_tags[..], @mutable image[..], |geom|::BYTE_ORDER_LE, 0u64) == |geom|::TAG_ERR_NONE);
     require_true(image[0u64] == 7u8 && image[1u64] == 255u8);
-    let rd0: |geom|::TagReadResult = |geom|::read_tag(header, @out_case_tags[..], @image[..], |geom|::BYTE_ORDER_LE);
-    require_true(rd0.error == |geom|::TAG_ERR_NONE && rd0.ordinal == 0u64);
+    let tag_read: |geom|::TagReadResult = |geom|::read_tag(header, @out_case_tags[..], @image[..], |geom|::BYTE_ORDER_LE);
+    require_true(tag_read.error == |geom|::TAG_ERR_NONE && tag_read.ordinal == 0u64);
 
     require_true(|geom|::write_tag(header, @out_case_tags[..], @mutable image[..], |geom|::BYTE_ORDER_LE, 1u64) == |geom|::TAG_ERR_NONE);
     require_true(image[0u64] == 42u8 && image[1u64] == 255u8);
-    let rd1: |geom|::TagReadResult = |geom|::read_tag(header, @out_case_tags[..], @image[..], |geom|::BYTE_ORDER_LE);
-    require_true(rd1.error == |geom|::TAG_ERR_NONE && rd1.ordinal == 1u64);
+    let tag_read_2: |geom|::TagReadResult = |geom|::read_tag(header, @out_case_tags[..], @image[..], |geom|::BYTE_ORDER_LE);
+    require_true(tag_read_2.error == |geom|::TAG_ERR_NONE && tag_read_2.ordinal == 1u64);
 
     let bad_img: [u8; 2] = [1u8, 255u8];
     let rd_bad: |geom|::TagReadResult = |geom|::read_tag(header, @out_case_tags[..], @bad_img[..], |geom|::BYTE_ORDER_LE);
@@ -204,7 +204,7 @@ machine test_tagged_read_write_and_distinct_tags()
         @mutable live_scratch[..],
         @mutable tag_scratch[..]
     ) == |tag|::TAGGED_ERR_NONE);
-    let moved_hdr: |geom|::ConventionalSumHeader = |tag|::tagged_sum_geometry(
+    let moved_header: |geom|::ConventionalSumHeader = |tag|::tagged_sum_geometry(
         moved_storage,
         moved_tag,
         @empty_common[..],
@@ -216,17 +216,17 @@ machine test_tagged_read_write_and_distinct_tags()
         @mutable out_case_tags[..]
     );
     mutable img_le: [u8; 4] = [17u8, 255u8, 0u8, 0u8];
-    require_true(|geom|::write_tag(moved_hdr, @out_case_tags[..], @mutable img_le[..], |geom|::BYTE_ORDER_LE, 0u64) == |geom|::TAG_ERR_NONE);
+    require_true(|geom|::write_tag(moved_header, @out_case_tags[..], @mutable img_le[..], |geom|::BYTE_ORDER_LE, 0u64) == |geom|::TAG_ERR_NONE);
     require_true(img_le[0u64] == 17u8 && img_le[1u64] == 255u8 && img_le[2u64] == 35u8 && img_le[3u64] == 1u8);
-    let rd_le: |geom|::TagReadResult = |geom|::read_tag(moved_hdr, @out_case_tags[..], @img_le[..], |geom|::BYTE_ORDER_LE);
+    let rd_le: |geom|::TagReadResult = |geom|::read_tag(moved_header, @out_case_tags[..], @img_le[..], |geom|::BYTE_ORDER_LE);
     require_true(rd_le.error == |geom|::TAG_ERR_NONE && rd_le.ordinal == 0u64);
-    let rd_short: |geom|::TagReadResult = |geom|::read_tag(moved_hdr, @out_case_tags[..], @img_le[0..3], |geom|::BYTE_ORDER_LE);
+    let rd_short: |geom|::TagReadResult = |geom|::read_tag(moved_header, @out_case_tags[..], @img_le[0..3], |geom|::BYTE_ORDER_LE);
     require_true(rd_short.error == |geom|::TAG_ERR_INVALID_PLACEMENT);
 
     mutable img_be: [u8; 4] = [17u8, 255u8, 0u8, 0u8];
-    require_true(|geom|::write_tag(moved_hdr, @out_case_tags[..], @mutable img_be[..], |geom|::BYTE_ORDER_BE, 0u64) == |geom|::TAG_ERR_NONE);
+    require_true(|geom|::write_tag(moved_header, @out_case_tags[..], @mutable img_be[..], |geom|::BYTE_ORDER_BE, 0u64) == |geom|::TAG_ERR_NONE);
     require_true(img_be[0u64] == 17u8 && img_be[1u64] == 255u8 && img_be[2u64] == 1u8 && img_be[3u64] == 35u8);
-    let rd_be: |geom|::TagReadResult = |geom|::read_tag(moved_hdr, @out_case_tags[..], @img_be[..], |geom|::BYTE_ORDER_BE);
+    let rd_be: |geom|::TagReadResult = |geom|::read_tag(moved_header, @out_case_tags[..], @img_be[..], |geom|::BYTE_ORDER_BE);
     require_true(rd_be.error == |geom|::TAG_ERR_NONE && rd_be.ordinal == 0u64);
 
     // Duplicate tag, unrepresentable tag (256 in 1 byte), max representable (255), and u64::MAX offset OOB.
@@ -269,7 +269,10 @@ machine test_tagged_read_write_and_distinct_tags()
         @mutable live_scratch[..],
         @mutable tag_scratch[..]
     ) == |tag|::TAGGED_ERR_NONE);
-    let oob_payloads: [|tag|::FieldRegion; 2] = [b1, |tag|::field_region(|geom|::U64_MAX, 1u64, 1u64)];
+    let oob_payloads: [|tag|::FieldRegion; 2] = [
+        field_region_2,
+        |tag|::field_region(|geom|::U64_MAX, 1u64, 1u64)
+    ];
     require_true(|tag|::tagged_sum_layout_validate(
         storage,
         tag_reg,
@@ -286,15 +289,15 @@ machine test_private_callback_placements()
     satisfies LayoutGeometryTests::run
     crashes? Trap
 {
-    let split_gate: [|sf|::LayoutPlacementReport; 3] = [
-        |sf|::placement_bits(0u64, 16u64, 0u64, 0u64, 16u64),
-        |sf|::placement_bits(6u64, 16u64, 0u64, 16u64, 16u64),
-        |sf|::placement_bits(8u64, 32u64, 0u64, 32u64, 32u64)
+    let split_gate: [|scalar_fragments|::LayoutPlacementReport; 3] = [
+        |scalar_fragments|::placement_bits(0u64, 16u64, 0u64, 0u64, 16u64),
+        |scalar_fragments|::placement_bits(6u64, 16u64, 0u64, 16u64, 16u64),
+        |scalar_fragments|::placement_bits(8u64, 32u64, 0u64, 32u64, 32u64)
     ];
     mutable src_scratch: [|tag|::ByteRange; 4];
     mutable dst_ranges: [|tag|::ByteRange; 4];
 
-    let first_value: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let validate_private_callback_placements_result: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @split_gate[..],
         8u64,
         8u64,
@@ -303,15 +306,15 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(first_value.error == |sf|::CB_ERR_NONE && first_value.count == 3u64);
+    require_true(validate_private_callback_placements_result.error == |scalar_fragments|::CB_ERR_NONE && validate_private_callback_placements_result.count == 3u64);
     require_true(dst_ranges[0u64].start == 0u64 && dst_ranges[0u64].stop == 16u64);
     require_true(dst_ranges[1u64].start == 48u64 && dst_ranges[1u64].stop == 64u64);
     require_true(dst_ranges[2u64].start == 64u64 && dst_ranges[2u64].stop == 96u64);
 
-    mutable composed: [|sf|::LayoutPlacementReport; 3];
-    let comp: |sf|::ComposeResult = |sf|::compose_private_callback_placements(@split_gate[..], 24u64, @mutable composed[..]);
-    require_true(comp.error == |sf|::CB_ERR_NONE && comp.count == 3u64);
-    let second_value: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    mutable composed: [|scalar_fragments|::LayoutPlacementReport; 3];
+    let comp: |scalar_fragments|::ComposeResult = |scalar_fragments|::compose_private_callback_placements(@split_gate[..], 24u64, @mutable composed[..]);
+    require_true(comp.error == |scalar_fragments|::CB_ERR_NONE && comp.count == 3u64);
+    let validate_private_callback_placements_result_2: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @composed[..],
         8u64,
         8u64,
@@ -320,18 +323,18 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(second_value.error == |sf|::CB_ERR_NONE && second_value.count == 3u64);
+    require_true(validate_private_callback_placements_result_2.error == |scalar_fragments|::CB_ERR_NONE && validate_private_callback_placements_result_2.count == 3u64);
     require_true(dst_ranges[0u64].start == 192u64 && dst_ranges[0u64].stop == 208u64);
     require_true(dst_ranges[1u64].start == 240u64 && dst_ranges[1u64].stop == 256u64);
     require_true(dst_ranges[2u64].start == 256u64 && dst_ranges[2u64].stop == 288u64);
 
     // Source coverage errors: missing bit, repeated bit, excess over 4-byte pointer.
-    let gap_gate: [|sf|::LayoutPlacementReport; 3] = [
+    let gap_gate: [|scalar_fragments|::LayoutPlacementReport; 3] = [
         split_gate[0u64],
-        |sf|::placement_bits(6u64, 16u64, 0u64, 17u64, 15u64),
+        |scalar_fragments|::placement_bits(6u64, 16u64, 0u64, 17u64, 15u64),
         split_gate[2u64]
     ];
-    let rgap: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let rgap: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @gap_gate[..],
         8u64,
         8u64,
@@ -340,14 +343,14 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(rgap.error == |sf|::CB_ERR_SOURCE_GAP_OR_OVERLAP);
+    require_true(rgap.error == |scalar_fragments|::CB_ERR_SOURCE_GAP_OR_OVERLAP);
 
-    let rep_gate: [|sf|::LayoutPlacementReport; 3] = [
+    let rep_gate: [|scalar_fragments|::LayoutPlacementReport; 3] = [
         split_gate[0u64],
-        |sf|::placement_bits(6u64, 16u64, 0u64, 0u64, 16u64),
+        |scalar_fragments|::placement_bits(6u64, 16u64, 0u64, 0u64, 16u64),
         split_gate[2u64]
     ];
-    let rrep: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let rrep: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @rep_gate[..],
         8u64,
         8u64,
@@ -356,9 +359,9 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(rrep.error == |sf|::CB_ERR_SOURCE_GAP_OR_OVERLAP);
+    require_true(rrep.error == |scalar_fragments|::CB_ERR_SOURCE_GAP_OR_OVERLAP);
 
-    let rexc: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let rexc: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @split_gate[..],
         4u64,
         4u64,
@@ -367,14 +370,14 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(rexc.error == |sf|::CB_ERR_EXCEEDS_POINTER_WIDTH);
+    require_true(rexc.error == |scalar_fragments|::CB_ERR_EXCEEDS_POINTER_WIDTH);
 
     // Disjoint halves in same 64-bit container succeed; overlapping halves fail; oversized container fails; compose overflow fails.
-    let disjoint: [|sf|::LayoutPlacementReport; 2] = [
-        |sf|::placement_bits(0u64, 64u64, 0u64, 0u64, 32u64),
-        |sf|::placement_bits(0u64, 64u64, 32u64, 32u64, 32u64)
+    let disjoint: [|scalar_fragments|::LayoutPlacementReport; 2] = [
+        |scalar_fragments|::placement_bits(0u64, 64u64, 0u64, 0u64, 32u64),
+        |scalar_fragments|::placement_bits(0u64, 64u64, 32u64, 32u64, 32u64)
     ];
-    let rdisj: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let rdisj: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @disjoint[..],
         8u64,
         8u64,
@@ -383,14 +386,14 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(rdisj.error == |sf|::CB_ERR_NONE && rdisj.count == 2u64 && dst_ranges[0u64].start == 0u64 && dst_ranges[0u64].stop == 32u64 && dst_ranges[1u64].start == 32u64
-        && dst_ranges[1u64].stop == 64u64);
+    require_true(rdisj.error == |scalar_fragments|::CB_ERR_NONE && rdisj.count == 2u64 && dst_ranges[0u64].start == 0u64 && dst_ranges[0u64].stop == 32u64
+        && dst_ranges[1u64].start == 32u64 && dst_ranges[1u64].stop == 64u64);
 
-    let overlap: [|sf|::LayoutPlacementReport; 2] = [
+    let overlap: [|scalar_fragments|::LayoutPlacementReport; 2] = [
         disjoint[0u64],
-        |sf|::placement_bits(0u64, 64u64, 0u64, 32u64, 32u64)
+        |scalar_fragments|::placement_bits(0u64, 64u64, 0u64, 32u64, 32u64)
     ];
-    let rovl: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let rovl: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @overlap[..],
         8u64,
         8u64,
@@ -399,10 +402,10 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(rovl.error == |sf|::CB_ERR_DESTINATION_OVERLAP);
+    require_true(rovl.error == |scalar_fragments|::CB_ERR_DESTINATION_OVERLAP);
 
-    let oversized: [|sf|::LayoutPlacementReport; 1] = [|sf|::placement_bits(0u64, 64u64, 0u64, 0u64, 32u64)];
-    let rovs: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let oversized: [|scalar_fragments|::LayoutPlacementReport; 1] = [|scalar_fragments|::placement_bits(0u64, 64u64, 0u64, 0u64, 32u64)];
+    let rovs: |scalar_fragments|::PrivateCallbackResult = |scalar_fragments|::validate_private_callback_placements(
         @oversized[..],
         4u64,
         4u64,
@@ -411,20 +414,56 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(rovs.error == |sf|::CB_ERR_INVALID_FRAGMENT);
+    require_true(rovs.error == |scalar_fragments|::CB_ERR_INVALID_FRAGMENT);
 
-    let comp_ovf: |sf|::ComposeResult = |sf|::compose_private_callback_placements(@split_gate[..], |geom|::U64_MAX, @mutable composed[..]);
-    require_true(comp_ovf.error == |sf|::CB_ERR_COMPOSED_OFFSET_OVERFLOW);
+    let comp_ovf: |scalar_fragments|::ComposeResult = |scalar_fragments|::compose_private_callback_placements(
+        @split_gate[..],
+        |geom|::U64_MAX,
+        @mutable composed[..]
+    );
+    require_true(comp_ovf.error == |scalar_fragments|::CB_ERR_COMPOSED_OFFSET_OVERFLOW);
 
     // Whole pointer checks: unaligned offset, exceeds storage, under-aligned storage, empty placements.
-    let wp_off6: [|sf|::LayoutPlacementReport; 1] = [|sf|::placement_at(6u64)];
-    require_true(|sf|::validate_private_callback_placements(@wp_off6[..], 8u64, 8u64, 16u64, 8u64, @mutable src_scratch[..], @mutable dst_ranges[..]).error == |sf|::CB_ERR_UNALIGNED_WHOLE_POINTER);
-    let wp_off8: [|sf|::LayoutPlacementReport; 1] = [|sf|::placement_at(8u64)];
-    require_true(|sf|::validate_private_callback_placements(@wp_off8[..], 8u64, 8u64, 12u64, 8u64, @mutable src_scratch[..], @mutable dst_ranges[..]).error == |sf|::CB_ERR_WHOLE_POINTER_EXCEEDS_STORAGE);
-    let wp_off0: [|sf|::LayoutPlacementReport; 1] = [|sf|::placement_at(0u64)];
-    require_true(|sf|::validate_private_callback_placements(@wp_off0[..], 8u64, 8u64, 8u64, 1u64, @mutable src_scratch[..], @mutable dst_ranges[..]).error == |sf|::CB_ERR_UNALIGNED_WHOLE_POINTER);
-    let empty_p: [|sf|::LayoutPlacementReport; 0] = [];
-    require_true(|sf|::validate_private_callback_placements(@empty_p[..], 8u64, 8u64, 16u64, 8u64, @mutable src_scratch[..], @mutable dst_ranges[..]).error == |sf|::CB_ERR_NO_PLACEMENTS);
+    let wp_off6: [|scalar_fragments|::LayoutPlacementReport; 1] = [|scalar_fragments|::placement_at(6u64)];
+    require_true(|scalar_fragments|::validate_private_callback_placements(
+        @wp_off6[..],
+        8u64,
+        8u64,
+        16u64,
+        8u64,
+        @mutable src_scratch[..],
+        @mutable dst_ranges[..]
+    ).error == |scalar_fragments|::CB_ERR_UNALIGNED_WHOLE_POINTER);
+    let wp_off8: [|scalar_fragments|::LayoutPlacementReport; 1] = [|scalar_fragments|::placement_at(8u64)];
+    require_true(|scalar_fragments|::validate_private_callback_placements(
+        @wp_off8[..],
+        8u64,
+        8u64,
+        12u64,
+        8u64,
+        @mutable src_scratch[..],
+        @mutable dst_ranges[..]
+    ).error == |scalar_fragments|::CB_ERR_WHOLE_POINTER_EXCEEDS_STORAGE);
+    let wp_off0: [|scalar_fragments|::LayoutPlacementReport; 1] = [|scalar_fragments|::placement_at(0u64)];
+    require_true(|scalar_fragments|::validate_private_callback_placements(
+        @wp_off0[..],
+        8u64,
+        8u64,
+        8u64,
+        1u64,
+        @mutable src_scratch[..],
+        @mutable dst_ranges[..]
+    ).error == |scalar_fragments|::CB_ERR_UNALIGNED_WHOLE_POINTER);
+    let empty_p: [|scalar_fragments|::LayoutPlacementReport; 0] = [];
+    require_true(|scalar_fragments|::validate_private_callback_placements(
+        @empty_p[..],
+        8u64,
+        8u64,
+        16u64,
+        8u64,
+        @mutable src_scratch[..],
+        @mutable dst_ranges[..]
+    ).error == |scalar_fragments|::CB_ERR_NO_PLACEMENTS);
 }
 
 // Packing, record/sum geometry, target facts, and layout report fingerprint/replay checks.
@@ -445,8 +484,8 @@ machine test_packing_and_layout_reports()
     require_true(record.geometry.byte_size == 24u64 && record.geometry.byte_alignment == 8u64);
 
     // Non-power-of-two align_up fallback + overflow check.
-    let a3: |pack|::AlignResult = |pack|::align_up(7u64, 3u64);
-    require_true(a3.error == |geom|::AGG_ERR_NONE && a3.value == 9u64);
+    let align_result: |pack|::AlignResult = |pack|::align_up(7u64, 3u64);
+    require_true(align_result.error == |geom|::AGG_ERR_NONE && align_result.value == 9u64);
     let a_ovf: |pack|::AlignResult = |pack|::align_up(|geom|::U64_MAX, 8u64);
     require_true(a_ovf.error == |geom|::AGG_ERR_SIZE_OVERFLOW);
 
@@ -463,52 +502,52 @@ machine test_packing_and_layout_reports()
     require_true(zs_ranges[0u64].len == 0u64 && zs_ranges[1u64].len == 1u64 && zs_offsets[0u64] == 0u64);
 
     // LayoutTargetFacts validation.
-    let good_facts: |sf|::LayoutTargetFactsHeader = |sf|::LayoutTargetFactsHeader {
+    let good_facts: |scalar_fragments|::LayoutTargetFactsHeader = |scalar_fragments|::LayoutTargetFactsHeader {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
         case_tag_size: 4u64,
         case_tag_alignment: 4u64,
         little_endian: true
     };
-    require_true(|sf|::layout_target_facts_validate("linux_x86_64", good_facts));
-    require_true(!|sf|::layout_target_facts_validate("", good_facts));
+    require_true(|scalar_fragments|::layout_target_facts_validate("linux_x86_64", good_facts));
+    require_true(!|scalar_fragments|::layout_target_facts_validate("", good_facts));
 
     // LayoutPlanReport fingerprint order-independence and replay matching.
     let names: @[u8] = "alpha\0beta";
-    let e_alpha: |rep|::LayoutFieldEntryReport = |rep|::LayoutFieldEntryReport {
-        field: |rep|::name_span(0u64, 5u64),
+    let e_alpha: |layout_reports|::LayoutFieldEntryReport = |layout_reports|::LayoutFieldEntryReport {
+        field: |layout_reports|::name_span(0u64, 5u64),
         has_member_identity: true,
         member_identity: 10u64,
-        placement: |sf|::placement_at(0u64)
+        placement: |scalar_fragments|::placement_at(0u64)
     };
-    let e_beta: |rep|::LayoutFieldEntryReport = |rep|::LayoutFieldEntryReport {
-        field: |rep|::name_span(6u64, 4u64),
+    let e_beta: |layout_reports|::LayoutFieldEntryReport = |layout_reports|::LayoutFieldEntryReport {
+        field: |layout_reports|::name_span(6u64, 4u64),
         has_member_identity: true,
         member_identity: 20u64,
-        placement: |sf|::placement_at(8u64)
+        placement: |scalar_fragments|::placement_at(8u64)
     };
-    let hdr: |rep|::LayoutPlanReportHeader = |rep|::LayoutPlanReportHeader {
+    let layout_plan_report_header: |layout_reports|::LayoutPlanReportHeader = |layout_reports|::LayoutPlanReportHeader {
         schema_report_fingerprint: 1u64,
         has_offsets: false,
         has_size: true,
         size: 16u64,
         align: 8u64
     };
-    let entries_ab: [|rep|::LayoutFieldEntryReport; 2] = [e_alpha, e_beta];
-    let entries_ba: [|rep|::LayoutFieldEntryReport; 2] = [e_beta, e_alpha];
+    let entries_ab: [|layout_reports|::LayoutFieldEntryReport; 2] = [e_alpha, e_beta];
+    let entries_ba: [|layout_reports|::LayoutFieldEntryReport; 2] = [e_beta, e_alpha];
     mutable ord_a: [u64; 2];
     mutable ord_b: [u64; 2];
-    let fp1: u64 = |rep|::normalized_layout_plan_report_fingerprint(hdr, @entries_ab[..], names, @mutable ord_a[..]);
-    let fp2: u64 = |rep|::normalized_layout_plan_report_fingerprint(hdr, @entries_ba[..], names, @mutable ord_b[..]);
+    let fp1: u64 = |layout_reports|::normalized_layout_plan_report_fingerprint(layout_plan_report_header, @entries_ab[..], names, @mutable ord_a[..]);
+    let fp2: u64 = |layout_reports|::normalized_layout_plan_report_fingerprint(layout_plan_report_header, @entries_ba[..], names, @mutable ord_b[..]);
     require_true(fp1 != 0u64 && fp1 == fp2);
 
     let no_offsets: [u64; 0] = [];
-    require_true(|rep|::layout_plan_reports_match_for_replay(
-        hdr,
+    require_true(|layout_reports|::layout_plan_reports_match_for_replay(
+        layout_plan_report_header,
         @entries_ab[..],
         @no_offsets[..],
         names,
-        hdr,
+        layout_plan_report_header,
         @entries_ba[..],
         @no_offsets[..],
         names,
@@ -517,16 +556,16 @@ machine test_packing_and_layout_reports()
     ));
 
     // Renamed identity rejection: same member_identity 10 with different names "alpha" and "beta".
-    let bad_rename: [|rep|::LayoutFieldEntryReport; 2] = [
+    let bad_rename: [|layout_reports|::LayoutFieldEntryReport; 2] = [
         e_alpha,
-        |rep|::LayoutFieldEntryReport {
-            field: |rep|::name_span(6u64, 4u64),
+        |layout_reports|::LayoutFieldEntryReport {
+            field: |layout_reports|::name_span(6u64, 4u64),
             has_member_identity: true,
             member_identity: 10u64,
-            placement: |sf|::placement_at(8u64)
+            placement: |scalar_fragments|::placement_at(8u64)
         }
     ];
-    require_true(|rep|::validate_materialization_field_identities(@bad_rename[..], names) == |rep|::ID_ERR_RENAMED_IDENTITY);
+    require_true(|layout_reports|::validate_materialization_field_identities(@bad_rename[..], names) == |layout_reports|::ID_ERR_RENAMED_IDENTITY);
 }
 
 // Conventional sum report replay/fingerprint + native layout plan fingerprint order independence.
@@ -535,76 +574,76 @@ machine test_sum_and_native_layout_fingerprints()
     crashes? Trap
 {
     let names: @[u8] = "alpha\0beta\0slot_a\0slot_b\0subj\0req_a\0req_b";
-    let e_alpha: |rep|::LayoutFieldEntryReport = |rep|::LayoutFieldEntryReport {
-        field: |rep|::name_span(0u64, 5u64),
+    let e_alpha: |layout_reports|::LayoutFieldEntryReport = |layout_reports|::LayoutFieldEntryReport {
+        field: |layout_reports|::name_span(0u64, 5u64),
         has_member_identity: true,
         member_identity: 10u64,
-        placement: |sf|::placement_at(0u64)
+        placement: |scalar_fragments|::placement_at(0u64)
     };
-    let e_beta: |rep|::LayoutFieldEntryReport = |rep|::LayoutFieldEntryReport {
-        field: |rep|::name_span(6u64, 4u64),
+    let e_beta: |layout_reports|::LayoutFieldEntryReport = |layout_reports|::LayoutFieldEntryReport {
+        field: |layout_reports|::name_span(6u64, 4u64),
         has_member_identity: true,
         member_identity: 20u64,
-        placement: |sf|::placement_at(8u64)
+        placement: |scalar_fragments|::placement_at(8u64)
     };
-    let hdr: |rep|::LayoutPlanReportHeader = |rep|::LayoutPlanReportHeader {
+    let layout_plan_report_header: |layout_reports|::LayoutPlanReportHeader = |layout_reports|::LayoutPlanReportHeader {
         schema_report_fingerprint: 1u64,
         has_offsets: false,
         has_size: true,
         size: 16u64,
         align: 8u64
     };
-    let entries_ab: [|rep|::LayoutFieldEntryReport; 2] = [e_alpha, e_beta];
-    let entries_ba: [|rep|::LayoutFieldEntryReport; 2] = [e_beta, e_alpha];
+    let entries_ab: [|layout_reports|::LayoutFieldEntryReport; 2] = [e_alpha, e_beta];
+    let entries_ba: [|layout_reports|::LayoutFieldEntryReport; 2] = [e_beta, e_alpha];
 
-    let d0_a: |rep|::PrivateCallbackLayoutDemandReport = |rep|::PrivateCallbackLayoutDemandReport {
-        slot_identity: |rep|::name_span(11u64, 6u64),
-        layout_subject_identity: |rep|::name_span(25u64, 4u64),
-        callback_requirement_identity: |rep|::name_span(30u64, 5u64),
+    let d0_a: |layout_reports|::PrivateCallbackLayoutDemandReport = |layout_reports|::PrivateCallbackLayoutDemandReport {
+        slot_identity: |layout_reports|::name_span(11u64, 6u64),
+        layout_subject_identity: |layout_reports|::name_span(25u64, 4u64),
+        callback_requirement_identity: |layout_reports|::name_span(30u64, 5u64),
         placements_start: 0u64,
         placements_len: 2u64
     };
-    let d1_a: |rep|::PrivateCallbackLayoutDemandReport = |rep|::PrivateCallbackLayoutDemandReport {
-        slot_identity: |rep|::name_span(18u64, 6u64),
-        layout_subject_identity: |rep|::name_span(25u64, 4u64),
-        callback_requirement_identity: |rep|::name_span(36u64, 5u64),
+    let d1_a: |layout_reports|::PrivateCallbackLayoutDemandReport = |layout_reports|::PrivateCallbackLayoutDemandReport {
+        slot_identity: |layout_reports|::name_span(18u64, 6u64),
+        layout_subject_identity: |layout_reports|::name_span(25u64, 4u64),
+        callback_requirement_identity: |layout_reports|::name_span(36u64, 5u64),
         placements_start: 2u64,
         placements_len: 1u64
     };
-    let demands_a: [|rep|::PrivateCallbackLayoutDemandReport; 2] = [d0_a, d1_a];
-    let placements_a: [|sf|::LayoutPlacementReport; 3] = [
-        |sf|::placement_at(8u64),
-        |sf|::placement_at(0u64),
-        |sf|::placement_bits(0u64, 64u64, 0u64, 0u64, 64u64)
+    let demands_a: [|layout_reports|::PrivateCallbackLayoutDemandReport; 2] = [d0_a, d1_a];
+    let placements_a: [|scalar_fragments|::LayoutPlacementReport; 3] = [
+        |scalar_fragments|::placement_at(8u64),
+        |scalar_fragments|::placement_at(0u64),
+        |scalar_fragments|::placement_bits(0u64, 64u64, 0u64, 0u64, 64u64)
     ];
 
     // Reordered demands and reordered placements within d0 must produce the identical fingerprint.
-    let d1_b: |rep|::PrivateCallbackLayoutDemandReport = |rep|::PrivateCallbackLayoutDemandReport {
-        slot_identity: |rep|::name_span(18u64, 6u64),
-        layout_subject_identity: |rep|::name_span(25u64, 4u64),
-        callback_requirement_identity: |rep|::name_span(36u64, 5u64),
+    let d1_b: |layout_reports|::PrivateCallbackLayoutDemandReport = |layout_reports|::PrivateCallbackLayoutDemandReport {
+        slot_identity: |layout_reports|::name_span(18u64, 6u64),
+        layout_subject_identity: |layout_reports|::name_span(25u64, 4u64),
+        callback_requirement_identity: |layout_reports|::name_span(36u64, 5u64),
         placements_start: 0u64,
         placements_len: 1u64
     };
-    let d0_b: |rep|::PrivateCallbackLayoutDemandReport = |rep|::PrivateCallbackLayoutDemandReport {
-        slot_identity: |rep|::name_span(11u64, 6u64),
-        layout_subject_identity: |rep|::name_span(25u64, 4u64),
-        callback_requirement_identity: |rep|::name_span(30u64, 5u64),
+    let d0_b: |layout_reports|::PrivateCallbackLayoutDemandReport = |layout_reports|::PrivateCallbackLayoutDemandReport {
+        slot_identity: |layout_reports|::name_span(11u64, 6u64),
+        layout_subject_identity: |layout_reports|::name_span(25u64, 4u64),
+        callback_requirement_identity: |layout_reports|::name_span(30u64, 5u64),
         placements_start: 1u64,
         placements_len: 2u64
     };
-    let demands_b: [|rep|::PrivateCallbackLayoutDemandReport; 2] = [d1_b, d0_b];
-    let placements_b: [|sf|::LayoutPlacementReport; 3] = [
-        |sf|::placement_bits(0u64, 64u64, 0u64, 0u64, 64u64),
-        |sf|::placement_at(0u64),
-        |sf|::placement_at(8u64)
+    let demands_b: [|layout_reports|::PrivateCallbackLayoutDemandReport; 2] = [d1_b, d0_b];
+    let placements_b: [|scalar_fragments|::LayoutPlacementReport; 3] = [
+        |scalar_fragments|::placement_bits(0u64, 64u64, 0u64, 0u64, 64u64),
+        |scalar_fragments|::placement_at(0u64),
+        |scalar_fragments|::placement_at(8u64)
     ];
 
     mutable e_ord: [u64; 2];
     mutable d_ord: [u64; 2];
-    mutable p_scr: [|sf|::LayoutPlacementReport; 4];
-    let nfp_a: u64 = |rep|::normalized_native_layout_plan_report_fingerprint(
-        hdr,
+    mutable p_scr: [|scalar_fragments|::LayoutPlacementReport; 4];
+    let nfp_a: u64 = |layout_reports|::normalized_native_layout_plan_report_fingerprint(
+        layout_plan_report_header,
         @entries_ab[..],
         @demands_a[..],
         @placements_a[..],
@@ -613,8 +652,8 @@ machine test_sum_and_native_layout_fingerprints()
         @mutable d_ord[..],
         @mutable p_scr[..]
     );
-    let nfp_b: u64 = |rep|::normalized_native_layout_plan_report_fingerprint(
-        hdr,
+    let nfp_b: u64 = |layout_reports|::normalized_native_layout_plan_report_fingerprint(
+        layout_plan_report_header,
         @entries_ba[..],
         @demands_b[..],
         @placements_b[..],
@@ -626,7 +665,7 @@ machine test_sum_and_native_layout_fingerprints()
     require_true(nfp_a != 0u64 && nfp_a == nfp_b);
 
     // Conventional sum layout report replay + fingerprint.
-    let sum_hdr: |rep|::ConventionalSumLayoutReportHeader = |rep|::ConventionalSumLayoutReportHeader {
+    let sum_header: |layout_reports|::ConventionalSumLayoutReportHeader = |layout_reports|::ConventionalSumLayoutReportHeader {
         schema_report_fingerprint: 7u64,
         tag_offset: 0u64,
         tag_size: 4u64,
@@ -634,18 +673,18 @@ machine test_sum_and_native_layout_fingerprints()
         size: 16u64,
         align: 8u64
     };
-    let no_common: [|rep|::ConventionalSumPayloadFieldLayoutReport; 0] = [];
-    let cases_ok: [|rep|::ConventionalSumCaseLayoutReport; 2] = [
-        |rep|::ConventionalSumCaseLayoutReport {
-            case_name: |rep|::name_span(0u64, 5u64),
+    let no_common: [|layout_reports|::ConventionalSumPayloadFieldLayoutReport; 0] = [];
+    let cases_ok: [|layout_reports|::ConventionalSumCaseLayoutReport; 2] = [
+        |layout_reports|::ConventionalSumCaseLayoutReport {
+            case_name: |layout_reports|::name_span(0u64, 5u64),
             has_member_identity: true,
             member_identity: 1u64,
             ordinal: 0u32,
             payload_start: 0u64,
             payload_len: 1u64
         },
-        |rep|::ConventionalSumCaseLayoutReport {
-            case_name: |rep|::name_span(6u64, 4u64),
+        |layout_reports|::ConventionalSumCaseLayoutReport {
+            case_name: |layout_reports|::name_span(6u64, 4u64),
             has_member_identity: true,
             member_identity: 2u64,
             ordinal: 1u32,
@@ -653,16 +692,16 @@ machine test_sum_and_native_layout_fingerprints()
             payload_len: 0u64
         }
     ];
-    let payloads_ok: [|rep|::ConventionalSumPayloadFieldLayoutReport; 1] = [|rep|::ConventionalSumPayloadFieldLayoutReport { field: |rep|::name_span(0u64, 5u64), has_member_identity: true, member_identity: 100u64, offset: 8u64, size: 8u64, align: 8u64 }];
-    let sfp: u64 = |rep|::normalized_conventional_sum_layout_report_fingerprint(sum_hdr, @no_common[..], @cases_ok[..], @payloads_ok[..], names);
+    let payloads_ok: [|layout_reports|::ConventionalSumPayloadFieldLayoutReport; 1] = [|layout_reports|::ConventionalSumPayloadFieldLayoutReport { field: |layout_reports|::name_span(0u64, 5u64), has_member_identity: true, member_identity: 100u64, offset: 8u64, size: 8u64, align: 8u64 }];
+    let sfp: u64 = |layout_reports|::normalized_conventional_sum_layout_report_fingerprint(sum_header, @no_common[..], @cases_ok[..], @payloads_ok[..], names);
     require_true(sfp != 0u64);
-    require_true(|rep|::conventional_sum_layout_reports_match_for_replay(
-        sum_hdr,
+    require_true(|layout_reports|::conventional_sum_layout_reports_match_for_replay(
+        sum_header,
         @no_common[..],
         @cases_ok[..],
         @payloads_ok[..],
         names,
-        sum_hdr,
+        sum_header,
         @no_common[..],
         @cases_ok[..],
         @payloads_ok[..],
@@ -670,25 +709,25 @@ machine test_sum_and_native_layout_fingerprints()
     ));
 
     // Unsorted non-adjacent duplicate case identity is rejected by replay check.
-    let cases_non_adj_dup: [|rep|::ConventionalSumCaseLayoutReport; 3] = [
-        |rep|::ConventionalSumCaseLayoutReport {
-            case_name: |rep|::name_span(0u64, 5u64),
+    let cases_non_adj_dup: [|layout_reports|::ConventionalSumCaseLayoutReport; 3] = [
+        |layout_reports|::ConventionalSumCaseLayoutReport {
+            case_name: |layout_reports|::name_span(0u64, 5u64),
             has_member_identity: true,
             member_identity: 5u64,
             ordinal: 0u32,
             payload_start: 0u64,
             payload_len: 1u64
         },
-        |rep|::ConventionalSumCaseLayoutReport {
-            case_name: |rep|::name_span(6u64, 4u64),
+        |layout_reports|::ConventionalSumCaseLayoutReport {
+            case_name: |layout_reports|::name_span(6u64, 4u64),
             has_member_identity: true,
             member_identity: 2u64,
             ordinal: 1u32,
             payload_start: 1u64,
             payload_len: 0u64
         },
-        |rep|::ConventionalSumCaseLayoutReport {
-            case_name: |rep|::name_span(0u64, 5u64),
+        |layout_reports|::ConventionalSumCaseLayoutReport {
+            case_name: |layout_reports|::name_span(0u64, 5u64),
             has_member_identity: true,
             member_identity: 5u64,
             ordinal: 2u32,
@@ -696,13 +735,13 @@ machine test_sum_and_native_layout_fingerprints()
             payload_len: 0u64
         }
     ];
-    require_true(!|rep|::conventional_sum_layout_reports_match_for_replay(
-        sum_hdr,
+    require_true(!|layout_reports|::conventional_sum_layout_reports_match_for_replay(
+        sum_header,
         @no_common[..],
         @cases_non_adj_dup[..],
         @payloads_ok[..],
         names,
-        sum_hdr,
+        sum_header,
         @no_common[..],
         @cases_non_adj_dup[..],
         @payloads_ok[..],
@@ -824,8 +863,8 @@ machine test_packing_leaves_outputs_untouched_on_error()
         |geom|::storage_geometry(18446744073709551615u64, 1u64)
     ];
     mutable rec_out: [u64; 2] = [777u64, 888u64];
-    let rec_res: |pack|::PackResult = |pack|::conventional_record_geometry(@bad_record_fields[..], @mutable rec_out[..]);
-    require_true(rec_res.error == |geom|::AGG_ERR_SIZE_OVERFLOW && rec_out[0u64] == 777u64 && rec_out[1u64] == 888u64);
+    let rec_result: |pack|::PackResult = |pack|::conventional_record_geometry(@bad_record_fields[..], @mutable rec_out[..]);
+    require_true(rec_result.error == |geom|::AGG_ERR_SIZE_OVERFLOW && rec_out[0u64] == 777u64 && rec_out[1u64] == 888u64);
 
     // Sum packing: second case overflows out_case_offsets capacity -> common, range, and case offset buffers stay untouched.
     let tag_geom: |geom|::StorageGeometry = |geom|::storage_geometry(1u64, 1u64);
@@ -845,7 +884,7 @@ machine test_packing_leaves_outputs_untouched_on_error()
         |geom|::slice_range(88u64, 88u64)
     ];
     mutable out_case_offsets: [u64; 2] = [333u64, 444u64];
-    let sum_res: |pack|::ConventionalSumResult = |pack|::conventional_sum_geometry(
+    let sum_result: |pack|::ConventionalSumResult = |pack|::conventional_sum_geometry(
         tag_geom,
         @common_fields[..],
         @case_ranges[..],
@@ -854,7 +893,7 @@ machine test_packing_leaves_outputs_untouched_on_error()
         @mutable out_ranges[..],
         @mutable out_case_offsets[..]
     );
-    require_true(sum_res.error == |geom|::AGG_ERR_OUTPUT_TOO_SMALL && out_common[0u64] == 555u64 && out_ranges[0u64].start == 99u64 && out_ranges[0u64].len == 99u64
+    require_true(sum_result.error == |geom|::AGG_ERR_OUTPUT_TOO_SMALL && out_common[0u64] == 555u64 && out_ranges[0u64].start == 99u64 && out_ranges[0u64].len == 99u64
         && out_case_offsets[0u64] == 333u64 && out_case_offsets[1u64] == 444u64);
 }
 
@@ -891,19 +930,19 @@ machine test_layout_property_bits_derivation_and_recast_checks()
     require_true(gap_flags == |geom|::TYF_NONE);
 
     // 5. Contiguous arrays inherit element flags. Empty arrays get TYF_POD_BYTES.
-    let arr_u32: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(u32_prop, 4u64);
-    require_true(arr_u32.error == |geom|::AGG_ERR_NONE && arr_u32.summary.geometry.byte_size == 16u64 && arr_u32.summary.flags == |geom|::TYF_POD_BYTES);
-    let arr_bool0: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(bool_prop, 0u64);
-    require_true(arr_bool0.error == |geom|::AGG_ERR_NONE && arr_bool0.summary.geometry.byte_size == 0u64 && arr_bool0.summary.flags == |geom|::TYF_POD_BYTES);
+    let array_u32: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(u32_prop, 4u64);
+    require_true(array_u32.error == |geom|::AGG_ERR_NONE && array_u32.summary.geometry.byte_size == 16u64 && array_u32.summary.flags == |geom|::TYF_POD_BYTES);
+    let array_bool0: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(bool_prop, 0u64);
+    require_true(array_bool0.error == |geom|::AGG_ERR_NONE && array_bool0.summary.geometry.byte_size == 0u64 && array_bool0.summary.flags == |geom|::TYF_POD_BYTES);
     require_true(|geom|::derive_sum_layout_properties() == |geom|::TYF_NONE);
 
     // 6. O(1) recast & whole-representation checks (positive & negative twins).
-    require_true(|geom|::recast_shared_flags_ok(arr_u32.summary.flags, u32_prop.flags, false));
+    require_true(|geom|::recast_shared_flags_ok(array_u32.summary.flags, u32_prop.flags, false));
     require_true(!|geom|::recast_shared_flags_ok(u8_prop.flags, bool_prop.flags, false));
     require_true(!|geom|::recast_shared_flags_ok(padded_flags, u64_prop.flags, false));
     require_true(|geom|::recast_mutable_flags_ok(u32_prop.flags, u8_prop.flags, false));
     require_true(!|geom|::recast_mutable_flags_ok(u32_prop.flags, u8_prop.flags, true));
-    require_true(|geom|::whole_representation_view_ok(arr_u32.summary, u32_prop));
+    require_true(|geom|::whole_representation_view_ok(array_u32.summary, u32_prop));
     require_true(!|geom|::whole_representation_view_ok(u32_prop, u64_prop));
 }
 
@@ -935,10 +974,10 @@ public machine test_borrowed_storage_flag_propagation_and_recast_gating()
     crashes? Trap
 {
     let u32_prop: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(4u64, 4u64, |geom|::TYF_POD_BYTES);
-    let borrowed_ptr: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(8u64, 8u64, |geom|::TYF_NO_PADDING | |geom|::TYF_HAS_BORROWED_STORAGE);
+    let borrowed_pointer: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(8u64, 8u64, |geom|::TYF_NO_PADDING | |geom|::TYF_HAS_BORROWED_STORAGE);
 
     // Record containing a borrowed pointer sets TYF_HAS_BORROWED_STORAGE and blocks byte-view/recast.
-    let rec_fields: [|geom|::LayoutPropertySummary; 3] = [u32_prop, u32_prop, borrowed_ptr];
+    let rec_fields: [|geom|::LayoutPropertySummary; 3] = [u32_prop, u32_prop, borrowed_pointer];
     let rec_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(16u64, 8u64), @rec_fields[..], false, false);
     require_true(|geom|::layout_property_flags_has_borrowed_storage(rec_flags));
     require_true(|geom|::layout_property_flags_no_padding(rec_flags));
@@ -949,14 +988,14 @@ public machine test_borrowed_storage_flag_propagation_and_recast_gating()
     require_true(!|geom|::recast_mutable_flags_ok(rec_flags, u32_prop.flags, false));
 
     // Non-empty array of borrowed elements propagates TYF_HAS_BORROWED_STORAGE and blocks byte-view.
-    let arr_borrowed: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(borrowed_ptr, 2u64);
-    require_true(arr_borrowed.error == |geom|::AGG_ERR_NONE);
-    require_true(|geom|::layout_property_flags_has_borrowed_storage(arr_borrowed.summary.flags));
-    require_true(!|geom|::byte_view_shared_flags_ok(arr_borrowed.summary.flags));
-    require_true(!|geom|::layout_property_flags_pod_bytes(arr_borrowed.summary.flags));
+    let array_borrowed: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(borrowed_pointer, 2u64);
+    require_true(array_borrowed.error == |geom|::AGG_ERR_NONE);
+    require_true(|geom|::layout_property_flags_has_borrowed_storage(array_borrowed.summary.flags));
+    require_true(!|geom|::byte_view_shared_flags_ok(array_borrowed.summary.flags));
+    require_true(!|geom|::layout_property_flags_pod_bytes(array_borrowed.summary.flags));
 
     // Positive twin: empty array of borrowed elements carries zero borrowed storage.
-    let empty_borrowed: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(borrowed_ptr, 0u64);
+    let empty_borrowed: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(borrowed_pointer, 0u64);
     require_true(empty_borrowed.error == |geom|::AGG_ERR_NONE);
     require_true(!|geom|::layout_property_flags_has_borrowed_storage(empty_borrowed.summary.flags));
     require_true(|geom|::layout_property_flags_pod_bytes(empty_borrowed.summary.flags));
@@ -964,6 +1003,6 @@ public machine test_borrowed_storage_flag_propagation_and_recast_gating()
     // Zero-sentinel sum positive & negative twins.
     let zsum_ok: u8 = |geom|::derive_zero_sentinel_sum_layout_properties(u32_prop);
     require_true(|geom|::layout_property_flags_pod_bytes(zsum_ok) && !|geom|::layout_property_flags_has_borrowed_storage(zsum_ok));
-    let zsum_borrowed: u8 = |geom|::derive_zero_sentinel_sum_layout_properties(borrowed_ptr);
+    let zsum_borrowed: u8 = |geom|::derive_zero_sentinel_sum_layout_properties(borrowed_pointer);
     require_true(|geom|::layout_property_flags_has_borrowed_storage(zsum_borrowed) && !|geom|::layout_property_flags_pod_bytes(zsum_borrowed));
 }

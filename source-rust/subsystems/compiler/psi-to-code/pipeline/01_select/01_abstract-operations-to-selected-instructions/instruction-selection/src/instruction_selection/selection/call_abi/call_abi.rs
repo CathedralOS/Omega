@@ -124,7 +124,7 @@ fn register_argument_indices(call: &LegalizedScalarCall) -> impl Iterator<Item =
             calling_conventions::ValueClass::Float | calling_conventions::ValueClass::Vector128
         )
     };
-    let int_args = call
+    let int_arguments = call
         .arguments
         .iter()
         .enumerate()
@@ -140,7 +140,7 @@ fn register_argument_indices(call: &LegalizedScalarCall) -> impl Iterator<Item =
             placement_register_count(argument.placement()) != 0 && is_fp_or_vec(argument)
         })
         .map(|(index, _)| index);
-    int_args.chain(fp_args)
+    int_arguments.chain(fp_args)
 }
 
 pub(crate) fn register_argument_order(call: &LegalizedScalarCall) -> Vec<usize> {

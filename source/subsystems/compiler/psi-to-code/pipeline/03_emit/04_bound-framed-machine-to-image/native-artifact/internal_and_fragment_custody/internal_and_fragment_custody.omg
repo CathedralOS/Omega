@@ -166,7 +166,7 @@ machine find_sole_origin_loop(
     index: u64,
     found_count: u64,
     found_ok: bool8,
-    found_instr: u64,
+    found_instruction: u64,
     found_block: u64
 ) -> OriginMatch
     requires index <= origins.length
@@ -175,13 +175,13 @@ machine find_sole_origin_loop(
     let outcome: OriginMatch = match found_count >= 2u64 || index >= origins.length {
         true -> OriginMatch {
                 ok: found_count == 1u64 && found_ok,
-                instruction_id: found_instr,
+                instruction_id: found_instruction,
                 block_id: found_block
             },
         false -> {
             let row: CallOriginRecord = origins[index];
             match row.owner_kind == owner_kind && row.owner_id == owner_id {
-                false -> find_sole_origin_loop(owner_kind, owner_id, callee, origins, index + 1u64, found_count, found_ok, found_instr, found_block),
+                false -> find_sole_origin_loop(owner_kind, owner_id, callee, origins, index + 1u64, found_count, found_ok, found_instruction, found_block),
                 true -> {
                     let row_ok: bool8 = row.call_target_machine == callee && row.instruction_callee == callee && row.retains_owner;
                     match row_ok {
@@ -210,7 +210,7 @@ machine find_sole_resolution_loop(
     caller: u64,
     owner_kind: u64,
     owner_id: u64,
-    expected_instr: u64,
+    expected_instruction: u64,
     expected_block: u64,
     expected_callee: u64,
     expected_field_offset: u64,
@@ -232,7 +232,7 @@ machine find_sole_resolution_loop(
                         caller,
                         owner_kind,
                         owner_id,
-                        expected_instr,
+                        expected_instruction,
                         expected_block,
                         expected_callee,
                         expected_field_offset,
@@ -242,7 +242,7 @@ machine find_sole_resolution_loop(
                         found_ok
                     ),
                 true -> {
-                    let row_ok: bool8 = row.instruction_id == expected_instr && row.block_id == expected_block && row.callee == expected_callee
+                    let row_ok: bool8 = row.instruction_id == expected_instruction && row.block_id == expected_block && row.callee == expected_callee
                         && row.field_section_offset == expected_field_offset;
                     match row_ok {
                         false -> false,
@@ -251,7 +251,7 @@ machine find_sole_resolution_loop(
                                 caller,
                                 owner_kind,
                                 owner_id,
-                                expected_instr,
+                                expected_instruction,
                                 expected_block,
                                 expected_callee,
                                 expected_field_offset,
@@ -336,8 +336,8 @@ public machine claim_transfers_match_receipts(
 }
 
 machine count_plan_dest_matches_loop(
-    dest_kind: u64,
-    dest_id: u64,
+    destination_kind: u64,
+    destination_id: u64,
     plan_dests: @[PlanCallbackDestRow],
     index: u64,
     matches: u64
@@ -349,11 +349,11 @@ machine count_plan_dest_matches_loop(
         true -> matches,
         false -> {
             let row: PlanCallbackDestRow = plan_dests[index];
-            let next: u64 = match row.dest_kind == dest_kind && row.dest_id == dest_id {
+            let next: u64 = match row.dest_kind == destination_kind && row.dest_id == destination_id {
                 true -> matches + 1u64,
                 false -> matches
             };
-            count_plan_dest_matches_loop(dest_kind, dest_id, plan_dests, index + 1u64, next)
+            count_plan_dest_matches_loop(destination_kind, destination_id, plan_dests, index + 1u64, next)
         }
     };
     outcome
@@ -392,8 +392,8 @@ machine callback_materialization_entry_ok(
 machine callback_dest_seen_before_loop(
     callbacks: @[CallbackTargetRow],
     limit: u64,
-    dest_kind: u64,
-    dest_id: u64,
+    destination_kind: u64,
+    destination_id: u64,
     index: u64
 ) -> bool8
     requires limit <= callbacks.length && index <= limit
@@ -403,9 +403,9 @@ machine callback_dest_seen_before_loop(
         true -> false,
         false -> {
             let row: CallbackTargetRow = callbacks[index];
-            match row.dest_kind == dest_kind && row.dest_id == dest_id {
+            match row.dest_kind == destination_kind && row.dest_id == destination_id {
                 true -> true,
-                false -> callback_dest_seen_before_loop(callbacks, limit, dest_kind, dest_id, index + 1u64)
+                false -> callback_dest_seen_before_loop(callbacks, limit, destination_kind, destination_id, index + 1u64)
             }
         }
     };

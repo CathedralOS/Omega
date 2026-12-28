@@ -1,4 +1,4 @@
-use boundary_result_and_bytes.omg as brb;
+use boundary_result_and_bytes.omg;
 
 public data BoundaryResultAndBytesTestFn = machine() crashes? Trap;
 
@@ -8,14 +8,16 @@ public trait BoundaryResultAndBytesTests {
 }
 
 public machine run_boundary_result_and_bytes_test<const Test: BoundaryResultAndBytesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -29,7 +31,8 @@ machine write_u32_le(
     offset: u64,
     word: u32
 )
-    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
+{
     buffer[offset] = (word & 255u32) as u8;
     buffer[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
     buffer[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
@@ -38,22 +41,23 @@ machine write_u32_le(
 
 public machine test_linux_write_line_custody_x86_64_and_aarch64()
     satisfies BoundaryResultAndBytesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Layout boundary checks matching target_x86_64 and target_aarch64 tests.
-    let x86_overflow: |brb|::WriteLineLayoutResult = |brb|::x86_64_write_line_layout(|brb|::I32_MAX_U64 - 2u64);
+    let x86_overflow: |boundary_result_and_bytes|::WriteLineLayoutResult = |boundary_result_and_bytes|::x86_64_write_line_layout(|boundary_result_and_bytes|::I32_MAX_U64 - 2u64);
     require_true(!x86_overflow.valid);
 
-    let arm_overflow: |brb|::WriteLineLayoutResult = |brb|::aarch64_write_line_layout(|brb|::AARCH64_MAX_PAYLOAD_BYTES - 1u64);
+    let arm_overflow: |boundary_result_and_bytes|::WriteLineLayoutResult = |boundary_result_and_bytes|::aarch64_write_line_layout(|boundary_result_and_bytes|::AARCH64_MAX_PAYLOAD_BYTES - 1u64);
     require_true(!arm_overflow.valid);
 
-    let arm_wide: |brb|::WriteLineLayoutResult = |brb|::aarch64_write_line_layout(65535u64);
+    let arm_wide: |boundary_result_and_bytes|::WriteLineLayoutResult = |boundary_result_and_bytes|::aarch64_write_line_layout(65535u64);
     require_true(arm_wide.valid && arm_wide.data_start == 52u64 && arm_wide.data_end == 65588u64 && arm_wide.total_bytes == 65588u64);
 
     // Literal "hi" (2 bytes, payload "hi\n" = 3 bytes).
     let literal: [u8; 2] = [104u8, 105u8];
 
     // 1. x86_64 stub: 52 code bytes + 3 payload bytes = 55 bytes total.
-    let x86_layout: |brb|::WriteLineLayoutResult = |brb|::x86_64_write_line_layout(2u64);
+    let x86_layout: |boundary_result_and_bytes|::WriteLineLayoutResult = |boundary_result_and_bytes|::x86_64_write_line_layout(2u64);
     require_true(x86_layout.valid && x86_layout.data_start == 52u64 && x86_layout.total_bytes == 55u64);
     mutable x86_stub: [u8; 55] = [
         191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 53u8, 0u8, 0u8, 0u8, 0u8, 186u8, 0u8, 0u8, 0u8, 0u8, 184u8, 1u8, 0u8, 0u8, 0u8, 15u8, 5u8, 72u8, 133u8, 192u8,
@@ -71,10 +75,10 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
     // target(46) = 50 + 5 = 55
     write_u32_le(@mutable x86_stub[..], 46u64, 5u32);
 
-    let x86_settlement: |brb|::LinuxWriteLineSettlement = |brb|::LinuxWriteLineSettlement {
-        object_format: |brb|::OBJECT_FORMAT_ELF,
-        architecture: |brb|::ARCH_X86_64,
-        realization_kind: |brb|::REALIZATION_LINUX_WRITE_LINE,
+    let x86_settlement: |boundary_result_and_bytes|::LinuxWriteLineSettlement = |boundary_result_and_bytes|::LinuxWriteLineSettlement {
+        object_format: |boundary_result_and_bytes|::OBJECT_FORMAT_ELF,
+        architecture: |boundary_result_and_bytes|::ARCH_X86_64,
+        realization_kind: |boundary_result_and_bytes|::REALIZATION_LINUX_WRITE_LINE,
         byte_sequence_argument_count: 1u64,
         scalar_argument_count: 0u64,
         runtime_scalar_argument_count: 0u64,
@@ -91,17 +95,17 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
         custody_data_byte_count: 3u64,
         custody_literal_byte_count: 2u64
     };
-    require_true(|brb|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
+    require_true(|boundary_result_and_bytes|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
 
     // Flipping a bit in the x86_64 retry branch target or trailing newline rejects custody.
     x86_stub[41u64] = x86_stub[41u64] ^ 1u8;
-    require_true(!|brb|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
+    require_true(!|boundary_result_and_bytes|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
     x86_stub[41u64] = x86_stub[41u64] ^ 1u8;
     x86_stub[54u64] = 0u8;
-    require_true(!|brb|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
+    require_true(!|boundary_result_and_bytes|::linux_write_line_custody_is_exact(@x86_settlement, @x86_stub[..], true, @literal[..]));
 
     // 2. aarch64 stub: 48 code bytes + 3 payload bytes + 1 zero pad byte = 52 bytes total.
-    let arm_layout: |brb|::WriteLineLayoutResult = |brb|::aarch64_write_line_layout(2u64);
+    let arm_layout: |boundary_result_and_bytes|::WriteLineLayoutResult = |boundary_result_and_bytes|::aarch64_write_line_layout(2u64);
     require_true(arm_layout.valid && arm_layout.data_start == 48u64 && arm_layout.data_end == 51u64 && arm_layout.total_bytes == 52u64);
     mutable arm_stub: [u8; 52] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
@@ -125,10 +129,10 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
     // word 11: brk #0 => 0xd420_0000 = 3558866944
     write_u32_le(@mutable arm_stub[..], 44u64, 3558866944u32);
 
-    let arm_settlement: |brb|::LinuxWriteLineSettlement = |brb|::LinuxWriteLineSettlement {
-        object_format: |brb|::OBJECT_FORMAT_ELF,
-        architecture: |brb|::ARCH_AARCH64,
-        realization_kind: |brb|::REALIZATION_LINUX_WRITE_LINE,
+    let arm_settlement: |boundary_result_and_bytes|::LinuxWriteLineSettlement = |boundary_result_and_bytes|::LinuxWriteLineSettlement {
+        object_format: |boundary_result_and_bytes|::OBJECT_FORMAT_ELF,
+        architecture: |boundary_result_and_bytes|::ARCH_AARCH64,
+        realization_kind: |boundary_result_and_bytes|::REALIZATION_LINUX_WRITE_LINE,
         byte_sequence_argument_count: 1u64,
         scalar_argument_count: 0u64,
         runtime_scalar_argument_count: 0u64,
@@ -145,32 +149,57 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
         custody_data_byte_count: 3u64,
         custody_literal_byte_count: 2u64
     };
-    require_true(|brb|::linux_write_line_custody_is_exact(@arm_settlement, @arm_stub[..], true, @literal[..]));
+    require_true(|boundary_result_and_bytes|::linux_write_line_custody_is_exact(@arm_settlement, @arm_stub[..], true, @literal[..]));
 
     // Non-zero alignment padding byte must be rejected.
     arm_stub[51u64] = 1u8;
-    require_true(!|brb|::linux_write_line_custody_is_exact(@arm_settlement, @arm_stub[..], true, @literal[..]));
+    require_true(!|boundary_result_and_bytes|::linux_write_line_custody_is_exact(@arm_settlement, @arm_stub[..], true, @literal[..]));
 }
 
 public machine test_block_attribution_range_soa()
     satisfies BoundaryResultAndBytesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [u64; 5] = [1u64, 1u64, 1u64, 2u64, 2u64];
     let offsets: [u64; 5] = [0u64, 4u64, 12u64, 0u64, 8u64];
-    require_true(|brb|::attribution_offsets_sorted_soa(@machines[..], @offsets[..]));
+    require_true(|boundary_result_and_bytes|::attribution_offsets_sorted_soa(@machines[..], @offsets[..]));
 
-    let range_m1: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@machines[..], @offsets[..], 1u64, 4u64, 16u64);
+    let range_m1: |boundary_result_and_bytes|::AttributionRange = |boundary_result_and_bytes|::find_block_attribution_range_soa(
+        @machines[..],
+        @offsets[..],
+        1u64,
+        4u64,
+        16u64
+    );
     require_true(range_m1.start == 1u64 && range_m1.end == 3u64);
 
-    let range_m2: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@machines[..], @offsets[..], 2u64, 0u64, 8u64);
+    let range_m2: |boundary_result_and_bytes|::AttributionRange = |boundary_result_and_bytes|::find_block_attribution_range_soa(
+        @machines[..],
+        @offsets[..],
+        2u64,
+        0u64,
+        8u64
+    );
     require_true(range_m2.start == 3u64 && range_m2.end == 4u64);
 
-    let empty_range: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@machines[..], @offsets[..], 1u64, 8u64, 12u64);
+    let empty_range: |boundary_result_and_bytes|::AttributionRange = |boundary_result_and_bytes|::find_block_attribution_range_soa(
+        @machines[..],
+        @offsets[..],
+        1u64,
+        8u64,
+        12u64
+    );
     require_true(empty_range.start == empty_range.end);
 
     let unsorted_machines: [u64; 2] = [2u64, 1u64];
     let unsorted_offsets: [u64; 2] = [0u64, 0u64];
-    require_true(!|brb|::attribution_offsets_sorted_soa(@unsorted_machines[..], @unsorted_offsets[..]));
-    let bad_range: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@unsorted_machines[..], @unsorted_offsets[..], 1u64, 0u64, 8u64);
+    require_true(!|boundary_result_and_bytes|::attribution_offsets_sorted_soa(@unsorted_machines[..], @unsorted_offsets[..]));
+    let bad_range: |boundary_result_and_bytes|::AttributionRange = |boundary_result_and_bytes|::find_block_attribution_range_soa(
+        @unsorted_machines[..],
+        @unsorted_offsets[..],
+        1u64,
+        0u64,
+        8u64
+    );
     require_true(bad_range.start == 0u64 && bad_range.end == 0u64);
 }

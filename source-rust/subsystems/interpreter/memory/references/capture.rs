@@ -1840,10 +1840,10 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
         work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
         storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
     };
-    let scalar_ty = StructuralTypeId::new(1).unwrap();
-    let ref_ty = StructuralTypeId::new(2).unwrap();
-    let src_place = PlaceId::new(1).unwrap();
-    let dst_place = PlaceId::new(2).unwrap();
+    let scalar_type = StructuralTypeId::new(1).unwrap();
+    let reference_type = StructuralTypeId::new(2).unwrap();
+    let source_place = PlaceId::new(1).unwrap();
+    let destination_place = PlaceId::new(2).unwrap();
     let op_id = OperationId::new(1).unwrap();
 
     let build = |cell_limit: u64| {
@@ -1871,25 +1871,25 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
             requires: Vec::new(),
         };
         module.types.structural_types.push(ty_decl(
-            scalar_ty,
+            scalar_type,
             StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
                 IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
             )),
         ));
         module.types.structural_types.push(ty_decl(
-            ref_ty,
+            reference_type,
             StructuralTypeShape::Reference {
-                referent: scalar_ty,
+                referent: scalar_type,
                 access: StructuralAccess::SharedBorrow,
             },
         ));
         module.machines[0]
             .structural_places
             .push(StructuralPlaceDeclaration {
-                id: dst_place,
+                id: destination_place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: op_id,
-                    structural_type: ref_ty,
+                    structural_type: reference_type,
                 },
             });
         let execution = TerminalExecution::start_with_program(
@@ -1907,8 +1907,8 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
         Operation::unsuspended(
             op_id,
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place: dst_place,
-                structural_type: ref_ty,
+                place: destination_place,
+                structural_type: reference_type,
                 multiplicity,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -1917,7 +1917,7 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
                 claims: Vec::new(),
             })),
             OperationKind::EstablishReference {
-                source: StructuralArgument::whole(src_place, StructuralAccess::SharedBorrow),
+                source: StructuralArgument::whole(source_place, StructuralAccess::SharedBorrow),
                 storage: None,
             },
         )
@@ -1926,7 +1926,7 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
         projected_qualifications: Vec::new(),
         referent: ReferenceReferent::from_view(TerminalStructuralValue::minted(
             77,
-            scalar_ty,
+            scalar_type,
             Vec::new(),
         )),
     };
@@ -1979,8 +1979,12 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
         )
         .unwrap();
     assert_eq!(execution.reference_referents.len(), 1);
-    assert!(execution.structural_values.contains_key(&dst_place));
-    assert!(execution.live_affine_discard_at(dst_place).is_some());
+    assert!(execution.structural_values.contains_key(&destination_place));
+    assert!(
+        execution
+            .live_affine_discard_at(destination_place)
+            .is_some()
+    );
     assert_eq!(sponsor.live_storage_cells(), baseline + 2);
 }
 
@@ -2006,9 +2010,9 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
 
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let u64_scalar = ScalarType::Integer(u64_ty);
-    let record_ty = StructuralTypeId::new(1).unwrap();
-    let view_ty = StructuralTypeId::new(2).unwrap();
-    let ref_ty = StructuralTypeId::new(3).unwrap();
+    let record_type = StructuralTypeId::new(1).unwrap();
+    let view_type = StructuralTypeId::new(2).unwrap();
+    let reference_type = StructuralTypeId::new(3).unwrap();
 
     let decl = |id, multiplicity, shape| StructuralTypeDeclaration {
         declaration_identity: Default::default(),
@@ -2039,7 +2043,7 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
     let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
     module.types.structural_types = vec![
         decl(
-            record_ty,
+            record_type,
             StructuralMultiplicity::Unrestricted,
             StructuralTypeShape::Record {
                 fields: vec![field(1), field(2)],
@@ -2047,18 +2051,18 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
             },
         ),
         decl(
-            view_ty,
+            view_type,
             StructuralMultiplicity::Unrestricted,
             StructuralTypeShape::ElementView {
-                element: record_ty,
+                element: record_type,
                 access: Some(StructuralAccess::SharedBorrow),
             },
         ),
         decl(
-            ref_ty,
+            reference_type,
             StructuralMultiplicity::Affine,
             StructuralTypeShape::Reference {
-                referent: record_ty,
+                referent: record_type,
                 access: StructuralAccess::SharedBorrow,
             },
         ),
@@ -2075,7 +2079,7 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
 
     let layout = terminal_semantics::representation_element_layout(
         execution.program.catalogs.types.structural_types.iter(),
-        record_ty,
+        record_type,
     )
     .expect("flat record must have a representation layout");
     let mut raw = Vec::new();
@@ -2094,7 +2098,7 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
 
     let slice_place = PlaceId::new(1).unwrap();
     let slice_id = execution.local_structural_identities.allocate().unwrap();
-    let descriptor = TerminalStructuralValue::minted(slice_id, view_ty, Vec::new());
+    let descriptor = TerminalStructuralValue::minted(slice_id, view_type, Vec::new());
     let view = ElementView::representation(
         rep,
         descriptor.clone(),
@@ -2110,7 +2114,7 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
         .insert(StructuralAffineDiscard {
             place: slice_place,
             path: Vec::new(),
-            structural_type: view_ty,
+            structural_type: view_type,
         });
     execution
         .structural_element_view_fields
@@ -2127,7 +2131,7 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
         OperationId::new(1).unwrap(),
         OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: ref_place,
-            structural_type: ref_ty,
+            structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Affine,
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),

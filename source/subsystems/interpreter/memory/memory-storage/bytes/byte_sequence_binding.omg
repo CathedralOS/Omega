@@ -173,11 +173,11 @@ machine bsearch_domain_entries(
             let half: u64 = span / 2u64;
             match half <= span_minus_one && half < limit_index - low_index {
                 true -> {
-                    let mid: u64 = low_index + half;
-                    let candidate_id: u64 = domains[mid].domain_id;
+                    let midpoint: u64 = low_index + half;
+                    let candidate_id: u64 = domains[midpoint].domain_id;
                     match {
-                        candidate_id == target_id -> DomainLookupResult { found: true, entry_index: mid },
-                        candidate_id < target_id -> bsearch_domain_entries(domains, target_id, limit_index, mid + 1u64, span_minus_one - half),
+                        candidate_id == target_id -> DomainLookupResult { found: true, entry_index: midpoint },
+                        candidate_id < target_id -> bsearch_domain_entries(domains, target_id, limit_index, midpoint + 1u64, span_minus_one - half),
                         _ -> bsearch_domain_entries(domains, target_id, limit_index, low_index, half)
                     }
                 },
@@ -222,13 +222,13 @@ public machine lookup_structural_domain(
 }
 
 machine bsearch_sorted_u64(
-    ids: @[u64],
+    identifiers: @[u64],
     target: u64,
     limit_index: u64,
     low_index: u64,
     span: u64
 ) -> bool8
-    requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
+    requires limit_index <= identifiers.length && low_index <= limit_index && span <= limit_index - low_index
     terminates by span
 {
     let outcome: bool8 = match span == 0u64 {
@@ -238,12 +238,12 @@ machine bsearch_sorted_u64(
             let half: u64 = span / 2u64;
             match half <= span_minus_one && half < limit_index - low_index {
                 true -> {
-                    let mid: u64 = low_index + half;
-                    let candidate: u64 = ids[mid];
+                    let midpoint: u64 = low_index + half;
+                    let candidate: u64 = identifiers[midpoint];
                     match {
                         candidate == target -> true,
-                        candidate < target -> bsearch_sorted_u64(ids, target, limit_index, mid + 1u64, span_minus_one - half),
-                        _ -> bsearch_sorted_u64(ids, target, limit_index, low_index, half)
+                        candidate < target -> bsearch_sorted_u64(identifiers, target, limit_index, midpoint + 1u64, span_minus_one - half),
+                        _ -> bsearch_sorted_u64(identifiers, target, limit_index, low_index, half)
                     }
                 },
                 false -> false
@@ -450,8 +450,8 @@ machine check_descriptor_qualifications_loop(
     let outcome: u32 = match index == required_qualifications.length {
         true -> BSB_OK,
         false -> {
-            let req_id: u64 = required_qualifications[index];
-            let found: DomainLookupResult = lookup_structural_domain(domains, req_id);
+            let request_id: u64 = required_qualifications[index];
+            let found: DomainLookupResult = lookup_structural_domain(domains, request_id);
             match !found.found || found.entry_index >= domains.length {
                 true -> BSB_ERR_MALFORMED,
                 false -> {
@@ -461,7 +461,7 @@ machine check_descriptor_qualifications_loop(
                         false -> {
                             let holds: bool8 = match domain.has_byte_predicate {
                                 true -> domain.byte_predicate_holds,
-                                false -> contains_sorted_domain(value_qualifications, req_id)
+                                false -> contains_sorted_domain(value_qualifications, request_id)
                             };
                             match holds {
                                 false -> BSB_ERR_QUALIFICATION_FAILED,

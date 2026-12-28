@@ -1,7 +1,7 @@
 // Physical adapter operations and single-pass bitmask register/state effect accumulation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/src/adapters.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 // Compact register indices (0..15 = x86 GPR rax..r15; 16..47 = AArch64 x0..x31).
 public const REG_X86_RAX: u8 = 0u8;
@@ -165,14 +165,14 @@ machine eff_stack(
     write: bool8
 ) {
     entry.used_state_mask = entry.used_state_mask | STATE_BIT_STACK_POINTER;
-    match arch == |tp|::ARCH_X86_64 {
+    match arch == |target_profile|::ARCH_X86_64 {
         true -> eff_read(entry, REG_X86_RSP),
         false -> {}
     };
     match write {
         true -> {
             entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_STACK_POINTER;
-            match arch == |tp|::ARCH_X86_64 {
+            match arch == |target_profile|::ARCH_X86_64 {
                 true -> eff_write(entry, REG_X86_RSP),
                 false -> {}
             };
@@ -196,7 +196,7 @@ public machine needs_address_register(
     offset: u32,
     size: u8
 ) -> bool8 {
-    let outcome: bool8 = match arch == |tp|::ARCH_AARCH64 && size > 0u8 {
+    let outcome: bool8 = match arch == |target_profile|::ARCH_AARCH64 && size > 0u8 {
         true -> {
             let state: u32 = size as u32;
             (offset % state != 0u32) || (offset > 4095u32 * state)
@@ -261,7 +261,7 @@ machine record_template_effects(
 ) {
     match tmpl {
         0u8 -> { // TMPL_ALIGN_STACK
-            eff_stack(entry, |tp|::ARCH_X86_64, true);
+            eff_stack(entry, |target_profile|::ARCH_X86_64, true);
             entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         1u8 -> { // TMPL_MASK_AND_TEST_IST
@@ -405,7 +405,7 @@ public machine adapter_operation_record_effects(
     arch: u8,
     entry: @mutable AdapterEffects
 ) {
-    transition arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 {
+    transition arch != |target_profile|::ARCH_X86_64 && arch != |target_profile|::ARCH_AARCH64 {
         true -> eff_fail_closed(entry),
         false -> record_known_arch_effects(operation, arch, entry)
     }
@@ -420,7 +420,7 @@ public machine adapter_operation_record_effects(
                 match operation.offset != 0u32 {
                     true -> {
                         eff_stack(entry, arch, true);
-                        match arch == |tp|::ARCH_X86_64 {
+                        match arch == |target_profile|::ARCH_X86_64 {
                             true -> {
                                 entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
                             },
@@ -457,7 +457,7 @@ public machine adapter_operation_record_effects(
             3u8 -> { // ADAPTER_FRAME_ADDRESS
                 eff_stack(entry, arch, false);
                 eff_write(entry, operation.reg_a);
-                match arch == |tp|::ARCH_AARCH64 && (((operation.offset >> 12u32) > 4095u32) || (operation.offset >= 4096u32 && (operation.offset & 4095u32) != 0u32)) {
+                match arch == |target_profile|::ARCH_AARCH64 && (((operation.offset >> 12u32) > 4095u32) || (operation.offset >= 4096u32 && (operation.offset & 4095u32) != 0u32)) {
                     true -> eff_read(entry, operation.reg_a),
                     false -> {}
                 };
@@ -466,7 +466,7 @@ public machine adapter_operation_record_effects(
                 eff_stack(entry, arch, false);
                 eff_write(entry, operation.reg_a);
                 eff_read(entry, operation.reg_a);
-                match arch == |tp|::ARCH_X86_64 {
+                match arch == |target_profile|::ARCH_X86_64 {
                     true -> {
                         entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
                     },
@@ -475,7 +475,7 @@ public machine adapter_operation_record_effects(
             },
             5u8 -> { // ADAPTER_CONSTANT
                 eff_write(entry, operation.reg_a);
-                match arch == |tp|::ARCH_AARCH64 && aarch64_constant_needs_movk(operation.value) {
+                match arch == |target_profile|::ARCH_AARCH64 && aarch64_constant_needs_movk(operation.value) {
                     true -> eff_read(entry, operation.reg_a),
                     false -> {}
                 };
@@ -485,14 +485,14 @@ public machine adapter_operation_record_effects(
                 eff_write(entry, operation.reg_a);
             },
             7u8 -> { // ADAPTER_CALL
-                match arch == |tp|::ARCH_X86_64 {
+                match arch == |target_profile|::ARCH_X86_64 {
                     true -> eff_stack(entry, arch, true),
                     false -> eff_write(entry, REG_AARCH64_X30)
                 };
                 entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_INSTRUCTION_POINTER;
             },
             8u8 -> { // ADAPTER_RETURN
-                match arch == |tp|::ARCH_X86_64 {
+                match arch == |target_profile|::ARCH_X86_64 {
                     true -> eff_stack(entry, arch, true),
                     false -> eff_read(entry, REG_AARCH64_X30)
                 };
@@ -565,17 +565,17 @@ public machine adapter_instructions_effects(
 
     machine walk(
         arch: u8,
-        ops: @[AdapterOperation],
+        operations: @[AdapterOperation],
         entry: @mutable AdapterEffects,
         index: u64
     )
-        requires index <= ops.length
-        terminates by ops.length - index
+        requires index <= operations.length
+        terminates by operations.length - index
     {
-        match index < ops.length {
+        match index < operations.length {
             true -> {
-                adapter_operation_record_effects(ops[index], arch, entry);
-                walk(arch, ops, entry, index + 1u64)
+                adapter_operation_record_effects(operations[index], arch, entry);
+                walk(arch, operations, entry, index + 1u64)
             },
             false -> {}
         };

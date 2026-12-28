@@ -158,9 +158,9 @@ public machine integer_math_cmp_into(
     {
         let left_kind: u8 = left_math_nodes[left_idx].kind;
         let right_kind: u8 = right_math_nodes[right_idx].kind;
-        let rank_ord: u8 = |eops|::cmp_u64(|eops|::integer_math_rank(left_kind) as u64, |eops|::integer_math_rank(right_kind) as u64);
-        let outcome: u8 = match rank_ord != |eops|::EXPR_CMP_EQ {
-            true -> rank_ord,
+        let rank_comparison: u8 = |eops|::cmp_u64(|eops|::integer_math_rank(left_kind) as u64, |eops|::integer_math_rank(right_kind) as u64);
+        let outcome: u8 = match rank_comparison != |eops|::EXPR_CMP_EQ {
+            true -> rank_comparison,
             false ->
                 match left_kind {
                     0u8 -> {

@@ -4,8 +4,8 @@
 // - Capture-group uniqueness lookup (`prepare_conformance_capture_bodies`)
 // - Named conformance call routing (`named_conformances::serve`)
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const CONF_PREFLIGHT_CLOSE: u8 = 0u8;
 public const CONF_PREFLIGHT_SKIP_NON_CONFORMANCE: u8 = 1u8;
@@ -270,23 +270,23 @@ public machine collect_missing_owned_members_checked(
     rows: @[ConformanceRowSpec],
     missing_out: @mutable [u32]
 ) -> CollectOwnedMembersResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures result.count <= missing_out.length
 {
     let selected_outcome: CollectOwnedMembersResult = match rows.length <= OWNED_MEMBER_HASH_THRESHOLD || rows.length > 9223372036854775807u64 {
         true -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64),
         false -> {
             let bucket_count: u64 = next_pow2_owned_buckets(rows.length + rows.length, 64u64, 57u64);
-            match |dyn|::allocate_zeroed::<OwnedMemberSlot>(bucket_count) {
-                |dyn|::CreateOutcome::Failed -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64),
-                |dyn|::CreateOutcome::Ok { buffer } -> {
-                    mutable table: |dyn|::DynamicBuffer<OwnedMemberSlot> = move buffer;
-                    let slots: @mutable [OwnedMemberSlot] = |dyn|::as_mut_slice::<OwnedMemberSlot>(@mutable table);
+            match |dynamic_buffer|::allocate_zeroed::<OwnedMemberSlot>(bucket_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable table: |dynamic_buffer|::DynamicBuffer<OwnedMemberSlot> = move buffer;
+                    let slots: @mutable [OwnedMemberSlot] = |dynamic_buffer|::as_mut_slice::<OwnedMemberSlot>(@mutable table);
                     let outcome: CollectOwnedMembersResult = match slots.length == bucket_count && bucket_count > 0u64 {
                         true -> collect_unique_owned_members_hashed_loop(rows, 0u64, slots, bucket_count - 1u64, missing_out, 0u64),
                         false -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64)
                     };
-                    |dyn|::release::<OwnedMemberSlot>(move table);
+                    |dynamic_buffer|::release::<OwnedMemberSlot>(move table);
                     outcome
                 }
             }
@@ -301,7 +301,7 @@ public machine collect_missing_owned_members(
     rows: @[ConformanceRowSpec],
     missing_out: @mutable [u32]
 ) -> u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures result <= missing_out.length
 {
     collect_missing_owned_members_checked(rows, missing_out).count

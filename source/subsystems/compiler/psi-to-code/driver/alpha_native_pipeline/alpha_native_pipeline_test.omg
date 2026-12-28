@@ -12,9 +12,9 @@ use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data AlphaTestBufs {
     workspace: |driver|::AlphaNativeWorkspace;
@@ -52,10 +52,10 @@ public data AlphaTestBufs {
     alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
 }
 
-public data AlphaTestFn = machine(bufs: @mutable AlphaTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data AlphaTestFn = machine(bufs: @mutable AlphaTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_alpha_driver_bufs<const Test: AlphaTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |vm_pages|::allocate_zeroed::<AlphaTestBufs>(1u64) {
@@ -63,15 +63,15 @@ public machine with_alpha_driver_bufs<const Test: AlphaTestFn>()
             crash Trap;
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable bufs_page: |vm_pages|::PageBuffer<AlphaTestBufs> = move raw_bufs;
-            let bufs_slice: @mutable [AlphaTestBufs] = |vm_pages|::as_mut_slice::<AlphaTestBufs>(@mutable bufs_page);
-            match bufs_slice.length >= 1u64 {
+            mutable buffers_page: |vm_pages|::PageBuffer<AlphaTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [AlphaTestBufs] = |vm_pages|::as_mut_slice::<AlphaTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
                 true -> {
-                    Test(@mutable bufs_slice[0u64]);
-                    |vm_pages|::release_plain::<AlphaTestBufs>(move bufs_page);
+                    Test(@mutable buffers_slice[0u64]);
+                    |vm_pages|::release_plain::<AlphaTestBufs>(move buffers_page);
                 },
                 false -> {
-                    |vm_pages|::release_plain::<AlphaTestBufs>(move bufs_page);
+                    |vm_pages|::release_plain::<AlphaTestBufs>(move buffers_page);
                     crash Trap;
                 }
             }
@@ -83,52 +83,52 @@ public trait AlphaDriverTests {
     machine run(
         bufs: @mutable AlphaTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine compile_with_test_bufs(
     artifact_bytes: @[u8],
-    bufs: @mutable AlphaTestBufs,
+    buffers: @mutable AlphaTestBufs,
     image_output: @mutable [u8]
 ) -> |driver|::AlphaNativeResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |driver|::compile_psiart_v4_to_alpha_with_bufs(
         artifact_bytes,
-        @mutable bufs.workspace,
-        @mutable bufs.input_types[..],
-        @mutable bufs.input_bindings[..],
-        @mutable bufs.input_arguments[..],
-        @mutable bufs.evidence_indices[..],
-        @mutable bufs.evidence_rows[..],
-        @mutable bufs.input_functions[..],
-        @mutable bufs.input_blocks[..],
-        @mutable bufs.input_operations[..],
-        @mutable bufs.batch_functions[..],
-        @mutable bufs.batch_blocks[..],
-        @mutable bufs.batch_terminators[..],
-        @mutable bufs.batch_operations[..],
-        @mutable bufs.batch_arguments[..],
-        @mutable bufs.batch_bindings[..],
-        @mutable bufs.batch_facts[..],
-        @mutable bufs.batch_types[..],
-        @mutable bufs.selected_functions[..],
-        @mutable bufs.selected_blocks[..],
-        @mutable bufs.selected_instructions[..],
-        @mutable bufs.selected_terminators[..],
-        @mutable bufs.selected_traps[..],
-        @mutable bufs.argument_registers[..],
-        @mutable bufs.argument_widths[..],
-        @mutable bufs.bound_functions[..],
-        @mutable bufs.parameter_moves[..],
-        @mutable bufs.bound_blocks[..],
-        @mutable bufs.bound_instructions[..],
-        @mutable bufs.bound_terminators[..],
-        @mutable bufs.bound_traps[..],
-        @mutable bufs.call_arguments[..],
-        @mutable bufs.alpha_labels[..],
-        @mutable bufs.inspection,
+        @mutable buffers.workspace,
+        @mutable buffers.input_types[..],
+        @mutable buffers.input_bindings[..],
+        @mutable buffers.input_arguments[..],
+        @mutable buffers.evidence_indices[..],
+        @mutable buffers.evidence_rows[..],
+        @mutable buffers.input_functions[..],
+        @mutable buffers.input_blocks[..],
+        @mutable buffers.input_operations[..],
+        @mutable buffers.batch_functions[..],
+        @mutable buffers.batch_blocks[..],
+        @mutable buffers.batch_terminators[..],
+        @mutable buffers.batch_operations[..],
+        @mutable buffers.batch_arguments[..],
+        @mutable buffers.batch_bindings[..],
+        @mutable buffers.batch_facts[..],
+        @mutable buffers.batch_types[..],
+        @mutable buffers.selected_functions[..],
+        @mutable buffers.selected_blocks[..],
+        @mutable buffers.selected_instructions[..],
+        @mutable buffers.selected_terminators[..],
+        @mutable buffers.selected_traps[..],
+        @mutable buffers.argument_registers[..],
+        @mutable buffers.argument_widths[..],
+        @mutable buffers.bound_functions[..],
+        @mutable buffers.parameter_moves[..],
+        @mutable buffers.bound_blocks[..],
+        @mutable buffers.bound_instructions[..],
+        @mutable buffers.bound_terminators[..],
+        @mutable buffers.bound_traps[..],
+        @mutable buffers.call_arguments[..],
+        @mutable buffers.alpha_labels[..],
+        @mutable buffers.inspection,
         image_output
     )
 }
@@ -197,7 +197,7 @@ public machine test_workspace_after_refusals(
     bufs: @mutable AlphaTestBufs
 )
     satisfies AlphaDriverTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable artifact: [u8; 65536];
@@ -405,7 +405,7 @@ public machine test_alpha_external_completion_lowers_to_process_exit(
     bufs: @mutable AlphaTestBufs
 )
     satisfies AlphaDriverTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable artifact: [u8; 65536];
@@ -476,57 +476,57 @@ public machine test_alpha_link_patch_beyond_4096_symbols_and_patches(
     _bufs: @mutable AlphaTestBufs
 )
     satisfies AlphaDriverTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let symbol_count: u64 = 4200u64;
     let patch_count: u64 = 200u64;
     let tape_bytes: u64 = |tape|::ENTRY_STUB_BYTES +| (patch_count *| 8u64) +| 16u64;
-    match |dyn|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(symbol_count) {
-        |dyn|::CreateOutcome::Failed -> check(false),
-        |dyn|::CreateOutcome::Ok { buffer as raw_syms } -> {
-            mutable syms_buf: |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move raw_syms;
-            match |dyn|::allocate_zeroed::<|alpha|::AlphaCallPatch>(patch_count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|alpha|::AlphaPackageSymbol>(move syms_buf);
+    match |dynamic_buffer|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(symbol_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> check(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_syms } -> {
+            mutable symbols_buffer: |dynamic_buffer|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move raw_syms;
+            match |dynamic_buffer|::allocate_zeroed::<|alpha|::AlphaCallPatch>(patch_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols_buffer);
                     check(false);
                 },
-                |dyn|::CreateOutcome::Ok { buffer as raw_patches } -> {
-                    mutable patches_buf: |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch> = move raw_patches;
-                    match |dyn|::allocate_zeroed::<u8>(tape_bytes) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
-                            |dyn|::release::<|alpha|::AlphaPackageSymbol>(move syms_buf);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_patches } -> {
+                    mutable patches_buffer: |dynamic_buffer|::DynamicBuffer<|alpha|::AlphaCallPatch> = move raw_patches;
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(tape_bytes) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|alpha|::AlphaCallPatch>(move patches_buffer);
+                            |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols_buffer);
                             check(false);
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as raw_tape } -> {
-                            mutable tape_buf: |dyn|::DynamicBuffer<u8> = move raw_tape;
-                            let syms: @mutable [|alpha|::AlphaPackageSymbol] = |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable syms_buf);
-                            let patches: @mutable [|alpha|::AlphaCallPatch] = |dyn|::as_mut_slice::<|alpha|::AlphaCallPatch>(@mutable patches_buf);
-                            let tape: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tape_buf);
-                            let ok_sizes: bool8 = syms.length == symbol_count && patches.length == patch_count && tape.length == tape_bytes;
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_tape } -> {
+                            mutable tape_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_tape;
+                            let symbols: @mutable [|alpha|::AlphaPackageSymbol] = |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable symbols_buffer);
+                            let patches: @mutable [|alpha|::AlphaCallPatch] = |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaCallPatch>(@mutable patches_buffer);
+                            let tape: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable tape_buffer);
+                            let ok_sizes: bool8 = symbols.length == symbol_count && patches.length == patch_count && tape.length == tape_bytes;
                             let patched_ok: bool8 = match ok_sizes {
                                 false -> false,
                                 true -> {
-                                    fill_alpha_symbols(syms, 0u64);
+                                    fill_alpha_symbols(symbols, 0u64);
                                     fill_alpha_patches(patches, symbol_count, 0u64);
-                                    let applied: bool8 = |alpha|::patch_package_calls(tape, 0u64, @patches[..], @syms[..]);
-                                    let first_target_idx: u64 = (symbol_count -| 1u64) % symbol_count;
-                                    let first_addr: u64 = read_le_u64(@tape[..], |tape|::ENTRY_STUB_BYTES);
+                                    let applied: bool8 = |alpha|::patch_package_calls(tape, 0u64, @patches[..], @symbols[..]);
+                                    let first_target_index: u64 = (symbol_count -| 1u64) % symbol_count;
+                                    let first_address: u64 = read_le_u64(@tape[..], |tape|::ENTRY_STUB_BYTES);
                                     let last_index: u64 = patch_count -| 1u64;
                                     let last_offset: u64 = |tape|::ENTRY_STUB_BYTES +| (last_index *| 8u64);
-                                    let last_target_idx: u64 = ((last_index *| 23u64) +| (symbol_count -| 1u64)) % symbol_count;
-                                    let last_addr: u64 = read_le_u64(@tape[..], last_offset);
+                                    let last_target_index: u64 = ((last_index *| 23u64) +| (symbol_count -| 1u64)) % symbol_count;
+                                    let last_address: u64 = read_le_u64(@tape[..], last_offset);
                                     // Negative twin: unknown callee ID fails closed.
                                     patches[last_index].target_machine_id = symbol_count +| 99u64;
-                                    let rejected: bool8 = !|alpha|::patch_package_calls(tape, 0u64, @patches[..], @syms[..]);
-                                    applied && first_addr == (|tape|::ENTRY_STUB_BYTES +| (first_target_idx *| 16u64)) && last_addr == (|tape|::ENTRY_STUB_BYTES +| (last_target_idx *| 16u64))
+                                    let rejected: bool8 = !|alpha|::patch_package_calls(tape, 0u64, @patches[..], @symbols[..]);
+                                    applied && first_address == (|tape|::ENTRY_STUB_BYTES +| (first_target_index *| 16u64)) && last_address == (|tape|::ENTRY_STUB_BYTES +| (last_target_index *| 16u64))
                                         && rejected
                                 }
                             };
-                            |dyn|::release::<u8>(move tape_buf);
-                            |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
-                            |dyn|::release::<|alpha|::AlphaPackageSymbol>(move syms_buf);
+                            |dynamic_buffer|::release::<u8>(move tape_buffer);
+                            |dynamic_buffer|::release::<|alpha|::AlphaCallPatch>(move patches_buffer);
+                            |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols_buffer);
                             check(patched_ok);
                         }
                     };

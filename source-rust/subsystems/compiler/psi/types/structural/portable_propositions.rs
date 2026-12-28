@@ -79,13 +79,13 @@ where
 
     fn encode_type_id(&mut self, id: StructuralTypeId) -> bool {
         let mut found = None;
-        for decl in self.structural_types {
-            if decl.id == id {
+        for declaration in self.structural_types {
+            if declaration.id == id {
                 if found.is_some() {
                     found = None;
                     break;
                 }
-                found = Some(decl.identity);
+                found = Some(declaration.identity);
             }
         }
         if let Some(identity_idx) = found

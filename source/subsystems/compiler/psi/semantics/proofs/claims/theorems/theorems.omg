@@ -174,23 +174,23 @@ public data LookupResult [copy] {
 }
 
 machine check_scalar_formals_loop(
-    params: @[ScalarFormalSpec],
+    parameters: @[ScalarFormalSpec],
     index: u64
 ) -> u32
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: u32 = match index < params.length {
+    let outcome: u32 = match index < parameters.length {
         false -> ERR_OK,
         true -> {
-            let field_value: ScalarFormalSpec = params[index];
+            let field_value: ScalarFormalSpec = parameters[index];
             match field_value.id == index + 1u64 && field_value.qualifications == 0u32 {
                 false -> ERR_SCALAR_TELESCOPE,
                 true ->
                     match field_value.scalar_kind {
-                        0u8 -> check_scalar_formals_loop(params, index + 1u64),
-                        1u8 -> check_scalar_formals_loop(params, index + 1u64),
-                        2u8 -> check_scalar_formals_loop(params, index + 1u64),
+                        0u8 -> check_scalar_formals_loop(parameters, index + 1u64),
+                        1u8 -> check_scalar_formals_loop(parameters, index + 1u64),
+                        2u8 -> check_scalar_formals_loop(parameters, index + 1u64),
                         _ -> ERR_SCALAR_CARRIER
                     }
             }
@@ -278,22 +278,22 @@ machine check_nested_proof_params_loop(
 }
 
 public machine validate_contract_subjects(
-    params: @[ScalarFormalSpec],
+    parameters: @[ScalarFormalSpec],
     data_subjects: @[DataSubjectSpec],
     clauses: @[ClauseSpec],
     nested_proof_counts: @[u64]
 ) -> u32 {
-    let s1: u32 = check_scalar_formals_loop(params, 0u64);
-    let outcome: u32 = match s1 == ERR_OK {
-        false -> s1,
+    let check_scalar_formals_loop_result: u32 = check_scalar_formals_loop(parameters, 0u64);
+    let outcome: u32 = match check_scalar_formals_loop_result == ERR_OK {
+        false -> check_scalar_formals_loop_result,
         true -> {
-            let s2: u32 = check_sum_subjects_loop(data_subjects, 0u64);
-            match s2 == ERR_OK {
-                false -> s2,
+            let check_sum_subjects_loop_result: u32 = check_sum_subjects_loop(data_subjects, 0u64);
+            match check_sum_subjects_loop_result == ERR_OK {
+                false -> check_sum_subjects_loop_result,
                 true -> {
-                    let s3: u32 = check_clauses_loop(clauses, data_subjects.length, 0u64);
-                    match s3 == ERR_OK {
-                        false -> s3,
+                    let check_clauses_loop_result: u32 = check_clauses_loop(clauses, data_subjects.length, 0u64);
+                    match check_clauses_loop_result == ERR_OK {
+                        false -> check_clauses_loop_result,
                         true -> check_nested_proof_params_loop(nested_proof_counts, 0u64)
                     }
                 }
@@ -342,15 +342,15 @@ public machine find_unique_parameter(
     position: u32,
     erased_formal_sources: @[u8]
 ) -> LookupResult {
-    let row_res: LookupResult = find_param_row_loop(rows, owner, position, 0u64, 0u64, 0u32);
-    let outcome: LookupResult = match row_res.status == ERR_OK {
-        false -> row_res,
+    let row_result: LookupResult = find_param_row_loop(rows, owner, position, 0u64, 0u64, 0u32);
+    let outcome: LookupResult = match row_result.status == ERR_OK {
+        false -> row_result,
         true ->
             match (position as u64) < erased_formal_sources.length {
                 false -> LookupResult { status: ERR_PARAM_FORMAL_MISSING, value: 0u64 },
                 true ->
                     match erased_formal_sources[position as u64] == FORMAL_SOURCE_GENERIC {
-                        true -> row_res,
+                        true -> row_result,
                         false -> LookupResult { status: ERR_PARAM_FORMAL_KIND, value: 0u64 }
                     }
             }
@@ -483,7 +483,7 @@ machine find_block_position(
 }
 
 machine ops_allowed_loop(
-    ops: @[u8],
+    operations: @[u8],
     start: u64,
     byte_length: u64,
     offset: u64,
@@ -495,15 +495,15 @@ machine ops_allowed_loop(
     let outcome: bool8 = match offset < byte_length {
         false -> true,
         true ->
-            match start <= ops.length && offset < ops.length - start {
+            match start <= operations.length && offset < operations.length - start {
                 false -> false,
                 true ->
                     match allow_logical_calls {
                         false -> false,
                         true -> {
-                            let kind: u8 = ops[start + offset];
+                            let kind: u8 = operations[start + offset];
                             match kind == OP_CALL_UNIT_PURE || kind == OP_SCALAR_LEAF {
-                                true -> ops_allowed_loop(ops, start, byte_length, offset + 1u64, allow_logical_calls),
+                                true -> ops_allowed_loop(operations, start, byte_length, offset + 1u64, allow_logical_calls),
                                 false -> false
                             }
                         }
@@ -515,7 +515,7 @@ machine ops_allowed_loop(
 
 machine check_blocks_return_loop(
     blocks: @[BlockSpec],
-    ops: @[u8],
+    operations: @[u8],
     allow_logical_calls: bool8,
     blocks_sorted: bool8,
     index: u64
@@ -529,7 +529,7 @@ machine check_blocks_return_loop(
         false -> true,
         true -> {
             let block: BlockSpec = blocks[index];
-            match ops_allowed_loop(ops, block.op_start, block.op_len, 0u64, allow_logical_calls) {
+            match ops_allowed_loop(operations, block.op_start, block.op_len, 0u64, allow_logical_calls) {
                 false -> false,
                 true ->
                     match block.term_kind {
@@ -539,7 +539,7 @@ machine check_blocks_return_loop(
                                 false -> {
                                     let position: LookupResult = find_block_position(blocks, block.jump_target, blocks_sorted);
                                     match position.status == 0u32 && position.value > index {
-                                        true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, index + 1u64),
+                                        true -> check_blocks_return_loop(blocks, operations, allow_logical_calls, blocks_sorted, index + 1u64),
                                         false -> false
                                     }
                                 }
@@ -547,7 +547,7 @@ machine check_blocks_return_loop(
                         1u8 ->
                             match block.cleanup_invokes_owned {
                                 true -> false,
-                                false -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, index + 1u64)
+                                false -> check_blocks_return_loop(blocks, operations, allow_logical_calls, blocks_sorted, index + 1u64)
                             },
                         _ -> false
                     }
@@ -559,7 +559,7 @@ machine check_blocks_return_loop(
 
 public machine machine_returns_with_operations(
     blocks: @[BlockSpec],
-    ops: @[u8],
+    operations: @[u8],
     entry: u64,
     allow_logical_calls: bool8
 ) -> bool8 {
@@ -570,7 +570,7 @@ public machine machine_returns_with_operations(
                 false -> false,
                 true -> {
                     let blocks_sorted: bool8 = blocks_strictly_sorted_loop(blocks, 0u64);
-                    check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, 0u64)
+                    check_blocks_return_loop(blocks, operations, allow_logical_calls, blocks_sorted, 0u64)
                 }
             }
     };
@@ -656,27 +656,27 @@ machine find_place_type(
 }
 
 machine check_app_data_args_loop(
-    data_args: @[u64],
+    data_arguments: @[u64],
     data_subjects: @[DataSubjectSpec],
     machine_places: @[MachinePlaceSpec],
     index: u64
 ) -> u32
-    requires data_args.length == data_subjects.length
-    requires index <= data_args.length
-    terminates by data_args.length - index
+    requires data_arguments.length == data_subjects.length
+    requires index <= data_arguments.length
+    terminates by data_arguments.length - index
 {
-    let outcome: u32 = match index < data_args.length {
+    let outcome: u32 = match index < data_arguments.length {
         false -> ERR_OK,
         true -> {
-            let place: u64 = data_args[index];
-            let expected_ty: u64 = data_subjects[index].structural_type as u64;
+            let place: u64 = data_arguments[index];
+            let expected_type: u64 = data_subjects[index].structural_type as u64;
             let formal: LookupResult = find_place_type(machine_places, place, PLACE_PARAM);
             let actual: LookupResult = match formal.status == 0u32 {
                 true -> formal,
                 false -> find_place_type(machine_places, place, PLACE_OP_RESULT)
             };
-            match actual.status == 0u32 && actual.value == expected_ty {
-                true -> check_app_data_args_loop(data_args, data_subjects, machine_places, index + 1u64),
+            match actual.status == 0u32 && actual.value == expected_type {
+                true -> check_app_data_args_loop(data_arguments, data_subjects, machine_places, index + 1u64),
                 false -> ERR_APP_SUM_TYPE
             }
         }
@@ -685,21 +685,21 @@ machine check_app_data_args_loop(
 }
 
 machine check_app_scalar_args_loop(
-    args: @[ScalarArgSpec],
+    arguments: @[ScalarArgSpec],
     formals: @[ScalarFormalSpec],
     index: u64
 ) -> u32
-    requires args.length == formals.length
-    requires index <= args.length
-    terminates by args.length - index
+    requires arguments.length == formals.length
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: u32 = match index < args.length {
+    let outcome: u32 = match index < arguments.length {
         false -> ERR_OK,
         true -> {
-            let left: ScalarArgSpec = args[index];
+            let left: ScalarArgSpec = arguments[index];
             let field_value: ScalarFormalSpec = formals[index];
             match left.kind == ARG_FIXED_SCALAR && left.scalar_type_id == field_value.scalar_type_id {
-                true -> check_app_scalar_args_loop(args, formals, index + 1u64),
+                true -> check_app_scalar_args_loop(arguments, formals, index + 1u64),
                 false -> ERR_APP_SCALAR_ARG
             }
         }
@@ -754,8 +754,8 @@ machine check_app_cfg_loop(
                 true -> match1 && (block.extra_target_edge == edge),
                 false -> match1
             };
-            let is_ord_jump: bool8 = block.term_kind == TERM_JUMP && block.jump_edge == edge && block.jump_target == successor && block.jump_args_empty;
-            let next_jumps: u64 = match is_ord_jump {
+            let is_argument_free_jump: bool8 = block.term_kind == TERM_JUMP && block.jump_edge == edge && block.jump_target == successor && block.jump_args_empty;
+            let next_jumps: u64 = match is_argument_free_jump {
                 true -> jump_source_count + 1u64,
                 false -> jump_source_count
             };
@@ -769,37 +769,38 @@ machine check_app_cfg_loop(
 }
 
 public machine validate_theorem_application(
-    hdr: AppHeaderSpec,
-    scalar_args: @[ScalarArgSpec],
+    app_header_spec: AppHeaderSpec,
+    scalar_arguments: @[ScalarArgSpec],
     formal_scalars: @[ScalarFormalSpec],
-    data_args: @[u64],
+    data_arguments: @[u64],
     data_subjects: @[DataSubjectSpec],
     machine_places: @[MachinePlaceSpec],
     blocks: @[BlockSpec]
 ) -> u32 {
-    let outcome: u32 = match hdr.app_machine == hdr.owner_machine {
+    let outcome: u32 = match app_header_spec.app_machine == app_header_spec.owner_machine {
         false -> ERR_APP_MACHINE,
         true ->
-            match scalar_args.length == formal_scalars.length && hdr.requirement_count == hdr.formal_require_count {
+            match scalar_arguments.length == formal_scalars.length && app_header_spec.requirement_count == app_header_spec.formal_require_count {
                 false -> ERR_APP_ARITY,
                 true ->
-                    match hdr.instantiation_count == hdr.formal_proof_param_count {
+                    match app_header_spec.instantiation_count == app_header_spec.formal_proof_param_count {
                         false -> ERR_APP_INSTANTIATION,
                         true ->
-                            match data_args.length == data_subjects.length {
+                            match data_arguments.length == data_subjects.length {
                                 false -> ERR_APP_SUM_ARITY,
                                 true -> {
-                                    let s_data: u32 = check_app_data_args_loop(data_args, data_subjects, machine_places, 0u64);
+                                    let s_data: u32 = check_app_data_args_loop(data_arguments, data_subjects, machine_places, 0u64);
                                     match s_data == ERR_OK {
                                         false -> s_data,
                                         true -> {
-                                            let s_arg: u32 = check_app_scalar_args_loop(scalar_args, formal_scalars, 0u64);
+                                            let s_arg: u32 = check_app_scalar_args_loop(scalar_arguments, formal_scalars, 0u64);
                                             match s_arg == ERR_OK {
                                                 false -> s_arg,
                                                 true ->
-                                                    match hdr.successor == hdr.entry_block {
+                                                    match app_header_spec.successor == app_header_spec.entry_block {
                                                         true -> ERR_APP_INCOMING_EDGE,
-                                                        false -> check_app_cfg_loop(blocks, hdr.edge, hdr.successor, 0u64, 0u64, true, 0u64)
+                                                        false ->
+                                                            check_app_cfg_loop(blocks, app_header_spec.edge, app_header_spec.successor, 0u64, 0u64, true, 0u64)
                                                     }
                                             }
                                         }

@@ -9,43 +9,44 @@
 // - `tests/`                         — package test groups
 
 use {compiler_foundation}/language-core/build_ops.omg;
-use tables/indices.omg as idx;
+use tables/indices.omg;
 use tables/module_path_and_scope_index.omg as mpsi;
-use tables/owner_rows.omg as osr;
+use tables/owner_rows.omg;
 use resolved_syntax_side_table.omg as side;
 use source_selection.omg as ssel;
-use tables/source_tables.omg as st;
+use tables/source_tables.omg;
 use storage.omg as stor;
 
 // 1. indices.omg
 public machine symt_mcr_from_members_into(
-    pairs: @mutable [|idx|::ModuleMemberPair],
+    pairs: @mutable [|indices|::ModuleMemberPair],
     count: u64,
-    modules_out: @mutable [|idx|::ModuleRun],
-    children_out: @mutable [|osr|::OwnerKey],
-    sort_scratch: @mutable [|idx|::ModuleMemberPair]
-) -> |idx|::ModuleChildRosterCounts
-    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length {
-    |idx|::mcr_from_members_into(pairs, count, modules_out, children_out, sort_scratch)
+    modules_out: @mutable [|indices|::ModuleRun],
+    children_out: @mutable [|owner_rows|::OwnerKey],
+    sort_scratch: @mutable [|indices|::ModuleMemberPair]
+) -> |indices|::ModuleChildRosterCounts
+    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
+{
+    |indices|::mcr_from_members_into(pairs, count, modules_out, children_out, sort_scratch)
 }
 
 public machine symt_mcr_members_range_slice(
-    modules: @[|idx|::ModuleRun],
+    modules: @[|indices|::ModuleRun],
     module_len: u64,
-    module_key: |osr|::OwnerKey
-) -> |osr|::OwnerRange {
-    |idx|::mcr_members_range_slice(modules, module_len, module_key)
+    module_key: |owner_rows|::OwnerKey
+) -> |owner_rows|::OwnerRange {
+    |indices|::mcr_members_range_slice(modules, module_len, module_key)
 }
 
 public machine symt_select_file_import_target(
-    files: @[|idx|::ImportCandidateFile],
+    files: @[|indices|::ImportCandidateFile],
     file_len: u64,
     owner_kind: u8,
     target_package_id: u64,
     importer_scope: u8,
     relative_name_hash: u64
-) -> |idx|::ImportSelectResult {
-    |idx|::select_file_import_target(files, file_len, owner_kind, target_package_id, importer_scope, relative_name_hash)
+) -> |indices|::ImportSelectResult {
+    |indices|::select_file_import_target(files, file_len, owner_kind, target_package_id, importer_scope, relative_name_hash)
 }
 
 // 2. module_path_and_scope_index.omg
@@ -58,26 +59,26 @@ public machine symt_symbol_handles_equal(
 
 // 3. owner_rows.omg
 public machine symt_owner_key_eq(
-    left: |osr|::OwnerKey,
-    right: |osr|::OwnerKey
+    left: |owner_rows|::OwnerKey,
+    right: |owner_rows|::OwnerKey
 ) -> bool8 {
-    |osr|::owner_key_eq(left, right)
+    |owner_rows|::owner_key_eq(left, right)
 }
 
 public machine symt_osr_push_slice(
-    rows: @mutable [|osr|::OwnedEntry],
+    rows: @mutable [|owner_rows|::OwnedEntry],
     length: u64,
-    entry: |osr|::OwnedEntry
-) -> |osr|::OsrPushSliceResult {
-    |osr|::osr_push_slice(rows, length, entry)
+    entry: |owner_rows|::OwnedEntry
+) -> |owner_rows|::OsrPushSliceResult {
+    |owner_rows|::osr_push_slice(rows, length, entry)
 }
 
 public machine symt_osr_positions_owned_by_slice(
-    rows: @[|osr|::OwnedEntry],
+    rows: @[|owner_rows|::OwnedEntry],
     length: u64,
-    owner: |osr|::OwnerKey
-) -> |osr|::OwnerRange {
-    |osr|::osr_positions_owned_by_slice(rows, length, owner)
+    owner: |owner_rows|::OwnerKey
+) -> |owner_rows|::OwnerRange {
+    |owner_rows|::osr_positions_owned_by_slice(rows, length, owner)
 }
 
 // 4. source_selection.omg
@@ -132,65 +133,66 @@ public machine symt_build_selected_toolchain_identities_slices(
     flag_len: u64,
     out_entries: @mutable [|ssel|::SelectedToolchainEntry]
 ) -> |ssel|::ToolchainBuildSliceResult
-    ensures result.len <= out_entries.length {
+    ensures result.len <= out_entries.length
+{
     |ssel|::build_selected_toolchain_identities_slices(files, file_len, selection_kind, flags, flag_len, out_entries)
 }
 
 // 5. source_tables.omg
 public machine symt_sdt_slice_init_default(
-    spans: @mutable [|st|::DomainNameSpan],
+    spans: @mutable [|source_tables|::DomainNameSpan],
     byte_pool: @mutable [u8]
-) -> |st|::SdtSliceInitResult {
-    |st|::sdt_slice_init_default(spans, byte_pool)
+) -> |source_tables|::SdtSliceInitResult {
+    |source_tables|::sdt_slice_init_default(spans, byte_pool)
 }
 
 public machine symt_sdt_slice_intern(
-    spans: @mutable [|st|::DomainNameSpan],
+    spans: @mutable [|source_tables|::DomainNameSpan],
     domain_count: u64,
     byte_pool: @mutable [u8],
     byte_len: u64,
     name: @[u8]
-) -> |st|::SdtSliceInternResult {
-    |st|::sdt_slice_intern(spans, domain_count, byte_pool, byte_len, name)
+) -> |source_tables|::SdtSliceInternResult {
+    |source_tables|::sdt_slice_intern(spans, domain_count, byte_pool, byte_len, name)
 }
 
 public machine symt_service_slice_normalize_into(
     raw: @[u32],
     out: @mutable [u32]
-) -> |st|::ServiceSliceNormResult {
-    |st|::service_slice_normalize_into(raw, out)
+) -> |source_tables|::ServiceSliceNormResult {
+    |source_tables|::service_slice_normalize_into(raw, out)
 }
 
 public machine symt_srr_slice_intern_concrete(
-    rows: @mutable [|st|::ServiceReachRowSpan],
+    rows: @mutable [|source_tables|::ServiceReachRowSpan],
     row_count: u64,
     service_pool: @mutable [u32],
     service_len: u64,
     raw_services: @[u32],
     norm_scratch: @mutable [u32]
-) -> |st|::SrrSliceInternResult {
-    |st|::srr_slice_intern_concrete(rows, row_count, service_pool, service_len, raw_services, norm_scratch)
+) -> |source_tables|::SrrSliceInternResult {
+    |source_tables|::srr_slice_intern_concrete(rows, row_count, service_pool, service_len, raw_services, norm_scratch)
 }
 
 public machine symt_srr_slice_intern_abstract(
-    rows: @mutable [|st|::ServiceReachRowSpan],
+    rows: @mutable [|source_tables|::ServiceReachRowSpan],
     row_count: u64,
     service_len: u64,
     bound: u32
-) -> |st|::SrrSliceInternResult {
-    |st|::srr_slice_intern_abstract(rows, row_count, service_len, bound)
+) -> |source_tables|::SrrSliceInternResult {
+    |source_tables|::srr_slice_intern_abstract(rows, row_count, service_len, bound)
 }
 
 public machine symt_srr_slice_resolve_services(
-    rows: @[|st|::ServiceReachRowSpan],
+    rows: @[|source_tables|::ServiceReachRowSpan],
     row_count: u64,
     service_pool: @[u32],
     service_len: u64,
     row_id: u32,
     visited: @mutable [bool8],
     out_services: @mutable [u32]
-) -> |st|::SrrSliceResolveResult {
-    |st|::srr_slice_resolve_services(rows, row_count, service_pool, service_len, row_id, visited, out_services)
+) -> |source_tables|::SrrSliceResolveResult {
+    |source_tables|::srr_slice_resolve_services(rows, row_count, service_pool, service_len, row_id, visited, out_services)
 }
 
 // 6. storage.omg
@@ -224,7 +226,8 @@ public machine symt_sym_rows_insert_slice(
     meta: |stor|::SymRowsMeta,
     node: |stor|::SymbolNode
 ) -> |stor|::SymRowsInsertResult
-    ensures result.meta.len <= rows.length || !result.ok {
+    ensures result.meta.len <= rows.length || !result.ok
+{
     |stor|::sym_rows_insert_slice(rows, meta, node)
 }
 

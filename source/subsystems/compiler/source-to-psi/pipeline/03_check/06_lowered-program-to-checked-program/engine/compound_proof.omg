@@ -2,7 +2,7 @@
 // Buffers are local to that miss. The normal path does not size, clear,
 // allocate or walk proof tables.
 use engine/check_workspace.omg as flow;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_search}/translation.omg as graph;
@@ -11,14 +11,14 @@ use {stage06_discharge_knowledge_index}/knowledge_index.omg as knowledge;
 use engine/proof_terms.omg as terms;
 use engine/proof_premises.omg as premises;
 use {stage06_discharge_knowledge_index}/verification.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Query [copy] {
     machine_id: u32;
     block: u64;
     carrier: u32;
-    relation: |ir|::ParameterRelation;
+    relation: |lowered_program|::ParameterRelation;
     left: u32;
     left_length: bool8;
     right: u32;
@@ -31,7 +31,7 @@ public data Query [copy] {
 }
 
 machine discharge(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
@@ -48,7 +48,7 @@ machine discharge(
         carrier: query.carrier,
         ..
     };
-    let equality: bool8 = query.relation in |ir|::ParameterRelation::Equal;
+    let equality: bool8 = query.relation in |lowered_program|::ParameterRelation::Equal;
     let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, @mutable problem, cells, query.left, query.left_length, equality, 0i64);
     let right: |graph|::Endpoint = match {
         query.identity != 0u64 -> |terms|::identity_source(program, facts, @mutable problem, cells, query.identity),
@@ -80,13 +80,13 @@ machine discharge(
 }
 
 public machine prove(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
     query: Query
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let owner: u64 = (query.machine_id as u64) -| 1u64;
     let width: u32 = |types|::type_data_b(@facts.pool, query.carrier);
@@ -96,9 +96,9 @@ public machine prove(
         program.comparison_count > program.comparisons.length || program.guard_count > program.guards.length -> false,
         |types|::type_kind(@facts.pool, query.carrier) != |types|::TY_KIND_INT || |types|::type_data_a(@facts.pool, query.carrier) != 0u32 || width == 0u32 || width > 64u32 ->
             false,
-        query.relation in |ir|::ParameterRelation::Equal && query.offset != 0u64 -> false,
+        query.relation in |lowered_program|::ParameterRelation::Equal && query.offset != 0u64 -> false,
         _ -> {
-            let blocks: u64 = |ir|::machines_at(program, owner).block_count as u64;
+            let blocks: u64 = |lowered_program|::machines_at(program, owner).block_count as u64;
             let comparisons: u64 = |premises|::source_count(program, |premises|::sources(program, query.machine_id, false));
             let guards: u64 = |premises|::source_count(program, |premises|::sources(program, query.machine_id, true));
             let count: u64 = comparisons +| guards +| blocks;
@@ -109,12 +109,12 @@ public machine prove(
             match query.block >= blocks || blocks > workspace.branches.length || capacity > 4294967295u64 {
                 true -> false,
                 false -> {
-                    match |dyn|::allocate_zeroed::<|graph|::Cell>(capacity) {
-                        |dyn|::CreateOutcome::Failed -> false,
-                        |dyn|::CreateOutcome::Ok { buffer as storage } -> {
-                            mutable arena: |dyn|::DynamicBuffer<|graph|::Cell> = move storage;
+                    match |dynamic_buffer|::allocate_zeroed::<|graph|::Cell>(capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                            mutable arena: |dynamic_buffer|::DynamicBuffer<|graph|::Cell> = move storage;
                             let proved: bool8 = with_index(program, facts, verdict, workspace, query, width, blocks, count, @mutable arena);
-                            |dyn|::release::<|graph|::Cell>(move arena);
+                            |dynamic_buffer|::release::<|graph|::Cell>(move arena);
                             proved
                         }
                     }
@@ -126,7 +126,7 @@ public machine prove(
 }
 
 machine with_index(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
@@ -134,14 +134,14 @@ machine with_index(
     width: u32,
     blocks: u64,
     count: u64,
-    arena: @mutable |dyn|::DynamicBuffer<|graph|::Cell>
+    arena: @mutable |dynamic_buffer|::DynamicBuffer<|graph|::Cell>
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dyn|::allocate_zeroed::<|knowledge|::IndexedRow>(count) {
-        |dyn|::CreateOutcome::Failed -> false,
-        |dyn|::CreateOutcome::Ok { buffer as entries } -> {
-            mutable index: |dyn|::DynamicBuffer<|knowledge|::IndexedRow> = move entries;
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|knowledge|::IndexedRow>(count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } -> {
+            mutable index: |dynamic_buffer|::DynamicBuffer<|knowledge|::IndexedRow> = move entries;
             let proved: bool8 = discharge(
                 program,
                 facts,
@@ -150,10 +150,10 @@ machine with_index(
                 query,
                 width,
                 blocks,
-                |dyn|::as_mut_slice::<|graph|::Cell>(arena),
-                |dyn|::as_mut_slice::<|knowledge|::IndexedRow>(@mutable index)
+                |dynamic_buffer|::as_mut_slice::<|graph|::Cell>(arena),
+                |dynamic_buffer|::as_mut_slice::<|knowledge|::IndexedRow>(@mutable index)
             );
-            |dyn|::release::<|knowledge|::IndexedRow>(move index);
+            |dynamic_buffer|::release::<|knowledge|::IndexedRow>(move index);
             proved
         }
     };

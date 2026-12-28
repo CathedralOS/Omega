@@ -1,7 +1,7 @@
 // Compiler-owned native import and foreign export locator validation.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/native_bindings/locator.rs` 1:1.
 
-use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/limits.omg;
 
 public const LOC_OK: u8 = 0u8;
 public const LOC_ERR_UNKNOWN_CASE: u8 = 1u8;
@@ -94,12 +94,12 @@ machine export_err(
 }
 
 machine span_in_bounds(
-    pool_len: u64,
-    sp: LocatorSpan
+    pool_length: u64,
+    locator_span: LocatorSpan
 ) -> bool8 {
-    let outcome: bool8 = match sp.offset <= pool_len {
+    let outcome: bool8 = match locator_span.offset <= pool_length {
         true -> {
-            sp.len <= pool_len - sp.offset
+            locator_span.len <= pool_length - locator_span.offset
         },
         false -> false
     };
@@ -126,10 +126,10 @@ machine contains_nul_loop(
 
 machine span_contains_nul(
     pool: @[u8],
-    sp: LocatorSpan
+    locator_span: LocatorSpan
 ) -> bool8 {
-    let byte_offset: u64 = sp.offset;
-    let byte_length: u64 = sp.len;
+    let byte_offset: u64 = locator_span.offset;
+    let byte_length: u64 = locator_span.len;
     let outcome: bool8 = match byte_offset <= pool.length {
         true ->
             match byte_length <= pool.length - byte_offset {
@@ -143,14 +143,14 @@ machine span_contains_nul(
 
 machine span_valid_utf8(
     pool: @[u8],
-    sp: LocatorSpan
+    locator_span: LocatorSpan
 ) -> bool8 {
-    let byte_offset: u64 = sp.offset;
-    let byte_length: u64 = sp.len;
+    let byte_offset: u64 = locator_span.offset;
+    let byte_length: u64 = locator_span.len;
     let outcome: bool8 = match byte_offset <= pool.length {
         true ->
             match byte_length <= pool.length - byte_offset {
-                true -> |lim|::is_valid_utf8(pool, byte_offset, byte_offset + byte_length),
+                true -> |limits|::is_valid_utf8(pool, byte_offset, byte_offset + byte_length),
                 false -> false
             },
         false -> false
@@ -681,18 +681,19 @@ machine export_conflicts_with_prior(
         false -> EXPORT_TABLE_OK,
         true -> {
             let current: DecodedExportLocator = exports[current_index];
-            let prev: DecodedExportLocator = exports[prior_index];
-            let same_ord: bool8 = current.export_kind == EXPORT_PE_BY_ORDINAL && prev.export_kind == EXPORT_PE_BY_ORDINAL && current.ordinal == prev.ordinal;
-            match same_ord {
+            let previous_decoded_export_locator: DecodedExportLocator = exports[prior_index];
+            let same_ordinal: bool8 = current.export_kind == EXPORT_PE_BY_ORDINAL && previous_decoded_export_locator.export_kind == EXPORT_PE_BY_ORDINAL
+                && current.ordinal == previous_decoded_export_locator.ordinal;
+            match same_ordinal {
                 true -> EXPORT_TABLE_ERR_DUPLICATE_ORDINAL,
                 false -> {
-                    let both_named: bool8 = current.symbol.len > 0u64 && prev.symbol.len > 0u64 && current.symbol.len == prev.symbol.len;
-                    let same_sym: bool8 = match both_named && current.symbol.offset <= pool.length && current.symbol.len <= pool.length - current.symbol.offset
-                            && prev.symbol.offset <= pool.length && prev.symbol.len <= pool.length - prev.symbol.offset {
-                        true -> span_bytes_equal(pool, current.symbol, prev.symbol, 0u64),
+                    let both_named: bool8 = current.symbol.len > 0u64 && previous_decoded_export_locator.symbol.len > 0u64 && current.symbol.len == previous_decoded_export_locator.symbol.len;
+                    let same_symbol: bool8 = match both_named && current.symbol.offset <= pool.length && current.symbol.len <= pool.length - current.symbol.offset
+                            && previous_decoded_export_locator.symbol.offset <= pool.length && previous_decoded_export_locator.symbol.len <= pool.length - previous_decoded_export_locator.symbol.offset {
+                        true -> span_bytes_equal(pool, current.symbol, previous_decoded_export_locator.symbol, 0u64),
                         false -> false
                     };
-                    match same_sym {
+                    match same_symbol {
                         true -> EXPORT_TABLE_ERR_DUPLICATE_SYMBOL,
                         false -> export_conflicts_with_prior(pool, exports, current_index, prior_index + 1u64)
                     }
@@ -734,9 +735,9 @@ machine validate_exports_loop(
                                         failing_index: index
                                     },
                                 false -> {
-                                    let dup: u8 = export_conflicts_with_prior(pool, exports, index, 0u64);
-                                    match dup != EXPORT_TABLE_OK {
-                                        true -> ExportTableValidationResult { status: dup, failing_index: index },
+                                    let duplicate: u8 = export_conflicts_with_prior(pool, exports, index, 0u64);
+                                    match duplicate != EXPORT_TABLE_OK {
+                                        true -> ExportTableValidationResult { status: duplicate, failing_index: index },
                                         false -> validate_exports_loop(pool, target_family, exports, index + 1u64)
                                     }
                                 }
@@ -787,8 +788,8 @@ machine slot_dup_prior(
         false -> false,
         true -> {
             let current: PrivateCallbackSlotBinding = slots[current_index];
-            let prev: PrivateCallbackSlotBinding = slots[prior_index];
-            match current.owner_export_index == prev.owner_export_index && current.field_offset == prev.field_offset {
+            let previous_private_callback_slot_binding: PrivateCallbackSlotBinding = slots[prior_index];
+            match current.owner_export_index == previous_private_callback_slot_binding.owner_export_index && current.field_offset == previous_private_callback_slot_binding.field_offset {
                 true -> true,
                 false -> slot_dup_prior(slots, current_index, prior_index + 1u64)
             }

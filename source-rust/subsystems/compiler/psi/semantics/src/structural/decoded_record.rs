@@ -94,7 +94,7 @@ impl<Row, Literal: FnMut(&Row) -> Option<ScalarTerm>> ClauseBindings
         version: ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         let [CanonicalStructuralPathSegment::Field(field)] = path else {
             return Err("the decoded record requirement needs a direct scalar field");
@@ -107,7 +107,7 @@ impl<Row, Literal: FnMut(&Row) -> Option<ScalarTerm>> ClauseBindings
             .binary_search_by_key(field, self.field_id)
             .ok()
             .and_then(|index| (self.literal)(&self.rows[index]))
-            .filter(|value| value.scalar_type() == ty)
+            .filter(|value| value.scalar_type() == value_type)
             .ok_or("the decoded record requirement names an absent or differently typed field")
     }
 
@@ -151,12 +151,12 @@ mod tests {
         ScalarTerm::integer(u32_ty(), semantic_vocabulary::IntegerValue::Unsigned(value)).unwrap()
     }
 
-    fn field_term(raw: u64, ty: IntegerType) -> ScalarTerm {
+    fn field_term(raw: u64, value_type: IntegerType) -> ScalarTerm {
         ScalarTerm::IntegerField {
             version: ContentPlaceVersion::Current,
             root: PlaceId::new(1).unwrap(),
             path: vec![CanonicalStructuralPathSegment::Field(field_id(raw))],
-            scalar_type: ty,
+            scalar_type: value_type,
         }
     }
 

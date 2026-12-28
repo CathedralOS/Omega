@@ -280,7 +280,7 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_byte_sequence_length(
         &mut self,
-        dst: &usize,
+        destination: &usize,
         source: &PlaceId,
         expected_type: &StructuralTypeId,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
@@ -314,7 +314,7 @@ impl TerminalExecution<'_> {
         };
         let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
         self.values.set_dense(
-            *dst,
+            *destination,
             TerminalScalarValue::Integer {
                 scalar_type: u64_type,
                 value: IntegerValue::Unsigned(length as u128),
@@ -326,15 +326,15 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_byte_sequence_read(
         &mut self,
-        op: FastByteSequenceReadOp,
+        operation: FastByteSequenceReadOp,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let dst = &op.dst;
-        let source = &op.source;
-        let expected_type = &op.expected_type;
-        let index_slot = &op.index_slot;
-        let length_slot = &op.length_slot;
-        let result_int_type = &op.result_int_type;
-        let width = &op.width;
+        let destination = &operation.dst;
+        let source = &operation.source;
+        let expected_type = &operation.expected_type;
+        let index_slot = &operation.index_slot;
+        let length_slot = &operation.length_slot;
+        let result_int_type = &operation.result_int_type;
+        let width = &operation.width;
         let Some(selected) = self.structural_values.get(source) else {
             return Ok(None);
         };
@@ -398,7 +398,7 @@ impl TerminalExecution<'_> {
             return Ok(None);
         };
         self.values.set_dense(
-            *dst,
+            *destination,
             TerminalScalarValue::Integer {
                 scalar_type: *result_int_type,
                 value: IntegerValue::Unsigned(u128::from(assembled)),
@@ -410,7 +410,7 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_element_view_length(
         &mut self,
-        dst: &usize,
+        destination: &usize,
         source: &PlaceId,
         expected_type: &StructuralTypeId,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
@@ -428,7 +428,7 @@ impl TerminalExecution<'_> {
         }
         let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
         self.values.set_dense(
-            *dst,
+            *destination,
             TerminalScalarValue::Integer {
                 scalar_type: u64_type,
                 value: IntegerValue::Unsigned(view.len() as u128),
@@ -440,7 +440,7 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_record_field_read(
         &mut self,
-        dst: &usize,
+        destination: &usize,
         source: &PlaceId,
         expected_type: &StructuralTypeId,
         field: &StructuralFieldId,
@@ -466,7 +466,7 @@ impl TerminalExecution<'_> {
                 if cached.scalar_type() != *scalar_type {
                     return Err(malformed());
                 }
-                self.values.set_dense(*dst, cached.clone())?;
+                self.values.set_dense(*destination, cached.clone())?;
                 return Ok(Some(OperationFlow::Advance));
             }
             let Some(cell) = self.structural_scalar_fields.get_by_scalar_field(
@@ -486,7 +486,7 @@ impl TerminalExecution<'_> {
                 self.fast_field_table
                     .set(version, identity, field.get(), value.clone());
             }
-            self.values.set_dense(*dst, value)?;
+            self.values.set_dense(*destination, value)?;
             return Ok(Some(OperationFlow::Advance));
         }
         let Some(cell) = self.structural_scalar_fields.get_by_scalar_field(
@@ -501,7 +501,7 @@ impl TerminalExecution<'_> {
         if value.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(&value) {
             return Err(malformed());
         }
-        self.values.set_dense(*dst, value)?;
+        self.values.set_dense(*destination, value)?;
         Ok(Some(OperationFlow::Advance))
     }
 
@@ -623,15 +623,15 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_record_fixed_array_read(
         &mut self,
-        op: FastRecordFixedArrayReadOp<'_>,
+        operation: FastRecordFixedArrayReadOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let dst = &op.dst;
-        let source = &op.source;
-        let expected_type = &op.expected_type;
-        let field_identity = &op.field_identity;
-        let index_slot = &op.index_slot;
-        let array_len = &op.array_len;
-        let scalar_type = op.scalar_type;
+        let destination = &operation.dst;
+        let source = &operation.source;
+        let expected_type = &operation.expected_type;
+        let field_identity = &operation.field_identity;
+        let index_slot = &operation.index_slot;
+        let array_len = &operation.array_len;
+        let scalar_type = operation.scalar_type;
         let is_u8 = scalar_type.as_integer().is_some_and(|int_ty| {
             int_ty.sign() == IntegerSign::Unsigned && int_ty.bits() == Some(8)
         });
@@ -682,7 +682,7 @@ impl TerminalExecution<'_> {
             if cached.scalar_type() != *scalar_type {
                 return Err(malformed());
             }
-            self.values.set_dense(*dst, cached.clone())?;
+            self.values.set_dense(*destination, cached.clone())?;
             return Ok(Some(OperationFlow::Advance));
         }
         self.scratch_array_place.opaque_identity = identity;
@@ -712,22 +712,22 @@ impl TerminalExecution<'_> {
                 value.clone(),
             );
         }
-        self.values.set_dense(*dst, value)?;
+        self.values.set_dense(*destination, value)?;
         Ok(Some(OperationFlow::Advance))
     }
 
     #[inline]
     pub(super) fn exec_fast_record_fixed_array_store(
         &mut self,
-        op: FastRecordFixedArrayStoreOp<'_>,
+        operation: FastRecordFixedArrayStoreOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let destination = &op.destination;
-        let expected_type = &op.expected_type;
-        let field_identity = &op.field_identity;
-        let index_slot = &op.index_slot;
-        let value_slot = &op.value_slot;
-        let array_len = &op.array_len;
-        let scalar_type = op.scalar_type;
+        let destination = &operation.destination;
+        let expected_type = &operation.expected_type;
+        let field_identity = &operation.field_identity;
+        let index_slot = &operation.index_slot;
+        let value_slot = &operation.value_slot;
+        let array_len = &operation.array_len;
+        let scalar_type = operation.scalar_type;
         let is_u8 = scalar_type.as_integer().is_some_and(|int_ty| {
             int_ty.sign() == IntegerSign::Unsigned && int_ty.bits() == Some(8)
         });
@@ -879,15 +879,15 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_store_plain_inline(
         &mut self,
-        op: FastStorePlainInlineOp<'_>,
+        operation: FastStorePlainInlineOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let destination = &op.destination;
-        let expected_destination_type = &op.expected_destination_type;
-        let steps = op.steps;
-        let source = &op.source;
-        let expected_source_type = &op.expected_source_type;
-        let is_vacant = &op.is_vacant;
-        let source_is_affine = &op.source_is_affine;
+        let destination = &operation.destination;
+        let expected_destination_type = &operation.expected_destination_type;
+        let steps = operation.steps;
+        let source = &operation.source;
+        let expected_source_type = &operation.expected_source_type;
+        let is_vacant = &operation.is_vacant;
+        let source_is_affine = &operation.source_is_affine;
         let (Some(dest_val), Some(source_val)) = (
             self.structural_values.get(destination),
             self.structural_values.get(source),
@@ -918,7 +918,7 @@ impl TerminalExecution<'_> {
             }
             2.. => return Ok(None),
         }
-        let source_frontier_idx = if *source_is_affine {
+        let source_frontier_index = if *source_is_affine {
             let range =
                 crate::engine::custody::frontier_place_range(&self.live_affine_frontier, *source);
             if range.len() != 1 {
@@ -1149,7 +1149,7 @@ impl TerminalExecution<'_> {
             self.structural_byte_storage
                 .insert_funded(byte_key, stored_bytes, &mut budget)?;
         }
-        if let Some(index) = source_frontier_idx {
+        if let Some(index) = source_frontier_index {
             self.live_affine_frontier.remove_range(index..index + 1);
             self.structural_values.remove(source);
             crate::storage::structural_storage::prune_rows(
@@ -1238,9 +1238,9 @@ impl TerminalExecution<'_> {
     }
 
     /// A whole move needs one complete affine owner with no companion storage.
-    fn plain_move_root(&self, place: PlaceId, ty: StructuralTypeId) -> Option<(usize, u64)> {
+    fn plain_move_root(&self, place: PlaceId, type_id: StructuralTypeId) -> Option<(usize, u64)> {
         let value = self.structural_values.get(&place)?;
-        if value.structural_type != ty
+        if value.structural_type != type_id
             || !value.path.is_empty()
             || !value.qualifications.is_empty()
             || !value.projected_qualifications.is_empty()
@@ -1256,7 +1256,7 @@ impl TerminalExecution<'_> {
         let [owner] = &self.live_affine_frontier.as_slice()[range.clone()] else {
             return None;
         };
-        (owner.path.is_empty() && owner.structural_type == ty)
+        (owner.path.is_empty() && owner.structural_type == type_id)
             .then_some((range.start, value.opaque_identity))
     }
 

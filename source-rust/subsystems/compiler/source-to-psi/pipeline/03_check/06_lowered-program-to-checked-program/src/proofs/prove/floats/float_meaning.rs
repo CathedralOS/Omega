@@ -371,19 +371,19 @@ mod tests {
         let b = float_var(2);
         let c = float_var(3);
         let d = float_var(4);
-        let lit = float_lit(1.0_f64.to_bits());
+        let literal = float_lit(1.0_f64.to_bits());
 
         let props = [
             // fact 0: unrelated non-float-meaning fact
             Proposition::Truth,
             // fact 1: disconnected {d, lit}
-            meaning_eq(d.clone(), lit.clone()),
+            meaning_eq(d.clone(), literal.clone()),
             // fact 2: {b, c}
             meaning_eq(b.clone(), c.clone()),
             // fact 3: {a, b} (discovered first from root a, even though fact 2 has lower index)
             meaning_eq(a.clone(), b.clone()),
             // fact 4: {c, lit}
-            meaning_eq(c.clone(), lit.clone()),
+            meaning_eq(c.clone(), literal.clone()),
             // fact 5: duplicate subject {a, a}
             meaning_eq(a.clone(), a.clone()),
         ];
@@ -392,10 +392,10 @@ mod tests {
         assert_eq!(indexed.subjects.len(), 4);
         assert_eq!(indexed.equation_fact_indices, vec![1, 2, 3, 4, 5]);
 
-        let reached = indexed.connected_fact_indices([&a, &lit].into_iter());
+        let reached = indexed.connected_fact_indices([&a, &literal].into_iter());
         assert_eq!(reached, vec![2, 3, 4, 5]);
 
-        let literal_only = indexed.connected_fact_indices([&lit].into_iter());
+        let literal_only = indexed.connected_fact_indices([&literal].into_iter());
         assert!(literal_only.is_empty());
 
         let disconnected = indexed.connected_fact_indices([&d].into_iter());

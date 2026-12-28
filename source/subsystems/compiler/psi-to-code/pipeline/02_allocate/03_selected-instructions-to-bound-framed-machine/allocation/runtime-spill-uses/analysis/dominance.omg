@@ -68,7 +68,7 @@ machine validate_and_count_block_succs(
 ) -> bool8
     requires block_count < pred_offsets.length && max_pred_edges <= 2147483647u64
 {
-    let edge_cap: u32 = max_pred_edges as u32;
+    let edge_capacity: u32 = max_pred_edges as u32;
     let outcome: bool8 = match block.succ_count > 2u8 {
         true -> false,
         false -> {
@@ -76,7 +76,7 @@ machine validate_and_count_block_succs(
                 false -> true,
                 true -> {
                     let s0: u64 = block.succ0 as u64;
-                    match s0 < block_count && pred_offsets[s0 + 1u64] < edge_cap {
+                    match s0 < block_count && pred_offsets[s0 + 1u64] < edge_capacity {
                         true -> {
                             pred_offsets[s0 + 1u64] = pred_offsets[s0 + 1u64] + 1u32;
                             true
@@ -92,7 +92,7 @@ machine validate_and_count_block_succs(
                         false -> true,
                         true -> {
                             let s1: u64 = block.succ1 as u64;
-                            match s1 < block_count && pred_offsets[s1 + 1u64] < edge_cap {
+                            match s1 < block_count && pred_offsets[s1 + 1u64] < edge_capacity {
                                 true -> {
                                     pred_offsets[s1 + 1u64] = pred_offsets[s1 + 1u64] + 1u32;
                                     true
@@ -113,11 +113,11 @@ machine dfs_postorder_loop(
     blocks: @[DomBlockSuccs],
     rank: @mutable [u32],
     postorder: @mutable [u32],
-    postorder_len: @mutable u64,
+    postorder_length: @mutable u64,
     walk_block: @mutable [u32],
     walk_cursor: @mutable [u32],
     pred_offsets: @mutable [u32],
-    walk_len: @mutable u64,
+    walk_length: @mutable u64,
     steps_left: u64
 ) -> bool8
     requires block_count <=
@@ -130,11 +130,11 @@ machine dfs_postorder_loop(
         && max_pred_edges <= 2147483647u64
     terminates by steps_left
 {
-    let outcome: bool8 = match steps_left > 0u64 && $walk_len > 0u64 && $walk_len <= block_count {
+    let outcome: bool8 = match steps_left > 0u64 && $walk_length > 0u64 && $walk_length <= block_count {
         true -> {
-            let top_pos: u64 = $walk_len - 1u64;
-            let right: u64 = walk_block[top_pos] as u64;
-            let next_slot: u32 = walk_cursor[top_pos];
+            let top_position: u64 = $walk_length - 1u64;
+            let right: u64 = walk_block[top_position] as u64;
+            let next_slot: u32 = walk_cursor[top_position];
             match right < block_count {
                 false -> false,
                 true -> {
@@ -146,7 +146,7 @@ machine dfs_postorder_loop(
                                 true -> block.succ0,
                                 false -> block.succ1
                             };
-                            walk_cursor[top_pos] = next_slot + 1u32;
+                            walk_cursor[top_position] = next_slot + 1u32;
                             let succ_u64: u64 = succ_u32 as u64;
                             match succ_u64 < block_count {
                                 false -> false,
@@ -155,23 +155,23 @@ machine dfs_postorder_loop(
                                         true -> {
                                             rank[succ_u64] = 0u32;
                                             match !validate_and_count_block_succs(block_count, max_pred_edges, blocks[succ_u64], pred_offsets)
-                                                    || $walk_len >= block_count {
+                                                    || $walk_length >= block_count {
                                                 true -> false,
                                                 false -> {
-                                                    walk_block[$walk_len] = succ_u32;
-                                                    walk_cursor[$walk_len] = 0u32;
-                                                    $walk_len = $walk_len + 1u64;
+                                                    walk_block[$walk_length] = succ_u32;
+                                                    walk_cursor[$walk_length] = 0u32;
+                                                    $walk_length = $walk_length + 1u64;
                                                     dfs_postorder_loop(
                                                         block_count,
                                                         max_pred_edges,
                                                         blocks,
                                                         rank,
                                                         postorder,
-                                                        postorder_len,
+                                                        postorder_length,
                                                         walk_block,
                                                         walk_cursor,
                                                         pred_offsets,
-                                                        walk_len,
+                                                        walk_length,
                                                         steps_left - 1u64
                                                     )
                                                 }
@@ -184,34 +184,34 @@ machine dfs_postorder_loop(
                                                 blocks,
                                                 rank,
                                                 postorder,
-                                                postorder_len,
+                                                postorder_length,
                                                 walk_block,
                                                 walk_cursor,
                                                 pred_offsets,
-                                                walk_len,
+                                                walk_length,
                                                 steps_left - 1u64
                                             )
                                     }
                             }
                         },
                         false ->
-                            match $postorder_len < block_count {
+                            match $postorder_length < block_count {
                                 false -> false,
                                 true -> {
-                                    postorder[$postorder_len] = right as u32;
-                                    $postorder_len = $postorder_len + 1u64;
-                                    $walk_len = $walk_len - 1u64;
+                                    postorder[$postorder_length] = right as u32;
+                                    $postorder_length = $postorder_length + 1u64;
+                                    $walk_length = $walk_length - 1u64;
                                     dfs_postorder_loop(
                                         block_count,
                                         max_pred_edges,
                                         blocks,
                                         rank,
                                         postorder,
-                                        postorder_len,
+                                        postorder_length,
                                         walk_block,
                                         walk_cursor,
                                         pred_offsets,
-                                        walk_len,
+                                        walk_length,
                                         steps_left - 1u64
                                     )
                                 }
@@ -221,7 +221,7 @@ machine dfs_postorder_loop(
             }
         },
         false -> {
-            $walk_len == 0u64
+            $walk_length == 0u64
         }
     };
     outcome
@@ -230,28 +230,28 @@ machine dfs_postorder_loop(
 machine assign_rpo_ranks_loop(
     block_count: u64,
     postorder: @[u32],
-    post_len: u64,
+    post_length: u64,
     rank: @mutable [u32],
     order: u64
 )
     requires block_count <= DOM_MAX_UNBOUNDED_BLOCKS
         && block_count <= postorder.length
         && block_count <= rank.length
-        && post_len <= block_count
-        && order <= post_len
-    terminates by post_len - order
+        && post_length <= block_count
+        && order <= post_length
+    terminates by post_length - order
 {
-    match order < post_len {
+    match order < post_length {
         true -> {
-            let rev_pos: u64 = post_len - 1u64 - order;
-            let right: u64 = postorder[rev_pos] as u64;
+            let rev_position: u64 = post_length - 1u64 - order;
+            let right: u64 = postorder[rev_position] as u64;
             match right < block_count {
                 true -> {
                     rank[right] = order as u32;
                 },
                 false -> {}
             };
-            assign_rpo_ranks_loop(block_count, postorder, post_len, rank, order + 1u64)
+            assign_rpo_ranks_loop(block_count, postorder, post_length, rank, order + 1u64)
         },
         false -> {}
     };
@@ -268,11 +268,11 @@ machine prefix_sum_preds_loop(
 {
     match block_index < block_count {
         true -> {
-            let prev: u64 = pred_offsets[block_index] as u64;
+            let previous: u64 = pred_offsets[block_index] as u64;
             let current: u64 = pred_offsets[block_index + 1u64] as u64;
-            match prev <= max_pred_edges && current <= max_pred_edges - prev {
+            match previous <= max_pred_edges && current <= max_pred_edges - previous {
                 true -> {
-                    let sum: u64 = prev + current;
+                    let sum: u64 = previous + current;
                     match sum <= 2147483647u64 {
                         true -> {
                             pred_offsets[block_index + 1u64] = sum as u32;
@@ -290,20 +290,20 @@ machine prefix_sum_preds_loop(
 
 machine scatter_pred_edge(
     block_count: u64,
-    src_u32: u32,
-    dst_u32: u32,
+    source_u32: u32,
+    destination_u32: u32,
     pred_offsets: @mutable [u32],
     pred_edges: @mutable [u32]
 )
     requires block_count < pred_offsets.length
 {
-    let destination: u64 = dst_u32 as u64;
+    let destination: u64 = destination_u32 as u64;
     match destination < block_count {
         true -> {
             let position: u64 = pred_offsets[destination] as u64;
             match position < pred_edges.length && position < 2147483647u64 {
                 true -> {
-                    pred_edges[position] = src_u32;
+                    pred_edges[position] = source_u32;
                     pred_offsets[destination] = (position + 1u64) as u32;
                 },
                 false -> {}
@@ -317,38 +317,38 @@ machine scatter_preds_loop(
     block_count: u64,
     blocks: @[DomBlockSuccs],
     postorder: @[u32],
-    post_len: u64,
+    post_length: u64,
     pred_offsets: @mutable [u32],
     pred_edges: @mutable [u32],
     post_index: u64
 )
     requires block_count <=
-    blocks.length && block_count <= postorder.length && block_count < pred_offsets.length && post_len <= block_count && post_index <= post_len
-    terminates by post_len - post_index
+    blocks.length && block_count <= postorder.length && block_count < pred_offsets.length && post_length <= block_count && post_index <= post_length
+    terminates by post_length - post_index
 {
-    match post_index < post_len {
+    match post_index < post_length {
         true -> {
-            let src_u32: u32 = postorder[post_index];
-            let source: u64 = src_u32 as u64;
+            let source_u32: u32 = postorder[post_index];
+            let source: u64 = source_u32 as u64;
             match source < block_count && source < blocks.length {
                 true -> {
                     let block: DomBlockSuccs = blocks[source];
                     match block.succ_count >= 1u8 {
                         true -> {
-                            scatter_pred_edge(block_count, src_u32, block.succ0, pred_offsets, pred_edges);
+                            scatter_pred_edge(block_count, source_u32, block.succ0, pred_offsets, pred_edges);
                         },
                         false -> {}
                     };
                     match block.succ_count >= 2u8 {
                         true -> {
-                            scatter_pred_edge(block_count, src_u32, block.succ1, pred_offsets, pred_edges);
+                            scatter_pred_edge(block_count, source_u32, block.succ1, pred_offsets, pred_edges);
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            scatter_preds_loop(block_count, blocks, postorder, post_len, pred_offsets, pred_edges, post_index + 1u64)
+            scatter_preds_loop(block_count, blocks, postorder, post_length, pred_offsets, pred_edges, post_index + 1u64)
         },
         false -> {}
     };
@@ -410,18 +410,18 @@ machine merge_block_preds_loop(
     rank: @[u32],
     immediate: @[u32],
     pred_edges: @[u32],
-    end_pos: u64,
+    end_position: u64,
     position: u64,
     chosen: u32
 ) -> u32
     requires block_count <= DOM_MAX_UNBOUNDED_BLOCKS
         && block_count <= rank.length
         && block_count <= immediate.length
-        && end_pos <= pred_edges.length
-        && position <= end_pos
-    terminates by end_pos - position
+        && end_position <= pred_edges.length
+        && position <= end_position
+    terminates by end_position - position
 {
-    let outcome: u32 = match position < end_pos {
+    let outcome: u32 = match position < end_position {
         true -> {
             let pred_u32: u32 = pred_edges[position];
             let pred_u64: u64 = pred_u32 as u64;
@@ -433,7 +433,7 @@ machine merge_block_preds_loop(
                     },
                 false -> chosen
             };
-            merge_block_preds_loop(block_count, rank, immediate, pred_edges, end_pos, position + 1u64, next_chosen)
+            merge_block_preds_loop(block_count, rank, immediate, pred_edges, end_position, position + 1u64, next_chosen)
         },
         false -> chosen
     };
@@ -443,7 +443,7 @@ machine merge_block_preds_loop(
 machine idom_rpo_pass_loop(
     block_count: u64,
     entry_block: u64,
-    post_len: u64,
+    post_length: u64,
     postorder: @[u32],
     rank: @[u32],
     pred_offsets: @[u32],
@@ -457,14 +457,14 @@ machine idom_rpo_pass_loop(
         && block_count <= rank.length
         && block_count < pred_offsets.length
         && block_count <= immediate.length
-        && post_len <= block_count
-        && order <= post_len
-    terminates by post_len - order
+        && post_length <= block_count
+        && order <= post_length
+    terminates by post_length - order
 {
-    match order < post_len {
+    match order < post_length {
         true -> {
-            let rev_pos: u64 = post_len - 1u64 - order;
-            let right: u64 = postorder[rev_pos] as u64;
+            let rev_position: u64 = post_length - 1u64 - order;
+            let right: u64 = postorder[rev_position] as u64;
             match right < block_count && right != entry_block && right + 1u64 < pred_offsets.length {
                 true -> {
                     let start: u64 = pred_offsets[right] as u64;
@@ -485,7 +485,7 @@ machine idom_rpo_pass_loop(
                 },
                 false -> {}
             };
-            idom_rpo_pass_loop(block_count, entry_block, post_len, postorder, rank, pred_offsets, pred_edges, immediate, changed, order + 1u64)
+            idom_rpo_pass_loop(block_count, entry_block, post_length, postorder, rank, pred_offsets, pred_edges, immediate, changed, order + 1u64)
         },
         false -> {}
     };
@@ -494,7 +494,7 @@ machine idom_rpo_pass_loop(
 machine idom_fixpoint_loop(
     block_count: u64,
     entry_block: u64,
-    post_len: u64,
+    post_length: u64,
     postorder: @[u32],
     rank: @[u32],
     pred_offsets: @[u32],
@@ -507,15 +507,15 @@ machine idom_fixpoint_loop(
         && block_count <= rank.length
         && block_count < pred_offsets.length
         && block_count <= immediate.length
-        && post_len <= block_count
+        && post_length <= block_count
     terminates by passes_left
 {
     let outcome: bool8 = match passes_left > 0u64 {
         true -> {
             mutable changed: bool8 = false;
-            idom_rpo_pass_loop(block_count, entry_block, post_len, postorder, rank, pred_offsets, pred_edges, immediate, @mutable changed, 0u64);
+            idom_rpo_pass_loop(block_count, entry_block, post_length, postorder, rank, pred_offsets, pred_edges, immediate, @mutable changed, 0u64);
             match changed {
-                true -> idom_fixpoint_loop(block_count, entry_block, post_len, postorder, rank, pred_offsets, pred_edges, immediate, passes_left - 1u64),
+                true -> idom_fixpoint_loop(block_count, entry_block, post_length, postorder, rank, pred_offsets, pred_edges, immediate, passes_left - 1u64),
                 false -> true
             }
         },
@@ -527,7 +527,7 @@ machine idom_fixpoint_loop(
 machine build_dom_children_loop(
     block_count: u64,
     entry_block: u64,
-    post_len: u64,
+    post_length: u64,
     postorder: @[u32],
     immediate: @[u32],
     first_child: @mutable [u32],
@@ -538,11 +538,11 @@ machine build_dom_children_loop(
         && block_count <= immediate.length
         && block_count <= first_child.length
         && block_count <= next_sibling.length
-        && post_len <= block_count
-        && post_index <= post_len
-    terminates by post_len - post_index
+        && post_length <= block_count
+        && post_index <= post_length
+    terminates by post_length - post_index
 {
-    match post_index < post_len {
+    match post_index < post_length {
         true -> {
             let block_u32: u32 = postorder[post_index];
             let right: u64 = block_u32 as u64;
@@ -559,7 +559,7 @@ machine build_dom_children_loop(
                 },
                 false -> {}
             };
-            build_dom_children_loop(block_count, entry_block, post_len, postorder, immediate, first_child, next_sibling, post_index + 1u64)
+            build_dom_children_loop(block_count, entry_block, post_length, postorder, immediate, first_child, next_sibling, post_index + 1u64)
         },
         false -> {}
     };
@@ -573,7 +573,7 @@ machine euler_number_dom_tree_loop(
     walk_cursor: @mutable [u32],
     first_child: @[u32],
     next_sibling: @[u32],
-    walk_len: @mutable u64,
+    walk_length: @mutable u64,
     counter: @mutable u32,
     steps_left: u64
 ) -> bool8
@@ -586,22 +586,22 @@ machine euler_number_dom_tree_loop(
         && block_count <= next_sibling.length
     terminates by steps_left
 {
-    let outcome: bool8 = match steps_left > 0u64 && $walk_len > 0u64 && $walk_len <= block_count {
+    let outcome: bool8 = match steps_left > 0u64 && $walk_length > 0u64 && $walk_length <= block_count {
         true -> {
-            let top_pos: u64 = $walk_len - 1u64;
-            let right: u64 = walk_block[top_pos] as u64;
-            let next_child_u32: u32 = walk_cursor[top_pos];
+            let top_position: u64 = $walk_length - 1u64;
+            let right: u64 = walk_block[top_position] as u64;
+            let next_child_u32: u32 = walk_cursor[top_position];
             match next_child_u32 != DOM_NO_BLOCK {
                 true -> {
                     let child: u64 = next_child_u32 as u64;
-                    match child < block_count && $walk_len < block_count && $counter < 4294967294u32 {
+                    match child < block_count && $walk_length < block_count && $counter < 4294967294u32 {
                         true -> {
-                            walk_cursor[top_pos] = next_sibling[child];
+                            walk_cursor[top_position] = next_sibling[child];
                             $counter = $counter + 1u32;
                             enter[child] = $counter;
-                            walk_block[$walk_len] = next_child_u32;
-                            walk_cursor[$walk_len] = first_child[child];
-                            $walk_len = $walk_len + 1u64;
+                            walk_block[$walk_length] = next_child_u32;
+                            walk_cursor[$walk_length] = first_child[child];
+                            $walk_length = $walk_length + 1u64;
                             euler_number_dom_tree_loop(
                                 block_count,
                                 enter,
@@ -610,7 +610,7 @@ machine euler_number_dom_tree_loop(
                                 walk_cursor,
                                 first_child,
                                 next_sibling,
-                                walk_len,
+                                walk_length,
                                 counter,
                                 steps_left - 1u64
                             )
@@ -623,7 +623,7 @@ machine euler_number_dom_tree_loop(
                         true -> {
                             $counter = $counter + 1u32;
                             exit[right] = $counter;
-                            $walk_len = $walk_len - 1u64;
+                            $walk_length = $walk_length - 1u64;
                             euler_number_dom_tree_loop(
                                 block_count,
                                 enter,
@@ -632,7 +632,7 @@ machine euler_number_dom_tree_loop(
                                 walk_cursor,
                                 first_child,
                                 next_sibling,
-                                walk_len,
+                                walk_length,
                                 counter,
                                 steps_left - 1u64
                             )
@@ -642,7 +642,7 @@ machine euler_number_dom_tree_loop(
                 }
             }
         },
-        false -> $walk_len == 0u64
+        false -> $walk_length == 0u64
     };
     outcome
 }
@@ -700,8 +700,8 @@ public machine build_block_dominance_with_scratch(
                         false -> {
                             walk_block[0u64] = entry_block as u32;
                             walk_cursor[0u64] = 0u32;
-                            mutable walk_len: u64 = 1u64;
-                            mutable post_len_mut: u64 = 0u64;
+                            mutable walk_length: u64 = 1u64;
+                            mutable post_length_mut: u64 = 0u64;
                             let dfs_steps: u64 = 4u64 * block_count;
                             match !dfs_postorder_loop(
                                     block_count,
@@ -709,29 +709,29 @@ public machine build_block_dominance_with_scratch(
                                     blocks,
                                     rank,
                                     postorder,
-                                    @mutable post_len_mut,
+                                    @mutable post_length_mut,
                                     walk_block,
                                     walk_cursor,
                                     pred_offsets,
-                                    @mutable walk_len,
+                                    @mutable walk_length,
                                     dfs_steps
                                 ) {
                                 true -> DOM_STATUS_SOURCE_MISMATCH,
                                 false -> {
-                                    let post_len: u64 = post_len_mut;
-                                    header.postorder_len = post_len;
-                                    match post_len > block_count {
+                                    let post_length: u64 = post_length_mut;
+                                    header.postorder_len = post_length;
+                                    match post_length > block_count {
                                         true -> DOM_STATUS_SOURCE_MISMATCH,
                                         false -> {
-                                            assign_rpo_ranks_loop(block_count, @postorder[..], post_len, rank, 0u64);
+                                            assign_rpo_ranks_loop(block_count, @postorder[..], post_length, rank, 0u64);
                                             prefix_sum_preds_loop(block_count, max_pred_edges, pred_offsets, 0u64);
-                                            scatter_preds_loop(block_count, blocks, @postorder[..], post_len, pred_offsets, pred_edges, 0u64);
+                                            scatter_preds_loop(block_count, blocks, @postorder[..], post_length, pred_offsets, pred_edges, 0u64);
                                             shift_pred_offsets_down_loop(pred_offsets, block_count);
                                             immediate[entry_block] = entry_block as u32;
                                             match !idom_fixpoint_loop(
                                                     block_count,
                                                     entry_block,
-                                                    post_len,
+                                                    post_length,
                                                     @postorder[..],
                                                     @rank[..],
                                                     @pred_offsets[..],
@@ -744,7 +744,7 @@ public machine build_block_dominance_with_scratch(
                                                     build_dom_children_loop(
                                                         block_count,
                                                         entry_block,
-                                                        post_len,
+                                                        post_length,
                                                         @postorder[..],
                                                         @immediate[..],
                                                         first_child,
@@ -754,7 +754,7 @@ public machine build_block_dominance_with_scratch(
                                                     enter[entry_block] = 0u32;
                                                     walk_block[0u64] = entry_block as u32;
                                                     walk_cursor[0u64] = first_child[entry_block];
-                                                    mutable euler_len: u64 = 1u64;
+                                                    mutable euler_length: u64 = 1u64;
                                                     mutable counter: u32 = 0u32;
                                                     let euler_steps: u64 = 2u64 * block_count + 1u64;
                                                     match !euler_number_dom_tree_loop(
@@ -765,7 +765,7 @@ public machine build_block_dominance_with_scratch(
                                                             walk_cursor,
                                                             @first_child[..],
                                                             @next_sibling[..],
-                                                            @mutable euler_len,
+                                                            @mutable euler_length,
                                                             @mutable counter,
                                                             euler_steps
                                                         ) {

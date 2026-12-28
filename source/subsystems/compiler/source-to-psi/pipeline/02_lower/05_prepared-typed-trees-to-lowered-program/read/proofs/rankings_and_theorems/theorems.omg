@@ -395,15 +395,15 @@ machine resolve_stored_loop(
                 true -> thm_err(THM_FOREIGN),
                 false -> {
                     seen_exprs[cur_id] = true;
-                    let ex: StoredExpr = exprs[cur_id];
+                    let stored_expression: StoredExpr = exprs[cur_id];
                     match {
-                        ex.kind == EXPR_NAME ->
+                        stored_expression.kind == EXPR_NAME ->
                             resolve_stored_loop(
                                 bindings,
                                 exprs,
                                 fields,
                                 true,
-                                ex.target_symbol,
+                                stored_expression.target_symbol,
                                 visited,
                                 visited_len,
                                 member_stack,
@@ -412,14 +412,14 @@ machine resolve_stored_loop(
                                 rem_visited,
                                 rem_exprs - 1u64
                             ),
-                        ex.kind == EXPR_MEMBER && msp < member_stack.length -> {
-                            member_stack[msp] = ex.member_atom;
+                        stored_expression.kind == EXPR_MEMBER && msp < member_stack.length -> {
+                            member_stack[msp] = stored_expression.member_atom;
                             resolve_stored_loop(
                                 bindings,
                                 exprs,
                                 fields,
                                 false,
-                                ex.receiver_expr,
+                                stored_expression.receiver_expr,
                                 visited,
                                 visited_len,
                                 member_stack,
@@ -429,10 +429,10 @@ machine resolve_stored_loop(
                                 rem_exprs - 1u64
                             )
                         },
-                        ex.kind == EXPR_MEMBER -> thm_err(THM_FOREIGN),
-                        ex.kind == EXPR_STRUCT_LIT && (ex.is_case_literal || msp == 0u64) -> thm_err(THM_REJECT),
-                        ex.kind == EXPR_STRUCT_LIT -> {
-                            let found: UniqueFieldMatch = lookup_struct_lit_field(ex, fields, member_stack[msp - 1u64]);
+                        stored_expression.kind == EXPR_MEMBER -> thm_err(THM_FOREIGN),
+                        stored_expression.kind == EXPR_STRUCT_LIT && (stored_expression.is_case_literal || msp == 0u64) -> thm_err(THM_REJECT),
+                        stored_expression.kind == EXPR_STRUCT_LIT -> {
+                            let found: UniqueFieldMatch = lookup_struct_lit_field(stored_expression, fields, member_stack[msp - 1u64]);
                             match found.status != THM_OK {
                                 true -> thm_err(found.status),
                                 false ->
@@ -452,12 +452,13 @@ machine resolve_stored_loop(
                                     )
                             }
                         },
-                        ex.kind == EXPR_MACHINE_VAL && msp == 0u64 && (!ex.machine_val_plain || ex.target_has_params) -> thm_err(THM_UNSERVED),
-                        ex.kind == EXPR_MACHINE_VAL && msp == 0u64 ->
+                        stored_expression.kind == EXPR_MACHINE_VAL && msp == 0u64 && (!stored_expression.machine_val_plain || stored_expression.target_has_params) ->
+                            thm_err(THM_UNSERVED),
+                        stored_expression.kind == EXPR_MACHINE_VAL && msp == 0u64 ->
                             TheoremSourceResult {
                                 status: THM_OK,
                                 source_kind: SRC_NAMED,
-                                id_or_position: ex.target_symbol
+                                id_or_position: stored_expression.target_symbol
                             },
                         _ -> thm_err(THM_REJECT)
                     }
@@ -690,8 +691,8 @@ machine emit_record_invariants_loop(
                         path_arena_len: arena_len
                     },
                 true -> {
-                    let ok: bool8 = copy_prefix_loop(prefix, prefix_len, path_arena, arena_len, 0u64);
-                    match ok {
+                    let copy_prefix_succeeded: bool8 = copy_prefix_loop(prefix, prefix_len, path_arena, arena_len, 0u64);
+                    match copy_prefix_succeeded {
                         false -> FlattenRecordResult {
                                 status: THM_FOREIGN,
                                 leaf_count: 0u64,
@@ -770,9 +771,9 @@ machine scan_record_fields_work(
                 !is_valid_child && accumulator + 1u64 <= 1000000000u64 ->
                     scan_record_fields_work(records, fields, record, f_off + 1u64, accumulator + 1u64, work, state),
                 !is_valid_child -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 },
-                state[child] == 2u64 && work[child] <= 1000000000u64 && accumulator + 1u64 + work[child] <= 1000000000u64 ->
+                state [child] == 2u64 && work[child] <= 1000000000u64 && accumulator + 1u64 + work[child] <= 1000000000u64 ->
                     scan_record_fields_work(records, fields, record, f_off + 1u64, accumulator + 1u64 + work[child], work, state),
-                state[child] == 2u64 || state[child] == 1u64 -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 },
+                state [child] == 2u64 || state [child] == 1u64 -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 },
                 _ -> RecordWorkScan {
                         kind: 1u64,
                         next_off: f_off,
@@ -810,37 +811,45 @@ machine compute_record_work_loop(
         step_budget == 0u64 -> false,
         _ -> {
             let top: u64 = w_sp - 1u64;
-            let rec_idx: u64 = w_rec[top];
-            match rec_idx < records.length {
+            let record_index: u64 = w_rec[top];
+            match record_index < records.length {
                 false -> false,
                 true -> {
-                    let record: FlatRecordDesc = records[rec_idx];
-                    let cur_off: u64 = w_off[top];
+                    let record: FlatRecordDesc = records[record_index];
+                    let current_offset: u64 = w_off[top];
                     let cur_acc: u64 = w_acc[top];
                     match {
                         record.shape != SHAPE_RECORD -> {
-                            work[rec_idx] = 1u64;
-                            state[rec_idx] = 2u64;
+                            work[record_index] = 1u64;
+                            state [record_index] = 2u64;
                             compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, step_budget - 1u64)
                         },
-                        cur_off > record.fields_len || cur_acc > 1000000000u64 -> false,
+                        current_offset > record.fields_len || cur_acc > 1000000000u64 -> false,
                         _ -> {
-                            let sc: RecordWorkScan = scan_record_fields_work(records, fields, record, cur_off, cur_acc, @work[..], @state[..]);
+                            let record_work_scan: RecordWorkScan = scan_record_fields_work(
+                                records,
+                                fields,
+                                record,
+                                current_offset,
+                                cur_acc,
+                                @work[..],
+                                @state [..]
+                            );
                             match {
-                                sc.kind == 2u64 -> false,
-                                sc.kind == 1u64 && w_sp < records.length && sc.child_rec < records.length -> {
-                                    w_off[top] = sc.next_off;
-                                    w_acc[top] = sc.acc;
-                                    state[sc.child_rec] = 1u64;
-                                    w_rec[w_sp] = sc.child_rec;
+                                record_work_scan.kind == 2u64 -> false,
+                                record_work_scan.kind == 1u64 && w_sp < records.length && record_work_scan.child_rec < records.length -> {
+                                    w_off[top] = record_work_scan.next_off;
+                                    w_acc[top] = record_work_scan.acc;
+                                    state [record_work_scan.child_rec] = 1u64;
+                                    w_rec[w_sp] = record_work_scan.child_rec;
                                     w_off[w_sp] = 0u64;
                                     w_acc[w_sp] = 2u64;
                                     compute_record_work_loop(records, fields, w_rec, w_off, w_acc, w_sp + 1u64, work, state, step_budget - 1u64)
                                 },
-                                sc.kind == 1u64 -> false,
+                                record_work_scan.kind == 1u64 -> false,
                                 _ -> {
-                                    work[rec_idx] = sc.acc;
-                                    state[rec_idx] = 2u64;
+                                    work[record_index] = record_work_scan.acc;
+                                    state [record_index] = 2u64;
                                     compute_record_work_loop(records, fields, w_rec, w_off, w_acc, top, work, state, step_budget - 1u64)
                                 }
                             }
@@ -887,8 +896,8 @@ machine emit_scalar_leaf(
     let outcome: FlattenRecordResult = match leaf_len < out_leaves.length && prefix_len < path_arena.length - arena_len {
         false -> flat_res(THM_FOREIGN, leaf_len, inv_len, arena_len),
         true -> {
-            let ok: bool8 = copy_prefix_loop(prefix, prefix_len, path_arena, arena_len, 0u64);
-            match ok {
+            let copy_prefix_succeeded: bool8 = copy_prefix_loop(prefix, prefix_len, path_arena, arena_len, 0u64);
+            match copy_prefix_succeeded {
                 false -> flat_res(THM_FOREIGN, leaf_len, inv_len, arena_len),
                 true -> {
                     let next_arena: u64 = arena_len + prefix_len;
@@ -899,12 +908,12 @@ machine emit_scalar_leaf(
                         scalar_type: field.scalar_or_type_id
                     };
                     let next_leaf: u64 = leaf_len + 1u64;
-                    let next_arena_len: u64 = next_arena + 1u64;
+                    let next_arena_length: u64 = next_arena + 1u64;
                     FlattenRecordResult {
                         status: THM_OK,
                         leaf_count: next_leaf,
                         invariant_count: inv_len,
-                        path_arena_len: next_arena_len
+                        path_arena_len: next_arena_length
                     }
                 }
             }
@@ -984,11 +993,11 @@ machine flatten_record_loop(
         rem_work == 0u64 -> flat_res(THM_FOREIGN, leaf_len, inv_len, arena_len),
         _ -> {
             let top: u64 = sp - 1u64;
-            let rec_idx: u64 = frame_rec[top];
-            match rec_idx < records.length {
+            let record_index: u64 = frame_rec[top];
+            match record_index < records.length {
                 false -> flat_res(THM_FOREIGN, leaf_len, inv_len, arena_len),
                 true -> {
-                    let record: FlatRecordDesc = records[rec_idx];
+                    let record: FlatRecordDesc = records[record_index];
                     let f_off: u64 = frame_next_field[top];
                     match {
                         record.shape != SHAPE_RECORD -> flat_res(THM_UNSERVED, leaf_len, inv_len, arena_len),
@@ -1140,7 +1149,7 @@ machine zero_record_work_scratch_loop(
         false -> {},
         true -> {
             work[index] = 0u64;
-            state[index] = 0u64;
+            state [index] = 0u64;
             zero_record_work_scratch_loop(work, state, limit, index + 1u64)
         }
     };
@@ -1170,11 +1179,11 @@ public machine flatten_record_subject_into(
 {
     let count: u64 = records.length;
     let outcome: FlattenRecordResult = match root_rec_idx < count && count <= MAX_THEOREM_NODES && count <= w_rec.length && count <= w_off.length
-            && count <= w_acc.length && count <= work.length && count <= state.length {
-        false -> flat_res(THM_FOREIGN, 0u64, 0u64, 0u64),
-        true -> {
+        && count <= w_acc.length && count <= work.length && count <=
+    state.length {
+        false -> flat_res(THM_FOREIGN, 0u64, 0u64, 0u64), true -> {
             zero_record_work_scratch_loop(work, state, count, 0u64);
-            state[root_rec_idx] = 1u64;
+            state [root_rec_idx] = 1u64;
             w_rec[0u64] = root_rec_idx;
             w_off[0u64] = 0u64;
             w_acc[0u64] = 2u64;
@@ -1207,7 +1216,8 @@ public machine flatten_record_subject_into(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1348,10 +1358,10 @@ machine encode_hex_loop(
                         false -> position,
                         true -> {
                             let byte: u8 = key[index];
-                            let hi: u8 = byte / 16u8;
-                            let lo: u8 = byte % 16u8;
-                            out[position] = nibble_to_hex(hi);
-                            out[position + 1u64] = nibble_to_hex(lo);
+                            let upper_bound: u8 = byte / 16u8;
+                            let lower_bound: u8 = byte % 16u8;
+                            out[position] = nibble_to_hex(upper_bound);
+                            out[position + 1u64] = nibble_to_hex(lower_bound);
                             encode_hex_loop(key, index + 1u64, out, position + 2u64)
                         }
                     }

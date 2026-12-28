@@ -2,7 +2,7 @@ use filesystem/filesystem.omg;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/adapter/errors.omg;
 use filesystem/platforms/windows/adapter/metadata.omg;
-use filesystem/platforms/windows/filesystem_host.omg as win_fs;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Namespace operations use non-copying rename. Recursive creation treats drive,
@@ -17,7 +17,7 @@ machine windows_filesystem_remove_dir_all(
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
-    let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::remove_tree(path);
+    let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::remove_tree(path);
     |errors|::windows_filesystem_unit(status)
 }
 
@@ -29,7 +29,7 @@ machine windows_filesystem_read_link(
     reaches |authority|::FilesystemMetadataQuery
     blocks?
 {
-    let transferred: i64 = blocks? |win_fs|::WindowsFilesystemHost::read_link(path, output, count);
+    let transferred: i64 = blocks? |windows_filesystem|::WindowsFilesystemHost::read_link(path, output, count);
     |errors|::windows_filesystem_transferred(transferred, count)
 }
 
@@ -235,7 +235,7 @@ machine windows_filesystem_create_dir(
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::create_directory(path);
+    let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::create_directory(path);
     |errors|::windows_filesystem_unit(status)
 }
 
@@ -245,7 +245,7 @@ machine windows_filesystem_remove_dir(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::remove_directory(path);
+    let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::remove_directory(path);
     |errors|::windows_filesystem_unit(status)
 }
 
@@ -255,7 +255,7 @@ machine windows_filesystem_remove(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::delete_file(path);
+    let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::delete_file(path);
     |errors|::windows_filesystem_unit(status)
 }
 
@@ -266,7 +266,7 @@ machine windows_filesystem_rename(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::rename_file(from, to);
+    let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::rename_file(from, to);
     |errors|::windows_filesystem_unit(status)
 }
 
@@ -301,7 +301,7 @@ machine windows_filesystem_hard_link(
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
 {
-    let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::hard_link(original, link);
+    let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::hard_link(original, link);
     |errors|::windows_filesystem_unit(status)
 }
 
@@ -312,7 +312,7 @@ machine windows_filesystem_canonicalize(
     reaches |authority|::FilesystemMetadataQuery
     blocks?
 {
-    let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::canonicalize(path, output);
+    let status: i32 = blocks? |windows_filesystem|::WindowsFilesystemHost::canonicalize(path, output);
     |errors|::windows_filesystem_unit(status)
 }
 

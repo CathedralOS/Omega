@@ -42,12 +42,12 @@ public data ExternalSupplyEntry [copy] {
 }
 
 machine key_lt(
-    second_param: u32,
+    second_parameter: u32,
     o1: u32,
     p2: u32,
     o2: u32
 ) -> bool8 {
-    second_param < p2 || (second_param == p2 && o1 < o2)
+    second_parameter < p2 || (second_parameter == p2 && o1 < o2)
 }
 
 // Binary search lower bound on sorted `(provider, owner)`.
@@ -149,9 +149,9 @@ machine rows_sorted_by_provider_owner(
         let outcome: bool8 = match index < xs.length {
             false -> true,
             true -> {
-                let prev: CandidateRow = xs[index - 1u64];
+                let previous_candidate_row: CandidateRow = xs[index - 1u64];
                 let current: CandidateRow = xs[index];
-                match !key_lt(current.provider, current.owner, prev.provider, prev.owner) {
+                match !key_lt(current.provider, current.owner, previous_candidate_row.provider, previous_candidate_row.owner) {
                     true -> scan(xs, index + 1u64),
                     false -> false
                 }
@@ -588,8 +588,8 @@ machine lp_row_boundary_insert(
                         let max_rel: u64 = index - begin;
                         match stored_rel < max_rel {
                             true -> {
-                                let stored_idx: u64 = index - (max_rel - stored_rel);
-                                match stored_idx < rows.length && rows[stored_idx].boundary_id == bid {
+                                let stored_index: u64 = index - (max_rel - stored_rel);
+                                match stored_index < rows.length && rows[stored_index].boundary_id == bid {
                                     true -> {},
                                     false -> step(rows, begin, end, index, bid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                                 }
@@ -678,8 +678,8 @@ machine lp_row_boundary_contains(
                         let span: u64 = end - begin;
                         match stored_rel < span {
                             true -> {
-                                let stored_idx: u64 = end - (span - stored_rel);
-                                match stored_idx < rows.length && rows[stored_idx].boundary_id == target_bid {
+                                let stored_index: u64 = end - (span - stored_rel);
+                                match stored_index < rows.length && rows[stored_index].boundary_id == target_bid {
                                     true -> true,
                                     false -> step(rows, begin, end, row_slots, row_mask, target_bid, schema_methods, (slot + 1u64) & row_mask, probes + 1u64)
                                 }
@@ -789,8 +789,8 @@ public machine schema_is_demanded(
             match chosen.end <= rows.length && chosen.begin <= chosen.end {
                 false -> false,
                 true -> {
-                    let chosen_len: u64 = chosen.end - chosen.begin;
-                    match schema_methods.length > LP_PROBE_LINEAR && schema_methods.length <= LP_PROBE_SMALL_CAP && chosen_len <= LP_PROBE_SMALL_CAP {
+                    let chosen_length: u64 = chosen.end - chosen.begin;
+                    match schema_methods.length > LP_PROBE_LINEAR && schema_methods.length <= LP_PROBE_SMALL_CAP && chosen_length <= LP_PROBE_SMALL_CAP {
                         true -> {
                             mutable method_slots: [u16; 512];
                             mutable row_slots: [u16; 512];
@@ -807,7 +807,7 @@ public machine schema_is_demanded(
                             )
                         },
                         false ->
-                            match schema_methods.length > LP_PROBE_LINEAR && schema_methods.length <= LP_PROBE_WIDE_CAP && chosen_len <= LP_PROBE_WIDE_CAP {
+                            match schema_methods.length > LP_PROBE_LINEAR && schema_methods.length <= LP_PROBE_WIDE_CAP && chosen_length <= LP_PROBE_WIDE_CAP {
                                 true -> schema_demanded_wide(schema_methods, rows, chosen.begin, chosen.end, reached),
                                 false -> schema_demanded_step(schema_methods, rows, chosen, reached, 0u64)
                             }
@@ -906,8 +906,8 @@ public machine select_method_realization(
     has_external: bool8,
     external_callable: u32,
     external_package: u32,
-    has_prev_package: bool8,
-    prev_package: u32,
+    has_previous_package: bool8,
+    previous_package: u32,
     is_generic_template: bool8,
     method_reached: bool8,
     has_required_instance: bool8,
@@ -925,7 +925,7 @@ public machine select_method_realization(
                         chosen_package: NO_PACKAGE
                     },
                 false -> {
-                    match has_prev_package && prev_package != external_package {
+                    match has_previous_package && previous_package != external_package {
                         true -> MethodSelectionResult {
                                 status: SEL_ERR_CROSS_PACKAGE,
                                 chosen_callable: 0u32,
@@ -941,8 +941,8 @@ public machine select_method_realization(
             }
         },
         false -> {
-            let first_pos: u64 = find_first_matching_candidate_step(rows, selected.begin, selected.end);
-            match first_pos < selected.end {
+            let first_position: u64 = find_first_matching_candidate_step(rows, selected.begin, selected.end);
+            match first_position < selected.end {
                 false -> {
                     match is_generic_template && !method_reached && !has_required_instance {
                         true -> MethodSelectionResult {
@@ -958,8 +958,8 @@ public machine select_method_realization(
                     }
                 },
                 true -> {
-                    let first: CandidateRow = rows[first_pos];
-                    match has_competing_candidate_step(rows, first_pos + 1u64, selected.end, first.source_callable, first.source_package) {
+                    let first: CandidateRow = rows[first_position];
+                    match has_competing_candidate_step(rows, first_position + 1u64, selected.end, first.source_callable, first.source_package) {
                         true -> MethodSelectionResult {
                                 status: SEL_ERR_COMPETING_REALIZATIONS,
                                 chosen_callable: 0u32,
@@ -973,7 +973,7 @@ public machine select_method_realization(
                                         chosen_package: NO_PACKAGE
                                     },
                                 false -> {
-                                    match has_prev_package && prev_package != first.source_package {
+                                    match has_previous_package && previous_package != first.source_package {
                                         true -> MethodSelectionResult {
                                                 status: SEL_ERR_CROSS_PACKAGE,
                                                 chosen_callable: 0u32,

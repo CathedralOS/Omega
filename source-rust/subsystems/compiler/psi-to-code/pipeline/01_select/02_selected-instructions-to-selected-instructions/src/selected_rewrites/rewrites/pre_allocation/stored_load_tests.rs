@@ -61,9 +61,9 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
         plan.target = env.target();
         plan.entry = function.machine;
         let mut functions = vec![function.clone()];
-        for i in 0..others {
+        for other_index in 0..others {
             let mut other = fixture.callee.clone();
-            other.machine = MachineId::new(i + 2).unwrap();
+            other.machine = MachineId::new(other_index + 2).unwrap();
             functions.push(other);
         }
         plan.functions = functions.into();
@@ -130,8 +130,8 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
     // Stores after the load never enter its backward walk. Each adds at most
     // one indexed row plus the instruction and access copied on commit.
     let mut suffix = function.clone();
-    for i in 0..64 {
-        let id = SelectedInstructionId(256 + i);
+    for suffix_index in 0..64 {
+        let id = SelectedInstructionId(256 + suffix_index);
         let mut write = suffix.blocks[0].instructions[0].clone();
         write.id = id;
         suffix.blocks[0].instructions.push(write);

@@ -109,9 +109,9 @@ machine slice_eq(
     requires b_start <= b_end
     requires b_end <= bytes.length
 {
-    let len_a: u64 = a_end - a_start;
-    let len_b: u64 = b_end - b_start;
-    transition len_a != len_b {
+    let length_a: u64 = a_end - a_start;
+    let length_b: u64 = b_end - b_start;
+    transition length_a != length_b {
         true -> false,
         false -> cmp(left_slice, a_start, a_end, bytes, b_start, b_end)
     }
@@ -247,15 +247,15 @@ machine expect_tagged_atom(
     ensures result.end <= text.length
     ensures result.next_pos <= text.length
 {
-    let tok_end: u64 = peek_token_end(text, position);
-    let outcome: RawValueResult = match token_eq(text, position, tok_end, tag) {
+    let token_end: u64 = peek_token_end(text, position);
+    let outcome: RawValueResult = match token_eq(text, position, token_end, tag) {
         false -> RawValueResult {
                 status: ERR_MALFORMED,
                 start: position,
                 end: position,
                 next_pos: position
             },
-        true -> scan_raw_value(text, tok_end)
+        true -> scan_raw_value(text, token_end)
     };
     outcome
 }
@@ -284,8 +284,8 @@ machine validate_byte_atom(
                         static_arg_count: 0u32
                     },
                 false -> {
-                    let len_len: u64 = colon - raw.start;
-                    match len_len > 1u64 && text[raw.start] == 48u8 {
+                    let length_digit_count: u64 = colon - raw.start;
+                    match length_digit_count > 1u64 && text[raw.start] == 48u8 {
                         true -> ParseResult {
                                 status: ERR_MALFORMED,
                                 position: raw.next_pos,
@@ -293,9 +293,9 @@ machine validate_byte_atom(
                             },
                         false -> {
                             let hex_start: u64 = colon + 1u64;
-                            let hex_len: u64 = raw.end - hex_start;
-                            let parsed_len: u64 = parse_small_len(text, raw.start, colon, 0u64);
-                            match parsed_len == 18446744073709551615u64 || parsed_len > 1000000u64 || parsed_len * 2u64 != hex_len {
+                            let hex_length: u64 = raw.end - hex_start;
+                            let parsed_length: u64 = parse_small_len(text, raw.start, colon, 0u64);
+                            match parsed_length == 18446744073709551615u64 || parsed_length > 1000000u64 || parsed_length * 2u64 != hex_length {
                                 true -> ParseResult {
                                         status: ERR_MALFORMED,
                                         position: raw.next_pos,
@@ -481,14 +481,14 @@ machine is_binary_op(
 machine parse_result(
     status: u32,
     position: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> ParseResult
     ensures result.position == position
 {
     ParseResult {
         status: status,
         position: position,
-        static_arg_count: arg_count
+        static_arg_count: argument_count
     }
 }
 
@@ -509,13 +509,13 @@ machine parse_proof_selectors_group(
     requires cursor_position <= text.length
     ensures result.position <= text.length
 {
-    let tok_end: u64 = peek_token_end(text, cursor_position);
+    let token_end: u64 = peek_token_end(text, cursor_position);
     let outcome: ParseResult = match {
-        !token_eq(text, cursor_position, tok_end, "proof-selectors") || tok_end >= text.length -> parse_result(ERR_MALFORMED, cursor_position, 0u32),
-        text[tok_end] != 40u8 -> parse_result(ERR_MALFORMED, tok_end, 0u32),
-        tok_end + 1u64 >= text.length -> parse_result(ERR_MALFORMED, tok_end + 1u64, 0u32),
-        text[tok_end + 1u64] == 41u8 -> parse_result(ERR_OK, tok_end + 2u64, 0u32),
-        _ -> sel_loop(text, tok_end + 1u64, true)
+        !token_eq(text, cursor_position, token_end, "proof-selectors") || token_end >= text.length -> parse_result(ERR_MALFORMED, cursor_position, 0u32),
+        text[token_end] != 40u8 -> parse_result(ERR_MALFORMED, token_end, 0u32),
+        token_end + 1u64 >= text.length -> parse_result(ERR_MALFORMED, token_end + 1u64, 0u32),
+        text[token_end + 1u64] == 41u8 -> parse_result(ERR_OK, token_end + 2u64, 0u32),
+        _ -> sel_loop(text, token_end + 1u64, true)
     };
     outcome
 
@@ -570,17 +570,17 @@ machine parse_proof_selectors_group(
 }
 
 machine index_parser_rank(
-    text_len: u64,
+    text_length: u64,
     position: u64,
     sp: u64,
     mode: u32
 ) -> u64
-    requires text_len <= 1000000000000u64
-    requires position <= text_len
+    requires text_length <= 1000000000000u64
+    requires position <= text_length
     requires sp <= 128u64
     requires mode <= 3u32
 {
-    1024u64 * (text_len - position) + 4u64 * sp + (mode as u64)
+    1024u64 * (text_length - position) + 4u64 * sp + (mode as u64)
 }
 
 data IndexStep [copy] {
@@ -663,7 +663,7 @@ machine step_static_arg(
     position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position <= text.length
     requires frames.length == 128u64
@@ -672,36 +672,36 @@ machine step_static_arg(
     ensures result.mode <= 3u32
     ensures result.sp <= 128u64
 {
-    let tok_end: u64 = peek_token_end(text, position);
-    let is_region: bool8 = token_eq(text, position, tok_end, "elided-region") || token_eq(text, position, tok_end, "unresolved-region") || token_eq(
+    let token_end: u64 = peek_token_end(text, position);
+    let is_region: bool8 = token_eq(text, position, token_end, "elided-region") || token_eq(text, position, token_end, "unresolved-region") || token_eq(
         text,
         position,
-        tok_end,
+        token_end,
         "region"
     );
     let outcome: IndexStep = match {
-        is_region -> step_done(ERR_UNADMITTED_SCOPE, position, arg_count),
-        token_eq(text, position, tok_end, "static-application") ->
-            match tok_end >= text.length || sp >= frames.length || text[tok_end] != 40u8 {
-                true -> step_done(ERR_MALFORMED, tok_end, arg_count),
+        is_region -> step_done(ERR_UNADMITTED_SCOPE, position, argument_count),
+        token_eq(text, position, token_end, "static-application") ->
+            match token_end >= text.length || sp >= frames.length || text[token_end] != 40u8 {
+                true -> step_done(ERR_MALFORMED, token_end, argument_count),
                 false -> {
                     frames[sp] = Frame { kind: FRAME_STATIC_APP_TAIL };
-                    step_cont(tok_end + 1u64, MODE_EXPR, sp + 1u64, sat_inc_u32(arg_count))
+                    step_cont(token_end + 1u64, MODE_EXPR, sp + 1u64, sat_inc_u32(argument_count))
                 }
             },
-        token_eq(text, position, tok_end, "unit") -> step_cont(tok_end, MODE_UNWIND, sp, arg_count),
-        token_eq(text, position, tok_end, "named") ->
-            match tok_end >= text.length || text[tok_end] != 40u8 {
-                true -> step_done(ERR_MALFORMED, tok_end, arg_count),
+        token_eq(text, position, token_end, "unit") -> step_cont(token_end, MODE_UNWIND, sp, argument_count),
+        token_eq(text, position, token_end, "named") ->
+            match token_end >= text.length || text[token_end] != 40u8 {
+                true -> step_done(ERR_MALFORMED, token_end, argument_count),
                 false -> {
-                    let nr: RawValueResult = expect_tagged_atom(text, tok_end + 1u64, "name");
+                    let nr: RawValueResult = expect_tagged_atom(text, token_end + 1u64, "name");
                     match nr.status != ERR_OK || nr.start == nr.end || nr.next_pos >= text.length || text[nr.next_pos] != 41u8 {
-                        true -> step_done(ERR_MALFORMED, nr.next_pos, arg_count),
-                        false -> step_cont(nr.next_pos + 1u64, MODE_UNWIND, sp, arg_count)
+                        true -> step_done(ERR_MALFORMED, nr.next_pos, argument_count),
+                        false -> step_cont(nr.next_pos + 1u64, MODE_UNWIND, sp, argument_count)
                     }
                 }
             },
-        _ -> step_cont(position, MODE_EXPR, sp, arg_count)
+        _ -> step_cont(position, MODE_EXPR, sp, argument_count)
     };
     outcome
 }
@@ -711,7 +711,7 @@ machine step_pattern(
     position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position <= text.length
     requires frames.length == 128u64
@@ -720,40 +720,40 @@ machine step_pattern(
     ensures result.mode <= 3u32
     ensures result.sp <= 128u64
 {
-    let tok_end: u64 = peek_token_end(text, position);
+    let token_end: u64 = peek_token_end(text, position);
     let outcome: IndexStep = match {
-        token_eq(text, position, tok_end, "wildcard") -> step_cont(tok_end, MODE_UNWIND, sp, arg_count),
-        token_eq(text, position, tok_end, "components") ->
-            match tok_end >= text.length || sp >= frames.length || text[tok_end] != 40u8 {
-                true -> step_done(ERR_MALFORMED, tok_end, arg_count),
+        token_eq(text, position, token_end, "wildcard") -> step_cont(token_end, MODE_UNWIND, sp, argument_count),
+        token_eq(text, position, token_end, "components") ->
+            match token_end >= text.length || sp >= frames.length || text[token_end] != 40u8 {
+                true -> step_done(ERR_MALFORMED, token_end, argument_count),
                 false -> {
-                    let body: u64 = tok_end + 1u64;
+                    let body: u64 = token_end + 1u64;
                     match body < text.length && text[body] == 41u8 {
-                        true -> step_cont(body + 1u64, MODE_UNWIND, sp, arg_count),
+                        true -> step_cont(body + 1u64, MODE_UNWIND, sp, argument_count),
                         false -> {
                             frames[sp] = Frame { kind: FRAME_PATTERN_LIST };
-                            step_cont(body, MODE_PATTERN, sp + 1u64, arg_count)
+                            step_cont(body, MODE_PATTERN, sp + 1u64, argument_count)
                         }
                     }
                 }
             },
-        token_eq(text, position, tok_end, "guarded") ->
-            match tok_end >= text.length || sp >= frames.length || text[tok_end] != 40u8 {
-                true -> step_done(ERR_MALFORMED, tok_end, arg_count),
+        token_eq(text, position, token_end, "guarded") ->
+            match token_end >= text.length || sp >= frames.length || text[token_end] != 40u8 {
+                true -> step_done(ERR_MALFORMED, token_end, argument_count),
                 false -> {
                     frames[sp] = Frame { kind: FRAME_GUARDED_BODY };
-                    step_cont(tok_end + 1u64, MODE_PATTERN, sp + 1u64, arg_count)
+                    step_cont(token_end + 1u64, MODE_PATTERN, sp + 1u64, argument_count)
                 }
             },
-        token_eq(text, position, tok_end, "destructure") ->
-            match tok_end >= text.length || sp >= frames.length || text[tok_end] != 40u8 {
-                true -> step_done(ERR_MALFORMED, tok_end, arg_count),
+        token_eq(text, position, token_end, "destructure") ->
+            match token_end >= text.length || sp >= frames.length || text[token_end] != 40u8 {
+                true -> step_done(ERR_MALFORMED, token_end, argument_count),
                 false -> {
                     frames[sp] = Frame { kind: FRAME_DESTRUCTURE_FIELDS };
-                    step_cont(tok_end + 1u64, MODE_EXPR, sp + 1u64, arg_count)
+                    step_cont(token_end + 1u64, MODE_EXPR, sp + 1u64, argument_count)
                 }
             },
-        _ -> step_cont(position, MODE_EXPR, sp, arg_count)
+        _ -> step_cont(position, MODE_EXPR, sp, argument_count)
     };
     outcome
 }
@@ -761,14 +761,14 @@ machine step_pattern(
 machine step_expr_binary(
     text: @[u8],
     position: u64,
-    tok_end: u64,
+    token_end: u64,
     body: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
-    requires position <= tok_end
-    requires tok_end <= text.length
+    requires position <= token_end
+    requires token_end <= text.length
     requires body <= text.length
     requires frames.length == 128u64
     requires sp < frames.length
@@ -776,32 +776,43 @@ machine step_expr_binary(
     ensures result.mode <= 3u32
     ensures result.sp <= 128u64
 {
-    let sub_tok_end: u64 = peek_token_end(text, body);
+    let sub_token_end: u64 = peek_token_end(text, body);
     let outcome: IndexStep = match {
-        !token_eq(text, body, sub_tok_end, "domain") -> {
+        !token_eq(text, body, sub_token_end, "domain") -> {
             frames[sp] = Frame { kind: FRAME_BINARY_SECOND };
-            step_cont(body, MODE_EXPR, sp + 1u64, arg_count)
+            step_cont(body, MODE_EXPR, sp + 1u64, argument_count)
         },
-        !is_domain_arith_op(text, position, tok_end) -> step_done(ERR_MALFORMED, body, arg_count),
+        !is_domain_arith_op(text, position, token_end) -> step_done(ERR_MALFORMED, body, argument_count),
         _ -> {
-            let dom: RawValueResult = scan_raw_value(text, sub_tok_end);
+            let dom: RawValueResult = scan_raw_value(text, sub_token_end);
             match dom.status != ERR_OK || !is_arithmetic_domain(text, dom.start, dom.end) || dom.next_pos >= text.length || text[dom.next_pos] != 44u8 {
-                true -> step_done(ERR_MALFORMED, dom.next_pos, arg_count),
+                true -> step_done(ERR_MALFORMED, dom.next_pos, argument_count),
                 false -> {
-                    let t1: RawValueResult = expect_tagged_atom(text, dom.next_pos + 1u64, "type");
-                    match t1.status != ERR_OK || !is_fixed_integer_spelling(text, t1.start, t1.end) || t1.next_pos >= text.length || text[t1.next_pos] != 44u8 {
-                        true -> step_done(ERR_MALFORMED, t1.next_pos, arg_count),
+                    let raw_value_result: RawValueResult = expect_tagged_atom(text, dom.next_pos + 1u64, "type");
+                    match raw_value_result.status != ERR_OK || !is_fixed_integer_spelling(text, raw_value_result.start, raw_value_result.end)
+                            || raw_value_result.next_pos >= text.length || text[raw_value_result.next_pos] != 44u8 {
+                        true -> step_done(ERR_MALFORMED, raw_value_result.next_pos, argument_count),
                         false -> {
-                            let t2: RawValueResult = expect_tagged_atom(text, t1.next_pos + 1u64, "type");
-                            let is_shift: bool8 = token_eq(text, position, tok_end, "shift-left") || token_eq(text, position, tok_end, "shift-right");
-                            let same_carrier: bool8 = slice_eq(text, t1.start, t1.end, text, t2.start, t2.end);
-                            let bad_t2: bool8 = t2.status != ERR_OK || !is_fixed_integer_spelling(text, t2.start, t2.end) || (!is_shift && !same_carrier)
-                                || t2.next_pos >= text.length;
-                            match bad_t2 || text[t2.next_pos] != 44u8 {
-                                true -> step_done(ERR_MALFORMED, t2.next_pos, arg_count),
+                            let raw_value_result_2: RawValueResult = expect_tagged_atom(text, raw_value_result.next_pos + 1u64, "type");
+                            let is_shift: bool8 = token_eq(text, position, token_end, "shift-left") || token_eq(text, position, token_end, "shift-right");
+                            let same_carrier: bool8 = slice_eq(
+                                text,
+                                raw_value_result.start,
+                                raw_value_result.end,
+                                text,
+                                raw_value_result_2.start,
+                                raw_value_result_2.end
+                            );
+                            let bad_t2: bool8 = raw_value_result_2.status != ERR_OK || !is_fixed_integer_spelling(
+                                text,
+                                raw_value_result_2.start,
+                                raw_value_result_2.end
+                            ) || (!is_shift && !same_carrier) || raw_value_result_2.next_pos >= text.length;
+                            match bad_t2 || text[raw_value_result_2.next_pos] != 44u8 {
+                                true -> step_done(ERR_MALFORMED, raw_value_result_2.next_pos, argument_count),
                                 false -> {
                                     frames[sp] = Frame { kind: FRAME_BINARY_SECOND };
-                                    step_cont(t2.next_pos + 1u64, MODE_EXPR, sp + 1u64, arg_count)
+                                    step_cont(raw_value_result_2.next_pos + 1u64, MODE_EXPR, sp + 1u64, argument_count)
                                 }
                             }
                         }
@@ -816,14 +827,14 @@ machine step_expr_binary(
 machine step_expr_call_or_form(
     text: @[u8],
     position: u64,
-    tok_end: u64,
+    token_end: u64,
     body: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
-    requires position <= tok_end
-    requires tok_end <= text.length
+    requires position <= token_end
+    requires token_end <= text.length
     requires body <= text.length
     requires frames.length == 128u64
     requires sp < frames.length
@@ -832,75 +843,75 @@ machine step_expr_call_or_form(
     ensures result.sp <= 128u64
 {
     let outcome: IndexStep = match {
-        is_unary_op(text, position, tok_end) -> {
+        is_unary_op(text, position, token_end) -> {
             frames[sp] = Frame { kind: FRAME_CLOSE };
-            step_cont(body, MODE_EXPR, sp + 1u64, arg_count)
+            step_cont(body, MODE_EXPR, sp + 1u64, argument_count)
         },
-        is_binary_op(text, position, tok_end) -> step_expr_binary(text, position, tok_end, body, frames, sp, arg_count),
-        token_eq(text, position, tok_end, "array-literal") ->
+        is_binary_op(text, position, token_end) -> step_expr_binary(text, position, token_end, body, frames, sp, argument_count),
+        token_eq(text, position, token_end, "array-literal") ->
             match body < text.length && text[body] == 41u8 {
-                true -> step_cont(body + 1u64, MODE_UNWIND, sp, arg_count),
+                true -> step_cont(body + 1u64, MODE_UNWIND, sp, argument_count),
                 false -> {
                     frames[sp] = Frame { kind: FRAME_EXPR_LIST };
-                    step_cont(body, MODE_EXPR, sp + 1u64, arg_count)
+                    step_cont(body, MODE_EXPR, sp + 1u64, argument_count)
                 }
             },
-        token_eq(text, position, tok_end, "call") -> {
+        token_eq(text, position, token_end, "call") -> {
             let tgt: RawValueResult = expect_tagged_atom(text, body, "target");
             match tgt.status != ERR_OK || tgt.start == tgt.end {
-                true -> step_done(ERR_MALFORMED, tgt.next_pos, arg_count),
+                true -> step_done(ERR_MALFORMED, tgt.next_pos, argument_count),
                 false -> {
                     frames[sp] = Frame { kind: FRAME_CALL_TAIL };
-                    step_cont(tgt.next_pos, MODE_UNWIND, sp + 1u64, arg_count)
+                    step_cont(tgt.next_pos, MODE_UNWIND, sp + 1u64, argument_count)
                 }
             }
         },
-        token_eq(text, position, tok_end, "member") -> {
+        token_eq(text, position, token_end, "member") -> {
             frames[sp] = Frame { kind: FRAME_MEMBER_TAIL };
-            step_cont(body, MODE_EXPR, sp + 1u64, arg_count)
+            step_cont(body, MODE_EXPR, sp + 1u64, argument_count)
         },
-        token_eq(text, position, tok_end, "struct-literal") -> {
-            let ty: RawValueResult = expect_tagged_atom(text, body, "type");
-            match ty.status != ERR_OK || ty.start == ty.end {
-                true -> step_done(ERR_MALFORMED, ty.next_pos, arg_count),
+        token_eq(text, position, token_end, "struct-literal") -> {
+            let raw_value_result: RawValueResult = expect_tagged_atom(text, body, "type");
+            match raw_value_result.status != ERR_OK || raw_value_result.start == raw_value_result.end {
+                true -> step_done(ERR_MALFORMED, raw_value_result.next_pos, argument_count),
                 false -> {
                     frames[sp] = Frame { kind: FRAME_STRUCT_TAIL };
-                    step_cont(ty.next_pos, MODE_UNWIND, sp + 1u64, arg_count)
+                    step_cont(raw_value_result.next_pos, MODE_UNWIND, sp + 1u64, argument_count)
                 }
             }
         },
-        token_eq(text, position, tok_end, "atomic") -> {
+        token_eq(text, position, token_end, "atomic") -> {
             frames[sp] = Frame { kind: FRAME_ATOMIC_SECOND };
-            step_cont(body, MODE_EXPR, sp + 1u64, arg_count)
+            step_cont(body, MODE_EXPR, sp + 1u64, argument_count)
         },
-        token_eq(text, position, tok_end, "saved-subject") -> {
+        token_eq(text, position, token_end, "saved-subject") -> {
             let dep: RawValueResult = expect_tagged_atom(text, body, "depth");
             match {
-                dep.status != ERR_OK || dep.next_pos >= text.length -> step_done(ERR_MALFORMED, dep.next_pos, arg_count),
+                dep.status != ERR_OK || dep.next_pos >= text.length -> step_done(ERR_MALFORMED, dep.next_pos, argument_count),
                 text[dep.next_pos] == 44u8 -> {
                     frames[sp] = Frame { kind: FRAME_CLOSE };
-                    step_cont(dep.next_pos + 1u64, MODE_EXPR, sp + 1u64, arg_count)
+                    step_cont(dep.next_pos + 1u64, MODE_EXPR, sp + 1u64, argument_count)
                 },
-                text[dep.next_pos] == 41u8 -> step_cont(dep.next_pos + 1u64, MODE_UNWIND, sp, arg_count),
-                _ -> step_done(ERR_MALFORMED, dep.next_pos, arg_count)
+                text[dep.next_pos] == 41u8 -> step_cont(dep.next_pos + 1u64, MODE_UNWIND, sp, argument_count),
+                _ -> step_done(ERR_MALFORMED, dep.next_pos, argument_count)
             }
         },
-        token_eq(text, position, tok_end, "match") -> {
+        token_eq(text, position, token_end, "match") -> {
             let sub_te: u64 = peek_token_end(text, body);
             match {
                 !token_eq(text, body, sub_te, "subjects") -> {
                     frames[sp] = Frame { kind: FRAME_MATCH_ARMS };
-                    step_cont(body, MODE_EXPR, sp + 1u64, arg_count)
+                    step_cont(body, MODE_EXPR, sp + 1u64, argument_count)
                 },
-                sub_te >= text.length || sp + 1u64 >= frames.length || text[sub_te] != 40u8 -> step_done(ERR_MALFORMED, sub_te, arg_count),
+                sub_te >= text.length || sp + 1u64 >= frames.length || text[sub_te] != 40u8 -> step_done(ERR_MALFORMED, sub_te, argument_count),
                 _ -> {
                     frames[sp] = Frame { kind: FRAME_MATCH_ARMS };
                     frames[sp + 1u64] = Frame { kind: FRAME_MATCH_SUBJECTS_SECOND };
-                    step_cont(sub_te + 1u64, MODE_EXPR, sp + 2u64, arg_count)
+                    step_cont(sub_te + 1u64, MODE_EXPR, sp + 2u64, argument_count)
                 }
             }
         },
-        _ -> step_done(ERR_MALFORMED, position, arg_count)
+        _ -> step_done(ERR_MALFORMED, position, argument_count)
     };
     outcome
 }
@@ -910,7 +921,7 @@ machine step_expr(
     cursor_position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires cursor_position <= text.length
     requires frames.length == 128u64
@@ -919,40 +930,40 @@ machine step_expr(
     ensures result.mode <= 3u32
     ensures result.sp <= 128u64
 {
-    let tok_end: u64 = peek_token_end(text, cursor_position);
-    let is_invalid: bool8 = token_eq(text, cursor_position, tok_end, "unsupported-const-substitution") || token_eq(
+    let token_end: u64 = peek_token_end(text, cursor_position);
+    let is_invalid: bool8 = token_eq(text, cursor_position, token_end, "unsupported-const-substitution") || token_eq(
         text,
         cursor_position,
-        tok_end,
+        token_end,
         "unbound-match-subject"
     );
-    let is_raw_atom: bool8 = token_eq(text, cursor_position, tok_end, "const-name") || token_eq(text, cursor_position, tok_end, "integer-const")
-        || token_eq(text, cursor_position, tok_end, "integer") || token_eq(text, cursor_position, tok_end, "boolean") || token_eq(
+    let is_raw_atom: bool8 = token_eq(text, cursor_position, token_end, "const-name") || token_eq(text, cursor_position, token_end, "integer-const")
+        || token_eq(text, cursor_position, token_end, "integer") || token_eq(text, cursor_position, token_end, "boolean") || token_eq(
         text,
         cursor_position,
-        tok_end,
+        token_end,
         "float"
-    ) || token_eq(text, cursor_position, tok_end, "undetermined-nan");
+    ) || token_eq(text, cursor_position, token_end, "undetermined-nan");
     let outcome: IndexStep = match {
-        token_eq(text, cursor_position, tok_end, "static-application") -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-        is_invalid -> step_done(ERR_UNADMITTED_INVALID, tok_end, arg_count),
+        token_eq(text, cursor_position, token_end, "static-application") -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+        is_invalid -> step_done(ERR_UNADMITTED_INVALID, token_end, argument_count),
         is_raw_atom -> {
-            let raw: RawValueResult = scan_raw_value(text, tok_end);
+            let raw: RawValueResult = scan_raw_value(text, token_end);
             match {
-                raw.status != ERR_OK -> step_done(ERR_MALFORMED, raw.next_pos, arg_count),
-                token_eq(text, cursor_position, tok_end, "const-name") && raw.start == raw.end -> step_done(ERR_MALFORMED, raw.start, arg_count),
-                _ -> step_cont(raw.next_pos, MODE_UNWIND, sp, arg_count)
+                raw.status != ERR_OK -> step_done(ERR_MALFORMED, raw.next_pos, argument_count),
+                token_eq(text, cursor_position, token_end, "const-name") && raw.start == raw.end -> step_done(ERR_MALFORMED, raw.start, argument_count),
+                _ -> step_cont(raw.next_pos, MODE_UNWIND, sp, argument_count)
             }
         },
-        token_eq(text, cursor_position, tok_end, "string") -> {
-            let ba: ParseResult = validate_byte_atom(text, tok_end);
+        token_eq(text, cursor_position, token_end, "string") -> {
+            let ba: ParseResult = validate_byte_atom(text, token_end);
             match ba.status != ERR_OK {
                 true -> step_done(ba.status, ba.position, ba.static_arg_count),
-                false -> step_cont(ba.position, MODE_UNWIND, sp, arg_count)
+                false -> step_cont(ba.position, MODE_UNWIND, sp, argument_count)
             }
         },
-        tok_end >= text.length || sp >= frames.length || text[tok_end] != 40u8 -> step_done(ERR_MALFORMED, tok_end, arg_count),
-        _ -> step_expr_call_or_form(text, cursor_position, tok_end, tok_end + 1u64, frames, sp, arg_count)
+        token_end >= text.length || sp >= frames.length || text[token_end] != 40u8 -> step_done(ERR_MALFORMED, token_end, argument_count),
+        _ -> step_expr_call_or_form(text, cursor_position, token_end, token_end + 1u64, frames, sp, argument_count)
     };
     outcome
 }
@@ -963,7 +974,7 @@ machine step_field_once(
     position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position <= text.length
     requires frames.length == 128u64
@@ -974,27 +985,27 @@ machine step_field_once(
 {
     let te: u64 = peek_token_end(text, position);
     let outcome: IndexStep = match {
-        !token_eq(text, position, te, "field") || te >= text.length -> step_done(ERR_MALFORMED, position, arg_count),
-        text[te] != 40u8 -> step_done(ERR_MALFORMED, te, arg_count),
+        !token_eq(text, position, te, "field") || te >= text.length -> step_done(ERR_MALFORMED, position, argument_count),
+        text[te] != 40u8 -> step_done(ERR_MALFORMED, te, argument_count),
         _ -> {
             let nm: RawValueResult = expect_tagged_atom(text, te + 1u64, "name");
             match nm.status != ERR_OK || nm.start == nm.end || nm.next_pos >= text.length || text[nm.next_pos] != 44u8 {
-                true -> step_done(ERR_MALFORMED, nm.next_pos, arg_count),
+                true -> step_done(ERR_MALFORMED, nm.next_pos, argument_count),
                 false -> {
                     let ap: u64 = nm.next_pos + 1u64;
                     let ate: u64 = peek_token_end(text, ap);
                     let is_simple: bool8 = token_eq(text, ap, ate, "bind") || token_eq(text, ap, ate, "waive") || token_eq(text, ap, ate, "bind-case")
                         || token_eq(text, ap, ate, "waive-case");
                     match {
-                        is_simple && ate < text.length && text[ate] == 41u8 -> step_cont(ate + 1u64, MODE_UNWIND, sp, arg_count),
-                        is_simple -> step_done(ERR_MALFORMED, ate, arg_count),
+                        is_simple && ate < text.length && text[ate] == 41u8 -> step_cont(ate + 1u64, MODE_UNWIND, sp, argument_count),
+                        is_simple -> step_done(ERR_MALFORMED, ate, argument_count),
                         token_eq(text, ap, ate, "equal") && ate < text.length && sp <= frames.length - 2u64 && text[ate] == 40u8 -> {
                             frames[sp] = Frame { kind: FRAME_CLOSE };
                             frames[sp + 1u64] = Frame { kind: FRAME_CLOSE };
-                            step_cont(ate + 1u64, MODE_EXPR, sp + 2u64, arg_count)
+                            step_cont(ate + 1u64, MODE_EXPR, sp + 2u64, argument_count)
                         },
-                        token_eq(text, ap, ate, "equal") -> step_done(ERR_MALFORMED, ate, arg_count),
-                        _ -> step_done(ERR_MALFORMED, ap, arg_count)
+                        token_eq(text, ap, ate, "equal") -> step_done(ERR_MALFORMED, ate, argument_count),
+                        _ -> step_done(ERR_MALFORMED, ap, argument_count)
                     }
                 }
             }
@@ -1008,7 +1019,7 @@ machine step_unwind_struct_tail(
     position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position < text.length
     requires frames.length == 128u64
@@ -1018,8 +1029,8 @@ machine step_unwind_struct_tail(
     ensures result.sp <= 128u64
 {
     let outcome: IndexStep = match {
-        text[position] == 41u8 -> step_cont(position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
-        text[position] != 44u8 -> step_done(ERR_MALFORMED, position, arg_count),
+        text[position] == 41u8 -> step_cont(position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
+        text[position] != 44u8 -> step_done(ERR_MALFORMED, position, argument_count),
         _ -> {
             let ap: u64 = position + 1u64;
             let ate: u64 = peek_token_end(text, ap);
@@ -1027,19 +1038,19 @@ machine step_unwind_struct_tail(
                 token_eq(text, ap, ate, "case") -> {
                     let cr: RawValueResult = scan_raw_value(text, ate);
                     match cr.status != ERR_OK {
-                        true -> step_done(ERR_MALFORMED, cr.next_pos, arg_count),
-                        false -> step_cont(cr.next_pos, MODE_UNWIND, sp, arg_count)
+                        true -> step_done(ERR_MALFORMED, cr.next_pos, argument_count),
+                        false -> step_cont(cr.next_pos, MODE_UNWIND, sp, argument_count)
                     }
                 },
-                !token_eq(text, ap, ate, "field") || ate >= text.length || sp >= frames.length -> step_done(ERR_MALFORMED, ap, arg_count),
-                text[ate] != 40u8 -> step_done(ERR_MALFORMED, ate, arg_count),
+                !token_eq(text, ap, ate, "field") || ate >= text.length || sp >= frames.length -> step_done(ERR_MALFORMED, ap, argument_count),
+                text[ate] != 40u8 -> step_done(ERR_MALFORMED, ate, argument_count),
                 _ -> {
                     let fnm: RawValueResult = expect_tagged_atom(text, ate + 1u64, "name");
                     match fnm.status != ERR_OK || fnm.next_pos >= text.length || text[fnm.next_pos] != 44u8 {
-                        true -> step_done(ERR_MALFORMED, fnm.next_pos, arg_count),
+                        true -> step_done(ERR_MALFORMED, fnm.next_pos, argument_count),
                         false -> {
                             frames[sp] = Frame { kind: FRAME_CLOSE };
-                            step_cont(fnm.next_pos + 1u64, MODE_EXPR, sp + 1u64, arg_count)
+                            step_cont(fnm.next_pos + 1u64, MODE_EXPR, sp + 1u64, argument_count)
                         }
                     }
                 }
@@ -1053,7 +1064,7 @@ machine step_unwind_atomic_tail(
     text: @[u8],
     position: u64,
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position < text.length
     requires sp >= 1u64 && sp <= 128u64
@@ -1062,16 +1073,16 @@ machine step_unwind_atomic_tail(
     ensures result.sp <= 128u64
 {
     let outcome: IndexStep = match text[position] != 44u8 {
-        true -> step_done(ERR_MALFORMED, position, arg_count),
+        true -> step_done(ERR_MALFORMED, position, argument_count),
         false -> {
-            let ord: RawValueResult = expect_tagged_atom(text, position + 1u64, "ordering");
-            match ord.status != ERR_OK || ord.next_pos >= text.length || text[ord.next_pos] != 44u8 {
-                true -> step_done(ERR_MALFORMED, ord.next_pos, arg_count),
+            let raw_value_result: RawValueResult = expect_tagged_atom(text, position + 1u64, "ordering");
+            match raw_value_result.status != ERR_OK || raw_value_result.next_pos >= text.length || text[raw_value_result.next_pos] != 44u8 {
+                true -> step_done(ERR_MALFORMED, raw_value_result.next_pos, argument_count),
                 false -> {
-                    let rc: RawValueResult = expect_tagged_atom(text, ord.next_pos + 1u64, "result-custody");
-                    match rc.status != ERR_OK || rc.next_pos >= text.length || text[rc.next_pos] != 41u8 {
-                        true -> step_done(ERR_MALFORMED, rc.next_pos, arg_count),
-                        false -> step_cont(rc.next_pos + 1u64, MODE_UNWIND, sp - 1u64, arg_count)
+                    let raw_value_result_2: RawValueResult = expect_tagged_atom(text, raw_value_result.next_pos + 1u64, "result-custody");
+                    match raw_value_result_2.status != ERR_OK || raw_value_result_2.next_pos >= text.length || text[raw_value_result_2.next_pos] != 41u8 {
+                        true -> step_done(ERR_MALFORMED, raw_value_result_2.next_pos, argument_count),
+                        false -> step_cont(raw_value_result_2.next_pos + 1u64, MODE_UNWIND, sp - 1u64, argument_count)
                     }
                 }
             }
@@ -1085,7 +1096,7 @@ machine step_unwind_destructure_fields(
     position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position < text.length
     requires frames.length == 128u64
@@ -1095,21 +1106,21 @@ machine step_unwind_destructure_fields(
     ensures result.sp <= 128u64
 {
     let outcome: IndexStep = match text[position] != 44u8 {
-        true -> step_done(ERR_MALFORMED, position, arg_count),
+        true -> step_done(ERR_MALFORMED, position, argument_count),
         false -> {
             let fp: u64 = position + 1u64;
             let fte: u64 = peek_token_end(text, fp);
             match {
-                !token_eq(text, fp, fte, "fields") || fte >= text.length || sp >= frames.length -> step_done(ERR_MALFORMED, fp, arg_count),
-                text[fte] != 40u8 -> step_done(ERR_MALFORMED, fte, arg_count),
+                !token_eq(text, fp, fte, "fields") || fte >= text.length || sp >= frames.length -> step_done(ERR_MALFORMED, fp, argument_count),
+                text[fte] != 40u8 -> step_done(ERR_MALFORMED, fte, argument_count),
                 _ -> {
                     frames[sp - 1u64] = Frame { kind: FRAME_DESTRUCTURE_GUARD };
                     let fbody: u64 = fte + 1u64;
                     match fbody < text.length && text[fbody] == 41u8 {
-                        true -> step_cont(fbody + 1u64, MODE_UNWIND, sp, arg_count),
+                        true -> step_cont(fbody + 1u64, MODE_UNWIND, sp, argument_count),
                         false -> {
                             frames[sp] = Frame { kind: FRAME_FIELD_LIST };
-                            step_field_once(text, fbody, frames, sp + 1u64, arg_count)
+                            step_field_once(text, fbody, frames, sp + 1u64, argument_count)
                         }
                     }
                 }
@@ -1124,7 +1135,7 @@ machine step_unwind_destructure_guard(
     position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position < text.length
     requires frames.length == 128u64
@@ -1134,18 +1145,18 @@ machine step_unwind_destructure_guard(
     ensures result.sp <= 128u64
 {
     let outcome: IndexStep = match text[position] != 44u8 {
-        true -> step_done(ERR_MALFORMED, position, arg_count),
+        true -> step_done(ERR_MALFORMED, position, argument_count),
         false -> {
             let rest_raw: RawValueResult = expect_tagged_atom(text, position + 1u64, "rest");
             match rest_raw.status != ERR_OK || rest_raw.next_pos >= text.length || text[rest_raw.next_pos] != 44u8 {
-                true -> step_done(ERR_MALFORMED, rest_raw.next_pos, arg_count),
+                true -> step_done(ERR_MALFORMED, rest_raw.next_pos, argument_count),
                 false -> {
                     let gp: u64 = rest_raw.next_pos + 1u64;
                     let gte: u64 = peek_token_end(text, gp);
                     frames[sp - 1u64] = Frame { kind: FRAME_DESTRUCTURE_SELECTORS };
                     match token_eq(text, gp, gte, "no-guard") {
-                        true -> step_cont(gte, MODE_UNWIND, sp, arg_count),
-                        false -> step_cont(gp, MODE_EXPR, sp, arg_count)
+                        true -> step_cont(gte, MODE_UNWIND, sp, argument_count),
+                        false -> step_cont(gp, MODE_EXPR, sp, argument_count)
                     }
                 }
             }
@@ -1158,7 +1169,7 @@ machine step_unwind_static_app_tail(
     text: @[u8],
     position: u64,
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires position < text.length
     requires sp >= 1u64 && sp <= 128u64
@@ -1167,21 +1178,21 @@ machine step_unwind_static_app_tail(
     ensures result.sp <= 128u64
 {
     let outcome: IndexStep = match {
-        text[position] == 41u8 -> step_cont(position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
-        text[position] != 44u8 -> step_done(ERR_MALFORMED, position, arg_count),
+        text[position] == 41u8 -> step_cont(position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
+        text[position] != 44u8 -> step_done(ERR_MALFORMED, position, argument_count),
         _ -> {
             let ap: u64 = position + 1u64;
             let ate: u64 = peek_token_end(text, ap);
-            let next_args: u32 = sat_inc_u32(arg_count);
+            let next_arguments: u32 = sat_inc_u32(argument_count);
             match token_eq(text, ap, ate, "lifetime") {
                 true -> {
                     let lr: RawValueResult = scan_raw_value(text, ate);
                     match lr.status != ERR_OK {
-                        true -> step_done(ERR_MALFORMED, lr.next_pos, next_args),
-                        false -> step_cont(lr.next_pos, MODE_UNWIND, sp, next_args)
+                        true -> step_done(ERR_MALFORMED, lr.next_pos, next_arguments),
+                        false -> step_cont(lr.next_pos, MODE_UNWIND, sp, next_arguments)
                     }
                 },
-                false -> step_cont(ap, MODE_STATIC_ARG, sp, next_args)
+                false -> step_cont(ap, MODE_STATIC_ARG, sp, next_arguments)
             }
         }
     };
@@ -1193,7 +1204,7 @@ machine step_unwind(
     cursor_position: u64,
     frames: @mutable [Frame],
     sp: u64,
-    arg_count: u32
+    argument_count: u32
 ) -> IndexStep
     requires cursor_position <= text.length
     requires frames.length == 128u64
@@ -1203,98 +1214,98 @@ machine step_unwind(
     ensures result.sp <= 128u64
 {
     let outcome: IndexStep = match {
-        sp == 0u64 && cursor_position == text.length -> step_done(ERR_OK, cursor_position, arg_count),
-        sp == 0u64 || cursor_position >= text.length -> step_done(ERR_MALFORMED, cursor_position, arg_count),
+        sp == 0u64 && cursor_position == text.length -> step_done(ERR_OK, cursor_position, argument_count),
+        sp == 0u64 || cursor_position >= text.length -> step_done(ERR_MALFORMED, cursor_position, argument_count),
         _ -> {
             let fk: u32 = frames[sp - 1u64].kind;
             let ch: u8 = text[cursor_position];
             match {
-                fk == FRAME_CLOSE && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
-                fk == FRAME_CLOSE -> step_done(ERR_MALFORMED, cursor_position, arg_count),
+                fk == FRAME_CLOSE && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
+                fk == FRAME_CLOSE -> step_done(ERR_MALFORMED, cursor_position, argument_count),
                 (fk == FRAME_BINARY_SECOND || fk == FRAME_ARM_BODY || fk == FRAME_GUARDED_BODY) && ch == 44u8 -> {
                     frames[sp - 1u64] = Frame { kind: FRAME_CLOSE };
-                    step_cont(cursor_position + 1u64, MODE_EXPR, sp, arg_count)
+                    step_cont(cursor_position + 1u64, MODE_EXPR, sp, argument_count)
                 },
-                fk == FRAME_BINARY_SECOND || fk == FRAME_ARM_BODY || fk == FRAME_GUARDED_BODY -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_EXPR_LIST && ch == 44u8 -> step_cont(cursor_position + 1u64, MODE_EXPR, sp, arg_count),
-                fk == FRAME_EXPR_LIST && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
-                fk == FRAME_EXPR_LIST -> step_done(ERR_MALFORMED, cursor_position, arg_count),
+                fk == FRAME_BINARY_SECOND || fk == FRAME_ARM_BODY || fk == FRAME_GUARDED_BODY -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_EXPR_LIST && ch == 44u8 -> step_cont(cursor_position + 1u64, MODE_EXPR, sp, argument_count),
+                fk == FRAME_EXPR_LIST && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
+                fk == FRAME_EXPR_LIST -> step_done(ERR_MALFORMED, cursor_position, argument_count),
                 fk == FRAME_MATCH_SUBJECTS_SECOND && ch == 44u8 -> {
                     frames[sp - 1u64] = Frame { kind: FRAME_EXPR_LIST };
-                    step_cont(cursor_position + 1u64, MODE_EXPR, sp, arg_count)
+                    step_cont(cursor_position + 1u64, MODE_EXPR, sp, argument_count)
                 },
-                fk == FRAME_MATCH_SUBJECTS_SECOND -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_CALL_TAIL && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
+                fk == FRAME_MATCH_SUBJECTS_SECOND -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_CALL_TAIL && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
                 fk == FRAME_CALL_TAIL && ch == 44u8 -> {
                     let ap: u64 = cursor_position + 1u64;
                     let ate: u64 = peek_token_end(text, ap);
                     match {
-                        !token_eq(text, ap, ate, "static-arguments") -> step_cont(ap, MODE_EXPR, sp, arg_count),
-                        ate >= text.length || sp >= frames.length || text[ate] != 40u8 -> step_done(ERR_MALFORMED, ate, arg_count),
+                        !token_eq(text, ap, ate, "static-arguments") -> step_cont(ap, MODE_EXPR, sp, argument_count),
+                        ate >= text.length || sp >= frames.length || text[ate] != 40u8 -> step_done(ERR_MALFORMED, ate, argument_count),
                         _ -> {
                             frames[sp] = Frame { kind: FRAME_STATIC_ARGS_GROUP };
-                            step_cont(ate + 1u64, MODE_STATIC_ARG, sp + 1u64, arg_count)
+                            step_cont(ate + 1u64, MODE_STATIC_ARG, sp + 1u64, argument_count)
                         }
                     }
                 },
-                fk == FRAME_CALL_TAIL -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_STATIC_ARGS_GROUP && ch == 44u8 -> step_cont(cursor_position + 1u64, MODE_STATIC_ARG, sp, arg_count),
-                fk == FRAME_STATIC_ARGS_GROUP && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
-                fk == FRAME_STATIC_ARGS_GROUP -> step_done(ERR_MALFORMED, cursor_position, arg_count),
+                fk == FRAME_CALL_TAIL -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_STATIC_ARGS_GROUP && ch == 44u8 -> step_cont(cursor_position + 1u64, MODE_STATIC_ARG, sp, argument_count),
+                fk == FRAME_STATIC_ARGS_GROUP && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
+                fk == FRAME_STATIC_ARGS_GROUP -> step_done(ERR_MALFORMED, cursor_position, argument_count),
                 fk == FRAME_MEMBER_TAIL && ch == 44u8 -> {
                     let mem: RawValueResult = expect_tagged_atom(text, cursor_position + 1u64, "member");
                     match mem.status != ERR_OK {
-                        true -> step_done(ERR_MALFORMED, mem.next_pos, arg_count),
+                        true -> step_done(ERR_MALFORMED, mem.next_pos, argument_count),
                         false -> {
                             let after: ParseResult = skip_cases(text, mem.next_pos);
                             match {
                                 after.status != ERR_OK || after.position >= text.length -> step_done(after.status, after.position, after.static_arg_count),
-                                text[after.position] != 41u8 -> step_done(ERR_MALFORMED, after.position, arg_count),
-                                _ -> step_cont(after.position + 1u64, MODE_UNWIND, sp - 1u64, arg_count)
+                                text[after.position] != 41u8 -> step_done(ERR_MALFORMED, after.position, argument_count),
+                                _ -> step_cont(after.position + 1u64, MODE_UNWIND, sp - 1u64, argument_count)
                             }
                         }
                     }
                 },
-                fk == FRAME_MEMBER_TAIL -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_STRUCT_TAIL -> step_unwind_struct_tail(text, cursor_position, frames, sp, arg_count),
+                fk == FRAME_MEMBER_TAIL -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_STRUCT_TAIL -> step_unwind_struct_tail(text, cursor_position, frames, sp, argument_count),
                 fk == FRAME_ATOMIC_SECOND && ch == 44u8 -> {
                     frames[sp - 1u64] = Frame { kind: FRAME_ATOMIC_TAIL };
-                    step_cont(cursor_position + 1u64, MODE_EXPR, sp, arg_count)
+                    step_cont(cursor_position + 1u64, MODE_EXPR, sp, argument_count)
                 },
-                fk == FRAME_ATOMIC_SECOND -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_ATOMIC_TAIL -> step_unwind_atomic_tail(text, cursor_position, sp, arg_count),
-                fk == FRAME_MATCH_ARMS && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
+                fk == FRAME_ATOMIC_SECOND -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_ATOMIC_TAIL -> step_unwind_atomic_tail(text, cursor_position, sp, argument_count),
+                fk == FRAME_MATCH_ARMS && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
                 fk == FRAME_MATCH_ARMS && ch == 44u8 -> {
                     let ap: u64 = cursor_position + 1u64;
                     let ate: u64 = peek_token_end(text, ap);
                     match {
-                        !token_eq(text, ap, ate, "arm") || ate >= text.length || sp >= frames.length -> step_done(ERR_MALFORMED, ap, arg_count),
-                        text[ate] != 40u8 -> step_done(ERR_MALFORMED, ate, arg_count),
+                        !token_eq(text, ap, ate, "arm") || ate >= text.length || sp >= frames.length -> step_done(ERR_MALFORMED, ap, argument_count),
+                        text[ate] != 40u8 -> step_done(ERR_MALFORMED, ate, argument_count),
                         _ -> {
                             frames[sp] = Frame { kind: FRAME_ARM_BODY };
-                            step_cont(ate + 1u64, MODE_PATTERN, sp + 1u64, arg_count)
+                            step_cont(ate + 1u64, MODE_PATTERN, sp + 1u64, argument_count)
                         }
                     }
                 },
-                fk == FRAME_MATCH_ARMS -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_PATTERN_LIST && ch == 44u8 -> step_cont(cursor_position + 1u64, MODE_PATTERN, sp, arg_count),
-                fk == FRAME_PATTERN_LIST && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
-                fk == FRAME_PATTERN_LIST -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_DESTRUCTURE_FIELDS -> step_unwind_destructure_fields(text, cursor_position, frames, sp, arg_count),
-                fk == FRAME_FIELD_LIST && ch == 44u8 -> step_field_once(text, cursor_position + 1u64, frames, sp, arg_count),
-                fk == FRAME_FIELD_LIST && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, arg_count),
-                fk == FRAME_FIELD_LIST -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                fk == FRAME_DESTRUCTURE_GUARD -> step_unwind_destructure_guard(text, cursor_position, frames, sp, arg_count),
+                fk == FRAME_MATCH_ARMS -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_PATTERN_LIST && ch == 44u8 -> step_cont(cursor_position + 1u64, MODE_PATTERN, sp, argument_count),
+                fk == FRAME_PATTERN_LIST && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
+                fk == FRAME_PATTERN_LIST -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_DESTRUCTURE_FIELDS -> step_unwind_destructure_fields(text, cursor_position, frames, sp, argument_count),
+                fk == FRAME_FIELD_LIST && ch == 44u8 -> step_field_once(text, cursor_position + 1u64, frames, sp, argument_count),
+                fk == FRAME_FIELD_LIST && ch == 41u8 -> step_cont(cursor_position + 1u64, MODE_UNWIND, sp - 1u64, argument_count),
+                fk == FRAME_FIELD_LIST -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                fk == FRAME_DESTRUCTURE_GUARD -> step_unwind_destructure_guard(text, cursor_position, frames, sp, argument_count),
                 fk == FRAME_DESTRUCTURE_SELECTORS && ch == 44u8 -> {
                     let ps: ParseResult = parse_proof_selectors_group(text, cursor_position + 1u64);
                     match {
                         ps.status != ERR_OK || ps.position >= text.length -> step_done(ps.status, ps.position, ps.static_arg_count),
-                        text[ps.position] != 41u8 -> step_done(ERR_MALFORMED, ps.position, arg_count),
-                        _ -> step_cont(ps.position + 1u64, MODE_UNWIND, sp - 1u64, arg_count)
+                        text[ps.position] != 41u8 -> step_done(ERR_MALFORMED, ps.position, argument_count),
+                        _ -> step_cont(ps.position + 1u64, MODE_UNWIND, sp - 1u64, argument_count)
                     }
                 },
-                fk == FRAME_DESTRUCTURE_SELECTORS -> step_done(ERR_MALFORMED, cursor_position, arg_count),
-                _ -> step_unwind_static_app_tail(text, cursor_position, sp, arg_count)
+                fk == FRAME_DESTRUCTURE_SELECTORS -> step_done(ERR_MALFORMED, cursor_position, argument_count),
+                _ -> step_unwind_static_app_tail(text, cursor_position, sp, argument_count)
             }
         }
     };
@@ -1304,16 +1315,16 @@ machine step_unwind(
 // Core explicit-stack parser for `index.rs` expressions, patterns, and static arguments.
 machine run_index_parser(
     text: @[u8],
-    start_pos: u64,
+    start_position: u64,
     start_mode: u32
 ) -> ParseResult
-    requires start_pos <= text.length
+    requires start_position <= text.length
 {
     let outcome: ParseResult = match text.length > 1000000000000u64 || start_mode > 3u32 {
-        true -> parse_result(ERR_RESOURCE_LIMIT, start_pos, 0u32),
+        true -> parse_result(ERR_RESOURCE_LIMIT, start_position, 0u32),
         false -> {
             mutable frames: [Frame; 128];
-            step(text, start_pos, start_mode, @mutable frames[..], 0u64, 0u32, index_parser_rank(text.length, start_pos, 0u64, start_mode))
+            step(text, start_position, start_mode, @mutable frames[..], 0u64, 0u32, index_parser_rank(text.length, start_position, 0u64, start_mode))
         }
     };
     outcome
@@ -1358,27 +1369,27 @@ machine run_index_parser(
 public machine parse_array_length(
     text: @[u8]
 ) -> ParseResult {
-    let tok_end: u64 = peek_token_end(text, 0u64);
-    let is_raw_len: bool8 = token_eq(text, 0u64, tok_end, "literal") || token_eq(text, 0u64, tok_end, "const-parameter") || token_eq(
+    let token_end: u64 = peek_token_end(text, 0u64);
+    let is_raw_length: bool8 = token_eq(text, 0u64, token_end, "literal") || token_eq(text, 0u64, token_end, "const-parameter") || token_eq(
         text,
         0u64,
-        tok_end,
+        token_end,
         "const-call"
     );
     let outcome: ParseResult = match {
-        token_eq(text, 0u64, tok_end, "invalid-array-expression") -> parse_result(ERR_UNADMITTED_INVALID, tok_end, 0u32),
-        is_raw_len -> {
-            let raw: RawValueResult = scan_raw_value(text, tok_end);
+        token_eq(text, 0u64, token_end, "invalid-array-expression") -> parse_result(ERR_UNADMITTED_INVALID, token_end, 0u32),
+        is_raw_length -> {
+            let raw: RawValueResult = scan_raw_value(text, token_end);
             match {
                 raw.status != ERR_OK || raw.next_pos != text.length -> parse_result(ERR_MALFORMED, raw.next_pos, 0u32),
-                !token_eq(text, 0u64, tok_end, "literal") && raw.start == raw.end -> parse_result(ERR_MALFORMED, raw.start, 0u32),
+                !token_eq(text, 0u64, token_end, "literal") && raw.start == raw.end -> parse_result(ERR_MALFORMED, raw.start, 0u32),
                 _ -> parse_result(ERR_OK, raw.next_pos, 0u32)
             }
         },
-        !token_eq(text, 0u64, tok_end, "const-expression") -> parse_result(ERR_MALFORMED, 0u64, 0u32),
-        text.length < 2u64 || tok_end > text.length - 2u64 -> parse_result(ERR_MALFORMED, tok_end, 0u32),
-        text[tok_end] != 40u8 || text[text.length - 1u64] != 41u8 -> parse_result(ERR_MALFORMED, tok_end, 0u32),
-        _ -> run_index_parser(text[..text.length - 1u64], tok_end + 1u64, MODE_EXPR)
+        !token_eq(text, 0u64, token_end, "const-expression") -> parse_result(ERR_MALFORMED, 0u64, 0u32),
+        text.length < 2u64 || token_end > text.length - 2u64 -> parse_result(ERR_MALFORMED, token_end, 0u32),
+        text[token_end] != 40u8 || text[text.length - 1u64] != 41u8 -> parse_result(ERR_MALFORMED, token_end, 0u32),
+        _ -> run_index_parser(text[..text.length - 1u64], token_end + 1u64, MODE_EXPR)
     };
     outcome
 }

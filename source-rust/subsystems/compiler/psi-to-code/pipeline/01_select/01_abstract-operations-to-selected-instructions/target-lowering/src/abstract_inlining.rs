@@ -339,18 +339,18 @@ pub(crate) fn inline_acyclic_calls(
     // Tarjan SCC: emits components in reverse topological order (callees before callers!).
     let (sccs, is_cyclic) = tarjan_sccs(machine_count, &edges);
     let mut scc_of = vec![0usize; machine_count];
-    for (scc_idx, component) in sccs.iter().enumerate() {
+    for (scc_index, component) in sccs.iter().enumerate() {
         for &member in component {
-            scc_of[member] = scc_idx;
+            scc_of[member] = scc_index;
         }
     }
     let mut scc_height = vec![0usize; sccs.len()];
-    for (scc_idx, component) in sccs.iter().enumerate() {
+    for (scc_index, component) in sccs.iter().enumerate() {
         let mut max_child_height: Option<usize> = None;
         for &member in component {
             for &callee_idx in edges.row(member as u32) {
                 let callee_scc = scc_of[callee_idx];
-                if callee_scc != scc_idx {
+                if callee_scc != scc_index {
                     max_child_height =
                         Some(max_child_height.map_or(scc_height[callee_scc], |height| {
                             height.max(scc_height[callee_scc])
@@ -358,7 +358,7 @@ pub(crate) fn inline_acyclic_calls(
                 }
             }
         }
-        scc_height[scc_idx] = max_child_height.map_or(0, |height| height + 1);
+        scc_height[scc_index] = max_child_height.map_or(0, |height| height + 1);
     }
     let max_height = scc_height.iter().copied().max().unwrap_or(0);
     let mut waves: Vec<Vec<usize>> = vec![Vec::new(); max_height + 1];
@@ -453,7 +453,7 @@ pub(crate) fn inline_acyclic_calls(
             let callee_local_bytes = read_facts[callee_idx]
                 .local_bytes
                 .unwrap_or_else(|| callee_non_vector_local_bytes(callee_ref, &layouts));
-            let alloc = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
+            let allocator = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
             let roots_ref = caller_roots
                 .as_mut()
                 .expect("caller roots initialized before inline_call_site");
@@ -464,7 +464,7 @@ pub(crate) fn inline_acyclic_calls(
                 callee_ref,
                 roots_ref,
                 structural_types,
-                alloc,
+                allocator,
             ) {
                 changed = true;
                 cursor_block = block_idx;
@@ -1258,15 +1258,15 @@ fn function_has_cfg_loop(function: &AbstractFunction) -> bool {
         let mut stack: Vec<(usize, Vec<usize>, usize)> = Vec::new();
         targets.clear();
         block_successor_targets(&function.blocks[start], &mut targets);
-        let succs: Vec<usize> = targets
+        let successors: Vec<usize> = targets
             .iter()
             .filter_map(|id| index_by_id.get(id).copied())
             .collect();
         state[start] = 1;
-        stack.push((start, succs, 0));
-        while let Some((node, succs, cursor)) = stack.last_mut() {
-            if *cursor < succs.len() {
-                let next = succs[*cursor];
+        stack.push((start, successors, 0));
+        while let Some((node, successors, cursor)) = stack.last_mut() {
+            if *cursor < successors.len() {
+                let next = successors[*cursor];
                 *cursor += 1;
                 if state[next] == 1 {
                     return true;

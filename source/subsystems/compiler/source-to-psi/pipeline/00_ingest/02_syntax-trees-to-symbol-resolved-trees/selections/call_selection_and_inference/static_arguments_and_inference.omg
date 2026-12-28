@@ -510,14 +510,14 @@ public machine infer_callable_parameters(
                                                                 false -> check_stack(table, nested_table, seen, work, top_slot, next_steps),
                                                                 true -> {
                                                                     let nested_start: u64 = row.nested_parameter_start as u64;
-                                                                    let nested_len: u64 = row.nested_parameter_count as u64;
-                                                                    match nested_start <= nested_table.length && nested_len <= nested_table.length - nested_start {
+                                                                    let nested_length: u64 = row.nested_parameter_count as u64;
+                                                                    match nested_start <= nested_table.length && nested_length <= nested_table.length - nested_start {
                                                                         false -> true,
                                                                         true -> {
                                                                             let pushed: PushNestedOutcome = push_nested_parameters(
                                                                                 nested_table,
                                                                                 nested_start,
-                                                                                nested_start + nested_len,
+                                                                                nested_start + nested_length,
                                                                                 work,
                                                                                 top_slot
                                                                             );

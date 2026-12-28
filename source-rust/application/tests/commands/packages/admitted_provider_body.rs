@@ -147,8 +147,8 @@ fn checked(scratch: &Path, name: &str, build: &str, provider: &str) -> (bool, St
 fn a_missing_or_changed_dependency_is_refused_in_the_consumer() {
     let scratch = TemporaryDirectory::create("dependency-refusal-placement", false).unwrap();
     let value = "public machine value() -> i32 {\n    7\n}\n";
-    let (ok, report) = checked(scratch.path(), "unchanged", CONSUMER_BUILD, value);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = checked(scratch.path(), "unchanged", CONSUMER_BUILD, value);
+    assert!(command_succeeded, "{report}");
 
     let unregistered = "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"consumer\" };\n}\n";
     let other_alias = CONSUMER_BUILD.replace("\"kit\"", "\"other\"");
@@ -156,34 +156,34 @@ fn a_missing_or_changed_dependency_is_refused_in_the_consumer() {
         ("unregistered", unregistered),
         ("other-alias", other_alias.as_str()),
     ] {
-        let (ok, report) = checked(scratch.path(), name, build, value);
-        assert!(!ok, "{name}: {report}");
+        let (command_succeeded, report) = checked(scratch.path(), name, build, value);
+        assert!(!command_succeeded, "{name}: {report}");
         assert!(
             report.contains("no direct product dependency named `kit` supplies `main.omg`"),
             "{name}: {report}"
         );
     }
 
-    let (ok, report) = checked(
+    let (command_succeeded, report) = checked(
         scratch.path(),
         "renamed",
         CONSUMER_BUILD,
         "public machine different() -> i32 {\n    7\n}\n",
     );
-    assert!(!ok, "{report}");
+    assert!(!command_succeeded, "{report}");
     assert!(
         report.contains("this call has no visible declaration in its source scope")
             && report.contains("main.omg:4:5"),
         "{report}"
     );
 
-    let (ok, report) = checked(
+    let (command_succeeded, report) = checked(
         scratch.path(),
         "retyped",
         CONSUMER_BUILD,
         "public machine value() -> bool8 {\n    true\n}\n",
     );
-    assert!(!ok, "{report}");
+    assert!(!command_succeeded, "{report}");
     assert!(
         report.contains(
             "this value has scalar carrier `bool8` but the machine's result requires `i32`"

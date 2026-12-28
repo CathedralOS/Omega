@@ -2,9 +2,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/features/cpu_feature_policies.rs`
 // and `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/cpu_features/cpu_features.rs` 1:1.
 
-use features/x86_features.omg as xf;
-use features/aarch64_features.omg as af;
-use features/simd_features.omg as sf;
+use features/x86_features.omg;
+use features/aarch64_features.omg;
+use features/simd_features.omg;
 
 // CpuFeatureArchitecture tags (aligned 1:1 with `simd_features::BASELINE_KIND_*`).
 public const CPU_ARCH_NONE: u8 = 0u8;
@@ -40,8 +40,8 @@ public data CpuFeatureWireTags [copy] {
 
 public data CpuFeatureSet [copy] {
     architecture: u8;
-    x86_64: |xf|::X86FeatureSet;
-    aarch64: |af|::Aarch64FeatureSet;
+    x86_64: |x86_features|::X86FeatureSet;
+    aarch64: |aarch64_features|::Aarch64FeatureSet;
 }
 
 public data CpuFeatureOverride [copy] {
@@ -51,10 +51,10 @@ public data CpuFeatureOverride [copy] {
 
 public data TargetCpuFeaturePolicies [copy] {
     architecture: u8;
-    x86_guaranteed: |xf|::X86FeatureSet;
-    x86_disabled: |xf|::X86FeatureSet;
-    aarch64_guaranteed: |af|::Aarch64FeatureSet;
-    aarch64_disabled: |af|::Aarch64FeatureSet;
+    x86_guaranteed: |x86_features|::X86FeatureSet;
+    x86_disabled: |x86_features|::X86FeatureSet;
+    aarch64_guaranteed: |aarch64_features|::Aarch64FeatureSet;
+    aarch64_disabled: |aarch64_features|::Aarch64FeatureSet;
 }
 
 public data TargetCpuFeaturePoliciesResult [copy] {
@@ -96,8 +96,8 @@ public machine cpu_feature_is_valid(
     feature: CpuFeature
 ) -> bool8 {
     let outcome: bool8 = match feature.architecture {
-        1u8 -> |xf|::x86_feature_bit(feature.tag) != 0u32,
-        2u8 -> |af|::aarch64_feature_bit(feature.tag) != 0u32,
+        1u8 -> |x86_features|::x86_feature_bit(feature.tag) != 0u32,
+        2u8 -> |aarch64_features|::aarch64_feature_bit(feature.tag) != 0u32,
         _ -> false
     };
     outcome
@@ -107,8 +107,8 @@ public machine cpu_feature_name(
     feature: CpuFeature
 ) -> @[u8] {
     transition feature.architecture {
-        1u8 -> |xf|::x86_feature_name(feature.tag),
-        2u8 -> |af|::aarch64_feature_name(feature.tag),
+        1u8 -> |x86_features|::x86_feature_name(feature.tag),
+        2u8 -> |aarch64_features|::aarch64_feature_name(feature.tag),
         _ -> ""
     }
 }
@@ -117,8 +117,8 @@ public machine cpu_feature_source_case(
     feature: CpuFeature
 ) -> @[u8] {
     transition feature.architecture {
-        1u8 -> |xf|::x86_feature_source_case(feature.tag),
-        2u8 -> |af|::aarch64_feature_source_case(feature.tag),
+        1u8 -> |x86_features|::x86_feature_source_case(feature.tag),
+        2u8 -> |aarch64_features|::aarch64_feature_source_case(feature.tag),
         _ -> ""
     }
 }
@@ -129,14 +129,14 @@ public machine cpu_feature_from_source_case(
 ) -> CpuFeature {
     let outcome: CpuFeature = match architecture {
         1u8 -> {
-            let feature_tag: u8 = |xf|::x86_feature_from_source_case(case_name);
+            let feature_tag: u8 = |x86_features|::x86_feature_from_source_case(case_name);
             match feature_tag != 0u8 {
                 true -> cpu_feature_x86(feature_tag),
                 false -> cpu_feature_none()
             }
         },
         2u8 -> {
-            let feature_tag: u8 = |af|::aarch64_feature_from_source_case(case_name);
+            let feature_tag: u8 = |aarch64_features|::aarch64_feature_from_source_case(case_name);
             match feature_tag != 0u8 {
                 true -> cpu_feature_aarch64(feature_tag),
                 false -> cpu_feature_none()
@@ -176,12 +176,12 @@ public machine cpu_feature_from_wire_tags(
 ) -> CpuFeature {
     let outcome: CpuFeature = match architecture_tag {
         0u8 ->
-            match |xf|::x86_feature_bit(feature_tag) != 0u32 {
+            match |x86_features|::x86_feature_bit(feature_tag) != 0u32 {
                 true -> cpu_feature_x86(feature_tag),
                 false -> cpu_feature_none()
             },
         1u8 ->
-            match |af|::aarch64_feature_bit(feature_tag) != 0u32 {
+            match |aarch64_features|::aarch64_feature_bit(feature_tag) != 0u32 {
                 true -> cpu_feature_aarch64(feature_tag),
                 false -> cpu_feature_none()
             },
@@ -201,33 +201,33 @@ public machine cpu_feature_set_none(
 ) -> CpuFeatureSet {
     CpuFeatureSet {
         architecture: CPU_ARCH_NONE,
-        x86_64: |xf|::x86_set_empty(),
-        aarch64: |af|::aarch64_set_empty()
+        x86_64: |x86_features|::x86_set_empty(),
+        aarch64: |aarch64_features|::aarch64_set_empty()
     }
 }
 
 public machine cpu_feature_set_x86(
-    features: |xf|::X86FeatureSet
+    features: |x86_features|::X86FeatureSet
 ) -> CpuFeatureSet {
     CpuFeatureSet {
         architecture: CPU_ARCH_X86_64,
         x86_64: features,
-        aarch64: |af|::aarch64_set_empty()
+        aarch64: |aarch64_features|::aarch64_set_empty()
     }
 }
 
 public machine cpu_feature_set_aarch64(
-    features: |af|::Aarch64FeatureSet
+    features: |aarch64_features|::Aarch64FeatureSet
 ) -> CpuFeatureSet {
     CpuFeatureSet {
         architecture: CPU_ARCH_AARCH64,
-        x86_64: |xf|::x86_set_empty(),
+        x86_64: |x86_features|::x86_set_empty(),
         aarch64: features
     }
 }
 
 public machine cpu_feature_set_from_baseline(
-    baseline: |sf|::TargetBaselineFeatures
+    baseline: |simd_features|::TargetBaselineFeatures
 ) -> CpuFeatureSet {
     CpuFeatureSet {
         architecture: baseline.kind,
@@ -242,8 +242,8 @@ public machine cpu_feature_implied(
     let outcome: CpuFeatureSet = match cpu_feature_is_valid(feature) {
         true ->
             match feature.architecture {
-                1u8 -> cpu_feature_set_x86(|xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature.tag))),
-                2u8 -> cpu_feature_set_aarch64(|af|::aarch64_set_with_implied(|af|::aarch64_set_from_feature(feature.tag))),
+                1u8 -> cpu_feature_set_x86(|x86_features|::x86_set_with_implied(|x86_features|::x86_set_from_feature(feature.tag))),
+                2u8 -> cpu_feature_set_aarch64(|aarch64_features|::aarch64_set_with_implied(|aarch64_features|::aarch64_set_from_feature(feature.tag))),
                 _ -> cpu_feature_set_none()
             },
         false -> cpu_feature_set_none()
@@ -260,11 +260,12 @@ public machine cpu_feature_set_supports(
             match features.architecture {
                 1u8 -> OptBool {
                         some: true,
-                        value: |xf|::x86_set_contains(|xf|::x86_set_with_implied(features.x86_64), feature.tag)
+                        value: |x86_features|::x86_set_contains(|x86_features|::x86_set_with_implied(features.x86_64), feature.tag)
                     },
-                2u8 -> OptBool {
+                2u8 ->
+                    OptBool {
                         some: true,
-                        value: |af|::aarch64_set_contains(|af|::aarch64_set_with_implied(features.aarch64), feature.tag)
+                        value: |aarch64_features|::aarch64_set_contains(|aarch64_features|::aarch64_set_with_implied(features.aarch64), feature.tag)
                     },
                 _ -> OptBool { some: false, value: false }
             },
@@ -277,10 +278,10 @@ public machine empty_target_cpu_feature_policies(
 ) -> TargetCpuFeaturePolicies {
     TargetCpuFeaturePolicies {
         architecture: CPU_ARCH_NONE,
-        x86_guaranteed: |xf|::x86_set_empty(),
-        x86_disabled: |xf|::x86_set_empty(),
-        aarch64_guaranteed: |af|::aarch64_set_empty(),
-        aarch64_disabled: |af|::aarch64_set_empty()
+        x86_guaranteed: |x86_features|::x86_set_empty(),
+        x86_disabled: |x86_features|::x86_set_empty(),
+        aarch64_guaranteed: |aarch64_features|::aarch64_set_empty(),
+        aarch64_disabled: |aarch64_features|::aarch64_set_empty()
     }
 }
 
@@ -292,8 +293,8 @@ public machine target_cpu_feature_policy(
         true ->
             match policies.architecture {
                 1u8 -> {
-                    let is_guaranteed: bool8 = |xf|::x86_set_contains(policies.x86_guaranteed, feature.tag);
-                    let required_bits: u32 = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature.tag)).bits;
+                    let is_guaranteed: bool8 = |x86_features|::x86_set_contains(policies.x86_guaranteed, feature.tag);
+                    let required_bits: u32 = |x86_features|::x86_set_with_implied(|x86_features|::x86_set_from_feature(feature.tag)).bits;
                     let is_disabled: bool8 = (required_bits & policies.x86_disabled.bits) != 0u32;
                     match is_guaranteed {
                         true -> CPU_POLICY_GUARANTEED,
@@ -305,8 +306,8 @@ public machine target_cpu_feature_policy(
                     }
                 },
                 2u8 -> {
-                    let is_guaranteed: bool8 = |af|::aarch64_set_contains(policies.aarch64_guaranteed, feature.tag);
-                    let required_bits: u32 = |af|::aarch64_set_with_implied(|af|::aarch64_set_from_feature(feature.tag)).bits;
+                    let is_guaranteed: bool8 = |aarch64_features|::aarch64_set_contains(policies.aarch64_guaranteed, feature.tag);
+                    let required_bits: u32 = |aarch64_features|::aarch64_set_with_implied(|aarch64_features|::aarch64_set_from_feature(feature.tag)).bits;
                     let is_disabled: bool8 = (required_bits & policies.aarch64_disabled.bits) != 0u32;
                     match is_guaranteed {
                         true -> CPU_POLICY_GUARANTEED,
@@ -342,13 +343,13 @@ machine first_conflicting_x86_feature(
     overlap_bits: u32,
     feature_index: u64
 ) -> u8
-    requires feature_index <= |xf|::X86_FEATURE_COUNT
-    terminates by |xf|::X86_FEATURE_COUNT - feature_index
+    requires feature_index <= |x86_features|::X86_FEATURE_COUNT
+    terminates by |x86_features|::X86_FEATURE_COUNT - feature_index
 {
-    let outcome: u8 = match feature_index < |xf|::X86_FEATURE_COUNT {
+    let outcome: u8 = match feature_index < |x86_features|::X86_FEATURE_COUNT {
         true -> {
-            let feature_tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
-            match (overlap_bits & |xf|::x86_feature_bit(feature_tag)) != 0u32 {
+            let feature_tag: u8 = |x86_features|::X86_ALL_FEATURES[feature_index];
+            match (overlap_bits & |x86_features|::x86_feature_bit(feature_tag)) != 0u32 {
                 true -> feature_tag,
                 false -> first_conflicting_x86_feature(overlap_bits, feature_index + 1u64)
             }
@@ -362,13 +363,13 @@ machine first_conflicting_aarch64_feature(
     overlap_bits: u32,
     feature_index: u64
 ) -> u8
-    requires feature_index <= |af|::AARCH64_FEATURE_COUNT
-    terminates by |af|::AARCH64_FEATURE_COUNT - feature_index
+    requires feature_index <= |aarch64_features|::AARCH64_FEATURE_COUNT
+    terminates by |aarch64_features|::AARCH64_FEATURE_COUNT - feature_index
 {
-    let outcome: u8 = match feature_index < |af|::AARCH64_FEATURE_COUNT {
+    let outcome: u8 = match feature_index < |aarch64_features|::AARCH64_FEATURE_COUNT {
         true -> {
-            let feature_tag: u8 = |af|::AARCH64_ALL_FEATURES[feature_index];
-            match (overlap_bits & |af|::aarch64_feature_bit(feature_tag)) != 0u32 {
+            let feature_tag: u8 = |aarch64_features|::AARCH64_ALL_FEATURES[feature_index];
+            match (overlap_bits & |aarch64_features|::aarch64_feature_bit(feature_tag)) != 0u32 {
                 true -> feature_tag,
                 false -> first_conflicting_aarch64_feature(overlap_bits, feature_index + 1u64)
             }
@@ -380,16 +381,16 @@ machine first_conflicting_aarch64_feature(
 
 public machine target_cpu_feature_policies(
     profile: u8,
-    x86_preset: |xf|::X86FeatureSet,
+    x86_preset: |x86_features|::X86FeatureSet,
     overrides: @[CpuFeatureOverride]
 ) -> TargetCpuFeaturePoliciesResult {
-    let baseline: |sf|::TargetBaselineFeatures = |sf|::target_profile_baseline_features(profile);
+    let baseline: |simd_features|::TargetBaselineFeatures = |simd_features|::target_profile_baseline_features(profile);
     let initial_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
         architecture: baseline.kind,
         x86_guaranteed: baseline.x86_64,
-        x86_disabled: |xf|::x86_set_empty(),
+        x86_disabled: |x86_features|::x86_set_empty(),
         aarch64_guaranteed: baseline.aarch64,
-        aarch64_disabled: |af|::aarch64_set_empty()
+        aarch64_disabled: |aarch64_features|::aarch64_set_empty()
     };
     apply_overrides(overrides, 0u64, 0u32, 0u32, initial_policies, x86_preset)
 
@@ -406,11 +407,14 @@ public machine target_cpu_feature_policies(
 
     machine finalize_policies(
         policies: TargetCpuFeaturePolicies,
-        preset: |xf|::X86FeatureSet
+        preset: |x86_features|::X86FeatureSet
     ) -> TargetCpuFeaturePoliciesResult {
         let outcome: TargetCpuFeaturePoliciesResult = match policies.architecture {
             1u8 -> {
-                let closed_x86: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_union(policies.x86_guaranteed, preset));
+                let closed_x86: |x86_features|::X86FeatureSet = |x86_features|::x86_set_with_implied(|x86_features|::x86_set_union(
+                    policies.x86_guaranteed,
+                    preset
+                ));
                 let overlap_bits: u32 = policies.x86_disabled.bits & closed_x86.bits;
                 match overlap_bits != 0u32 {
                     true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_x86(first_conflicting_x86_feature(overlap_bits, 0u64))),
@@ -429,7 +433,7 @@ public machine target_cpu_feature_policies(
                 }
             },
             2u8 -> {
-                let closed_aarch64: |af|::Aarch64FeatureSet = |af|::aarch64_set_with_implied(policies.aarch64_guaranteed);
+                let closed_aarch64: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::aarch64_set_with_implied(policies.aarch64_guaranteed);
                 let overlap_bits: u32 = policies.aarch64_disabled.bits & closed_aarch64.bits;
                 match overlap_bits != 0u32 {
                     true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_aarch64(first_conflicting_aarch64_feature(overlap_bits, 0u64))),
@@ -463,7 +467,7 @@ public machine target_cpu_feature_policies(
         seen_x86_bits: u32,
         seen_aarch64_bits: u32,
         policies: TargetCpuFeaturePolicies,
-        preset: |xf|::X86FeatureSet
+        preset: |x86_features|::X86FeatureSet
     ) -> TargetCpuFeaturePoliciesResult
         requires override_index <= entries.length
         terminates by entries.length - override_index
@@ -475,19 +479,19 @@ public machine target_cpu_feature_policies(
                 match cpu_feature_is_valid(feature) {
                     true -> {
                         let duplicate_found: bool8 = match feature.architecture {
-                            1u8 -> (seen_x86_bits & |xf|::x86_feature_bit(feature.tag)) != 0u32,
-                            2u8 -> (seen_aarch64_bits & |af|::aarch64_feature_bit(feature.tag)) != 0u32,
+                            1u8 -> (seen_x86_bits & |x86_features|::x86_feature_bit(feature.tag)) != 0u32,
+                            2u8 -> (seen_aarch64_bits & |aarch64_features|::aarch64_feature_bit(feature.tag)) != 0u32,
                             _ -> false
                         };
                         match duplicate_found {
                             true -> policy_error(CPU_POLICY_ERR_DUPLICATE_OVERRIDE, feature),
                             false -> {
                                 let next_seen_x86: u32 = match feature.architecture == CPU_ARCH_X86_64 {
-                                    true -> seen_x86_bits | |xf|::x86_feature_bit(feature.tag),
+                                    true -> seen_x86_bits | |x86_features|::x86_feature_bit(feature.tag),
                                     false -> seen_x86_bits
                                 };
                                 let next_seen_aarch64: u32 = match feature.architecture == CPU_ARCH_AARCH64 {
-                                    true -> seen_aarch64_bits | |af|::aarch64_feature_bit(feature.tag),
+                                    true -> seen_aarch64_bits | |aarch64_features|::aarch64_feature_bit(feature.tag),
                                     false -> seen_aarch64_bits
                                 };
                                 match policies.architecture == feature.architecture {
@@ -498,7 +502,7 @@ public machine target_cpu_feature_policies(
                                                     2u8 -> {
                                                         let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
                                                             architecture: CPU_ARCH_X86_64,
-                                                            x86_guaranteed: |xf|::x86_set_with(policies.x86_guaranteed, feature.tag),
+                                                            x86_guaranteed: |x86_features|::x86_set_with(policies.x86_guaranteed, feature.tag),
                                                             x86_disabled: policies.x86_disabled,
                                                             aarch64_guaranteed: policies.aarch64_guaranteed,
                                                             aarch64_disabled: policies.aarch64_disabled
@@ -508,8 +512,8 @@ public machine target_cpu_feature_policies(
                                                     3u8 -> {
                                                         let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
                                                             architecture: CPU_ARCH_X86_64,
-                                                            x86_guaranteed: |xf|::x86_set_without(policies.x86_guaranteed, feature.tag),
-                                                            x86_disabled: |xf|::x86_set_with(policies.x86_disabled, feature.tag),
+                                                            x86_guaranteed: |x86_features|::x86_set_without(policies.x86_guaranteed, feature.tag),
+                                                            x86_disabled: |x86_features|::x86_set_with(policies.x86_disabled, feature.tag),
                                                             aarch64_guaranteed: policies.aarch64_guaranteed,
                                                             aarch64_disabled: policies.aarch64_disabled
                                                         };
@@ -518,7 +522,7 @@ public machine target_cpu_feature_policies(
                                                     1u8 -> {
                                                         let next_policies: TargetCpuFeaturePolicies = TargetCpuFeaturePolicies {
                                                             architecture: CPU_ARCH_X86_64,
-                                                            x86_guaranteed: |xf|::x86_set_without(policies.x86_guaranteed, feature.tag),
+                                                            x86_guaranteed: |x86_features|::x86_set_without(policies.x86_guaranteed, feature.tag),
                                                             x86_disabled: policies.x86_disabled,
                                                             aarch64_guaranteed: policies.aarch64_guaranteed,
                                                             aarch64_disabled: policies.aarch64_disabled
@@ -534,7 +538,7 @@ public machine target_cpu_feature_policies(
                                                             architecture: CPU_ARCH_AARCH64,
                                                             x86_guaranteed: policies.x86_guaranteed,
                                                             x86_disabled: policies.x86_disabled,
-                                                            aarch64_guaranteed: |af|::aarch64_set_with(policies.aarch64_guaranteed, feature.tag),
+                                                            aarch64_guaranteed: |aarch64_features|::aarch64_set_with(policies.aarch64_guaranteed, feature.tag),
                                                             aarch64_disabled: policies.aarch64_disabled
                                                         };
                                                         apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
@@ -544,8 +548,11 @@ public machine target_cpu_feature_policies(
                                                             architecture: CPU_ARCH_AARCH64,
                                                             x86_guaranteed: policies.x86_guaranteed,
                                                             x86_disabled: policies.x86_disabled,
-                                                            aarch64_guaranteed: |af|::aarch64_set_without(policies.aarch64_guaranteed, feature.tag),
-                                                            aarch64_disabled: |af|::aarch64_set_with(policies.aarch64_disabled, feature.tag)
+                                                            aarch64_guaranteed: |aarch64_features|::aarch64_set_without(
+                                                                policies.aarch64_guaranteed,
+                                                                feature.tag
+                                                            ),
+                                                            aarch64_disabled: |aarch64_features|::aarch64_set_with(policies.aarch64_disabled, feature.tag)
                                                         };
                                                         apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)
                                                     },
@@ -554,7 +561,10 @@ public machine target_cpu_feature_policies(
                                                             architecture: CPU_ARCH_AARCH64,
                                                             x86_guaranteed: policies.x86_guaranteed,
                                                             x86_disabled: policies.x86_disabled,
-                                                            aarch64_guaranteed: |af|::aarch64_set_without(policies.aarch64_guaranteed, feature.tag),
+                                                            aarch64_guaranteed: |aarch64_features|::aarch64_set_without(
+                                                                policies.aarch64_guaranteed,
+                                                                feature.tag
+                                                            ),
                                                             aarch64_disabled: policies.aarch64_disabled
                                                         };
                                                         apply_overrides(entries, override_index + 1u64, next_seen_x86, next_seen_aarch64, next_policies, preset)

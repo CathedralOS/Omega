@@ -1,12 +1,12 @@
 use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_types.omg;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use bounds/scalar_facts.omg;
 
 // Check whether a known interval satisfies a DomainElementBound.
 machine domain_element_bound_holds(
-    bound: |lpir|::DomainElementBound,
+    bound: |lowered_program|::DomainElementBound,
     actual: |cverdict|::Interval
 ) -> bool8 {
     let min_ok: bool8 = !bound.lower || actual.minimum > bound.endpoint || (!bound.strict && actual.minimum == bound.endpoint);
@@ -17,7 +17,7 @@ machine domain_element_bound_holds(
 // Compute the known interval of element `elem_idx` of `arr_val` before `before_inst`
 // in `block_idx`, tracking `OP_ARRAY_INIT` and reaching `OP_INDEX_WRITE`s.
 machine array_element_interval_at(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     block_idx: u32,
     before_inst: u32,
     arr_val: u32,
@@ -25,18 +25,18 @@ machine array_element_interval_at(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> |cverdict|::Interval {
     let slot: u64 = (arr_val as u64) -| 1u64;
-    let blk_slot: u64 = (block_idx as u64) -| 1u64;
-    let outcome: |cverdict|::Interval = match arr_val == 0u32 || slot >= program.insts.length || block_idx == 0u32 || blk_slot >= program.blocks.length {
+    let block_slot: u64 = (block_idx as u64) -| 1u64;
+    let outcome: |cverdict|::Interval = match arr_val == 0u32 || slot >= program.insts.length || block_idx == 0u32 || block_slot >= program.blocks.length {
         true -> |cverdict|::Interval { .. },
         false -> {
-            let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
-            let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, blk_slot);
-            let start: u64 = blk.inst_start as u64;
-            match inst.op == |lpir|::OP_ARRAY_INIT {
-                true -> read_array_init_elem(program, inst, elem_idx, verdict),
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+            let start: u64 = block_row.inst_start as u64;
+            match instruction.op == |lowered_program|::OP_ARRAY_INIT {
+                true -> read_array_init_elem(program, instruction, elem_idx, verdict),
                 false ->
-                    match inst.op == |lpir|::OP_LOAD_LOCAL && inst.arg_a != 0u32 {
-                        true -> scan_local_elem(program, start, (before_inst as u64) -| 1u64, inst.arg_a, elem_idx, verdict, 64u64),
+                    match instruction.op == |lowered_program|::OP_LOAD_LOCAL && instruction.arg_a != 0u32 {
+                        true -> scan_local_elem(program, start, (before_inst as u64) -| 1u64, instruction.arg_a, elem_idx, verdict, 64u64),
                         false -> |cverdict|::Interval { .. }
                     }
             }
@@ -45,18 +45,18 @@ machine array_element_interval_at(
     outcome
 
     machine read_array_init_elem(
-        program: @|lpir|::LoweredProgram,
-        arr_inst: |lpir|::LoweredInst,
+        program: @|lowered_program|::LoweredProgram,
+        arr_inst: |lowered_program|::LoweredInst,
         elem_idx: u64,
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> |cverdict|::Interval {
-        let arg_pos: u64 = (arr_inst.arg_a as u64) +| elem_idx;
-        let outcome: |cverdict|::Interval = match elem_idx < (arr_inst.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+        let argument_position: u64 = (arr_inst.arg_a as u64) +| elem_idx;
+        let outcome: |cverdict|::Interval = match elem_idx < (arr_inst.arg_b as u64) && argument_position < (program.arg_count as u64) && argument_position < program.args.length {
             false -> |cverdict|::Interval { .. },
             true -> {
-                let elem_val: u32 = |lpir|::args_at(program, arg_pos);
-                let eslot: u64 = (elem_val as u64) -| 1u64;
-                match elem_val > 0u32 && eslot < |cverdict|::MAX_CHECKED_VALUES {
+                let element_value: u32 = |lowered_program|::args_at(program, argument_position);
+                let eslot: u64 = (element_value as u64) -| 1u64;
+                match element_value > 0u32 && eslot < |cverdict|::MAX_CHECKED_VALUES {
                     true -> |cverdict|::value_range_at(verdict, eslot),
                     false -> |cverdict|::Interval { .. }
                 }
@@ -66,18 +66,18 @@ machine array_element_interval_at(
     }
 
     machine base_local_of(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         val_id: u32
     ) -> u32 {
-        let s: u64 = (val_id as u64) -| 1u64;
-        let outcome: u32 = match val_id == 0u32 || s >= program.insts.length {
+        let value_slot: u64 = (val_id as u64) -| 1u64;
+        let outcome: u32 = match val_id == 0u32 || value_slot >= program.insts.length {
             true -> 0u32,
             false -> {
-                let row: |lpir|::LoweredInst = |lpir|::insts_at(program, s);
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_slot);
                 match {
-                    row.op == |lpir|::OP_LOAD_LOCAL -> row.arg_a,
-                    row.op == |lpir|::OP_BORROW && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length && |lpir|::insts_at(program, (row.arg_a - 1u32) as u64).op == |lpir|::OP_LOAD_LOCAL ->
-                        |lpir|::insts_at(program, (row.arg_a - 1u32) as u64).arg_a,
+                    row.op == |lowered_program|::OP_LOAD_LOCAL -> row.arg_a,
+                    row.op == |lowered_program|::OP_BORROW && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length && |lowered_program|::insts_at(program, (row.arg_a - 1u32) as u64).op == |lowered_program|::OP_LOAD_LOCAL ->
+                        |lowered_program|::insts_at(program, (row.arg_a - 1u32) as u64).arg_a,
                     _ -> 0u32
                 }
             }
@@ -86,7 +86,7 @@ machine array_element_interval_at(
     }
 
     machine scan_local_elem(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         start: u64,
         cursor: u64,
         local_id: u32,
@@ -99,22 +99,22 @@ machine array_element_interval_at(
         let outcome: |cverdict|::Interval = match fuel == 0u64 || cursor <= start || cursor > program.insts.length {
             true -> |cverdict|::Interval { .. },
             false -> {
-                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor - 1u64);
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor - 1u64);
                 match {
-                    inst.op == |lpir|::OP_INDEX_WRITE && base_local_of(program, inst.arg_a) == local_id -> {
-                        let idx_slot: u64 = (inst.arg_b as u64) -| 1u64;
-                        let idx_iv: |cverdict|::Interval = match inst.arg_b > 0u32 && idx_slot < |cverdict|::MAX_CHECKED_VALUES {
-                            true -> |cverdict|::value_range_at(verdict, idx_slot),
+                    instruction.op == |lowered_program|::OP_INDEX_WRITE && base_local_of(program, instruction.arg_a) == local_id -> {
+                        let index_slot: u64 = (instruction.arg_b as u64) -| 1u64;
+                        let interval: |cverdict|::Interval = match instruction.arg_b > 0u32 && index_slot < |cverdict|::MAX_CHECKED_VALUES {
+                            true -> |cverdict|::value_range_at(verdict, index_slot),
                             false -> |cverdict|::Interval { .. }
                         };
-                        match idx_iv.known && idx_iv.minimum == idx_iv.maximum && idx_iv.minimum >= 0i128 && idx_iv.minimum <= 18446744073709551615i128 {
+                        match interval.known && interval.minimum == interval.maximum && interval.minimum >= 0i128 && interval.minimum <= 18446744073709551615i128 {
                             false -> |cverdict|::Interval { .. },
                             true ->
-                                match (idx_iv.minimum as u64) == elem_idx {
+                                match (interval.minimum as u64) == elem_idx {
                                     true -> {
-                                        let rhs_slot: u64 = inst.imm_u64 -| 1u64;
-                                        match inst.imm_u64 > 0u64 && rhs_slot < |cverdict|::MAX_CHECKED_VALUES {
-                                            true -> |cverdict|::value_range_at(verdict, rhs_slot),
+                                        let right_operand_slot: u64 = instruction.imm_u64 -| 1u64;
+                                        match instruction.imm_u64 > 0u64 && right_operand_slot < |cverdict|::MAX_CHECKED_VALUES {
+                                            true -> |cverdict|::value_range_at(verdict, right_operand_slot),
                                             false -> |cverdict|::Interval { .. }
                                         }
                                     },
@@ -122,14 +122,14 @@ machine array_element_interval_at(
                                 }
                         }
                     },
-                    inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == local_id -> {
-                        let rhs_slot: u64 = (inst.arg_b as u64) -| 1u64;
-                        match inst.arg_b > 0u32 && rhs_slot < program.insts.length && |lpir|::insts_at(program, rhs_slot).op == |lpir|::OP_ARRAY_INIT {
-                            true -> read_array_init_elem(program, |lpir|::insts_at(program, rhs_slot), elem_idx, verdict),
+                    instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a == local_id -> {
+                        let right_operand_slot: u64 = (instruction.arg_b as u64) -| 1u64;
+                        match instruction.arg_b > 0u32 && right_operand_slot < program.insts.length && |lowered_program|::insts_at(program, right_operand_slot).op == |lowered_program|::OP_ARRAY_INIT {
+                            true -> read_array_init_elem(program, |lowered_program|::insts_at(program, right_operand_slot), elem_idx, verdict),
                             false -> |cverdict|::Interval { .. }
                         }
                     },
-                    inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP || inst.op == |lpir|::OP_BYTE_WORD_WRITE ->
+                    instruction.op == |lowered_program|::OP_CALL || instruction.op == |lowered_program|::OP_BOUNDARY_CALL || instruction.op == |lowered_program|::OP_INDIRECT_CALL || instruction.op == |lowered_program|::OP_ATOMIC_OP || instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE ->
                         |cverdict|::Interval { .. },
                     _ -> scan_local_elem(program, start, cursor - 1u64, local_id, elem_idx, verdict, fuel - 1u64)
                 }
@@ -140,21 +140,21 @@ machine array_element_interval_at(
 }
 
 machine establishes_domain_element_bounds(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     block_idx: u32,
     inst_id: u32,
     domain_sym: u32,
     arr_val: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let limit: u64 = match program.domain_element_bound_count <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS {
+    let limit: u64 = match program.domain_element_bound_count <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS {
         true -> program.domain_element_bound_count,
-        false -> |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+        false -> |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
     };
     scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, 0u64, limit)
 
     machine scan(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         block_idx: u32,
         inst_id: u32,
         domain_sym: u32,
@@ -163,13 +163,13 @@ machine establishes_domain_element_bounds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+        requires index <= limit && limit <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
         terminates by limit - index
     {
         let outcome: bool8 = match index >= limit {
             true -> true,
             false -> {
-                let row: |lpir|::DomainElementBound = |lpir|::domain_element_bounds_at(program, index);
+                let row: |lowered_program|::DomainElementBound = |lowered_program|::domain_element_bounds_at(program, index);
                 match row.domain_symbol == domain_sym {
                     false -> scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, index + 1u64, limit),
                     true -> {
@@ -189,7 +189,7 @@ machine establishes_domain_element_bounds(
 // Narrow an `OP_INDEX_READ` interval using `program.domain_element_bounds`
 // when the indexed array carries a complete domain qualification.
 machine apply_domain_element_bounds(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     inst_id: u32,
@@ -198,25 +198,25 @@ machine apply_domain_element_bounds(
     verdict: @|cverdict|::CheckedProgramVerdict,
     seed: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    let idx_slot: u64 = (idx_val as u64) -| 1u64;
-    let limit: u64 = match program.domain_element_bound_count <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS {
+    let index_slot: u64 = (idx_val as u64) -| 1u64;
+    let limit: u64 = match program.domain_element_bound_count <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS {
         true -> program.domain_element_bound_count,
-        false -> |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+        false -> |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
     };
-    let outcome: |cverdict|::Interval = match limit == 0u64 || idx_val == 0u32 || idx_slot >= |cverdict|::MAX_CHECKED_VALUES {
+    let outcome: |cverdict|::Interval = match limit == 0u64 || idx_val == 0u32 || index_slot >= |cverdict|::MAX_CHECKED_VALUES {
         true -> seed,
         false -> {
-            let idx_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, idx_slot);
-            let min_val: i128 = idx_iv.minimum;
-            match idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 {
+            let index_slot_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, index_slot);
+            let minimum_value: i128 = index_slot_interval.minimum;
+            match index_slot_interval.known && minimum_value == index_slot_interval.maximum && minimum_value >= 0i128 && minimum_value <= 18446744073709551615i128 {
                 false -> seed,
                 true -> {
-                    let elem_idx: u64 = min_val as u64;
-                    let dom_sym: u32 = domain_of_array_val(program, facts, block_idx, inst_id, arr_val, 8u64);
-                    let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
+                    let element_index: u64 = minimum_value as u64;
+                    let domain_symbol: u32 = domain_of_array_val(program, facts, block_idx, inst_id, arr_val, 8u64);
+                    let bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, domain_symbol as u64);
                     match bounds.complete {
                         false -> seed,
-                        true -> refine(program, dom_sym, elem_idx, 0u64, limit, seed)
+                        true -> refine(program, domain_symbol, element_index, 0u64, limit, seed)
                     }
                 }
             }
@@ -225,7 +225,7 @@ machine apply_domain_element_bounds(
     outcome
 
     machine domain_of_array_val(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         before_inst: u32,
@@ -238,22 +238,23 @@ machine apply_domain_element_bounds(
         let outcome: u32 = match fuel == 0u64 || val_id == 0u32 || slot >= program.insts.length {
             true -> 0u32,
             false -> {
-                let row: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
                 match {
-                    row.op == |lpir|::OP_CAST && row.arg_b != 0u32 -> row.arg_b,
-                    row.op == |lpir|::OP_CAST || row.op == |lpir|::OP_BORROW -> domain_of_array_val(program, facts, block_idx, val_id, row.arg_a, fuel - 1u64),
-                    row.op == |lpir|::OP_LOAD_LOCAL && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.locals.length -> {
-                        let sym: u32 = |lpir|::locals_at(program, (row.arg_a - 1u32) as u64).sym_id;
-                        let sym_slot: u64 = (sym as u64) -| 1u64;
-                        let bound_dom: u32 = match sym > 0u32 && sym_slot < |lowered_types|::MAX_SYMBOLS {
-                            true -> |lowered_types|::binding_domain_at(facts, sym_slot),
+                    row.op == |lowered_program|::OP_CAST && row.arg_b != 0u32 -> row.arg_b,
+                    row.op == |lowered_program|::OP_CAST || row.op == |lowered_program|::OP_BORROW ->
+                        domain_of_array_val(program, facts, block_idx, val_id, row.arg_a, fuel - 1u64),
+                    row.op == |lowered_program|::OP_LOAD_LOCAL && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.locals.length -> {
+                        let symbol_id: u32 = |lowered_program|::locals_at(program, (row.arg_a - 1u32) as u64).sym_id;
+                        let symbol_slot: u64 = (symbol_id as u64) -| 1u64;
+                        let bound_dom: u32 = match symbol_id > 0u32 && symbol_slot < |lowered_types|::MAX_SYMBOLS {
+                            true -> |lowered_types|::binding_domain_at(facts, symbol_slot),
                             false -> 0u32
                         };
                         match bound_dom != 0u32 {
                             true -> bound_dom,
                             false -> {
                                 let stored: u32 = |value_origins|::reaching_local_store_value(program, block_idx, before_inst, row.arg_a);
-                                match stored != |lpir|::VALUE_NONE && stored < val_id {
+                                match stored != |lowered_program|::VALUE_NONE && stored < val_id {
                                     true -> domain_of_array_val(program, facts, block_idx, val_id, stored, fuel - 1u64),
                                     false -> 0u32
                                 }
@@ -268,24 +269,24 @@ machine apply_domain_element_bounds(
     }
 
     machine refine(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         dom_sym: u32,
         elem_idx: u64,
         index: u64,
         limit: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
+        requires index <= limit && limit <= |lowered_program|::MAX_DOMAIN_ELEMENT_BOUNDS
         terminates by limit - index
     {
         let outcome: |cverdict|::Interval = match index >= limit {
             true -> acc,
             false -> {
-                let row: |lpir|::DomainElementBound = |lpir|::domain_element_bounds_at(program, index);
+                let row: |lowered_program|::DomainElementBound = |lowered_program|::domain_element_bounds_at(program, index);
                 let next_acc: |cverdict|::Interval = match row.domain_symbol == dom_sym && row.element_index == elem_idx {
                     false -> acc,
                     true -> {
-                        let lo: i128 = match row.lower {
+                        let lower_bound: i128 = match row.lower {
                             true ->
                                 match row.strict {
                                     true -> row.endpoint +% 1i128,
@@ -293,7 +294,7 @@ machine apply_domain_element_bounds(
                                 },
                             false -> -170141183460469231731687303715884105727i128
                         };
-                        let hi: i128 = match row.upper {
+                        let upper_bound: i128 = match row.upper {
                             true ->
                                 match row.strict {
                                     true -> row.endpoint -% 1i128,
@@ -301,7 +302,11 @@ machine apply_domain_element_bounds(
                                 },
                             false -> 170141183460469231731687303715884105727i128
                         };
-                        let bound_iv: |cverdict|::Interval = |cverdict|::Interval { known: lo <= hi, minimum: lo, maximum: hi };
+                        let bound_iv: |cverdict|::Interval = |cverdict|::Interval {
+                            known: lower_bound <= upper_bound,
+                            minimum: lower_bound,
+                            maximum: upper_bound
+                        };
                         match acc.known && bound_iv.known {
                             true -> |scalar_facts|::intersect_intervals(acc, bound_iv),
                             false ->

@@ -120,7 +120,7 @@ machine classify_proof_outputs_loop(
 {
     let outcome: ProofOutputPlan = match index < entries.length {
         false -> {
-            let stmt_count: u32 = match has_runtime_value {
+            let statement_count: u32 = match has_runtime_value {
                 true -> 2u32,
                 false -> 1u32
             };
@@ -128,7 +128,7 @@ machine classify_proof_outputs_loop(
                 has_runtime_value: has_runtime_value,
                 runtime_value_binding_id: runtime_binding_id,
                 added_evidence_count: evidence_count,
-                lowered_statement_count: stmt_count
+                lowered_statement_count: statement_count
             }
         },
         true -> {

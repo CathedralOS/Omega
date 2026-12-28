@@ -5,7 +5,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/
 // stackifier.rs` 1:1 with zero heap allocation and proved totality.
 
-use lowering/atomics_and_memory64.omg as am;
+use lowering/atomics_and_memory64.omg;
 
 public const NO_ENTRY_NODE: u64 = 0xFFFFFFFFFFFFFFFFu64;
 
@@ -29,7 +29,7 @@ public data CfgEdgePair [copy] {
 // of different types. An identity needs neither a load nor a store.
 public machine emit_parallel_edge_copies(
     pairs: @[CopyPair],
-    out: @mutable [|am|::WasmOp]
+    out: @mutable [|atomics_and_memory64|::WasmOp]
 ) -> ParallelCopyResult {
     let reads: ParallelCopyResult = emit_reads(pairs, 0u64, out, 0u64);
     transition {
@@ -40,7 +40,7 @@ public machine emit_parallel_edge_copies(
     machine emit_reads(
         pairs: @[CopyPair],
         index: u64,
-        output: @mutable [|am|::WasmOp],
+        output: @mutable [|atomics_and_memory64|::WasmOp],
         cursor: u64
     ) -> ParallelCopyResult
         requires index <= pairs.length
@@ -55,7 +55,7 @@ public machine emit_parallel_edge_copies(
                     pair.dst_local == pair.src_local -> emit_reads(pairs, index + 1u64, output, cursor),
                     cursor >= output.length -> ParallelCopyResult { .. },
                     _ -> {
-                        output[cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair.src_local);
+                        output[cursor] = |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, pair.src_local);
                         emit_reads(pairs, index + 1u64, output, cursor + 1u64)
                     }
                 }
@@ -67,7 +67,7 @@ public machine emit_parallel_edge_copies(
     machine emit_writes(
         pairs: @[CopyPair],
         remaining: u64,
-        output: @mutable [|am|::WasmOp],
+        output: @mutable [|atomics_and_memory64|::WasmOp],
         cursor: u64
     ) -> ParallelCopyResult
         requires remaining <= pairs.length
@@ -82,7 +82,7 @@ public machine emit_parallel_edge_copies(
                     pair.dst_local == pair.src_local -> emit_writes(pairs, remaining - 1u64, output, cursor),
                     cursor >= output.length -> ParallelCopyResult { .. },
                     _ -> {
-                        output[cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, pair.dst_local);
+                        output[cursor] = |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_SET, pair.dst_local);
                         emit_writes(pairs, remaining - 1u64, output, cursor + 1u64)
                     }
                 }
@@ -182,25 +182,25 @@ public machine is_any_scc_irreducible(
                         match reach[edge.src_node] {
                             false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
                             _ -> {
-                                let src_scc: u64 = node_scc[edge.src_node];
-                                let dst_scc: u64 = node_scc[edge.dst_node];
-                                match (dst_scc < n_sccs) && (dst_scc < sizes.length) && (dst_scc < first_entry.length) {
+                                let source_scc: u64 = node_scc[edge.src_node];
+                                let destination_scc: u64 = node_scc[edge.dst_node];
+                                match (destination_scc < n_sccs) && (destination_scc < sizes.length) && (destination_scc < first_entry.length) {
                                     false -> true,
                                     _ ->
-                                        match src_scc != dst_scc {
+                                        match source_scc != destination_scc {
                                             false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
                                             _ ->
-                                                match sizes[dst_scc] > 1u64 {
+                                                match sizes[destination_scc] > 1u64 {
                                                     false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
                                                     _ -> {
-                                                        let prev: u64 = first_entry[dst_scc];
-                                                        match prev == NO_ENTRY_NODE {
+                                                        let previous: u64 = first_entry[destination_scc];
+                                                        match previous == NO_ENTRY_NODE {
                                                             true -> {
-                                                                first_entry[dst_scc] = edge.dst_node;
+                                                                first_entry[destination_scc] = edge.dst_node;
                                                                 scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64)
                                                             },
                                                             _ ->
-                                                                match prev != edge.dst_node {
+                                                                match previous != edge.dst_node {
                                                                     true -> true,
                                                                     _ ->
                                                                         scan_edges(
@@ -388,19 +388,19 @@ machine scope_opens_is_sorted_loop(
 machine scope_opens_sift_down(
     entries: @mutable [ScopeOpenEntry],
     root: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= entries.length && root < heap_len
-    terminates by heap_len - root
+    requires heap_length <= entries.length && root < heap_length
+    terminates by heap_length - root
 {
-    let tail_count: u64 = heap_len - root;
+    let tail_count: u64 = heap_length - root;
     match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = heap_len - rem_after_left;
+            let left: u64 = heap_length - rem_after_left;
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let right: u64 = heap_length - (rem_after_left - 1u64);
                     match scope_open_comes_after(entries[right], entries[left]) {
                         true -> right,
                         false -> left
@@ -408,12 +408,12 @@ machine scope_opens_sift_down(
                 },
                 false -> left
             };
-            match best > root && heap_len - best < heap_len - root && scope_open_comes_after(entries[best], entries[root]) {
+            match best > root && heap_length - best < heap_length - root && scope_open_comes_after(entries[best], entries[root]) {
                 true -> {
                     let temporary: ScopeOpenEntry = entries[root];
                     entries[root] = entries[best];
                     entries[best] = temporary;
-                    scope_opens_sift_down(entries, best, heap_len)
+                    scope_opens_sift_down(entries, best, heap_length)
                 },
                 false -> {}
             }
@@ -735,9 +735,9 @@ machine merge_half_open_leftmost_loop(
         true -> {},
         false -> {
             parent[current] = target;
-            let next_cur: u64 = find_leftmost_position_dsu(parent, node_count, current - 1u64);
-            match next_cur < current {
-                true -> merge_half_open_leftmost_loop(parent, node_count, target, next_cur),
+            let next_current: u64 = find_leftmost_position_dsu(parent, node_count, current - 1u64);
+            match next_current < current {
+                true -> merge_half_open_leftmost_loop(parent, node_count, target, next_current),
                 false -> {}
             }
         }
@@ -746,7 +746,7 @@ machine merge_half_open_leftmost_loop(
 
 machine sweep_forward_span_crossings_loop(
     node_count: u64,
-    close_pos: u64,
+    close_position: u64,
     span_cursor: u64,
     fwd_count: u64,
     loop_min_start: @[u64],
@@ -756,58 +756,66 @@ machine sweep_forward_span_crossings_loop(
     requires node_count <= loop_min_start.length
     requires node_count <= parent.length
     requires fwd_count <= fwd_spans.length
-    requires close_pos <= node_count
+    requires close_position <= node_count
     requires span_cursor <= fwd_count
-    terminates by node_count - close_pos
+    terminates by node_count - close_position
 {
-    match close_pos >= node_count {
+    match close_position >= node_count {
         true -> {},
         false -> {
-            let loop_start: u64 = loop_min_start[close_pos];
+            let loop_start: u64 = loop_min_start[close_position];
             match span_cursor < fwd_count {
                 true -> {
                     let span: ScopeSpan = fwd_spans[span_cursor];
-                    match span.end_pos == close_pos && span.start_pos < node_count {
+                    match span.end_pos == close_position && span.start_pos < node_count {
                         true -> {
                             let settled_open: u64 = find_leftmost_position_dsu(parent, node_count, span.start_pos);
-                            fwd_spans[span_cursor] = ScopeSpan { start_pos: settled_open, end_pos: close_pos };
+                            fwd_spans[span_cursor] = ScopeSpan { start_pos: settled_open, end_pos: close_position };
                             let merge_start: u64 = match settled_open < loop_start {
                                 true -> settled_open,
                                 false -> loop_start
                             };
-                            match merge_start < close_pos {
+                            match merge_start < close_position {
                                 true -> {
                                     let target: u64 = find_leftmost_position_dsu(parent, node_count, merge_start);
-                                    let current: u64 = find_leftmost_position_dsu(parent, node_count, close_pos);
+                                    let current: u64 = find_leftmost_position_dsu(parent, node_count, close_position);
                                     merge_half_open_leftmost_loop(parent, node_count, target, current);
                                 },
                                 false -> {}
                             };
-                            sweep_forward_span_crossings_loop(node_count, close_pos + 1u64, span_cursor + 1u64, fwd_count, loop_min_start, parent, fwd_spans)
+                            sweep_forward_span_crossings_loop(
+                                node_count,
+                                close_position + 1u64,
+                                span_cursor + 1u64,
+                                fwd_count,
+                                loop_min_start,
+                                parent,
+                                fwd_spans
+                            )
                         },
                         false -> {
-                            match loop_start < close_pos && loop_start < node_count {
+                            match loop_start < close_position && loop_start < node_count {
                                 true -> {
                                     let target: u64 = find_leftmost_position_dsu(parent, node_count, loop_start);
-                                    let current: u64 = find_leftmost_position_dsu(parent, node_count, close_pos);
+                                    let current: u64 = find_leftmost_position_dsu(parent, node_count, close_position);
                                     merge_half_open_leftmost_loop(parent, node_count, target, current);
                                 },
                                 false -> {}
                             };
-                            sweep_forward_span_crossings_loop(node_count, close_pos + 1u64, span_cursor, fwd_count, loop_min_start, parent, fwd_spans)
+                            sweep_forward_span_crossings_loop(node_count, close_position + 1u64, span_cursor, fwd_count, loop_min_start, parent, fwd_spans)
                         }
                     }
                 },
                 false -> {
-                    match loop_start < close_pos && loop_start < node_count {
+                    match loop_start < close_position && loop_start < node_count {
                         true -> {
                             let target: u64 = find_leftmost_position_dsu(parent, node_count, loop_start);
-                            let current: u64 = find_leftmost_position_dsu(parent, node_count, close_pos);
+                            let current: u64 = find_leftmost_position_dsu(parent, node_count, close_position);
                             merge_half_open_leftmost_loop(parent, node_count, target, current);
                         },
                         false -> {}
                     };
-                    sweep_forward_span_crossings_loop(node_count, close_pos + 1u64, span_cursor, fwd_count, loop_min_start, parent, fwd_spans)
+                    sweep_forward_span_crossings_loop(node_count, close_position + 1u64, span_cursor, fwd_count, loop_min_start, parent, fwd_spans)
                 }
             }
         }

@@ -642,7 +642,7 @@ machine main() {}
         "forging PinnedMut::Valid must be rejected: {report}"
     );
 
-    let mutate_addr = r#"
+    let mutate_address = r#"
 use {omega}/language/core/memory/resident.omg as resident;
 
 machine tamper<'view>(pinned: @mutable |resident|::PinnedMut<'view, u64> in |resident|::PinnedMut::Valid) {
@@ -651,7 +651,8 @@ machine tamper<'view>(pinned: @mutable |resident|::PinnedMut<'view, u64> in |res
 
 machine main() {}
 "#;
-    let (output, report) = program::invoke(mutate_addr, &["psi", "inspect", "--machine", "tamper"]);
+    let (output, report) =
+        program::invoke(mutate_address, &["psi", "inspect", "--machine", "tamper"]);
     assert!(
         !output.status.success(),
         "mutating PinnedMut.addr must be rejected by PinnedMutAccess: {report}"

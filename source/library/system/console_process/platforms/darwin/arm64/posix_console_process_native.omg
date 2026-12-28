@@ -1,39 +1,43 @@
 use console_process/platforms/darwin/arm64/posix_console_process_io.omg as darwin_arm64_cp_io;
 use console_process/platforms/posix/console_process_host.omg as posix;
-use console_process/platforms/darwin/posix_console_process_native.omg as darwin_cp;
+use console_process/platforms/darwin/posix_console_process_native.omg as darwin_console_process;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 // macOS arm64 child-process boundary trait over `/usr/lib/libSystem.B.dylib`.
 
-public MacosArm64PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsoleProcessIo {
+public MacosArm64PosixConsoleProcessIo satisfies |darwin_console_process|::DarwinPosixConsoleProcessIo {
     machine pipe(
-        fds: @mutable [i32; 2]
+        file_descriptors: @mutable [i32; 2]
     ) -> i32
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::pipe(fds)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::pipe(file_descriptors)
     }
 
     machine fcntl(
-        fd: i32,
+        file_descriptor: i32,
         cmd: i32,
-        arg: i64
+        argument: i64
     ) -> i32
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::fcntl(fd, cmd, arg)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::fcntl(file_descriptor, cmd, argument)
     }
 
     machine fork(
     ) -> i32
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::fork()
     }
 
     machine setpgid(
-        pid: i32,
-        pgid: i32
+        process_id: i32,
+        process_group_id: i32
     ) -> i32
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::setpgid(pid, pgid)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::setpgid(process_id, process_group_id)
     }
 
     machine set_cpu_limit(
@@ -41,14 +45,16 @@ public MacosArm64PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
         limits: @[u64; 2]
     ) -> i32
         requires resource == 0
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::set_cpu_limit(resource, limits)
     }
 
     machine chdir(
         path: @[u8; 4096]
     ) -> i32
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::chdir(path)
     }
 
@@ -56,7 +62,8 @@ public MacosArm64PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
         path: @[u8; 4096],
         flags: i32
     ) -> i32
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::open(path, flags)
     }
 
@@ -64,81 +71,91 @@ public MacosArm64PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
         oldfd: i32,
         newfd: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::dup2(oldfd, newfd)
     }
 
     machine execv(
         path: @[u8; 4096],
-        argv: @[u64; 129]
+        argument_vector: @[u64; 129]
     ) -> i32
-        reaches |authority|::ProgramLaunch {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::execv(path, argv)
+        reaches |authority|::ProgramLaunch
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::execv(path, argument_vector)
     }
 
     machine execve(
         path: @[u8; 4096],
-        argv: @[u64; 129],
-        envp: @[u64; 65]
+        argument_vector: @[u64; 129],
+        environment_vector: @[u64; 65]
     ) -> i32
-        reaches |authority|::ProgramLaunch {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::execve(path, argv, envp)
+        reaches |authority|::ProgramLaunch
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::execve(path, argument_vector, environment_vector)
     }
 
     machine waitpid(
-        pid: i32,
+        process_id: i32,
         wstatus: @mutable i32,
         options: i32
     ) -> i32
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::waitpid(pid, wstatus, options)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::waitpid(process_id, wstatus, options)
     }
 
     machine kill(
-        pid: i32,
+        process_id: i32,
         sig: i32
     ) -> i32
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::kill(pid, sig)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::kill(process_id, sig)
     }
 
     machine read(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::read(fd, buffer)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::read(file_descriptor, buffer)
     }
 
     machine write(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8]
     ) -> i64
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::write(fd, bytes)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::write(file_descriptor, bytes)
     }
 
     machine close(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::close(fd)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::close(file_descriptor)
     }
 
     machine exit_now(
         status: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::exit_now(status)
     }
 
     machine slab_addr(
         destination: @mutable [u8; 32768],
         source: @[u8; 1],
-        zero_len: u64
+        zero_length: u64
     ) -> u64
-        reaches none {
-        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::slab_addr(destination, source, zero_len)
+        reaches none
+    {
+        |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::slab_addr(destination, source, zero_length)
     }
 }
 
@@ -148,7 +165,8 @@ public MacosArm64PipeProbe satisfies |posix|::PosixPipeProbe {
         timeout_ms: u32
     ) -> i64
         blocks?
-        reaches none {
+        reaches none
+    {
         let bounded: i32 = match timeout_ms <= 2147483647 {
             true -> timeout_ms as i32,
             false -> 2147483647
@@ -158,12 +176,13 @@ public MacosArm64PipeProbe satisfies |posix|::PosixPipeProbe {
     }
 
     machine available(
-        fd: i32
+        file_descriptor: i32
     ) -> i64
         blocks?
-        reaches none {
+        reaches none
+    {
         mutable bytes: i32 = 0;
-        let status: i32 = |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::ioctl(fd, |darwin_cp|::FIONREAD, @mutable bytes);
+        let status: i32 = |darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::ioctl(file_descriptor, |darwin_console_process|::FIONREAD, @mutable bytes);
         transition status == 0 && bytes >= 0 {
             true -> bytes as i64,
             false -> -1i64

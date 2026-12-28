@@ -167,25 +167,25 @@ machine dp_merge_pass(
     reaches none
     terminates by byte_length - position
 {
-    let remaining_after_pos: u64 = byte_length - position;
-    match remaining_after_pos <= width {
+    let remaining_after_position: u64 = byte_length - position;
+    match remaining_after_position <= width {
         true -> dp_copy_edges_range(source, destination, position, byte_length),
         false -> {
-            let tail_after_mid: u64 = remaining_after_pos - width;
-            let mid: u64 = byte_length - tail_after_mid;
+            let tail_after_mid: u64 = remaining_after_position - width;
+            let midpoint: u64 = byte_length - tail_after_mid;
             match tail_after_mid <= width {
                 true -> {
-                    match position <= mid && mid <= byte_length {
-                        true -> dp_merge_run(source, destination, mid, byte_length, position, mid, position),
+                    match position <= midpoint && midpoint <= byte_length {
+                        true -> dp_merge_run(source, destination, midpoint, byte_length, position, midpoint, position),
                         false -> {}
                     }
                 },
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
                     let right: u64 = byte_length - tail_after_right;
-                    match position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
+                    match position <= midpoint && midpoint <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
-                            dp_merge_run(source, destination, mid, right, position, mid, position);
+                            dp_merge_run(source, destination, midpoint, right, position, midpoint, position);
                             dp_merge_pass(source, destination, byte_length, width, right)
                         },
                         false -> {}
@@ -268,18 +268,18 @@ machine dp_lower_bound_slice(
 {
     let outcome: u64 = match lo < hi {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match sym_key_lt(edges[mid].domain, domain) {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match sym_key_lt(edges[midpoint].domain, domain) {
                 true -> {
-                    let next_lo: u64 = mid + 1u64;
+                    let next_lo: u64 = midpoint + 1u64;
                     match hi - next_lo < hi - lo {
                         true -> dp_lower_bound_slice(edges, next_lo, hi, domain),
                         false -> lo
                     }
                 },
                 _ ->
-                    match mid - lo < hi - lo {
-                        true -> dp_lower_bound_slice(edges, lo, mid, domain),
+                    match midpoint - lo < hi - lo {
+                        true -> dp_lower_bound_slice(edges, lo, midpoint, domain),
                         false -> lo
                     }
             }
@@ -302,15 +302,15 @@ machine dp_upper_bound_slice(
 {
     let outcome: u64 = match lo < hi {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match sym_key_lt(domain, edges[mid].domain) {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match sym_key_lt(domain, edges[midpoint].domain) {
                 true ->
-                    match mid - lo < hi - lo {
-                        true -> dp_upper_bound_slice(edges, lo, mid, domain),
+                    match midpoint - lo < hi - lo {
+                        true -> dp_upper_bound_slice(edges, lo, midpoint, domain),
                         false -> lo
                     },
                 _ -> {
-                    let next_lo: u64 = mid + 1u64;
+                    let next_lo: u64 = midpoint + 1u64;
                     match hi - next_lo < hi - lo {
                         true -> dp_upper_bound_slice(edges, next_lo, hi, domain),
                         false -> lo

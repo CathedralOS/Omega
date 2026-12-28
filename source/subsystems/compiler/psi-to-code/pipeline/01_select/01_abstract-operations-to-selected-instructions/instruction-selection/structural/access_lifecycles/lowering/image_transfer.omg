@@ -1,6 +1,6 @@
 // Scalar image codec placement and aggregate image chunks.
-use model/lifecycle_model.omg as al;
-use model/resource_profile.omg as rp;
+use model/lifecycle_model.omg;
+use model/resource_profile.omg;
 
 public const PLACEMENT_AT: u8 = 0u8;
 public const PLACEMENT_BITS: u8 = 1u8;
@@ -42,11 +42,11 @@ public data AggregateChunksResult [copy] {
 public machine checked_align_up_u32(
     size: u32,
     alignment: u32
-) -> |al|::OptU32
+) -> |lifecycle_model|::OptU32
     reaches none
 {
-    let outcome: |al|::OptU32 = match alignment == 0u32 {
-        true -> |al|::OptU32 { ok: false, value: 0u32 },
+    let outcome: |lifecycle_model|::OptU32 = match alignment == 0u32 {
+        true -> |lifecycle_model|::OptU32 { ok: false, value: 0u32 },
         false -> {
             let align_u64: u64 = alignment as u64;
             let size_u64: u64 = size as u64;
@@ -55,9 +55,9 @@ public machine checked_align_up_u32(
                 true -> size_u64,
                 false -> size_u64 + (align_u64 - remaining)
             };
-            match aligned <= |al|::U32_MAX_U64 {
-                true -> |al|::OptU32 { ok: true, value: aligned as u32 },
-                false -> |al|::OptU32 { ok: false, value: 0u32 }
+            match aligned <= |lifecycle_model|::U32_MAX_U64 {
+                true -> |lifecycle_model|::OptU32 { ok: true, value: aligned as u32 },
+                false -> |lifecycle_model|::OptU32 { ok: false, value: 0u32 }
             }
         }
     };
@@ -79,9 +79,9 @@ machine validate_bit_fragments_scan(
             let place: LayoutPlacementSpec = placements[index];
             let is_bits: bool8 = place.kind == PLACEMENT_BITS;
             let cw_ok: bool8 = place.container_width >= 1u64 && place.container_width <= 64u64 && (place.container_width & 7u64) == 0u64;
-            let dst_ok: bool8 = place.bit_width <= |rp|::U64_MAX - place.destination_lsb && place.destination_lsb + place.bit_width <= place.container_width;
-            let src_ok: bool8 = place.bit_width <= |rp|::U64_MAX - place.source_lsb && place.source_lsb + place.bit_width <= carrier_bits;
-            match is_bits && cw_ok && dst_ok && src_ok {
+            let destination_ok: bool8 = place.bit_width <= |resource_profile|::U64_MAX - place.destination_lsb && place.destination_lsb + place.bit_width <= place.container_width;
+            let source_ok: bool8 = place.bit_width <= |resource_profile|::U64_MAX - place.source_lsb && place.source_lsb + place.bit_width <= carrier_bits;
+            match is_bits && cw_ok && destination_ok && source_ok {
                 false -> false,
                 true -> validate_bit_fragments_scan(placements, carrier_bits, index + 1u64)
             }
@@ -110,7 +110,7 @@ public machine validate_scalar_image_codec_placement(
             let first: LayoutPlacementSpec = placements[0u64];
             match placements.length == 1u64 && first.kind == PLACEMENT_AT {
                 true ->
-                    match first.byte_offset <= |al|::U32_MAX_U64 {
+                    match first.byte_offset <= |lifecycle_model|::U32_MAX_U64 {
                         false -> ScalarImageCodecResult {
                                 ok: false,
                                 codec_kind: CODEC_BYTES,
@@ -161,12 +161,12 @@ data CopyAtOffsetsResult [copy] {
 
 machine copy_at_offsets(
     placements: @[LayoutPlacementSpec],
-    offsets_out: @mutable [u32],
+    offsets_output: @mutable [u32],
     index: u64,
-    prev_val: u32,
+    previous_value: u32,
     already_sorted: bool8
 ) -> CopyAtOffsetsResult
-    requires placements.length <= offsets_out.length
+    requires placements.length <= offsets_output.length
     requires index <= placements.length
     terminates by placements.length - index
     reaches none
@@ -175,13 +175,13 @@ machine copy_at_offsets(
         true -> CopyAtOffsetsResult { ok: true, already_sorted: already_sorted },
         false -> {
             let place: LayoutPlacementSpec = placements[index];
-            match place.kind == PLACEMENT_AT && place.byte_offset <= |al|::U32_MAX_U64 {
+            match place.kind == PLACEMENT_AT && place.byte_offset <= |lifecycle_model|::U32_MAX_U64 {
                 false -> CopyAtOffsetsResult { ok: false, already_sorted: false },
                 true -> {
-                    let cur_val: u32 = place.byte_offset as u32;
-                    offsets_out[index] = cur_val;
-                    let next_sorted: bool8 = already_sorted && (index == 0u64 || prev_val <= cur_val);
-                    copy_at_offsets(placements, offsets_out, index + 1u64, cur_val, next_sorted)
+                    let current_value: u32 = place.byte_offset as u32;
+                    offsets_output[index] = current_value;
+                    let next_sorted: bool8 = already_sorted && (index == 0u64 || previous_value <= current_value);
+                    copy_at_offsets(placements, offsets_output, index + 1u64, current_value, next_sorted)
                 }
             }
         }
@@ -259,9 +259,9 @@ machine extract_u32(
     match heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let max_val: u32 = values[0u64];
+            let max_value: u32 = values[0u64];
             values[0u64] = values[last_index];
-            values[last_index] = max_val;
+            values[last_index] = max_value;
             sift_down_u32(values, 0u64, last_index);
             extract_u32(values, last_index)
         },
@@ -271,20 +271,20 @@ machine extract_u32(
 
 machine collect_sorted_at_offsets(
     placements: @[LayoutPlacementSpec],
-    offsets_out: @mutable [u32]
+    offsets_output: @mutable [u32]
 ) -> bool8
-    requires placements.length <= offsets_out.length
+    requires placements.length <= offsets_output.length
     reaches none
 {
-    let copied: CopyAtOffsetsResult = copy_at_offsets(placements, offsets_out, 0u64, 0u32, true);
+    let copied: CopyAtOffsetsResult = copy_at_offsets(placements, offsets_output, 0u64, 0u32, true);
     let outcome: bool8 = match copied.ok {
         false -> false,
         true -> {
             let count: u64 = placements.length;
             match !copied.already_sorted && count > 1u64 {
                 true -> {
-                    heapify_u32(offsets_out, count, count / 2u64);
-                    extract_u32(offsets_out, count);
+                    heapify_u32(offsets_output, count, count / 2u64);
+                    extract_u32(offsets_output, count);
                 },
                 false -> {}
             };
@@ -302,10 +302,10 @@ machine fill_array_chunks(
     native_stride: u64,
     destination_stride: u64,
     position: u64,
-    chunks_out: @mutable [ImageChunk]
+    chunks_output: @mutable [ImageChunk]
 ) -> bool8
     requires offset_count <= sorted_offsets.length
-    requires array_length <= chunks_out.length
+    requires array_length <= chunks_output.length
     requires position <= array_length
     terminates by array_length - position
     reaches none
@@ -313,31 +313,40 @@ machine fill_array_chunks(
     let outcome: bool8 = match position == array_length {
         true -> true,
         false -> {
-            let src_opt: |al|::OptU32 = match offset_count == 1u64 && offset_count <= sorted_offsets.length {
+            let source_opt: |lifecycle_model|::OptU32 = match offset_count == 1u64 && offset_count <= sorted_offsets.length {
                 true -> {
-                    let prod: |rp|::OptU64 = |rp|::checked_mul_u64(position, native_stride);
+                    let prod: |resource_profile|::OptU64 = |resource_profile|::checked_mul_u64(position, native_stride);
                     match prod.ok {
-                        false -> |al|::OptU32 { ok: false, value: 0u32 },
-                        true -> |al|::checked_offset_u32(sorted_offsets[0u64], prod.value)
+                        false -> |lifecycle_model|::OptU32 { ok: false, value: 0u32 },
+                        true -> |lifecycle_model|::checked_offset_u32(sorted_offsets[0u64], prod.value)
                     }
                 },
                 false ->
                     match position < offset_count {
-                        true -> |al|::OptU32 { ok: true, value: sorted_offsets[position] },
-                        false -> |al|::OptU32 { ok: false, value: 0u32 }
+                        true -> |lifecycle_model|::OptU32 { ok: true, value: sorted_offsets[position] },
+                        false -> |lifecycle_model|::OptU32 { ok: false, value: 0u32 }
                     }
             };
-            let dst_prod: |rp|::OptU64 = |rp|::checked_mul_u64(position, destination_stride);
-            let dst_ok: bool8 = dst_prod.ok && dst_prod.value <= |al|::U32_MAX_U64;
-            match src_opt.ok && dst_ok {
+            let destination_prod: |resource_profile|::OptU64 = |resource_profile|::checked_mul_u64(position, destination_stride);
+            let destination_ok: bool8 = destination_prod.ok && destination_prod.value <= |lifecycle_model|::U32_MAX_U64;
+            match source_opt.ok && destination_ok {
                 false -> false,
                 true -> {
-                    chunks_out[position] = ImageChunk {
-                        source_offset: src_opt.value,
-                        destination_offset: dst_prod.value as u32,
+                    chunks_output[position] = ImageChunk {
+                        source_offset: source_opt.value,
+                        destination_offset: destination_prod.value as u32,
                         byte_count: element_size
                     };
-                    fill_array_chunks(sorted_offsets, offset_count, array_length, element_size, native_stride, destination_stride, position + 1u64, chunks_out)
+                    fill_array_chunks(
+                        sorted_offsets,
+                        offset_count,
+                        array_length,
+                        element_size,
+                        native_stride,
+                        destination_stride,
+                        position + 1u64,
+                        chunks_output
+                    )
                 }
             }
         }
@@ -370,7 +379,7 @@ public machine plan_aggregate_chunks(
                 true ->
                     match is_fixed_array {
                         false ->
-                            match placements.length == 1u64 && byte_count <= |al|::U32_MAX_U64 && chunks_out.length >= 1u64 {
+                            match placements.length == 1u64 && byte_count <= |lifecycle_model|::U32_MAX_U64 && chunks_out.length >= 1u64 {
                                 false -> AggregateChunksResult { ok: false, count: 0u64 },
                                 true -> {
                                     chunks_out[0u64] = ImageChunk {
@@ -382,18 +391,18 @@ public machine plan_aggregate_chunks(
                                 }
                             },
                         true -> {
-                            let native_stride_opt: |al|::OptU32 = checked_align_up_u32(element_size, element_alignment);
+                            let native_stride_opt: |lifecycle_model|::OptU32 = checked_align_up_u32(element_size, element_alignment);
                             match native_stride_opt.ok {
                                 false -> AggregateChunksResult { ok: false, count: 0u64 },
                                 true -> {
                                     let native_stride: u64 = native_stride_opt.value as u64;
-                                    let dst_stride: u64 = match has_authored_stride {
+                                    let destination_stride: u64 = match has_authored_stride {
                                         true -> authored_stride,
                                         false -> native_stride
                                     };
-                                    let total_prod: |rp|::OptU64 = |rp|::checked_mul_u64(dst_stride, array_length);
+                                    let total_prod: |resource_profile|::OptU64 = |resource_profile|::checked_mul_u64(destination_stride, array_length);
                                     let count_matches: bool8 = placements.length == 1u64 || placements.length == array_length;
-                                    let geom_ok: bool8 = count_matches && dst_stride >= (element_size as u64) && total_prod.ok && total_prod.value == byte_count
+                                    let geom_ok: bool8 = count_matches && destination_stride >= (element_size as u64) && total_prod.ok && total_prod.value == byte_count
                                         && array_length <= chunks_out.length;
                                     match geom_ok {
                                         false -> AggregateChunksResult { ok: false, count: 0u64 },
@@ -404,7 +413,7 @@ public machine plan_aggregate_chunks(
                                                 array_length,
                                                 element_size,
                                                 native_stride,
-                                                dst_stride,
+                                                destination_stride,
                                                 0u64,
                                                 chunks_out
                                             );

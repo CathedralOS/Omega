@@ -1,30 +1,30 @@
 // Unified package entrypoints for Stage 06 storage lifecycle cleanup,
 // touch/effect classification, and owned-cleanup refusal routing.
 
-use cleanup.omg as cln;
-use effects.omg as eff;
+use cleanup.omg;
+use effects.omg;
 use owned_cleanup.omg as owned;
 
 public machine lifecycle_cleanup_write_ends(
     asked: u64,
-    watched: |cln|::BackingPlace,
-    written: |cln|::BackingPlace,
-    segments: @[|cln|::PathSeg]
+    watched: |cleanup|::BackingPlace,
+    written: |cleanup|::BackingPlace,
+    segments: @[|cleanup|::PathSeg]
 ) -> bool8 {
-    |cln|::cleanup_write_ends(asked, watched, written, segments)
+    |cleanup|::cleanup_write_ends(asked, watched, written, segments)
 }
 
 public machine lifecycle_classify_operation_touch(
-    input: |eff|::OperationTouchInput,
+    input: |effects|::OperationTouchInput,
     op_has_invocation: @[bool8]
-) -> |eff|::OperationTouchDecision {
-    |eff|::classify_operation_touch(input, op_has_invocation)
+) -> |effects|::OperationTouchDecision {
+    |effects|::classify_operation_touch(input, op_has_invocation)
 }
 
 public machine lifecycle_classify_cleanup_action_touch(
-    input: |eff|::CleanupActionTouchInput
-) -> |eff|::OperationTouchDecision {
-    |eff|::classify_cleanup_action_touch(input)
+    input: |effects|::CleanupActionTouchInput
+) -> |effects|::OperationTouchDecision {
+    |effects|::classify_cleanup_action_touch(input)
 }
 
 public machine lifecycle_descriptor_graph_refusal_reason(

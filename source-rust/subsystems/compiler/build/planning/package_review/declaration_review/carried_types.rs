@@ -205,15 +205,15 @@ mod tests {
 
     #[test]
     fn carried_types_promotes_private_to_public_and_never_downgrades() {
-        let pkg = PackageKeyIdentity::from_digest([5u8; 32]).unwrap();
+        let package = PackageKeyIdentity::from_digest([5u8; 32]).unwrap();
         let other = PackageKeyIdentity::from_digest([9u8; 32]).unwrap();
         let commitment = PackageSourceConsumptionCommitment::from_retained_digest([3u8; 32]);
         let table = CarriedTypes {
-            suppliers: vec![(pkg, commitment)],
+            suppliers: vec![(package, commitment)],
             uses: RefCell::default(),
         };
         let nominal = PackageReviewNominalIdentity {
-            owner: PackageReviewNominalOwner::Package(pkg),
+            owner: PackageReviewNominalOwner::Package(package),
             path: "mod::Widget".to_owned(),
         };
         table

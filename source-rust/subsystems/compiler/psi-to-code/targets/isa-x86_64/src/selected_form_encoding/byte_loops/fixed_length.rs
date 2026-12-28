@@ -22,46 +22,52 @@ pub struct X86ByteLoopResult {
     pub count_gpr_eliminated: Option<u8>,
 }
 
-fn emit_x86_addr(out: &mut Vec<u8>, reg_field: u8, base: u8, offset: u8) {
-    out.push(modrm(1, reg_field, base));
+fn emit_x86_addr(output_bytes: &mut Vec<u8>, register_field: u8, base: u8, offset: u8) {
+    output_bytes.push(modrm(1, register_field, base));
     if (base & 7) == 4 {
-        out.push(0x24);
+        output_bytes.push(0x24);
     }
-    out.push(offset);
+    output_bytes.push(offset);
 }
 
-fn emit_store_zero_reg(out: &mut Vec<u8>, size: u8, zero_reg: u8, destination: u8, offset: u8) {
+fn emit_store_zero_reg(
+    output_bytes: &mut Vec<u8>,
+    size: u8,
+    zero_register: u8,
+    destination: u8,
+    offset: u8,
+) {
     match size {
         8 => {
-            out.extend([rex64(zero_reg, 0, destination), 0x89]);
-            emit_x86_addr(out, zero_reg, destination, offset);
+            output_bytes.extend([rex64(zero_register, 0, destination), 0x89]);
+            emit_x86_addr(output_bytes, zero_register, destination, offset);
         }
         4 => {
-            let prefix = rex(false, zero_reg, 0, destination);
+            let prefix = rex(false, zero_register, 0, destination);
             if prefix != 0 {
-                out.push(prefix);
+                output_bytes.push(prefix);
             }
-            out.push(0x89);
-            emit_x86_addr(out, zero_reg, destination, offset);
+            output_bytes.push(0x89);
+            emit_x86_addr(output_bytes, zero_register, destination, offset);
         }
         2 => {
-            out.push(0x66);
-            let prefix = rex(false, zero_reg, 0, destination);
+            output_bytes.push(0x66);
+            let prefix = rex(false, zero_register, 0, destination);
             if prefix != 0 {
-                out.push(prefix);
+                output_bytes.push(prefix);
             }
-            out.push(0x89);
-            emit_x86_addr(out, zero_reg, destination, offset);
+            output_bytes.push(0x89);
+            emit_x86_addr(output_bytes, zero_register, destination, offset);
         }
         1 => {
-            let prefix = rex(false, zero_reg, 0, destination);
+            let prefix = rex(false, zero_register, 0, destination);
             if prefix != 0 {
-                out.push(prefix);
-            } else if zero_reg >= 4 {
-                out.push(0x40);
+                output_bytes.push(prefix);
+            } else if zero_register >= 4 {
+                output_bytes.push(0x40);
             }
-            out.push(0x88);
-            emit_x86_addr(out, zero_reg, destination, offset);
+            output_bytes.push(0x88);
+            emit_x86_addr(output_bytes, zero_register, destination, offset);
         }
         _ => unreachable!(),
     }

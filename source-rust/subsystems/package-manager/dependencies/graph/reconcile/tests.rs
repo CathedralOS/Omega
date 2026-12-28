@@ -95,7 +95,9 @@ fn suspended_requests_retain_scope_order_and_shared_custody() {
 fn wide_closure_reaches_the_canonical_subject_with_default_limits() {
     use crate::resolution::graph::CanonicalSourceClosureSubject;
 
-    let names: Vec<_> = (0..1024).map(|i| format!("leaf_{i}")).collect();
+    let names: Vec<_> = (0..1024)
+        .map(|leaf_index| format!("leaf_{leaf_index}"))
+        .collect();
     let paths: Vec<_> = names.iter().map(String::as_str).collect();
     let mut step = begin(source("root", &paths, &[]), Default::default()).unwrap();
     for name in paths {

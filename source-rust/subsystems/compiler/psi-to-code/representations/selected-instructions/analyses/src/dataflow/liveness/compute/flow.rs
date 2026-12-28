@@ -1239,12 +1239,12 @@ impl FunctionFlow {
         if self.compact_virtual {
             let low = block.entry_lo as usize;
             let high = block.entry_hi as usize;
-            let word_idx = (register.0 as usize) >> 6;
-            if word_idx < low || word_idx >= high {
+            let word_index = (register.0 as usize) >> 6;
+            if word_index < low || word_index >= high {
                 return false;
             }
             let base = block_index * self.word_count;
-            (self.virtual_entry_bits[base + word_idx] & (1u64 << (register.0 & 63))) != 0
+            (self.virtual_entry_bits[base + word_index] & (1u64 << (register.0 & 63))) != 0
         } else {
             self.block_virtual_entry(block_index)
                 .binary_search(&register)
@@ -1269,11 +1269,11 @@ impl FunctionFlow {
                     .enumerate()
                 {
                     let mut bits = word;
-                    let base_reg = (low + offset) << 6;
+                    let base_register = (low + offset) << 6;
                     while bits != 0 {
                         let bit = bits.trailing_zeros() as usize;
                         bits &= bits - 1;
-                        visit(VirtualRegisterId((base_reg + bit) as u32));
+                        visit(VirtualRegisterId((base_register + bit) as u32));
                     }
                 }
             }
@@ -1288,7 +1288,7 @@ impl FunctionFlow {
         &self,
         block_index: usize,
         scratch_exit: &mut [u64],
-        scratch_param: &mut [u64],
+        scratch_parameter: &mut [u64],
         mut visit: impl FnMut(VirtualRegisterId),
     ) {
         let block = &self.blocks[block_index];
@@ -1331,19 +1331,19 @@ impl FunctionFlow {
                 } else {
                     let subs = &self.edge_subs[sub_start..sub_end];
                     for &(parameter, _) in subs {
-                        bit_set(scratch_param, parameter.0);
+                        bit_set(scratch_parameter, parameter.0);
                     }
                     for ((destination, &source), &param_w) in scratch_exit[t_lo..t_hi]
                         .iter_mut()
                         .zip(&target_entry[t_lo..t_hi])
-                        .zip(&scratch_param[t_lo..t_hi])
+                        .zip(&scratch_parameter[t_lo..t_hi])
                     {
                         *destination |= source & !param_w;
                     }
                     exit_lo = exit_lo.min(t_lo);
                     exit_hi = exit_hi.max(t_hi);
                     for &(parameter, _) in subs {
-                        scratch_param[parameter.0 as usize / 64] = 0;
+                        scratch_parameter[parameter.0 as usize / 64] = 0;
                     }
                     for &(parameter, argument) in subs {
                         if bit_test(target_entry, parameter.0) {
@@ -1363,11 +1363,11 @@ impl FunctionFlow {
                     continue;
                 }
                 *word = 0;
-                let base_reg = (exit_lo + offset) << 6;
+                let base_register = (exit_lo + offset) << 6;
                 while bits != 0 {
                     let bit = bits.trailing_zeros() as usize;
                     bits &= bits - 1;
-                    visit(VirtualRegisterId((base_reg + bit) as u32));
+                    visit(VirtualRegisterId((base_register + bit) as u32));
                 }
             }
         }

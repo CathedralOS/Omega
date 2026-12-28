@@ -317,7 +317,7 @@ machine copy_u64_slice(
 machine extend_except(
     destination: @mutable [u64],
     source: @[u64],
-    src_base: u64,
+    source_base: u64,
     excluded: @[u64],
     excl_base: u64,
     word_count: u64,
@@ -325,8 +325,8 @@ machine extend_except(
     changed: bool8
 ) -> bool8
     requires word_count <= destination.length
-        && src_base <= source.length
-        && word_count <= source.length - src_base
+        && source_base <= source.length
+        && word_count <= source.length - source_base
         && excl_base <= excluded.length
         && word_count <= excluded.length - excl_base
         && index <= word_count
@@ -336,9 +336,9 @@ machine extend_except(
         false -> changed,
         true -> {
             let previous: u64 = destination[index];
-            let updated: u64 = previous | (source[src_base + index] & (excluded[excl_base + index] ^ 18446744073709551615u64));
+            let updated: u64 = previous | (source[source_base + index] & (excluded[excl_base + index] ^ 18446744073709551615u64));
             destination[index] = updated;
-            extend_except(destination, source, src_base, excluded, excl_base, word_count, index + 1u64, changed || (updated != previous))
+            extend_except(destination, source, source_base, excluded, excl_base, word_count, index + 1u64, changed || (updated != previous))
         }
     };
     outcome
@@ -421,13 +421,13 @@ public machine dag_capacity_admit(
         block_count: u64,
         gpr_limit: u16,
         baseline_vector_limit: u16,
-        reg_count: u64,
+        register_count: u64,
         vector_count: u64,
         rejected: DagCapacityResult
     ) -> DagCapacityResult {
         let is_scalar: bool8 = vector_count == 0u64;
-        let scalar_blocked: bool8 = is_scalar && (target_arch != DAG_ARCH_X86_64 || reg_count > DAG_SCALAR_MAX_REGISTERS || block_count > DAG_SCALAR_MAX_BLOCKS);
-        let below_capacity: bool8 = (is_scalar && reg_count <= (gpr_limit as u64)) || (!is_scalar && vector_count <= (baseline_vector_limit as u64));
+        let scalar_blocked: bool8 = is_scalar && (target_arch != DAG_ARCH_X86_64 || register_count > DAG_SCALAR_MAX_REGISTERS || block_count > DAG_SCALAR_MAX_BLOCKS);
+        let below_capacity: bool8 = (is_scalar && register_count <= (gpr_limit as u64)) || (!is_scalar && vector_count <= (baseline_vector_limit as u64));
         transition scalar_blocked || below_capacity {
             true -> rejected,
             false ->
@@ -709,18 +709,18 @@ public machine dag_compute_block_exits(
             match block_count > DAG_MAX_U64 / word_count || edges.length > DAG_MAX_U64 / word_count {
                 true -> false,
                 false -> {
-                    let block_slab_len: u64 = block_count *| word_count;
-                    let edge_slab_len: u64 = edges.length *| word_count;
-                    match block_slab_len > used_slab.length || block_slab_len > killed_slab.length || block_slab_len > exit_uses_slab.length || block_slab_len > incoming_slab.length
-                            || block_slab_len > outgoing_slab.length || edge_slab_len > edge_params_slab.length {
+                    let block_slab_length: u64 = block_count *| word_count;
+                    let edge_slab_length: u64 = edges.length *| word_count;
+                    match block_slab_length > used_slab.length || block_slab_length > killed_slab.length || block_slab_length > exit_uses_slab.length
+                            || block_slab_length > incoming_slab.length || block_slab_length > outgoing_slab.length || edge_slab_length > edge_params_slab.length {
                         true -> false,
                         false -> {
-                            clear_u64_slice(used_slab, block_slab_len, 0u64);
-                            clear_u64_slice(killed_slab, block_slab_len, 0u64);
-                            clear_u64_slice(exit_uses_slab, block_slab_len, 0u64);
-                            clear_u64_slice(incoming_slab, block_slab_len, 0u64);
-                            clear_u64_slice(outgoing_slab, block_slab_len, 0u64);
-                            clear_u64_slice(edge_params_slab, edge_slab_len, 0u64);
+                            clear_u64_slice(used_slab, block_slab_length, 0u64);
+                            clear_u64_slice(killed_slab, block_slab_length, 0u64);
+                            clear_u64_slice(exit_uses_slab, block_slab_length, 0u64);
+                            clear_u64_slice(incoming_slab, block_slab_length, 0u64);
+                            clear_u64_slice(outgoing_slab, block_slab_length, 0u64);
+                            clear_u64_slice(edge_params_slab, edge_slab_length, 0u64);
                             clear_u64_slice(scratch_zero, word_count, 0u64);
                             let built: bool8 = init_block_transfers(
                                 blocks,
@@ -766,32 +766,36 @@ public machine dag_compute_block_exits(
         slab: @mutable [u64],
         base: u64,
         word_count: u64,
-        edge_regs: @[u32],
+        edge_registers: @[u32],
         start: u64,
         count: u64,
         offset: u64
     )
-        requires base <= slab.length && word_count <= slab.length - base && start <= edge_regs.length && count <= edge_regs.length - start && offset <= count
+        requires base <= slab.length
+            && word_count <= slab.length - base
+            && start <= edge_registers.length
+            && count <= edge_registers.length - start
+            && offset <= count
         terminates by count - offset
     {
         match offset < count {
             false -> {},
             true -> {
-                let reg_id: u64 = edge_regs[start + offset] as u64;
-                let word_index: u64 = reg_id / 64u64;
-                let bit_offset: u64 = reg_id % 64u64;
+                let register_id: u64 = edge_registers[start + offset] as u64;
+                let word_index: u64 = register_id / 64u64;
+                let bit_offset: u64 = register_id % 64u64;
                 match word_index < word_count && base <= DAG_MAX_U64 - word_index {
                     true -> {
                         let slot: u64 = base +| word_index;
                         match slot < slab.length {
                             true -> {
                                 slab[slot] = slab[slot] | (1u64 << bit_offset);
-                                insert_edge_regs(slab, base, word_count, edge_regs, start, count, offset + 1u64)
+                                insert_edge_regs(slab, base, word_count, edge_registers, start, count, offset + 1u64)
                             },
-                            false -> insert_edge_regs(slab, base, word_count, edge_regs, start, count, offset + 1u64)
+                            false -> insert_edge_regs(slab, base, word_count, edge_registers, start, count, offset + 1u64)
                         }
                     },
-                    false -> insert_edge_regs(slab, base, word_count, edge_regs, start, count, offset + 1u64)
+                    false -> insert_edge_regs(slab, base, word_count, edge_registers, start, count, offset + 1u64)
                 }
             }
         };
@@ -803,10 +807,10 @@ public machine dag_compute_block_exits(
         edge_count: u64,
         offset: u64,
         edges: @[DagBlockEdge],
-        edge_regs: @[u32],
+        edge_registers: @[u32],
         word_count: u64,
         used_slab: @mutable [u64],
-        edge_params_slab: @mutable [u64]
+        edge_parameters_slab: @mutable [u64]
     ) -> bool8
         requires block_base <= used_slab.length
             && word_count <= used_slab.length - block_base
@@ -820,30 +824,31 @@ public machine dag_compute_block_exits(
             true -> {
                 let edge_index: u64 = edge_start + offset;
                 let edge: DagBlockEdge = edges[edge_index];
-                let arg_start: u64 = edge.arg_start;
-                let arg_count: u64 = edge.arg_count;
-                let param_start: u64 = edge.param_start;
-                let param_count: u64 = edge.param_count;
+                let argument_start: u64 = edge.arg_start;
+                let argument_count: u64 = edge.arg_count;
+                let parameter_start: u64 = edge.param_start;
+                let parameter_count: u64 = edge.param_count;
                 match word_count > 0u64 && edge_index <= DAG_MAX_U64 / word_count {
                     false -> false,
                     true -> {
-                        let param_base: u64 = edge_index *| word_count;
-                        match arg_start <= edge_regs.length && arg_count <= edge_regs.length - arg_start && param_start <= edge_regs.length && param_count <= edge_regs.length - param_start
-                                && param_base <= edge_params_slab.length && word_count <= edge_params_slab.length - param_base {
+                        let parameter_base: u64 = edge_index *| word_count;
+                        match argument_start <= edge_registers.length && argument_count <= edge_registers.length - argument_start && parameter_start <= edge_registers.length
+                                && parameter_count <= edge_registers.length - parameter_start && parameter_base <= edge_parameters_slab.length
+                                && word_count <= edge_parameters_slab.length - parameter_base {
                             false -> false,
                             true -> {
-                                insert_edge_regs(used_slab, block_base, word_count, edge_regs, arg_start, arg_count, 0u64);
-                                insert_edge_regs(edge_params_slab, param_base, word_count, edge_regs, param_start, param_count, 0u64);
+                                insert_edge_regs(used_slab, block_base, word_count, edge_registers, argument_start, argument_count, 0u64);
+                                insert_edge_regs(edge_parameters_slab, parameter_base, word_count, edge_registers, parameter_start, parameter_count, 0u64);
                                 init_edges_for_block(
                                     block_base,
                                     edge_start,
                                     edge_count,
                                     offset + 1u64,
                                     edges,
-                                    edge_regs,
+                                    edge_registers,
                                     word_count,
                                     used_slab,
-                                    edge_params_slab
+                                    edge_parameters_slab
                                 )
                             }
                         }
@@ -858,12 +863,12 @@ public machine dag_compute_block_exits(
         slab: @mutable [u64],
         base: u64,
         word_count: u64,
-        reg_id: u32
+        register_id: u32
     )
         requires base <= slab.length && word_count <= slab.length - base
     {
-        let word_index: u64 = (reg_id as u64) / 64u64;
-        let bit_offset: u64 = (reg_id as u64) % 64u64;
+        let word_index: u64 = (register_id as u64) / 64u64;
+        let bit_offset: u64 = (register_id as u64) % 64u64;
         let slot: u64 = base +| word_index;
         match word_index < word_count && slot < slab.length {
             true -> {
@@ -878,12 +883,12 @@ public machine dag_compute_block_exits(
         killed_slab: @mutable [u64],
         base: u64,
         word_count: u64,
-        reg_id: u32
+        register_id: u32
     )
         requires base <= used_slab.length && word_count <= used_slab.length - base && base <= killed_slab.length && word_count <= killed_slab.length - base
     {
-        let word_index: u64 = (reg_id as u64) / 64u64;
-        let bit_offset: u64 = (reg_id as u64) % 64u64;
+        let word_index: u64 = (register_id as u64) / 64u64;
+        let bit_offset: u64 = (register_id as u64) % 64u64;
         let slot: u64 = base +| word_index;
         match word_index < word_count && slot < used_slab.length && slot < killed_slab.length {
             true -> {
@@ -928,15 +933,15 @@ public machine dag_compute_block_exits(
 
     machine walk_block_rows_rev(
         rows: @[DagInstruction],
-        inst_start: u64,
+        instruction_start: u64,
         remaining: u64,
         used_slab: @mutable [u64],
         killed_slab: @mutable [u64],
         block_base: u64,
         word_count: u64
     )
-        requires inst_start <= rows.length
-            && remaining <= rows.length - inst_start
+        requires instruction_start <= rows.length
+            && remaining <= rows.length - instruction_start
             && block_base <= used_slab.length
             && word_count <= used_slab.length - block_base
             && block_base <= killed_slab.length
@@ -946,13 +951,13 @@ public machine dag_compute_block_exits(
         match remaining == 0u64 {
             true -> {},
             false -> {
-                let next_rem: u64 = remaining - 1u64;
-                let row_idx: u64 = inst_start +| next_rem;
-                match row_idx < rows.length {
+                let next_remaining: u64 = remaining - 1u64;
+                let row_index: u64 = instruction_start +| next_remaining;
+                match row_index < rows.length {
                     false -> {},
                     true -> {
-                        apply_block_row_transfer(used_slab, killed_slab, block_base, word_count, rows[row_idx]);
-                        walk_block_rows_rev(rows, inst_start, next_rem, used_slab, killed_slab, block_base, word_count)
+                        apply_block_row_transfer(used_slab, killed_slab, block_base, word_count, rows[row_index]);
+                        walk_block_rows_rev(rows, instruction_start, next_remaining, used_slab, killed_slab, block_base, word_count)
                     }
                 }
             }
@@ -961,24 +966,24 @@ public machine dag_compute_block_exits(
 
     machine copy_slab_slice(
         destination: @mutable [u64],
-        dst_base: u64,
+        destination_base: u64,
         source: @[u64],
-        src_base: u64,
+        source_base: u64,
         word_count: u64,
         offset: u64
     )
-        requires dst_base <= destination.length
-            && word_count <= destination.length - dst_base
-            && src_base <= source.length
-            && word_count <= source.length - src_base
+        requires destination_base <= destination.length
+            && word_count <= destination.length - destination_base
+            && source_base <= source.length
+            && word_count <= source.length - source_base
             && offset <= word_count
         terminates by word_count - offset
     {
         match offset < word_count {
             false -> {},
             true -> {
-                destination[dst_base + offset] = source[src_base + offset];
-                copy_slab_slice(destination, dst_base, source, src_base, word_count, offset + 1u64)
+                destination[destination_base + offset] = source[source_base + offset];
+                copy_slab_slice(destination, destination_base, source, source_base, word_count, offset + 1u64)
             }
         };
     }
@@ -986,13 +991,13 @@ public machine dag_compute_block_exits(
     machine init_block_transfers(
         blocks: @[DagBlockInfo],
         edges: @[DagBlockEdge],
-        edge_regs: @[u32],
+        edge_registers: @[u32],
         rows: @[DagInstruction],
         word_count: u64,
         used_slab: @mutable [u64],
         killed_slab: @mutable [u64],
         exit_uses_slab: @mutable [u64],
-        edge_params_slab: @mutable [u64],
+        edge_parameters_slab: @mutable [u64],
         block_index: u64
     ) -> bool8
         requires block_index <=
@@ -1020,10 +1025,10 @@ public machine dag_compute_block_exits(
                                     info.edge_count,
                                     0u64,
                                     edges,
-                                    edge_regs,
+                                    edge_registers,
                                     word_count,
                                     used_slab,
-                                    edge_params_slab
+                                    edge_parameters_slab
                                 );
                                 match edges_ok {
                                     false -> false,
@@ -1034,13 +1039,13 @@ public machine dag_compute_block_exits(
                                         init_block_transfers(
                                             blocks,
                                             edges,
-                                            edge_regs,
+                                            edge_registers,
                                             rows,
                                             word_count,
                                             used_slab,
                                             killed_slab,
                                             exit_uses_slab,
-                                            edge_params_slab,
+                                            edge_parameters_slab,
                                             block_index + 1u64
                                         )
                                     }
@@ -1055,21 +1060,21 @@ public machine dag_compute_block_exits(
     }
 
     machine merge_edge_live(
-        blocks_len: u64,
+        blocks_length: u64,
         edges: @[DagBlockEdge],
         edge_start: u64,
         edge_count: u64,
         offset: u64,
         incoming_slab: @[u64],
-        edge_params_slab: @[u64],
+        edge_parameters_slab: @[u64],
         word_count: u64,
-        live_out: @mutable [u64]
+        live_output: @mutable [u64]
     ) -> bool8
         requires edge_start <= edges.length
             && edge_count <= edges.length - edge_start
             && offset <= edge_count
             && word_count > 0u64
-            && word_count <= live_out.length
+            && word_count <= live_output.length
         terminates by edge_count - offset
     {
         let outcome: bool8 = match offset < edge_count {
@@ -1081,13 +1086,23 @@ public machine dag_compute_block_exits(
                     false -> false,
                     true -> {
                         let target_base: u64 = target_index *| word_count;
-                        let param_base: u64 = edge_index *| word_count;
-                        match target_index < blocks_len && target_base <= incoming_slab.length && word_count <= incoming_slab.length - target_base
-                                && param_base <= edge_params_slab.length && word_count <= edge_params_slab.length - param_base {
+                        let parameter_base: u64 = edge_index *| word_count;
+                        match target_index < blocks_length && target_base <= incoming_slab.length && word_count <= incoming_slab.length - target_base
+                                && parameter_base <= edge_parameters_slab.length && word_count <= edge_parameters_slab.length - parameter_base {
                             false -> false,
                             true -> {
-                                _ = extend_except(live_out, incoming_slab, target_base, edge_params_slab, param_base, word_count, 0u64, false);
-                                merge_edge_live(blocks_len, edges, edge_start, edge_count, offset + 1u64, incoming_slab, edge_params_slab, word_count, live_out)
+                                _ = extend_except(live_output, incoming_slab, target_base, edge_parameters_slab, parameter_base, word_count, 0u64, false);
+                                merge_edge_live(
+                                    blocks_length,
+                                    edges,
+                                    edge_start,
+                                    edge_count,
+                                    offset + 1u64,
+                                    incoming_slab,
+                                    edge_parameters_slab,
+                                    word_count,
+                                    live_output
+                                )
                             }
                         }
                     }
@@ -1106,7 +1121,7 @@ public machine dag_compute_block_exits(
         exit_uses_slab: @[u64],
         incoming_slab: @mutable [u64],
         outgoing_slab: @mutable [u64],
-        edge_params_slab: @[u64],
+        edge_parameters_slab: @[u64],
         scratch_live: @mutable [u64],
         scratch_entry: @mutable [u64],
         scratch_zero: @[u64],
@@ -1146,7 +1161,7 @@ public machine dag_compute_block_exits(
                             info.edge_count,
                             0u64,
                             @incoming_slab[..],
-                            edge_params_slab,
+                            edge_parameters_slab,
                             word_count,
                             scratch_live
                         );
@@ -1168,7 +1183,7 @@ public machine dag_compute_block_exits(
                                     exit_uses_slab,
                                     incoming_slab,
                                     outgoing_slab,
-                                    edge_params_slab,
+                                    edge_parameters_slab,
                                     scratch_live,
                                     scratch_entry,
                                     scratch_zero,
@@ -1194,7 +1209,7 @@ public machine dag_compute_block_exits(
         exit_uses_slab: @[u64],
         incoming_slab: @mutable [u64],
         outgoing_slab: @mutable [u64],
-        edge_params_slab: @[u64],
+        edge_parameters_slab: @[u64],
         scratch_live: @mutable [u64],
         scratch_entry: @mutable [u64],
         scratch_zero: @[u64],
@@ -1227,7 +1242,7 @@ public machine dag_compute_block_exits(
                     exit_uses_slab,
                     incoming_slab,
                     outgoing_slab,
-                    edge_params_slab,
+                    edge_parameters_slab,
                     scratch_live,
                     scratch_entry,
                     scratch_zero,
@@ -1248,7 +1263,7 @@ public machine dag_compute_block_exits(
         exit_uses_slab: @[u64],
         incoming_slab: @mutable [u64],
         outgoing_slab: @mutable [u64],
-        edge_params_slab: @[u64],
+        edge_parameters_slab: @[u64],
         scratch_live: @mutable [u64],
         scratch_entry: @mutable [u64],
         scratch_zero: @[u64],
@@ -1274,7 +1289,7 @@ public machine dag_compute_block_exits(
                     exit_uses_slab,
                     incoming_slab,
                     outgoing_slab,
-                    edge_params_slab,
+                    edge_parameters_slab,
                     scratch_live,
                     scratch_entry,
                     scratch_zero,
@@ -1296,7 +1311,7 @@ public machine dag_compute_block_exits(
                                     exit_uses_slab,
                                     incoming_slab,
                                     outgoing_slab,
-                                    edge_params_slab,
+                                    edge_parameters_slab,
                                     scratch_live,
                                     scratch_entry,
                                     scratch_zero,
@@ -1377,15 +1392,15 @@ public machine dag_compute_demand_order(
         producer: @[u64],
         roots: @mutable [bool8],
         count: u64,
-        reg_id: u32,
+        register_id: u32,
         is_use: bool8
     ) -> u64
         requires count <= roots.length
     {
-        let outcome: u64 = match is_use && reg_id != DAG_NO_REGISTER && (reg_id as u64) < producer.length {
+        let outcome: u64 = match is_use && register_id != DAG_NO_REGISTER && (register_id as u64) < producer.length {
             false -> DAG_NO_INDEX,
             true -> {
-                let parent_index: u64 = producer[reg_id as u64];
+                let parent_index: u64 = producer[register_id as u64];
                 match parent_index < count {
                     false -> DAG_NO_INDEX,
                     true -> {
@@ -1453,11 +1468,11 @@ public machine dag_compute_demand_order(
                     },
                     false -> {}
                 };
-                let out_idx: u64 = row.output_reg as u64;
-                match row.output_is_def && row.output_reg != DAG_NO_REGISTER && out_idx < producer.length {
+                let output_index: u64 = row.output_reg as u64;
+                match row.output_is_def && row.output_reg != DAG_NO_REGISTER && output_index < producer.length {
                     false -> false,
                     true -> {
-                        producer[out_idx] = index;
+                        producer[output_index] = index;
                         build_inputs_and_demand(rows, start, count, producer, inputs0, inputs1, demand, roots, index + 1u64)
                     }
                 }
@@ -1470,54 +1485,54 @@ public machine dag_compute_demand_order(
         inputs0: @[u64],
         inputs1: @[u64],
         count: u64,
-        rank_out: @mutable [u64],
+        rank_output: @mutable [u64],
         dfs_stack: @mutable [DagDfsFrame],
-        stack_len: u64,
+        stack_length: u64,
         next_rank: u64,
         remaining_steps: u64
     ) -> u64
-        requires count <= inputs0.length && count <= inputs1.length && count <= rank_out.length && stack_len <= dfs_stack.length
+        requires count <= inputs0.length && count <= inputs1.length && count <= rank_output.length && stack_length <= dfs_stack.length
         terminates by remaining_steps
     {
-        let outcome: u64 = match stack_len == 0u64 || remaining_steps == 0u64 {
+        let outcome: u64 = match stack_length == 0u64 || remaining_steps == 0u64 {
             true -> next_rank,
             false -> {
-                let top_index: u64 = stack_len - 1u64;
+                let top_index: u64 = stack_length - 1u64;
                 let frame: DagDfsFrame = dfs_stack[top_index];
                 match frame.node_index < count {
                     false -> next_rank,
                     true -> {
-                        match rank_out[frame.node_index] != DAG_NO_INDEX {
-                            true -> walk_postorder(inputs0, inputs1, count, rank_out, dfs_stack, top_index, next_rank, remaining_steps - 1u64),
+                        match rank_output[frame.node_index] != DAG_NO_INDEX {
+                            true -> walk_postorder(inputs0, inputs1, count, rank_output, dfs_stack, top_index, next_rank, remaining_steps - 1u64),
                             false ->
                                 match frame.expanded {
                                     true -> {
-                                        rank_out[frame.node_index] = next_rank;
+                                        rank_output[frame.node_index] = next_rank;
                                         let bumped: u64 = match next_rank < DAG_MAX_U64 {
                                             true -> next_rank + 1u64,
                                             false -> next_rank
                                         };
-                                        walk_postorder(inputs0, inputs1, count, rank_out, dfs_stack, top_index, bumped, remaining_steps - 1u64)
+                                        walk_postorder(inputs0, inputs1, count, rank_output, dfs_stack, top_index, bumped, remaining_steps - 1u64)
                                     },
                                     false -> {
                                         dfs_stack[top_index] = DagDfsFrame { node_index: frame.node_index, expanded: true };
                                         let p1: u64 = inputs1[frame.node_index];
                                         let p0: u64 = inputs0[frame.node_index];
-                                        let len_after_p1: u64 = match p1 < count && stack_len < dfs_stack.length {
+                                        let length_after_p1: u64 = match p1 < count && stack_length < dfs_stack.length {
                                             true -> {
-                                                dfs_stack[stack_len] = DagDfsFrame { node_index: p1, expanded: false };
-                                                stack_len + 1u64
+                                                dfs_stack[stack_length] = DagDfsFrame { node_index: p1, expanded: false };
+                                                stack_length + 1u64
                                             },
-                                            false -> stack_len
+                                            false -> stack_length
                                         };
-                                        let len_after_p0: u64 = match p0 < count && len_after_p1 < dfs_stack.length {
+                                        let length_after_p0: u64 = match p0 < count && length_after_p1 < dfs_stack.length {
                                             true -> {
-                                                dfs_stack[len_after_p1] = DagDfsFrame { node_index: p0, expanded: false };
-                                                len_after_p1 + 1u64
+                                                dfs_stack[length_after_p1] = DagDfsFrame { node_index: p0, expanded: false };
+                                                length_after_p1 + 1u64
                                             },
-                                            false -> len_after_p1
+                                            false -> length_after_p1
                                         };
-                                        walk_postorder(inputs0, inputs1, count, rank_out, dfs_stack, len_after_p0, next_rank, remaining_steps - 1u64)
+                                        walk_postorder(inputs0, inputs1, count, rank_output, dfs_stack, length_after_p0, next_rank, remaining_steps - 1u64)
                                     }
                                 }
                         }
@@ -1533,7 +1548,7 @@ public machine dag_compute_demand_order(
         inputs1: @[u64],
         roots: @[bool8],
         count: u64,
-        rank_out: @mutable [u64],
+        rank_output: @mutable [u64],
         dfs_stack: @mutable [DagDfsFrame],
         root_index: u64,
         next_rank: u64
@@ -1541,7 +1556,7 @@ public machine dag_compute_demand_order(
         requires count <= inputs0.length
             && count <= inputs1.length
             && count <= roots.length
-            && count <= rank_out.length
+            && count <= rank_output.length
             && count <= dfs_stack.length
             && count <= DAG_WIDTH
             && root_index <= count
@@ -1555,10 +1570,10 @@ public machine dag_compute_demand_order(
                     true -> {
                         dfs_stack[0u64] = DagDfsFrame { node_index: root_index, expanded: false };
                         let budget: u64 = (count *| 4u64) +| 4u64;
-                        walk_postorder(inputs0, inputs1, count, rank_out, dfs_stack, 1u64, next_rank, budget)
+                        walk_postorder(inputs0, inputs1, count, rank_output, dfs_stack, 1u64, next_rank, budget)
                     }
                 };
-                assign_ranks_for_roots(inputs0, inputs1, roots, count, rank_out, dfs_stack, root_index + 1u64, updated_rank)
+                assign_ranks_for_roots(inputs0, inputs1, roots, count, rank_output, dfs_stack, root_index + 1u64, updated_rank)
             }
         };
         outcome
@@ -1629,8 +1644,8 @@ public machine dag_plan_window(
             || count > rank_scratch.length || inst_word_count > issued_scratch.length || count > DAG_MAX_U64 / inst_word_count {
         true -> rejected,
         false -> {
-            let req_len: u64 = count *| inst_word_count;
-            match req_len > required_slab.length {
+            let req_length: u64 = count *| inst_word_count;
+            match req_length > required_slab.length {
                 true -> rejected,
                 false -> {
                     let ranked: bool8 = dag_compute_demand_order(
@@ -1650,7 +1665,7 @@ public machine dag_plan_window(
                         true -> {
                             clear_u16_slice(readers_scratch, readers_scratch.length, 0u64);
                             clear_u64_slice(seen_scratch, reg_word_count, 0u64);
-                            clear_u64_slice(required_slab, req_len, 0u64);
+                            clear_u64_slice(required_slab, req_length, 0u64);
                             clear_u64_slice(issued_scratch, inst_word_count, 0u64);
                             let deps_ok: bool8 = build_deps_and_readers(
                                 rows,
@@ -1742,18 +1757,18 @@ public machine dag_plan_window(
 
     machine add_depend_edge(
         required_slab: @mutable [u64],
-        inst_word_count: u64,
+        instruction_word_count: u64,
         child_index: u64,
         parent_index: u64
     )
-        requires inst_word_count > 0u64
+        requires instruction_word_count > 0u64
     {
         let word_index: u64 = parent_index / 64u64;
         let bit_offset: u64 = parent_index % 64u64;
-        match child_index <= DAG_MAX_U64 / inst_word_count && word_index < inst_word_count {
+        match child_index <= DAG_MAX_U64 / instruction_word_count && word_index < instruction_word_count {
             false -> {},
             true -> {
-                let base_slot: u64 = child_index *| inst_word_count;
+                let base_slot: u64 = child_index *| instruction_word_count;
                 match base_slot <= DAG_MAX_U64 - word_index && base_slot + word_index < required_slab.length {
                     true -> {
                         let target_slot: u64 = base_slot + word_index;
@@ -1778,11 +1793,11 @@ public machine dag_plan_window(
             true -> DAG_NO_INDEX,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let row_idx: u64 = start +| offset;
-                match row_idx < rows.length {
+                let row_index: u64 = start +| offset;
+                match row_index < rows.length {
                     false -> DAG_NO_INDEX,
                     true -> {
-                        match (rows[row_idx].clobber_mask & bit_mask) != 0u64 {
+                        match (rows[row_index].clobber_mask & bit_mask) != 0u64 {
                             true -> offset,
                             false -> find_last_clobber_writer(rows, start, bit_mask, offset)
                         }
@@ -1797,13 +1812,13 @@ public machine dag_plan_window(
         rows: @[DagInstruction],
         start: u64,
         count: u64,
-        inst_word_count: u64,
+        instruction_word_count: u64,
         required_slab: @mutable [u64],
         index: u64,
         clobber_mask: u64,
         bit_index: u64
     )
-        requires start <= rows.length && count <= rows.length - start && inst_word_count > 0u64 && bit_index <= 64u64
+        requires start <= rows.length && count <= rows.length - start && instruction_word_count > 0u64 && bit_index <= 64u64
         terminates by 64u64 - bit_index
     {
         match bit_index >= 64u64 || clobber_mask == 0u64 {
@@ -1815,14 +1830,14 @@ public machine dag_plan_window(
                         let last_writer: u64 = find_last_clobber_writer(rows, start, bit_mask, count);
                         match last_writer < count && last_writer != index {
                             true -> {
-                                add_depend_edge(required_slab, inst_word_count, last_writer, index);
+                                add_depend_edge(required_slab, instruction_word_count, last_writer, index);
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                add_clobber_edges(rows, start, count, inst_word_count, required_slab, index, clobber_mask, bit_index + 1u64)
+                add_clobber_edges(rows, start, count, instruction_word_count, required_slab, index, clobber_mask, bit_index + 1u64)
             }
         };
     }
@@ -1830,22 +1845,22 @@ public machine dag_plan_window(
     machine record_reader(
         seen: @mutable [u64],
         readers: @mutable [u16],
-        reg_id: u32,
+        register_id: u32,
         is_use: bool8
     ) -> bool8 {
-        let outcome: bool8 = match !is_use || reg_id == DAG_NO_REGISTER {
+        let outcome: bool8 = match !is_use || register_id == DAG_NO_REGISTER {
             true -> true,
             false -> {
-                let reg_idx: u64 = reg_id as u64;
-                match reg_idx < readers.length {
+                let register_index: u64 = register_id as u64;
+                match register_index < readers.length {
                     false -> false,
                     true -> {
-                        let current_readers: u16 = readers[reg_idx];
+                        let current_readers: u16 = readers[register_index];
                         match current_readers < 65535u16 {
                             false -> false,
                             true -> {
-                                bitset_insert(seen, reg_idx);
-                                readers[reg_idx] = current_readers + 1u16;
+                                bitset_insert(seen, register_index);
+                                readers[register_index] = current_readers + 1u16;
                                 true
                             }
                         }
@@ -1860,7 +1875,7 @@ public machine dag_plan_window(
         rows: @[DagInstruction],
         start: u64,
         count: u64,
-        inst_word_count: u64,
+        instruction_word_count: u64,
         inputs0: @[u64],
         inputs1: @[u64],
         readers: @mutable [u16],
@@ -1871,7 +1886,7 @@ public machine dag_plan_window(
     ) -> bool8
         requires start <= rows.length
             && count <= rows.length - start
-            && inst_word_count > 0u64
+            && instruction_word_count > 0u64
             && count <= inputs0.length
             && count <= inputs1.length
             && index <= count
@@ -1884,13 +1899,13 @@ public machine dag_plan_window(
                 let p1: u64 = inputs1[index];
                 match p0 < count {
                     true -> {
-                        add_depend_edge(required_slab, inst_word_count, index, p0);
+                        add_depend_edge(required_slab, instruction_word_count, index, p0);
                     },
                     false -> {}
                 };
                 match p1 < count {
                     true -> {
-                        add_depend_edge(required_slab, inst_word_count, index, p1);
+                        add_depend_edge(required_slab, instruction_word_count, index, p1);
                     },
                     false -> {}
                 };
@@ -1904,31 +1919,31 @@ public machine dag_plan_window(
                             true -> false,
                             false -> {
                                 bitset_insert(seen, row.output_reg as u64);
-                                let next_prev_load: u64 = match is_dag_load_kind(row.kind) {
+                                let next_previous_load: u64 = match is_dag_load_kind(row.kind) {
                                     false -> previous_load,
                                     true -> {
                                         match previous_load < count {
                                             true -> {
-                                                add_depend_edge(required_slab, inst_word_count, index, previous_load);
+                                                add_depend_edge(required_slab, instruction_word_count, index, previous_load);
                                             },
                                             false -> {}
                                         };
                                         index
                                     }
                                 };
-                                add_clobber_edges(rows, start, count, inst_word_count, required_slab, index, row.clobber_mask, 0u64);
+                                add_clobber_edges(rows, start, count, instruction_word_count, required_slab, index, row.clobber_mask, 0u64);
                                 build_deps_and_readers(
                                     rows,
                                     start,
                                     count,
-                                    inst_word_count,
+                                    instruction_word_count,
                                     inputs0,
                                     inputs1,
                                     readers,
                                     seen,
                                     required_slab,
                                     index + 1u64,
-                                    next_prev_load
+                                    next_previous_load
                                 )
                             }
                         }
@@ -1943,21 +1958,21 @@ public machine dag_plan_window(
         required_slab: @[u64],
         req_base: u64,
         issued: @[u64],
-        inst_word_count: u64,
+        instruction_word_count: u64,
         offset: u64
     ) -> bool8
         requires req_base <= required_slab.length
-            && inst_word_count <= required_slab.length - req_base
-            && inst_word_count <= issued.length
-            && offset <= inst_word_count
-        terminates by inst_word_count - offset
+            && instruction_word_count <= required_slab.length - req_base
+            && instruction_word_count <= issued.length
+            && offset <= instruction_word_count
+        terminates by instruction_word_count - offset
     {
-        let outcome: bool8 = match offset < inst_word_count {
+        let outcome: bool8 = match offset < instruction_word_count {
             false -> true,
             true ->
                 match (required_slab[req_base + offset] & (issued[offset] ^ 18446744073709551615u64)) == 0u64 {
                     false -> false,
-                    true -> node_is_ready(required_slab, req_base, issued, inst_word_count, offset + 1u64)
+                    true -> node_is_ready(required_slab, req_base, issued, instruction_word_count, offset + 1u64)
                 }
         };
         outcome
@@ -1965,7 +1980,7 @@ public machine dag_plan_window(
 
     machine compute_pick_key(
         row: DagInstruction,
-        live_out: @[u64],
+        live_output: @[u64],
         bank: @[u64],
         readers: @[u16],
         demand_rank: u64,
@@ -1978,19 +1993,19 @@ public machine dag_plan_window(
             true -> 2u16,
             false -> 1u16
         };
-        let kill0: i32 = match has_in0 && bitset_contains(bank, row.input0_reg as u64) && !bitset_contains(live_out, row.input0_reg as u64) && (row.input0_reg as u64) < readers.length
-                && readers[row.input0_reg as u64] == uses_of_in0 {
+        let kill0: i32 = match has_in0 && bitset_contains(bank, row.input0_reg as u64) && !bitset_contains(live_output, row.input0_reg as u64)
+                && (row.input0_reg as u64) < readers.length && readers[row.input0_reg as u64] == uses_of_in0 {
             true -> 1i32,
             false -> 0i32
         };
-        let kill1: i32 = match has_in1 && !same_inputs && bitset_contains(bank, row.input1_reg as u64) && !bitset_contains(live_out, row.input1_reg as u64)
+        let kill1: i32 = match has_in1 && !same_inputs && bitset_contains(bank, row.input1_reg as u64) && !bitset_contains(live_output, row.input1_reg as u64)
                 && (row.input1_reg as u64) < readers.length && readers[row.input1_reg as u64] == 1u16 {
             true -> 1i32,
             false -> 0i32
         };
         let killed: i32 = kill0 + kill1;
         let produced: i32 = match row.output_is_def && row.output_reg != DAG_NO_REGISTER && bitset_contains(bank, row.output_reg as u64) && (bitset_contains(
-                live_out,
+                live_output,
                 row.output_reg as u64
             ) || ((row.output_reg as u64) < readers.length && readers[row.output_reg as u64] != 0u16)) {
             true -> 1i32,
@@ -2008,14 +2023,14 @@ public machine dag_plan_window(
         rows: @[DagInstruction],
         start: u64,
         count: u64,
-        inst_word_count: u64,
-        live_out: @[u64],
+        instruction_word_count: u64,
+        live_output: @[u64],
         bank: @[u64],
         rank: @[u64],
         readers: @[u16],
         required_slab: @[u64],
         pending: @[u64],
-        pending_len: u64,
+        pending_length: u64,
         issued: @[u64],
         slot: u64,
         found_any: bool8,
@@ -2025,14 +2040,14 @@ public machine dag_plan_window(
     ) -> DagPickResult
         requires start <= rows.length
             && count <= rows.length - start
-            && inst_word_count > 0u64
+            && instruction_word_count > 0u64
             && count <= rank.length
-            && pending_len <= pending.length
-            && inst_word_count <= issued.length
-            && slot <= pending_len
-        terminates by pending_len - slot
+            && pending_length <= pending.length
+            && instruction_word_count <= issued.length
+            && slot <= pending_length
+        terminates by pending_length - slot
     {
-        let outcome: DagPickResult = match slot < pending_len {
+        let outcome: DagPickResult = match slot < pending_length {
             false -> DagPickResult {
                     found: found_any,
                     pending_slot: best_slot,
@@ -2040,29 +2055,29 @@ public machine dag_plan_window(
                 },
             true -> {
                 let candidate: u64 = pending[slot];
-                let req_base: u64 = match candidate <= DAG_MAX_U64 / inst_word_count {
-                    true -> candidate *| inst_word_count,
+                let req_base: u64 = match candidate <= DAG_MAX_U64 / instruction_word_count {
+                    true -> candidate *| instruction_word_count,
                     false -> required_slab.length
                 };
-                let is_ready: bool8 = candidate < count && req_base <= required_slab.length && inst_word_count <= required_slab.length - req_base
-                    && node_is_ready(required_slab, req_base, issued, inst_word_count, 0u64);
+                let is_ready: bool8 = candidate < count && req_base <= required_slab.length && instruction_word_count <= required_slab.length - req_base
+                    && node_is_ready(required_slab, req_base, issued, instruction_word_count, 0u64);
                 let next_key: DagPickKey = match is_ready {
                     false -> best_key,
-                    true -> compute_pick_key(rows[start + candidate], live_out, bank, readers, rank[candidate], candidate)
+                    true -> compute_pick_key(rows[start + candidate], live_output, bank, readers, rank[candidate], candidate)
                 };
                 let take: bool8 = is_ready && (!found_any || pick_key_better(next_key, best_key));
                 find_best_ready(
                     rows,
                     start,
                     count,
-                    inst_word_count,
-                    live_out,
+                    instruction_word_count,
+                    live_output,
                     bank,
                     rank,
                     readers,
                     required_slab,
                     pending,
-                    pending_len,
+                    pending_length,
                     issued,
                     slot + 1u64,
                     found_any || take,
@@ -2086,12 +2101,12 @@ public machine dag_plan_window(
 
     machine decrement_reader(
         readers: @mutable [u16],
-        reg_id: u32,
+        register_id: u32,
         is_use: bool8
     ) {
-        match is_use && reg_id != DAG_NO_REGISTER && (reg_id as u64) < readers.length && readers[reg_id as u64] > 0u16 {
+        match is_use && register_id != DAG_NO_REGISTER && (register_id as u64) < readers.length && readers[register_id as u64] > 0u16 {
             true -> {
-                readers[reg_id as u64] = readers[reg_id as u64] - 1u16;
+                readers[register_id as u64] = readers[register_id as u64] - 1u16;
             },
             false -> {}
         };
@@ -2101,29 +2116,29 @@ public machine dag_plan_window(
         rows: @[DagInstruction],
         start: u64,
         count: u64,
-        inst_word_count: u64,
-        live_out: @[u64],
+        instruction_word_count: u64,
+        live_output: @[u64],
         bank: @[u64],
         rank: @[u64],
         readers: @mutable [u16],
         required_slab: @[u64],
         pending: @mutable [u64],
         issued: @mutable [u64],
-        order_out: @mutable [u64],
-        pending_len: u64,
+        order_output: @mutable [u64],
+        pending_length: u64,
         emitted: u64
     ) -> bool8
         requires start <= rows.length
             && count <= rows.length - start
-            && inst_word_count > 0u64
+            && instruction_word_count > 0u64
             && count <= rank.length
-            && pending_len <= pending.length
-            && inst_word_count <= issued.length
-            && count <= order_out.length
+            && pending_length <= pending.length
+            && instruction_word_count <= issued.length
+            && count <= order_output.length
             && emitted <= count
-        terminates by pending_len
+        terminates by pending_length
     {
-        let outcome: bool8 = match pending_len == 0u64 {
+        let outcome: bool8 = match pending_length == 0u64 {
             true -> true,
             false -> {
                 let dummy_key: DagPickKey = DagPickKey {
@@ -2136,14 +2151,14 @@ public machine dag_plan_window(
                     rows,
                     start,
                     count,
-                    inst_word_count,
-                    live_out,
+                    instruction_word_count,
+                    live_output,
                     bank,
                     rank,
                     @readers[..],
                     required_slab,
                     @pending[..],
-                    pending_len,
+                    pending_length,
                     @issued[..],
                     0u64,
                     false,
@@ -2151,7 +2166,7 @@ public machine dag_plan_window(
                     0u64,
                     dummy_key
                 );
-                match picked.found && picked.chosen_node < count && picked.pending_slot < pending_len && emitted < count {
+                match picked.found && picked.chosen_node < count && picked.pending_slot < pending_length && emitted < count {
                     false -> false,
                     true -> {
                         let chosen_row: DagInstruction = rows[start + picked.chosen_node];
@@ -2168,22 +2183,22 @@ public machine dag_plan_window(
                             false -> {}
                         };
                         bitset_insert(issued, picked.chosen_node);
-                        let last_slot: u64 = pending_len - 1u64;
+                        let last_slot: u64 = pending_length - 1u64;
                         pending[picked.pending_slot] = pending[last_slot];
-                        order_out[emitted] = picked.chosen_node;
+                        order_output[emitted] = picked.chosen_node;
                         schedule_loop(
                             rows,
                             start,
                             count,
-                            inst_word_count,
-                            live_out,
+                            instruction_word_count,
+                            live_output,
                             bank,
                             rank,
                             readers,
                             required_slab,
                             pending,
                             issued,
-                            order_out,
+                            order_output,
                             last_slot,
                             emitted + 1u64
                         )
@@ -2232,19 +2247,19 @@ public machine dag_apply_window_permutation(
 
     machine find_position(
         originals: @[u64],
-        start_pos: u64,
+        start_position: u64,
         count: u64,
         target: u64
     ) -> u64
-        requires count <= originals.length && start_pos <= count
-        terminates by count - start_pos
+        requires count <= originals.length && start_position <= count
+        terminates by count - start_position
     {
-        let outcome: u64 = match start_pos < count {
+        let outcome: u64 = match start_position < count {
             false -> count,
             true ->
-                match originals[start_pos] == target {
-                    true -> start_pos,
-                    false -> find_position(originals, start_pos + 1u64, count, target)
+                match originals[start_position] == target {
+                    true -> start_position,
+                    false -> find_position(originals, start_position + 1u64, count, target)
                 }
         };
         outcome
@@ -2264,16 +2279,16 @@ public machine dag_apply_window_permutation(
         let outcome: bool8 = match rank < count {
             false -> true,
             true -> {
-                let source_pos: u64 = find_position(@originals[..], rank, count, order[rank]);
-                match source_pos < count {
+                let source_position: u64 = find_position(@originals[..], rank, count, order[rank]);
+                match source_position < count {
                     false -> false,
                     true -> {
-                        let tmp_orig: u64 = originals[rank];
-                        originals[rank] = originals[source_pos];
-                        originals[source_pos] = tmp_orig;
-                        let tmp_row: DagInstruction = rows[start + rank];
-                        rows[start + rank] = rows[start + source_pos];
-                        rows[start + source_pos] = tmp_row;
+                        let temporary_original: u64 = originals[rank];
+                        originals[rank] = originals[source_position];
+                        originals[source_position] = temporary_original;
+                        let temporary_row: DagInstruction = rows[start + rank];
+                        rows[start + rank] = rows[start + source_position];
+                        rows[start + source_position] = temporary_row;
                         apply_swaps(rows, start, count, order, originals, rank + 1u64)
                     }
                 }
@@ -2317,19 +2332,19 @@ public machine dag_collect_edge_transfer_args(
     outcome
 
     machine scan_span(
-        edge_regs: @[u32],
+        edge_registers: @[u32],
         edge_roles: @[u8],
         start: u64,
         count: u64,
         offset: u64,
         word_count: u64,
-        out_bits: @mutable [u64]
+        output_bits: @mutable [u64]
     ) -> bool8
-        requires edge_regs.length == edge_roles.length
-            && start <= edge_regs.length
-            && count <= edge_regs.length - start
+        requires edge_registers.length == edge_roles.length
+            && start <= edge_registers.length
+            && count <= edge_registers.length - start
             && offset <= count
-            && word_count <= out_bits.length
+            && word_count <= output_bits.length
         terminates by count - offset
     {
         let outcome: bool8 = match offset < count {
@@ -2340,15 +2355,15 @@ public machine dag_collect_edge_transfer_args(
                     false -> false,
                     true ->
                         match role == DAG_EDGE_ROLE_ARGUMENT || role == DAG_EDGE_ROLE_CASE {
-                            false -> scan_span(edge_regs, edge_roles, start, count, offset + 1u64, word_count, out_bits),
+                            false -> scan_span(edge_registers, edge_roles, start, count, offset + 1u64, word_count, output_bits),
                             true -> {
-                                let reg_id: u64 = edge_regs[start + offset] as u64;
-                                let word_index: u64 = reg_id / 64u64;
-                                match word_index < word_count && word_index < out_bits.length {
+                                let register_id: u64 = edge_registers[start + offset] as u64;
+                                let word_index: u64 = register_id / 64u64;
+                                match word_index < word_count && word_index < output_bits.length {
                                     false -> false,
                                     true -> {
-                                        bitset_insert(out_bits, reg_id);
-                                        scan_span(edge_regs, edge_roles, start, count, offset + 1u64, word_count, out_bits)
+                                        bitset_insert(output_bits, register_id);
+                                        scan_span(edge_registers, edge_roles, start, count, offset + 1u64, word_count, output_bits)
                                     }
                                 }
                             }
@@ -2361,25 +2376,25 @@ public machine dag_collect_edge_transfer_args(
 
     machine scan_edges(
         edges: @[DagBlockEdge],
-        edge_regs: @[u32],
+        edge_registers: @[u32],
         edge_roles: @[u8],
         word_count: u64,
-        out_bits: @mutable [u64],
+        output_bits: @mutable [u64],
         edge_index: u64
     ) -> bool8
-        requires edge_regs.length == edge_roles.length && word_count <= out_bits.length && edge_index <= edges.length
+        requires edge_registers.length == edge_roles.length && word_count <= output_bits.length && edge_index <= edges.length
         terminates by edges.length - edge_index
     {
         let outcome: bool8 = match edge_index < edges.length {
             false -> true,
             true -> {
                 let edge: DagBlockEdge = edges[edge_index];
-                match edge.arg_start <= edge_regs.length && edge.arg_count <= edge_regs.length - edge.arg_start {
+                match edge.arg_start <= edge_registers.length && edge.arg_count <= edge_registers.length - edge.arg_start {
                     false -> false,
                     true ->
-                        match scan_span(edge_regs, edge_roles, edge.arg_start, edge.arg_count, 0u64, word_count, out_bits) {
+                        match scan_span(edge_registers, edge_roles, edge.arg_start, edge.arg_count, 0u64, word_count, output_bits) {
                             false -> false,
-                            true -> scan_edges(edges, edge_regs, edge_roles, word_count, out_bits, edge_index + 1u64)
+                            true -> scan_edges(edges, edge_registers, edge_roles, word_count, output_bits, edge_index + 1u64)
                         }
                 }
             }
@@ -2415,7 +2430,7 @@ public machine dag_find_movable_window_start(
         cursor: u64,
         end_index: u64,
         width: u64,
-        edge_transfer_args: @[u64]
+        edge_transfer_arguments: @[u64]
     ) -> u64
         requires end_index <= rows.length && cursor <= end_index
         ensures result <= end_index
@@ -2424,10 +2439,10 @@ public machine dag_find_movable_window_start(
         let outcome: u64 = match cursor == 0u64 || end_index - cursor >= width {
             true -> cursor,
             false -> {
-                let prev: DagInstruction = rows[cursor - 1u64];
-                match is_dag_movable_instruction(prev) && !dag_instruction_defines_edge_transfer_arg(prev, edge_transfer_args) {
+                let previous: DagInstruction = rows[cursor - 1u64];
+                match is_dag_movable_instruction(previous) && !dag_instruction_defines_edge_transfer_arg(previous, edge_transfer_arguments) {
                     false -> cursor,
-                    true -> walk_back(rows, cursor - 1u64, end_index, width, edge_transfer_args)
+                    true -> walk_back(rows, cursor - 1u64, end_index, width, edge_transfer_arguments)
                 }
             }
         };

@@ -8,8 +8,8 @@
 // backed by growable OS-page `DynamicBuffer<T>` arenas (zero inline `[T; MAX_*]`
 // arrays, ~52 KiB initial footprint, unbounded growth on demand).
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages;
@@ -129,7 +129,7 @@ public data CheckedCall [copy] {
 
 public data CheckedCalls [linear] {
     count: u64;
-    edges: |dyn|::DynamicBuffer<CheckedCall>;
+    edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>;
 }
 
 public data ValueExtent [copy] {
@@ -220,29 +220,29 @@ data SparseProgressEntry [copy] {
 public data SparseFactTable [linear] {
     count: u64;
     overflowed: bool8;
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseFactEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseFactEntry>;
 }
 
 public data SparseU32MoveTable [linear] {
     count: u64;
     overflowed: bool8;
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseU32Entry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseU32Entry>;
 }
 
 public data SparseWideRangeTable [linear] {
     count: u64;
     overflowed: bool8;
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseWideRangeEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseWideRangeEntry>;
 }
 
 public data SparseProgressCallTable [linear] {
     count: u64;
     overflowed: bool8;
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseProgressEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseProgressEntry>;
 }
 
 public data CheckedProgramVerdict [linear] {
@@ -254,7 +254,7 @@ public data CheckedProgramVerdict [linear] {
     discharged_obligations: u32;
     unproved_obligations: u64;
     exposed_values: ValueExtent;
-    value_rows: |dyn|::DynamicBuffer<PackedValueRow>;
+    value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>;
     wide_ranges: SparseWideRangeTable;
     sparse_facts: SparseFactTable;
     moved_into_argument: SparseU32MoveTable;
@@ -264,7 +264,7 @@ public data CheckedProgramVerdict [linear] {
     // Per-machine unsafe atom bitmasks packed into one byte:
     // low 4 bits = direct, high 4 bits = transitive.
     machine_unsafe_atoms_count: u32;
-    machine_unsafe_atoms_packed: |dyn|::DynamicBuffer<u8>;
+    machine_unsafe_atoms_packed: |dynamic_buffer|::DynamicBuffer<u8>;
     refusal: CheckRefusal;
 }
 
@@ -295,17 +295,17 @@ data SparseProgressCreateOutcome {
 
 machine create_sparse_fact_table(
 ) -> SparseFactCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseFactCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseFactCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } ->
-            match |dyn|::allocate::<SparseFactEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseFactCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseFactCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } ->
+            match |dynamic_buffer|::allocate::<SparseFactEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseFactCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseFactCreateOutcome::Ok {
                         table: SparseFactTable {
                             count: 0u64,
@@ -322,26 +322,26 @@ machine create_sparse_fact_table(
 machine release_sparse_fact_table(
     table: SparseFactTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { count as _, overflowed as _, buckets, entries } = move table;
-    |dyn|::release::<SparseFactEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseFactEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine create_sparse_u32_table(
 ) -> SparseU32CreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseU32CreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseU32CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } ->
-            match |dyn|::allocate::<SparseU32Entry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseU32CreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseU32CreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } ->
+            match |dynamic_buffer|::allocate::<SparseU32Entry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseU32CreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseU32CreateOutcome::Ok {
                         table: SparseU32MoveTable {
                             count: 0u64,
@@ -358,26 +358,26 @@ machine create_sparse_u32_table(
 machine release_sparse_u32_table(
     table: SparseU32MoveTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { count as _, overflowed as _, buckets, entries } = move table;
-    |dyn|::release::<SparseU32Entry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseU32Entry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine create_sparse_wide_table(
 ) -> SparseWideCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseWideCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseWideCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } ->
-            match |dyn|::allocate::<SparseWideRangeEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseWideCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseWideCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } ->
+            match |dynamic_buffer|::allocate::<SparseWideRangeEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseWideCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseWideCreateOutcome::Ok {
                         table: SparseWideRangeTable {
                             count: 0u64,
@@ -394,26 +394,26 @@ machine create_sparse_wide_table(
 machine release_sparse_wide_table(
     table: SparseWideRangeTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { count as _, overflowed as _, buckets, entries } = move table;
-    |dyn|::release::<SparseWideRangeEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseWideRangeEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine create_sparse_progress_table(
 ) -> SparseProgressCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseProgressCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseProgressCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } ->
-            match |dyn|::allocate::<SparseProgressEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseProgressCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseProgressCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } ->
+            match |dynamic_buffer|::allocate::<SparseProgressEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseProgressCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseProgressCreateOutcome::Ok {
                         table: SparseProgressCallTable {
                             count: 0u64,
@@ -430,31 +430,31 @@ machine create_sparse_progress_table(
 machine release_sparse_progress_table(
     table: SparseProgressCallTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { count as _, overflowed as _, buckets, entries } = move table;
-    |dyn|::release::<SparseProgressEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseProgressEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 public machine verdict_create(
 ) -> VerdictCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: VerdictCreateOutcome = match |dyn|::allocate::<PackedValueRow>(0u64) {
-        |dyn|::CreateOutcome::Failed -> VerdictCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as value_rows } -> alloc_step_1(move value_rows)
+    let outcome: VerdictCreateOutcome = match |dynamic_buffer|::allocate::<PackedValueRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> VerdictCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as value_rows } -> alloc_step_1(move value_rows)
     };
     outcome
 
     machine alloc_step_1(
-        value_rows: |dyn|::DynamicBuffer<PackedValueRow>
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>
     ) -> VerdictCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: VerdictCreateOutcome = match create_sparse_wide_table() {
             SparseWideCreateOutcome::Failed -> {
-                |dyn|::release::<PackedValueRow>(move value_rows);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
                 VerdictCreateOutcome::Failed
             },
             SparseWideCreateOutcome::Ok { table as wide_ranges } -> alloc_step_2(move value_rows, move wide_ranges)
@@ -463,15 +463,15 @@ public machine verdict_create(
     }
 
     machine alloc_step_2(
-        value_rows: |dyn|::DynamicBuffer<PackedValueRow>,
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
         wide_ranges: SparseWideRangeTable
     ) -> VerdictCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: VerdictCreateOutcome = match create_sparse_fact_table() {
             SparseFactCreateOutcome::Failed -> {
                 release_sparse_wide_table(move wide_ranges);
-                |dyn|::release::<PackedValueRow>(move value_rows);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
                 VerdictCreateOutcome::Failed
             },
             SparseFactCreateOutcome::Ok { table as sparse_facts } -> alloc_step_3(move value_rows, move wide_ranges, move sparse_facts)
@@ -480,17 +480,17 @@ public machine verdict_create(
     }
 
     machine alloc_step_3(
-        value_rows: |dyn|::DynamicBuffer<PackedValueRow>,
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable
     ) -> VerdictCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: VerdictCreateOutcome = match create_sparse_u32_table() {
             SparseU32CreateOutcome::Failed -> {
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
-                |dyn|::release::<PackedValueRow>(move value_rows);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
                 VerdictCreateOutcome::Failed
             },
             SparseU32CreateOutcome::Ok { table as moved_into_argument } ->
@@ -500,19 +500,19 @@ public machine verdict_create(
     }
 
     machine alloc_step_4(
-        value_rows: |dyn|::DynamicBuffer<PackedValueRow>,
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable
     ) -> VerdictCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: VerdictCreateOutcome = match create_sparse_u32_table() {
             SparseU32CreateOutcome::Failed -> {
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
-                |dyn|::release::<PackedValueRow>(move value_rows);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
                 VerdictCreateOutcome::Failed
             },
             SparseU32CreateOutcome::Ok { table as payload_case } ->
@@ -522,47 +522,47 @@ public machine verdict_create(
     }
 
     machine alloc_step_5(
-        value_rows: |dyn|::DynamicBuffer<PackedValueRow>,
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable,
         payload_case: SparseU32MoveTable
     ) -> VerdictCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: VerdictCreateOutcome = match |dyn|::allocate::<CheckedCall>(0u64) {
-            |dyn|::CreateOutcome::Failed -> {
+        let outcome: VerdictCreateOutcome = match |dynamic_buffer|::allocate::<CheckedCall>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
                 release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
-                |dyn|::release::<PackedValueRow>(move value_rows);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
                 VerdictCreateOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as call_edges } ->
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as call_edges } ->
                 alloc_step_6(move value_rows, move wide_ranges, move sparse_facts, move moved_into_argument, move payload_case, move call_edges)
         };
         outcome
     }
 
     machine alloc_step_6(
-        value_rows: |dyn|::DynamicBuffer<PackedValueRow>,
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable,
         payload_case: SparseU32MoveTable,
-        call_edges: |dyn|::DynamicBuffer<CheckedCall>
+        call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>
     ) -> VerdictCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: VerdictCreateOutcome = match create_sparse_progress_table() {
             SparseProgressCreateOutcome::Failed -> {
-                |dyn|::release::<CheckedCall>(move call_edges);
+                |dynamic_buffer|::release::<CheckedCall>(move call_edges);
                 release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
-                |dyn|::release::<PackedValueRow>(move value_rows);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
                 VerdictCreateOutcome::Failed
             },
             SparseProgressCreateOutcome::Ok { table as progress_calls } ->
@@ -580,28 +580,28 @@ public machine verdict_create(
     }
 
     machine alloc_step_7(
-        value_rows: |dyn|::DynamicBuffer<PackedValueRow>,
+        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable,
         payload_case: SparseU32MoveTable,
-        call_edges: |dyn|::DynamicBuffer<CheckedCall>,
+        call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>,
         progress_calls: SparseProgressCallTable
     ) -> VerdictCreateOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: VerdictCreateOutcome = match |dyn|::allocate::<u8>(0u64) {
-            |dyn|::CreateOutcome::Failed -> {
+        let outcome: VerdictCreateOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
                 release_sparse_progress_table(move progress_calls);
-                |dyn|::release::<CheckedCall>(move call_edges);
+                |dynamic_buffer|::release::<CheckedCall>(move call_edges);
                 release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
-                |dyn|::release::<PackedValueRow>(move value_rows);
+                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
                 VerdictCreateOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as machine_unsafe_atoms_packed } ->
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_unsafe_atoms_packed } ->
                 VerdictCreateOutcome::Ok {
                     verdict: CheckedProgramVerdict {
                         initialized: false,
@@ -639,7 +639,7 @@ public machine verdict_create(
 public machine verdict_release(
     verdict: CheckedProgramVerdict
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         initialized as _,
@@ -661,15 +661,15 @@ public machine verdict_release(
         machine_unsafe_atoms_packed,
         refusal as _
     } = move verdict;
-    |dyn|::release::<u8>(move machine_unsafe_atoms_packed);
+    |dynamic_buffer|::release::<u8>(move machine_unsafe_atoms_packed);
     release_sparse_progress_table(move progress_calls);
     let { count as _, edges as call_edges } = move calls;
-    |dyn|::release::<CheckedCall>(move call_edges);
+    |dynamic_buffer|::release::<CheckedCall>(move call_edges);
     release_sparse_u32_table(move payload_case);
     release_sparse_u32_table(move moved_into_argument);
     release_sparse_fact_table(move sparse_facts);
     release_sparse_wide_table(move wide_ranges);
-    |dyn|::release::<PackedValueRow>(move value_rows);
+    |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
 }
 
 public machine is_ok(
@@ -719,7 +719,7 @@ public machine exact_arithmetic_proved_len(
 ) -> u64
     reaches none
 {
-    |dyn|::len::<PackedValueRow>(@verdict.value_rows)
+    |dynamic_buffer|::len::<PackedValueRow>(@verdict.value_rows)
 }
 
 public machine exact_arithmetic_proved_at(
@@ -728,7 +728,7 @@ public machine exact_arithmetic_proved_at(
 ) -> bool8
     reaches none
 {
-    let rows: @[PackedValueRow] = |dyn|::as_slice::<PackedValueRow>(@verdict.value_rows);
+    let rows: @[PackedValueRow] = |dynamic_buffer|::as_slice::<PackedValueRow>(@verdict.value_rows);
     slot < rows.length && rows[slot].exact_arithmetic_proved
 }
 
@@ -737,19 +737,19 @@ public machine set_exact_arithmetic_proved(
     slot: u64,
     value: bool8
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let current_len: u64 = |dyn|::len::<PackedValueRow>(@verdict.value_rows);
-    match !value && slot >= current_len {
+    let current_length: u64 = |dynamic_buffer|::len::<PackedValueRow>(@verdict.value_rows);
+    match !value && slot >= current_length {
         true -> {},
         false -> {
             match slot == 18446744073709551615u64 {
                 true -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
                 false -> {
-                    match |dyn|::ensure_len_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, slot + 1u64) {
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, slot + 1u64) {
                         false -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
                         true -> {
-                            let rows: @mutable [PackedValueRow] = |dyn|::as_mut_slice::<PackedValueRow>(@mutable verdict.value_rows);
+                            let rows: @mutable [PackedValueRow] = |dynamic_buffer|::as_mut_slice::<PackedValueRow>(@mutable verdict.value_rows);
                             match slot < rows.length {
                                 true -> {
                                     rows[slot].exact_arithmetic_proved = value;
@@ -770,7 +770,7 @@ public machine checked_call_at(
 ) -> CheckedCall
     reaches none
 {
-    let edges: @[CheckedCall] = |dyn|::as_slice::<CheckedCall>(@calls.edges);
+    let edges: @[CheckedCall] = |dynamic_buffer|::as_slice::<CheckedCall>(@calls.edges);
     transition slot < edges.length {
         true -> edges[slot],
         false -> CheckedCall { .. }
@@ -783,7 +783,7 @@ public machine checked_calls_slice_of(
     reaches none
     ensures result.length == calls.edges.length
 {
-    |dyn|::as_slice::<CheckedCall>(@calls.edges)
+    |dynamic_buffer|::as_slice::<CheckedCall>(@calls.edges)
 }
 
 public machine checked_calls_set_at(
@@ -791,15 +791,15 @@ public machine checked_calls_set_at(
     slot: u64,
     call: CheckedCall
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<CheckedCall>(@mutable calls.edges, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<CheckedCall>(@mutable calls.edges, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let edges: @mutable [CheckedCall] = |dyn|::as_mut_slice::<CheckedCall>(@mutable calls.edges);
+                    let edges: @mutable [CheckedCall] = |dynamic_buffer|::as_mut_slice::<CheckedCall>(@mutable calls.edges);
                     edges[slot] = call;
                     true
                 }
@@ -813,9 +813,9 @@ public machine checked_calls_prepare(
     calls: @mutable CheckedCalls,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<CheckedCall>(@mutable calls.edges, needed)
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<CheckedCall>(@mutable calls.edges, needed)
 }
 
 public machine checked_calls_write_at(
@@ -825,7 +825,7 @@ public machine checked_calls_write_at(
 ) -> bool8
     reaches none
 {
-    let edges: @mutable [CheckedCall] = |dyn|::as_mut_slice::<CheckedCall>(@mutable calls.edges);
+    let edges: @mutable [CheckedCall] = |dynamic_buffer|::as_mut_slice::<CheckedCall>(@mutable calls.edges);
     let outcome: bool8 = match slot < edges.length {
         true -> {
             edges[slot] = call;
@@ -842,7 +842,7 @@ public machine progress_call_entry_at_table(
 ) -> ProgressCall
     reaches none
 {
-    let entries: @[SparseProgressEntry] = |dyn|::as_slice::<SparseProgressEntry>(@table.entries);
+    let entries: @[SparseProgressEntry] = |dynamic_buffer|::as_slice::<SparseProgressEntry>(@table.entries);
     transition slot < entries.length {
         true -> entries[slot].value,
         false -> ProgressCall { .. }
@@ -856,7 +856,7 @@ public machine set_progress_call_entry_table(
 ) -> bool8
     reaches none
 {
-    let entries: @mutable [SparseProgressEntry] = |dyn|::as_mut_slice::<SparseProgressEntry>(@mutable table.entries);
+    let entries: @mutable [SparseProgressEntry] = |dynamic_buffer|::as_mut_slice::<SparseProgressEntry>(@mutable table.entries);
     let outcome: bool8 = match slot < entries.length {
         true -> {
             entries[slot].value = value;
@@ -876,7 +876,7 @@ public machine set_machine_unsafe_atoms_in_place(
     reaches none
 {
     let packed: u8 = (direct_bits & 15u8) | ((transitive_bits & 15u8) << 4u8);
-    let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
+    let rows: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
     match machine_slot < rows.length {
         true -> {
             rows[machine_slot] = packed;
@@ -889,9 +889,9 @@ public machine prepare_machine_unsafe_atoms(
     verdict: @mutable CheckedProgramVerdict,
     machine_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable verdict.machine_unsafe_atoms_packed, machine_count)
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable verdict.machine_unsafe_atoms_packed, machine_count)
 }
 
 public machine checked_calls_slice(
@@ -899,7 +899,7 @@ public machine checked_calls_slice(
 ) -> @[CheckedCall]
     reaches none
 {
-    |dyn|::as_slice::<CheckedCall>(@verdict.calls.edges)
+    |dynamic_buffer|::as_slice::<CheckedCall>(@verdict.calls.edges)
 }
 
 public machine checked_calls_mut_slice(
@@ -907,18 +907,18 @@ public machine checked_calls_mut_slice(
 ) -> @mutable [CheckedCall]
     reaches none
 {
-    |dyn|::as_mut_slice::<CheckedCall>(@mutable verdict.calls.edges)
+    |dynamic_buffer|::as_mut_slice::<CheckedCall>(@mutable verdict.calls.edges)
 }
 
 public machine push_checked_call(
     verdict: @mutable CheckedProgramVerdict,
     call: CheckedCall
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dyn|::push_in_place::<CheckedCall>(@mutable verdict.calls.edges, call) {
+    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<CheckedCall>(@mutable verdict.calls.edges, call) {
         true -> {
-            verdict.calls.count = |dyn|::len::<CheckedCall>(@verdict.calls.edges);
+            verdict.calls.count = |dynamic_buffer|::len::<CheckedCall>(@verdict.calls.edges);
             true
         },
         false -> false
@@ -931,15 +931,15 @@ public machine set_checked_call(
     slot: u64,
     call: CheckedCall
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<CheckedCall>(@mutable verdict.calls.edges, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<CheckedCall>(@mutable verdict.calls.edges, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let edges: @mutable [CheckedCall] = |dyn|::as_mut_slice::<CheckedCall>(@mutable verdict.calls.edges);
+                    let edges: @mutable [CheckedCall] = |dynamic_buffer|::as_mut_slice::<CheckedCall>(@mutable verdict.calls.edges);
                     edges[slot] = call;
                     let needed: u64 = slot + 1u64;
                     match needed > verdict.calls.count {
@@ -970,7 +970,7 @@ public machine progress_call_entry_at(
 ) -> ProgressCall
     reaches none
 {
-    let entries: @[SparseProgressEntry] = |dyn|::as_slice::<SparseProgressEntry>(@verdict.progress_calls.entries);
+    let entries: @[SparseProgressEntry] = |dynamic_buffer|::as_slice::<SparseProgressEntry>(@verdict.progress_calls.entries);
     transition entry_slot < entries.length {
         true -> entries[entry_slot].value,
         false -> ProgressCall { caller: 0u32, callee: 0u32, component: 0u32 }
@@ -984,7 +984,7 @@ public machine set_progress_call_entry(
 ) -> bool8
     reaches none
 {
-    let entries: @mutable [SparseProgressEntry] = |dyn|::as_mut_slice::<SparseProgressEntry>(@mutable verdict.progress_calls.entries);
+    let entries: @mutable [SparseProgressEntry] = |dynamic_buffer|::as_mut_slice::<SparseProgressEntry>(@mutable verdict.progress_calls.entries);
     let outcome: bool8 = match entry_slot < entries.length {
         true -> {
             entries[entry_slot].value = value;
@@ -1017,7 +1017,7 @@ machine init_checked_verdict_with_extent(
     verdict: @mutable CheckedProgramVerdict,
     next_extent: ValueExtent
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     verdict.initialized = true;
     verdict.admitted = false;
@@ -1037,9 +1037,9 @@ machine init_checked_verdict_with_extent(
         related_id: 0u32,
         evidence: RefusalEvidence::Unknown
     };
-    |dyn|::clear::<PackedValueRow>(@mutable verdict.value_rows);
-    |dyn|::clear::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
-    |dyn|::clear::<CheckedCall>(@mutable verdict.calls.edges);
+    |dynamic_buffer|::clear::<PackedValueRow>(@mutable verdict.value_rows);
+    |dynamic_buffer|::clear::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
+    |dynamic_buffer|::clear::<CheckedCall>(@mutable verdict.calls.edges);
     clear_all_sparse_tables(verdict);
     match next_extent {
         ValueExtent::Unknown -> {},
@@ -1047,7 +1047,7 @@ machine init_checked_verdict_with_extent(
             match count == 0u64 {
                 true -> {},
                 false ->
-                    match |dyn|::resize_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, count) {
+                    match |dynamic_buffer|::resize_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, count) {
                         true -> {},
                         false -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
                     }
@@ -1059,7 +1059,7 @@ public machine init_checked_verdict_for_values(
     verdict: @mutable CheckedProgramVerdict,
     value_count: u64
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     init_checked_verdict_with_extent(verdict, ValueExtent::Rows { count: value_count });
 }
@@ -1067,7 +1067,7 @@ public machine init_checked_verdict_for_values(
 public machine init_checked_verdict(
     verdict: @mutable CheckedProgramVerdict
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     init_checked_verdict_with_extent(verdict, ValueExtent::Unknown);
 }
@@ -1077,13 +1077,13 @@ public machine set_value_range(
     value_id: u32,
     range: Interval
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let id: u64 = value_id as u64;
-    match id > 0u64 {
+    let wide_value_id: u64 = value_id as u64;
+    match wide_value_id > 0u64 {
         true -> {
-            expose_value_count(verdict, id);
-            set_value_range_slot(verdict, id - 1u64, range);
+            expose_value_count(verdict, wide_value_id);
+            set_value_range_slot(verdict, wide_value_id - 1u64, range);
         },
         false -> {}
     };
@@ -1191,8 +1191,8 @@ machine sparse_fact_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@table.entries);
     let outcome: u64 = match table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
         true -> 0u64,
         false -> probe(buckets, entries, table.count, key, sparse_hash_u64(key, buckets.length), buckets.length)
@@ -1228,24 +1228,24 @@ machine sparse_fact_find(
 machine sparse_fact_grow(
     table: @mutable SparseFactTable
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let old_buckets: u64 = |dyn|::len::<u32>(@table.buckets);
+    let old_buckets: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
     let next_buckets: u64 = next_bucket_capacity(old_buckets);
     let outcome: bool8 = match next_buckets == 0u64 {
         true -> false,
         false -> {
-            match |dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
+            match |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
                 false -> false,
                 true -> {
-                    let buckets_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                    let zero_limit: u64 = match old_buckets <= buckets_mut.length {
+                    let mutable_buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                    let zero_limit: u64 = match old_buckets <= mutable_buckets.length {
                         true -> old_buckets,
-                        false -> buckets_mut.length
+                        false -> mutable_buckets.length
                     };
-                    zero_u32_slice(buckets_mut, 0u64, zero_limit);
-                    let entries_mut: @mutable [SparseFactEntry] = |dyn|::as_mut_slice::<SparseFactEntry>(@mutable table.entries);
-                    rehash(buckets_mut, entries_mut, 0u64, table.count)
+                    zero_u32_slice(mutable_buckets, 0u64, zero_limit);
+                    let mutable_entries: @mutable [SparseFactEntry] = |dynamic_buffer|::as_mut_slice::<SparseFactEntry>(@mutable table.entries);
+                    rehash(mutable_buckets, mutable_entries, 0u64, table.count)
                 }
             }
         }
@@ -1269,12 +1269,12 @@ machine sparse_fact_grow(
                     false -> false,
                     true -> {
                         let key: u64 = entries[idx].key;
-                        let pos: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
-                        match pos < buckets.length && pos <= 4294967295u64 && idx < 4294967295u64 {
+                        let position: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
+                        match position < buckets.length && position <= 4294967295u64 && idx < 4294967295u64 {
                             false -> false,
                             true -> {
-                                buckets[pos] = (idx + 1u64) as u32;
-                                entries[idx].bucket = pos as u32;
+                                buckets[position] = (idx + 1u64) as u32;
+                                entries[idx].bucket = position as u32;
                                 rehash(buckets, entries, idx + 1u64, limit)
                             }
                         }
@@ -1292,34 +1292,34 @@ machine sparse_fact_insert_new(
     lo: u32,
     hi: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires table.count < 4294967294u64
 {
-    let bucket_len: u64 = |dyn|::len::<u32>(@table.buckets);
-    let grown: bool8 = match bucket_len == 0u64 || (table.count + 1u64) * 2u64 > bucket_len {
+    let bucket_length: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
+    let grown: bool8 = match bucket_length == 0u64 || (table.count + 1u64) * 2u64 > bucket_length {
         false -> true,
         true -> sparse_fact_grow(table)
     };
     let outcome: bool8 = match !grown {
         true -> false,
         false -> {
-            let bslice: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
+            let bslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
             match bslice.length == 0u64 {
                 true -> false,
                 false -> {
-                    let pos: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
-                    match pos >= bslice.length || pos > 4294967295u64 {
+                    let position: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
+                    match position >= bslice.length || position > 4294967295u64 {
                         true -> false,
                         false -> {
                             let entry_index: u64 = table.count;
-                            let entry: SparseFactEntry = SparseFactEntry { key: key, bucket: pos as u32, lo: lo, hi: hi };
-                            match |dyn|::push_in_place::<SparseFactEntry>(@mutable table.entries, entry) {
+                            let entry: SparseFactEntry = SparseFactEntry { key: key, bucket: position as u32, lo: lo, hi: hi };
+                            match |dynamic_buffer|::push_in_place::<SparseFactEntry>(@mutable table.entries, entry) {
                                 false -> false,
                                 true -> {
-                                    let bmut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                                    match pos < bmut.length {
+                                    let bmut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                                    match position < bmut.length {
                                         true -> {
-                                            bmut[pos] = (entry_index + 1u64) as u32;
+                                            bmut[position] = (entry_index + 1u64) as u32;
                                             table.count = entry_index + 1u64;
                                             true
                                         },
@@ -1343,7 +1343,7 @@ machine sparse_fact_set(
     lo: u32,
     hi: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > MAX_SPARSE_SLOT || table.count >= 4294967294u64 {
         true -> false,
@@ -1352,7 +1352,7 @@ machine sparse_fact_set(
             let existing: u64 = sparse_fact_find(@($table), key);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseFactEntry] = |dyn|::as_mut_slice::<SparseFactEntry>(@mutable table.entries);
+                    let entries: @mutable [SparseFactEntry] = |dynamic_buffer|::as_mut_slice::<SparseFactEntry>(@mutable table.entries);
                     match existing - 1u64 < entries.length {
                         true -> {
                             entries[existing - 1u64].lo = lo;
@@ -1381,14 +1381,14 @@ machine clear_sparse_fact_table(
     match table.count == 0u64 && !table.overflowed {
         true -> {},
         false -> {
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@table.entries);
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
             let limit: u64 = match table.count <= entries.length {
                 true -> table.count,
                 false -> entries.length
             };
             clear_step(buckets, entries, 0u64, limit);
-            |dyn|::clear::<SparseFactEntry>(@mutable table.entries);
+            |dynamic_buffer|::clear::<SparseFactEntry>(@mutable table.entries);
             table.count = 0u64;
             table.overflowed = false;
         }
@@ -1428,8 +1428,8 @@ machine sparse_u32_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseU32Entry] = |dyn|::as_slice::<SparseU32Entry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseU32Entry] = |dynamic_buffer|::as_slice::<SparseU32Entry>(@table.entries);
     let outcome: u64 = match slot > MAX_SPARSE_SLOT || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1468,24 +1468,24 @@ machine sparse_u32_find(
 machine sparse_u32_grow(
     table: @mutable SparseU32MoveTable
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let old_buckets: u64 = |dyn|::len::<u32>(@table.buckets);
+    let old_buckets: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
     let next_buckets: u64 = next_bucket_capacity(old_buckets);
     let outcome: bool8 = match next_buckets == 0u64 {
         true -> false,
         false -> {
-            match |dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
+            match |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
                 false -> false,
                 true -> {
-                    let buckets_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                    let zero_limit: u64 = match old_buckets <= buckets_mut.length {
+                    let mutable_buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                    let zero_limit: u64 = match old_buckets <= mutable_buckets.length {
                         true -> old_buckets,
-                        false -> buckets_mut.length
+                        false -> mutable_buckets.length
                     };
-                    zero_u32_slice(buckets_mut, 0u64, zero_limit);
-                    let entries_mut: @mutable [SparseU32Entry] = |dyn|::as_mut_slice::<SparseU32Entry>(@mutable table.entries);
-                    rehash(buckets_mut, entries_mut, 0u64, table.count)
+                    zero_u32_slice(mutable_buckets, 0u64, zero_limit);
+                    let mutable_entries: @mutable [SparseU32Entry] = |dynamic_buffer|::as_mut_slice::<SparseU32Entry>(@mutable table.entries);
+                    rehash(mutable_buckets, mutable_entries, 0u64, table.count)
                 }
             }
         }
@@ -1509,12 +1509,12 @@ machine sparse_u32_grow(
                     false -> false,
                     true -> {
                         let key: u64 = entries[idx].key;
-                        let pos: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
-                        match pos < buckets.length && pos <= 4294967295u64 && idx < 4294967295u64 {
+                        let position: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
+                        match position < buckets.length && position <= 4294967295u64 && idx < 4294967295u64 {
                             false -> false,
                             true -> {
-                                buckets[pos] = (idx + 1u64) as u32;
-                                entries[idx].bucket = pos as u32;
+                                buckets[position] = (idx + 1u64) as u32;
+                                entries[idx].bucket = position as u32;
                                 rehash(buckets, entries, idx + 1u64, limit)
                             }
                         }
@@ -1531,35 +1531,35 @@ machine sparse_u32_insert_new(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires slot <= MAX_SPARSE_SLOT && table.count < 4294967294u64
 {
-    let bucket_len: u64 = |dyn|::len::<u32>(@table.buckets);
-    let grown: bool8 = match bucket_len == 0u64 || (table.count + 1u64) * 2u64 > bucket_len {
+    let bucket_length: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
+    let grown: bool8 = match bucket_length == 0u64 || (table.count + 1u64) * 2u64 > bucket_length {
         false -> true,
         true -> sparse_u32_grow(table)
     };
     let outcome: bool8 = match !grown {
         true -> false,
         false -> {
-            let bslice: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
+            let bslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
             match bslice.length == 0u64 {
                 true -> false,
                 false -> {
                     let key: u64 = slot + 1u64;
-                    let pos: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
-                    match pos >= bslice.length || pos > 4294967295u64 {
+                    let position: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
+                    match position >= bslice.length || position > 4294967295u64 {
                         true -> false,
                         false -> {
                             let entry_index: u64 = table.count;
-                            let entry: SparseU32Entry = SparseU32Entry { key: key, bucket: pos as u32, value: value };
-                            match |dyn|::push_in_place::<SparseU32Entry>(@mutable table.entries, entry) {
+                            let entry: SparseU32Entry = SparseU32Entry { key: key, bucket: position as u32, value: value };
+                            match |dynamic_buffer|::push_in_place::<SparseU32Entry>(@mutable table.entries, entry) {
                                 false -> false,
                                 true -> {
-                                    let bmut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                                    match pos < bmut.length {
+                                    let bmut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                                    match position < bmut.length {
                                         true -> {
-                                            bmut[pos] = (entry_index + 1u64) as u32;
+                                            bmut[position] = (entry_index + 1u64) as u32;
                                             table.count = entry_index + 1u64;
                                             true
                                         },
@@ -1581,7 +1581,7 @@ machine sparse_u32_set(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > MAX_SPARSE_SLOT || table.count >= 4294967294u64 {
         true -> false,
@@ -1589,7 +1589,7 @@ machine sparse_u32_set(
             let existing: u64 = sparse_u32_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseU32Entry] = |dyn|::as_mut_slice::<SparseU32Entry>(@mutable table.entries);
+                    let entries: @mutable [SparseU32Entry] = |dynamic_buffer|::as_mut_slice::<SparseU32Entry>(@mutable table.entries);
                     match existing - 1u64 < entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -1617,14 +1617,14 @@ machine clear_sparse_u32_table(
     match table.count == 0u64 && !table.overflowed {
         true -> {},
         false -> {
-            let entries: @[SparseU32Entry] = |dyn|::as_slice::<SparseU32Entry>(@table.entries);
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseU32Entry] = |dynamic_buffer|::as_slice::<SparseU32Entry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
             let limit: u64 = match table.count <= entries.length {
                 true -> table.count,
                 false -> entries.length
             };
             clear_step(buckets, entries, 0u64, limit);
-            |dyn|::clear::<SparseU32Entry>(@mutable table.entries);
+            |dynamic_buffer|::clear::<SparseU32Entry>(@mutable table.entries);
             table.count = 0u64;
             table.overflowed = false;
         }
@@ -1664,8 +1664,8 @@ machine sparse_wide_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseWideRangeEntry] = |dyn|::as_slice::<SparseWideRangeEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseWideRangeEntry] = |dynamic_buffer|::as_slice::<SparseWideRangeEntry>(@table.entries);
     let outcome: u64 = match slot > MAX_SPARSE_SLOT || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1704,24 +1704,24 @@ machine sparse_wide_find(
 machine sparse_wide_grow(
     table: @mutable SparseWideRangeTable
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let old_buckets: u64 = |dyn|::len::<u32>(@table.buckets);
+    let old_buckets: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
     let next_buckets: u64 = next_bucket_capacity(old_buckets);
     let outcome: bool8 = match next_buckets == 0u64 {
         true -> false,
         false -> {
-            match |dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
+            match |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
                 false -> false,
                 true -> {
-                    let buckets_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                    let zero_limit: u64 = match old_buckets <= buckets_mut.length {
+                    let mutable_buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                    let zero_limit: u64 = match old_buckets <= mutable_buckets.length {
                         true -> old_buckets,
-                        false -> buckets_mut.length
+                        false -> mutable_buckets.length
                     };
-                    zero_u32_slice(buckets_mut, 0u64, zero_limit);
-                    let entries_mut: @mutable [SparseWideRangeEntry] = |dyn|::as_mut_slice::<SparseWideRangeEntry>(@mutable table.entries);
-                    rehash(buckets_mut, entries_mut, 0u64, table.count)
+                    zero_u32_slice(mutable_buckets, 0u64, zero_limit);
+                    let mutable_entries: @mutable [SparseWideRangeEntry] = |dynamic_buffer|::as_mut_slice::<SparseWideRangeEntry>(@mutable table.entries);
+                    rehash(mutable_buckets, mutable_entries, 0u64, table.count)
                 }
             }
         }
@@ -1745,12 +1745,12 @@ machine sparse_wide_grow(
                     false -> false,
                     true -> {
                         let key: u64 = entries[idx].key;
-                        let pos: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
-                        match pos < buckets.length && pos <= 4294967295u64 && idx < 4294967295u64 {
+                        let position: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
+                        match position < buckets.length && position <= 4294967295u64 && idx < 4294967295u64 {
                             false -> false,
                             true -> {
-                                buckets[pos] = (idx + 1u64) as u32;
-                                entries[idx].bucket = pos as u32;
+                                buckets[position] = (idx + 1u64) as u32;
+                                entries[idx].bucket = position as u32;
                                 rehash(buckets, entries, idx + 1u64, limit)
                             }
                         }
@@ -1767,35 +1767,35 @@ machine sparse_wide_insert_new(
     slot: u64,
     value: Interval
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires slot <= MAX_SPARSE_SLOT && table.count < 4294967294u64
 {
-    let bucket_len: u64 = |dyn|::len::<u32>(@table.buckets);
-    let grown: bool8 = match bucket_len == 0u64 || (table.count + 1u64) * 2u64 > bucket_len {
+    let bucket_length: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
+    let grown: bool8 = match bucket_length == 0u64 || (table.count + 1u64) * 2u64 > bucket_length {
         false -> true,
         true -> sparse_wide_grow(table)
     };
     let outcome: bool8 = match !grown {
         true -> false,
         false -> {
-            let bslice: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
+            let bslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
             match bslice.length == 0u64 {
                 true -> false,
                 false -> {
                     let key: u64 = slot + 1u64;
-                    let pos: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
-                    match pos >= bslice.length || pos > 4294967295u64 {
+                    let position: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
+                    match position >= bslice.length || position > 4294967295u64 {
                         true -> false,
                         false -> {
                             let entry_index: u64 = table.count;
-                            let entry: SparseWideRangeEntry = SparseWideRangeEntry { key: key, bucket: pos as u32, value: value };
-                            match |dyn|::push_in_place::<SparseWideRangeEntry>(@mutable table.entries, entry) {
+                            let entry: SparseWideRangeEntry = SparseWideRangeEntry { key: key, bucket: position as u32, value: value };
+                            match |dynamic_buffer|::push_in_place::<SparseWideRangeEntry>(@mutable table.entries, entry) {
                                 false -> false,
                                 true -> {
-                                    let bmut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                                    match pos < bmut.length {
+                                    let bmut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                                    match position < bmut.length {
                                         true -> {
-                                            bmut[pos] = (entry_index + 1u64) as u32;
+                                            bmut[position] = (entry_index + 1u64) as u32;
                                             table.count = entry_index + 1u64;
                                             true
                                         },
@@ -1817,7 +1817,7 @@ machine sparse_wide_set(
     slot: u64,
     value: Interval
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > MAX_SPARSE_SLOT || table.count >= 4294967294u64 {
         true -> false,
@@ -1825,7 +1825,7 @@ machine sparse_wide_set(
             let existing: u64 = sparse_wide_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseWideRangeEntry] = |dyn|::as_mut_slice::<SparseWideRangeEntry>(@mutable table.entries);
+                    let entries: @mutable [SparseWideRangeEntry] = |dynamic_buffer|::as_mut_slice::<SparseWideRangeEntry>(@mutable table.entries);
                     match existing - 1u64 < entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -1849,14 +1849,14 @@ machine clear_sparse_wide_table(
     match table.count == 0u64 && !table.overflowed {
         true -> {},
         false -> {
-            let entries: @[SparseWideRangeEntry] = |dyn|::as_slice::<SparseWideRangeEntry>(@table.entries);
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseWideRangeEntry] = |dynamic_buffer|::as_slice::<SparseWideRangeEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
             let limit: u64 = match table.count <= entries.length {
                 true -> table.count,
                 false -> entries.length
             };
             clear_step(buckets, entries, 0u64, limit);
-            |dyn|::clear::<SparseWideRangeEntry>(@mutable table.entries);
+            |dynamic_buffer|::clear::<SparseWideRangeEntry>(@mutable table.entries);
             table.count = 0u64;
             table.overflowed = false;
         }
@@ -1896,8 +1896,8 @@ machine sparse_progress_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseProgressEntry] = |dyn|::as_slice::<SparseProgressEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseProgressEntry] = |dynamic_buffer|::as_slice::<SparseProgressEntry>(@table.entries);
     let outcome: u64 = match slot > MAX_SPARSE_SLOT || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1936,24 +1936,24 @@ machine sparse_progress_find(
 machine sparse_progress_grow(
     table: @mutable SparseProgressCallTable
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let old_buckets: u64 = |dyn|::len::<u32>(@table.buckets);
+    let old_buckets: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
     let next_buckets: u64 = next_bucket_capacity(old_buckets);
     let outcome: bool8 = match next_buckets == 0u64 {
         true -> false,
         false -> {
-            match |dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
+            match |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, next_buckets) {
                 false -> false,
                 true -> {
-                    let buckets_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                    let zero_limit: u64 = match old_buckets <= buckets_mut.length {
+                    let mutable_buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                    let zero_limit: u64 = match old_buckets <= mutable_buckets.length {
                         true -> old_buckets,
-                        false -> buckets_mut.length
+                        false -> mutable_buckets.length
                     };
-                    zero_u32_slice(buckets_mut, 0u64, zero_limit);
-                    let entries_mut: @mutable [SparseProgressEntry] = |dyn|::as_mut_slice::<SparseProgressEntry>(@mutable table.entries);
-                    rehash(buckets_mut, entries_mut, 0u64, table.count)
+                    zero_u32_slice(mutable_buckets, 0u64, zero_limit);
+                    let mutable_entries: @mutable [SparseProgressEntry] = |dynamic_buffer|::as_mut_slice::<SparseProgressEntry>(@mutable table.entries);
+                    rehash(mutable_buckets, mutable_entries, 0u64, table.count)
                 }
             }
         }
@@ -1977,12 +1977,12 @@ machine sparse_progress_grow(
                     false -> false,
                     true -> {
                         let key: u64 = entries[idx].key;
-                        let pos: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
-                        match pos < buckets.length && pos <= 4294967295u64 && idx < 4294967295u64 {
+                        let position: u64 = probe_empty_bucket(buckets, sparse_hash_u64(key, buckets.length), buckets.length);
+                        match position < buckets.length && position <= 4294967295u64 && idx < 4294967295u64 {
                             false -> false,
                             true -> {
-                                buckets[pos] = (idx + 1u64) as u32;
-                                entries[idx].bucket = pos as u32;
+                                buckets[position] = (idx + 1u64) as u32;
+                                entries[idx].bucket = position as u32;
                                 rehash(buckets, entries, idx + 1u64, limit)
                             }
                         }
@@ -2002,14 +2002,14 @@ machine clear_sparse_progress_table(
     match table.count == 0u64 && !table.overflowed {
         true -> {},
         false -> {
-            let entries: @[SparseProgressEntry] = |dyn|::as_slice::<SparseProgressEntry>(@table.entries);
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseProgressEntry] = |dynamic_buffer|::as_slice::<SparseProgressEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
             let limit: u64 = match table.count <= entries.length {
                 true -> table.count,
                 false -> entries.length
             };
             clear_step(buckets, entries, 0u64, limit);
-            |dyn|::clear::<SparseProgressEntry>(@mutable table.entries);
+            |dynamic_buffer|::clear::<SparseProgressEntry>(@mutable table.entries);
             table.count = 0u64;
             table.overflowed = false;
         }
@@ -2082,7 +2082,7 @@ public machine index_minimum_length_at(
         true -> 0u64,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_INDEX_MIN_LEN));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> (entries[raw - 1u64].lo as u64) | ((entries[raw - 1u64].hi as u64) << 32u64),
                 false -> 0u64
@@ -2097,11 +2097,11 @@ public machine set_index_minimum_length(
     slot: u64,
     value: u64
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let lo: u32 = (value & 4294967295u64) as u32;
-    let hi: u32 = (value >> 32u64) as u32;
-    match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_INDEX_MIN_LEN, lo, hi) {
+    let lower_bound: u32 = (value & 4294967295u64) as u32;
+    let upper_bound: u32 = (value >> 32u64) as u32;
+    match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_INDEX_MIN_LEN, lower_bound, upper_bound) {
         true -> {},
         false -> {
             verdict.sparse_facts.overflowed = true;
@@ -2120,7 +2120,7 @@ public machine guarded_index_at(
         true -> GuardedIndex { collection: 0u32, index: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_GUARDED_INDEX));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> GuardedIndex {
                         collection: entries[raw - 1u64].lo,
@@ -2138,7 +2138,7 @@ public machine set_guarded_index(
     slot: u64,
     value: GuardedIndex
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_GUARDED_INDEX, value.collection, value.index) {
         true -> {},
@@ -2159,7 +2159,7 @@ public machine window_origin_at(
         true -> WindowOrigin { collection: 0u32, start: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_WINDOW_ORIGIN));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> WindowOrigin {
                         collection: entries[raw - 1u64].lo,
@@ -2177,7 +2177,7 @@ public machine set_window_origin(
     slot: u64,
     value: WindowOrigin
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_WINDOW_ORIGIN, value.collection, value.start) {
         true -> {},
@@ -2198,7 +2198,7 @@ public machine window_end_at(
         true -> 0u32,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_WINDOW_END));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> entries[raw - 1u64].lo,
                 false -> 0u32
@@ -2213,7 +2213,7 @@ public machine set_window_end(
     slot: u64,
     value: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_WINDOW_END, value, 0u32) {
         true -> {},
@@ -2234,7 +2234,7 @@ public machine operand_order_at(
         true -> ValueOrder { lower: 0u32, upper: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_OPERAND_ORDER));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> ValueOrder { lower: entries[raw - 1u64].lo, upper: entries[raw - 1u64].hi },
                 false -> ValueOrder { lower: 0u32, upper: 0u32 }
@@ -2249,7 +2249,7 @@ public machine set_operand_order(
     slot: u64,
     value: ValueOrder
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_OPERAND_ORDER, value.lower, value.upper) {
         true -> {},
@@ -2270,7 +2270,7 @@ public machine bounded_sum_at(
         true -> BoundedSum { left: 0u32, right: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_BOUNDED_SUM));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> BoundedSum { left: entries[raw - 1u64].lo, right: entries[raw - 1u64].hi },
                 false -> BoundedSum { left: 0u32, right: 0u32 }
@@ -2285,7 +2285,7 @@ public machine set_bounded_sum(
     slot: u64,
     value: BoundedSum
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_BOUNDED_SUM, value.left, value.right) {
         true -> {},
@@ -2303,7 +2303,7 @@ public machine moved_into_argument_in(
     reaches none
 {
     let raw: u64 = sparse_u32_find(table, slot);
-    let entries: @[SparseU32Entry] = |dyn|::as_slice::<SparseU32Entry>(@table.entries);
+    let entries: @[SparseU32Entry] = |dynamic_buffer|::as_slice::<SparseU32Entry>(@table.entries);
     transition raw > 0u64 && raw - 1u64 < entries.length {
         true -> entries[raw - 1u64].value,
         false -> 0u32
@@ -2324,7 +2324,7 @@ public machine set_moved_into_argument(
     slot: u64,
     value: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_u32_set(@mutable verdict.moved_into_argument, slot, value) {
         true -> {},
@@ -2345,7 +2345,7 @@ public machine moved_into_local_at(
         true -> 0u32,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_MOVED_LOCAL));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> entries[raw - 1u64].lo,
                 false -> 0u32
@@ -2360,7 +2360,7 @@ public machine set_moved_into_local(
     slot: u64,
     value: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_MOVED_LOCAL, value, 0u32) {
         true -> {},
@@ -2385,7 +2385,7 @@ public machine set_payload_case(
     slot: u64,
     value: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_u32_set(@mutable verdict.payload_case, slot, value) {
         true -> {},
@@ -2406,7 +2406,7 @@ public machine literal_domain_at(
         true -> 0u32,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_LITERAL_DOMAIN));
-            let entries: @[SparseFactEntry] = |dyn|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
+            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
             match raw > 0u64 && raw - 1u64 < entries.length {
                 true -> entries[raw - 1u64].lo,
                 false -> 0u32
@@ -2421,7 +2421,7 @@ public machine set_literal_domain(
     slot: u64,
     value: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_LITERAL_DOMAIN, value, 0u32) {
         true -> {},
@@ -2439,7 +2439,7 @@ public machine progress_call_at(
     reaches none
 {
     let raw: u64 = sparse_progress_find(@verdict.progress_calls, slot);
-    let entries: @[SparseProgressEntry] = |dyn|::as_slice::<SparseProgressEntry>(@verdict.progress_calls.entries);
+    let entries: @[SparseProgressEntry] = |dynamic_buffer|::as_slice::<SparseProgressEntry>(@verdict.progress_calls.entries);
     transition raw > 0u64 && raw - 1u64 < entries.length {
         true -> entries[raw - 1u64].value,
         false -> ProgressCall { caller: 0u32, callee: 0u32, component: 0u32 }
@@ -2451,11 +2451,11 @@ machine set_progress_call_insert_new(
     slot: u64,
     value: ProgressCall
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires slot <= MAX_SPARSE_SLOT && verdict.progress_calls.count < 4294967294u64
 {
-    let bucket_len: u64 = |dyn|::len::<u32>(@verdict.progress_calls.buckets);
-    let grown: bool8 = match bucket_len == 0u64 || (verdict.progress_calls.count + 1u64) * 2u64 > bucket_len {
+    let bucket_length: u64 = |dynamic_buffer|::len::<u32>(@verdict.progress_calls.buckets);
+    let grown: bool8 = match bucket_length == 0u64 || (verdict.progress_calls.count + 1u64) * 2u64 > bucket_length {
         false -> true,
         true -> sparse_progress_grow(@mutable verdict.progress_calls)
     };
@@ -2465,7 +2465,7 @@ machine set_progress_call_insert_new(
             false
         },
         false -> {
-            let bslice: @[u32] = |dyn|::as_slice::<u32>(@verdict.progress_calls.buckets);
+            let bslice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@verdict.progress_calls.buckets);
             match bslice.length == 0u64 {
                 true -> {
                     verdict.progress_calls.overflowed = true;
@@ -2473,25 +2473,25 @@ machine set_progress_call_insert_new(
                 },
                 false -> {
                     let key: u64 = slot + 1u64;
-                    let pos: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
-                    match pos >= bslice.length || pos > 4294967295u64 {
+                    let position: u64 = probe_empty_bucket(bslice, sparse_hash_u64(key, bslice.length), bslice.length);
+                    match position >= bslice.length || position > 4294967295u64 {
                         true -> {
                             verdict.progress_calls.overflowed = true;
                             false
                         },
                         false -> {
                             let entry_index: u64 = verdict.progress_calls.count;
-                            let entry: SparseProgressEntry = SparseProgressEntry { key: key, bucket: pos as u32, value: value };
-                            match |dyn|::push_in_place::<SparseProgressEntry>(@mutable verdict.progress_calls.entries, entry) {
+                            let entry: SparseProgressEntry = SparseProgressEntry { key: key, bucket: position as u32, value: value };
+                            match |dynamic_buffer|::push_in_place::<SparseProgressEntry>(@mutable verdict.progress_calls.entries, entry) {
                                 false -> {
                                     verdict.progress_calls.overflowed = true;
                                     false
                                 },
                                 true -> {
-                                    let bmut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable verdict.progress_calls.buckets);
-                                    match pos < bmut.length {
+                                    let bmut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable verdict.progress_calls.buckets);
+                                    match position < bmut.length {
                                         true -> {
-                                            bmut[pos] = (entry_index + 1u64) as u32;
+                                            bmut[position] = (entry_index + 1u64) as u32;
                                             verdict.progress_calls.count = entry_index + 1u64;
                                             true
                                         },
@@ -2516,7 +2516,7 @@ public machine set_progress_call(
     slot: u64,
     value: ProgressCall
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > MAX_SPARSE_SLOT || verdict.progress_calls.count >= 4294967294u64 {
         true -> {
@@ -2527,7 +2527,7 @@ public machine set_progress_call(
             let existing: u64 = sparse_progress_find(@verdict.progress_calls, slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseProgressEntry] = |dyn|::as_mut_slice::<SparseProgressEntry>(@mutable verdict.progress_calls.entries);
+                    let entries: @mutable [SparseProgressEntry] = |dynamic_buffer|::as_mut_slice::<SparseProgressEntry>(@mutable verdict.progress_calls.entries);
                     match existing - 1u64 < entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -2558,7 +2558,7 @@ public machine range_known_at(
 ) -> bool8
     reaches none
 {
-    let rows: @[PackedValueRow] = |dyn|::as_slice::<PackedValueRow>(@verdict.value_rows);
+    let rows: @[PackedValueRow] = |dynamic_buffer|::as_slice::<PackedValueRow>(@verdict.value_rows);
     slot < rows.length && rows[slot].range_tag != RANGE_TAG_UNKNOWN
 }
 
@@ -2568,7 +2568,7 @@ public machine value_range_at(
 ) -> Interval
     reaches none
 {
-    let rows: @[PackedValueRow] = |dyn|::as_slice::<PackedValueRow>(@verdict.value_rows);
+    let rows: @[PackedValueRow] = |dynamic_buffer|::as_slice::<PackedValueRow>(@verdict.value_rows);
     let outcome: Interval = match slot >= rows.length {
         true -> Interval { known: false, minimum: 0i128, maximum: 0i128 },
         false -> {
@@ -2598,7 +2598,7 @@ public machine value_range_at(
                 },
                 tag == RANGE_TAG_WIDE -> {
                     let raw: u64 = sparse_wide_find(@verdict.wide_ranges, slot);
-                    let entries: @[SparseWideRangeEntry] = |dyn|::as_slice::<SparseWideRangeEntry>(@verdict.wide_ranges.entries);
+                    let entries: @[SparseWideRangeEntry] = |dynamic_buffer|::as_slice::<SparseWideRangeEntry>(@verdict.wide_ranges.entries);
                     match raw > 0u64 && raw - 1u64 < entries.length {
                         true -> entries[raw - 1u64].value,
                         false -> Interval { known: false, minimum: 0i128, maximum: 0i128 }
@@ -2618,15 +2618,15 @@ machine write_packed_range(
     lo: u32,
     hi: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match slot == 18446744073709551615u64 {
         true -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, slot + 1u64) {
                 false -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
                 true -> {
-                    let rows: @mutable [PackedValueRow] = |dyn|::as_mut_slice::<PackedValueRow>(@mutable verdict.value_rows);
+                    let rows: @mutable [PackedValueRow] = |dynamic_buffer|::as_mut_slice::<PackedValueRow>(@mutable verdict.value_rows);
                     match slot < rows.length {
                         true -> {
                             rows[slot].range_tag = tag;
@@ -2646,11 +2646,11 @@ public machine set_value_range_slot(
     slot: u64,
     range: Interval
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match !range.known || range.minimum > range.maximum {
         true ->
-            match slot < |dyn|::len::<PackedValueRow>(@verdict.value_rows) {
+            match slot < |dynamic_buffer|::len::<PackedValueRow>(@verdict.value_rows) {
                 true -> write_packed_range(verdict, slot, RANGE_TAG_UNKNOWN, 0u32, 0u32),
                 false -> {}
             },
@@ -2686,12 +2686,12 @@ machine store_wide_range(
     slot: u64,
     range: Interval
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match sparse_wide_set(@mutable verdict.wide_ranges, slot, range) {
         true -> write_packed_range(verdict, slot, RANGE_TAG_WIDE, 0u32, 0u32),
         false -> {
-            match slot < |dyn|::len::<PackedValueRow>(@verdict.value_rows) {
+            match slot < |dynamic_buffer|::len::<PackedValueRow>(@verdict.value_rows) {
                 true -> write_packed_range(verdict, slot, RANGE_TAG_UNKNOWN, 0u32, 0u32),
                 false -> {}
             };
@@ -2709,7 +2709,7 @@ public machine machine_direct_unsafe_atoms_at(
 ) -> u8
     reaches none
 {
-    let atoms: @[u8] = |dyn|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
+    let atoms: @[u8] = |dynamic_buffer|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
     let outcome: u8 = match is_admitted(verdict) && machine_slot < (verdict.machine_unsafe_atoms_count as u64) && machine_slot < atoms.length {
         true -> atoms[machine_slot] & UNSAFE_ATOM_ALL_BITS_MASK,
         false -> 0u8
@@ -2723,7 +2723,7 @@ public machine machine_direct_unsafe_atoms_raw(
 ) -> u8
     reaches none
 {
-    let atoms: @[u8] = |dyn|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
+    let atoms: @[u8] = |dynamic_buffer|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
     transition machine_slot < atoms.length {
         true -> atoms[machine_slot] & UNSAFE_ATOM_ALL_BITS_MASK,
         false -> 0u8
@@ -2736,7 +2736,7 @@ public machine machine_unsafe_atoms_at(
 ) -> u8
     reaches none
 {
-    let atoms: @[u8] = |dyn|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
+    let atoms: @[u8] = |dynamic_buffer|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
     let outcome: u8 = match is_admitted(verdict) && machine_slot < (verdict.machine_unsafe_atoms_count as u64) && machine_slot < atoms.length {
         true -> (atoms[machine_slot] >> 4u8) & UNSAFE_ATOM_ALL_BITS_MASK,
         false -> 0u8
@@ -2750,7 +2750,7 @@ public machine machine_unsafe_atoms_raw(
 ) -> u8
     reaches none
 {
-    let atoms: @[u8] = |dyn|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
+    let atoms: @[u8] = |dynamic_buffer|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
     transition machine_slot < atoms.length {
         true -> (atoms[machine_slot] >> 4u8) & UNSAFE_ATOM_ALL_BITS_MASK,
         false -> 0u8
@@ -2762,7 +2762,7 @@ public machine program_unsafe_atoms_union(
 ) -> u8
     reaches none
 {
-    let atoms: @[u8] = |dyn|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
+    let atoms: @[u8] = |dynamic_buffer|::as_slice::<u8>(@verdict.machine_unsafe_atoms_packed);
     let limit: u64 = verdict.machine_unsafe_atoms_count as u64;
     let outcome: u8 = match is_admitted(verdict) && limit <= atoms.length {
         false -> 0u8,
@@ -2797,7 +2797,7 @@ public machine set_machine_unsafe_atoms(
     direct_bits: u8,
     transitive_bits: u8
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match machine_slot < 4294967295u64 {
         false -> {},
@@ -2806,10 +2806,10 @@ public machine set_machine_unsafe_atoms(
             let masked_transitive: u8 = (transitive_bits | masked_direct) & UNSAFE_ATOM_ALL_BITS_MASK;
             let packed: u8 = masked_direct | (masked_transitive << 4u8);
             let needed_count: u64 = machine_slot + 1u64;
-            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable verdict.machine_unsafe_atoms_packed, needed_count) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable verdict.machine_unsafe_atoms_packed, needed_count) {
                 false -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
                 true -> {
-                    let atoms: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
+                    let atoms: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
                     match machine_slot < atoms.length {
                         true -> {
                             atoms[machine_slot] = packed;

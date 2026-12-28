@@ -8,7 +8,7 @@
 //   - terminators
 //   - calls-and-components
 
-use {interpreter_vm_and_processor}/vm_dispatch.omg as vm_disp;
+use {interpreter_vm_and_processor}/vm_dispatch.omg;
 use {interpreter_vm_and_processor}/processor_state.omg as proc_state;
 use {interpreter_call_frames}/call_frames.omg as cframes;
 use {interpreter_call_frames}/arguments/call_arguments_and_references.omg as cargs;
@@ -16,16 +16,16 @@ use {interpreter_call_frames}/owned_cleanup_and_opened_contracts.omg as ccleanup
 use {interpreter_frame_and_cleanup}/frame_store.omg as fstore;
 use {interpreter_frame_and_cleanup}/cleanup_delta.omg as fdelta;
 use {interpreter_frame_and_cleanup}/scalar_spills.omg as fspills;
-use {interpreter_block_bindings}/arrival_memberships.omg as bbind_arr;
+use {interpreter_block_bindings}/arrival_memberships.omg;
 use {interpreter_block_bindings}/block_cleanup.omg as bbind_clean;
 use {interpreter_terminators}/terminator_dispatch.omg as term_disp;
-use {interpreter_terminators}/return_completion.omg as term_ret;
+use {interpreter_terminators}/return_completion.omg;
 use {interpreter_terminators}/structural_return.omg as term_sret;
 use {interpreter_terminators}/cleanup_delta.omg as term_delta;
 use {interpreter_calls_and_components}/call_dispatch.omg as calls_disp;
 use {interpreter_calls_and_components}/boundary_completion.omg as calls_comp;
 use {interpreter_calls_and_components}/component_dispatch.omg as comp_disp;
-use {interpreter_calls_and_components}/component_arguments.omg as comp_args;
+use {interpreter_calls_and_components}/component_arguments.omg;
 
 public const DISPATCH_OK: u8 = 0u8;
 public const DISPATCH_ERR_MACHINE_UNREGISTERED: u8 = 1u8;
@@ -139,7 +139,7 @@ public data CallAndComponentDispatchRequest [copy] {
     completion_input: |calls_comp|::BoundaryCompletionInput;
     component_result: |comp_disp|::ComponentResultInput;
     // The caller retains the prepared rows and passes the result of argument staging.
-    prepared_arguments: |comp_args|::PreparedComponentArguments;
+    prepared_arguments: |component_arguments|::PreparedComponentArguments;
 }
 
 public data CallAndComponentDispatchOutcome [copy] {
@@ -156,21 +156,26 @@ public machine execute_vm_scalar_step_and_edge(
     request: @VmScalarDispatchRequest
 ) -> VmScalarDispatchOutcome {
     mutable dense_machines: [u64; 8];
-    |vm_disp|::init_dense_machine_slice(@mutable dense_machines[..]);
-    mutable overflow_machines: [|vm_disp|::OverflowMachineEntry; 4];
-    let registered_state: |vm_disp|::MachineIndexState = |vm_disp|::register_machine_slices(
-        |vm_disp|::empty_machine_index_state(),
+    |vm_dispatch|::init_dense_machine_slice(@mutable dense_machines[..]);
+    mutable overflow_machines: [|vm_dispatch|::OverflowMachineEntry; 4];
+    let registered_state: |vm_dispatch|::MachineIndexState = |vm_dispatch|::register_machine_slices(
+        |vm_dispatch|::empty_machine_index_state(),
         @mutable dense_machines[..],
         @mutable overflow_machines[..],
         request.registered_machine_id,
         0u64
     );
-    let looked_up_index: u64 = |vm_disp|::lookup_machine_index_slices(registered_state, @dense_machines[..], @overflow_machines[..], request.lookup_machine_id);
-    let outcome: VmScalarDispatchOutcome = match looked_up_index == |vm_disp|::MISSING_INDEX {
+    let looked_up_index: u64 = |vm_dispatch|::lookup_machine_index_slices(
+        registered_state,
+        @dense_machines[..],
+        @overflow_machines[..],
+        request.lookup_machine_id
+    );
+    let outcome: VmScalarDispatchOutcome = match looked_up_index == |vm_dispatch|::MISSING_INDEX {
         true ->
             VmScalarDispatchOutcome {
                 status: DISPATCH_ERR_MACHINE_UNREGISTERED,
-                vm_flow: |vm_disp|::FLOW_MALFORMED,
+                vm_flow: |vm_dispatch|::FLOW_MALFORMED,
                 arithmetic_result: 0u64,
                 comparison_result: 0u64,
                 edge_rebound_value: 0u64,
@@ -186,7 +191,7 @@ public machine execute_vm_scalar_step_and_edge(
                 0u64,
                 0u64
             ];
-            let binop_flow: u64 = |vm_disp|::execute_fast_u64_binop_slice(
+            let binop_flow: u64 = |vm_dispatch|::execute_fast_u64_binop_slice(
                 @mutable slot_present[..],
                 @mutable slot_values[..],
                 request.binop_kind,
@@ -195,7 +200,7 @@ public machine execute_vm_scalar_step_and_edge(
                 1u64,
                 request.has_arithmetic_obligation
             );
-            match binop_flow != |vm_disp|::FLOW_ADVANCE {
+            match binop_flow != |vm_dispatch|::FLOW_ADVANCE {
                 true ->
                     VmScalarDispatchOutcome {
                         status: DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT,
@@ -207,7 +212,7 @@ public machine execute_vm_scalar_step_and_edge(
                     },
                 false -> {
                     let arithmetic_result: u64 = slot_values[2u64];
-                    let cmp_flow: u64 = |vm_disp|::execute_fast_u64_cmp_slice(
+                    let comparison_flow: u64 = |vm_dispatch|::execute_fast_u64_cmp_slice(
                         @mutable slot_present[..],
                         @mutable slot_values[..],
                         request.cmp_kind,
@@ -215,11 +220,11 @@ public machine execute_vm_scalar_step_and_edge(
                         0u64,
                         1u64
                     );
-                    match cmp_flow != |vm_disp|::FLOW_ADVANCE {
+                    match comparison_flow != |vm_dispatch|::FLOW_ADVANCE {
                         true ->
                             VmScalarDispatchOutcome {
                                 status: DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT,
-                                vm_flow: cmp_flow,
+                                vm_flow: comparison_flow,
                                 arithmetic_result: arithmetic_result,
                                 comparison_result: 0u64,
                                 edge_rebound_value: 0u64,
@@ -227,21 +232,21 @@ public machine execute_vm_scalar_step_and_edge(
                             },
                         false -> {
                             let comparison_result: u64 = slot_values[3u64];
-                            let arg_slots: [u64; 2] = [2u64, 3u64];
-                            let param_slots: [u64; 2] = [4u64, 5u64];
+                            let argument_slots: [u64; 2] = [2u64, 3u64];
+                            let parameter_slots: [u64; 2] = [4u64, 5u64];
                             mutable staged_values: [u64; 2];
-                            let has_self_rebind: bool8 = |vm_disp|::compute_edge_has_self_rebind_slice(@arg_slots[..], @param_slots[..], 2u64);
-                            let edge_flow: u64 = |vm_disp|::execute_fast_edge_binding_slices(
+                            let has_self_rebind: bool8 = |vm_dispatch|::compute_edge_has_self_rebind_slice(@argument_slots[..], @parameter_slots[..], 2u64);
+                            let edge_flow: u64 = |vm_dispatch|::execute_fast_edge_binding_slices(
                                 @mutable slot_present[..],
                                 @mutable slot_values[..],
-                                @arg_slots[..],
-                                @param_slots[..],
+                                @argument_slots[..],
+                                @parameter_slots[..],
                                 2u64,
                                 has_self_rebind,
                                 request.has_live_frontier_or_claims,
                                 @mutable staged_values[..]
                             );
-                            match edge_flow != |vm_disp|::FLOW_ADVANCE {
+                            match edge_flow != |vm_dispatch|::FLOW_ADVANCE {
                                 true ->
                                     VmScalarDispatchOutcome {
                                         status: DISPATCH_ERR_VM_EDGE_BINDING,
@@ -271,7 +276,7 @@ public machine execute_vm_scalar_step_and_edge(
                                         true ->
                                             VmScalarDispatchOutcome {
                                                 status: DISPATCH_ERR_PROCESSOR_CONTROL,
-                                                vm_flow: |vm_disp|::FLOW_ADVANCE,
+                                                vm_flow: |vm_dispatch|::FLOW_ADVANCE,
                                                 arithmetic_result: arithmetic_result,
                                                 comparison_result: comparison_result,
                                                 edge_rebound_value: slot_values[4u64],
@@ -280,7 +285,7 @@ public machine execute_vm_scalar_step_and_edge(
                                         false ->
                                             VmScalarDispatchOutcome {
                                                 status: DISPATCH_OK,
-                                                vm_flow: |vm_disp|::FLOW_ADVANCE,
+                                                vm_flow: |vm_dispatch|::FLOW_ADVANCE,
                                                 arithmetic_result: arithmetic_result,
                                                 comparison_result: comparison_result,
                                                 edge_rebound_value: slot_values[4u64],
@@ -368,10 +373,10 @@ public machine push_and_validate_call_frame(
                     let delta_start: |fdelta|::CleanupDeltaState = |fdelta|::CleanupDeltaState { base_mask: 0u64, added_mask: 0u64, removed_mask: 0u64 };
                     let delta_added: |fdelta|::DeltaEditResult = |fdelta|::delta_add(delta_start, cleanup_place);
                     let delta_active: bool8 = |fdelta|::delta_contains(delta_added.state, cleanup_place);
-                    let arg_bindings: [|cframes|::CallArgBinding; 1] = [request.arg_binding];
+                    let argument_bindings: [|cframes|::CallArgBinding; 1] = [request.arg_binding];
                     mutable retired_places: [u64; 1];
                     let transfer_plan: |cframes|::TransferPlanSliceOutcome = |cframes|::plan_transferred_call_sources_slices(
-                        @arg_bindings[..],
+                        @argument_bindings[..],
                         1u64,
                         @mutable retired_places[..]
                     );
@@ -468,8 +473,8 @@ public machine push_and_validate_call_frame(
 public machine transition_block_and_terminate(
     request: @BlockAndTerminatorRequest
 ) -> BlockAndTerminatorOutcome {
-    let empty_changes: [|bbind_arr|::QualificationChangeRow; 0] = [];
-    let arrival: |bbind_arr|::ArrivalMembershipResult = |bbind_arr|::present_arrival_memberships_slice(
+    let empty_changes: [|arrival_memberships|::QualificationChangeRow; 0] = [];
+    let arrival: |arrival_memberships|::ArrivalMembershipResult = |arrival_memberships|::present_arrival_memberships_slice(
         @empty_changes[..],
         1u64,
         1u64,
@@ -480,7 +485,7 @@ public machine transition_block_and_terminate(
         request.value_membership_mask,
         request.param_membership_mask
     );
-    let source_ok: bool8 = |bbind_arr|::borrowed_argument_source_check(
+    let source_ok: bool8 = |arrival_memberships|::borrowed_argument_source_check(
         true,
         request.source_access,
         request.source_multiplicity,
@@ -494,7 +499,7 @@ public machine transition_block_and_terminate(
             BlockAndTerminatorOutcome {
                 status: DISPATCH_ERR_BLOCK_ARRIVAL_REJECTED,
                 arrival_mask: arrival.membership_mask,
-                return_status: |term_ret|::COMP_MALFORMED,
+                return_status: |return_completion|::COMP_MALFORMED,
                 installed_type: 0u64,
                 homes_disjoint: false
             },
@@ -504,7 +509,7 @@ public machine transition_block_and_terminate(
                     BlockAndTerminatorOutcome {
                         status: DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED,
                         arrival_mask: arrival.membership_mask,
-                        return_status: |term_ret|::COMP_UNSETTLED_FRONTIER,
+                        return_status: |return_completion|::COMP_UNSETTLED_FRONTIER,
                         installed_type: 0u64,
                         homes_disjoint: false
                     },
@@ -520,29 +525,32 @@ public machine transition_block_and_terminate(
                             BlockAndTerminatorOutcome {
                                 status: DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED,
                                 arrival_mask: arrival.membership_mask,
-                                return_status: |term_ret|::COMP_UNSETTLED_FRONTIER,
+                                return_status: |return_completion|::COMP_UNSETTLED_FRONTIER,
                                 installed_type: 0u64,
                                 homes_disjoint: false
                             },
                         false -> {
-                            let successor_args: [|term_disp|::EdgeStructArg; 1] = [|term_disp|::EdgeStructArg { place_id: request.returned_place, has_runtime_index: true }];
-                            let successor_sel: |term_disp|::SuccessorSelection = |term_disp|::prepare_successor_arguments_slice(@successor_args[..], 1u64);
-                            let ret_rows: [|term_sret|::ReturnFrontierRow; 0] = [];
-                            let dest_vacant: bool8 = |term_sret|::destination_frontier_is_vacant_slice(@ret_rows[..], 0u64, request.returned_place);
+                            let successor_arguments: [|term_disp|::EdgeStructArg; 1] = [|term_disp|::EdgeStructArg { place_id: request.returned_place, has_runtime_index: true }];
+                            let successor_selected: |term_disp|::SuccessorSelection = |term_disp|::prepare_successor_arguments_slice(
+                                @successor_arguments[..],
+                                1u64
+                            );
+                            let return_rows: [|term_sret|::ReturnFrontierRow; 0] = [];
+                            let destination_vacant: bool8 = |term_sret|::destination_frontier_is_vacant_slice(@return_rows[..], 0u64, request.returned_place);
                             let linear_places: [u64; 1] = [request.linear_place_id];
                             let structural_places: [u64; 1] = [request.structural_place_id];
                             let homes_disjoint: bool8 = |term_delta|::verify_homes_disjoint(@linear_places[..], @structural_places[..]);
-                            match successor_sel.capacity_exceeded || !dest_vacant || !homes_disjoint {
+                            match successor_selected.capacity_exceeded || !destination_vacant || !homes_disjoint {
                                 true ->
                                     BlockAndTerminatorOutcome {
                                         status: DISPATCH_ERR_TERMINATOR_REJECTED,
                                         arrival_mask: arrival.membership_mask,
-                                        return_status: |term_ret|::COMP_MALFORMED,
+                                        return_status: |return_completion|::COMP_MALFORMED,
                                         installed_type: 0u64,
                                         homes_disjoint: homes_disjoint
                                     },
                                 false -> {
-                                    let return_install: |term_ret|::ReturnInstallResult = |term_ret|::settle_and_install_return(
+                                    let return_install: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
                                         request.caller_kind,
                                         request.returned_kind,
                                         request.live_affine_count,
@@ -554,7 +562,7 @@ public machine transition_block_and_terminate(
                                         false,
                                         request.dest_already_occupied
                                     );
-                                    match return_install.status != |term_ret|::COMP_OK {
+                                    match return_install.status != |return_completion|::COMP_OK {
                                         true ->
                                             BlockAndTerminatorOutcome {
                                                 status: DISPATCH_ERR_RETURN_CONTRACT_REJECTED,
@@ -638,8 +646,8 @@ public machine dispatch_call_and_component_boundary(
                                         prepared_argument_count: 0u64
                                     },
                                 false -> {
-                                    let prepared: |comp_args|::PreparedComponentArguments = request.prepared_arguments;
-                                    match prepared.status != |comp_args|::ARG_PREP_OK {
+                                    let prepared: |component_arguments|::PreparedComponentArguments = request.prepared_arguments;
+                                    match prepared.status != |component_arguments|::ARG_PREP_OK {
                                         true ->
                                             CallAndComponentDispatchOutcome {
                                                 status: DISPATCH_ERR_COMPONENT_ARGS_REJECTED,

@@ -1,8 +1,8 @@
 // A signature is a sequence of single declarations or atomic blocks
 // [mutual heads..., constructors..., recursors...]. These ranges describe
 // the declaration layout. Type checking and positivity are separate.
-use reduction/terms_and_whnf.omg as tw;
-use core/levels.omg as lv;
+use reduction/terms_and_whnf.omg as term_reduction;
+use core/levels.omg;
 
 public data Group [copy] {
     valid: bool8;
@@ -27,16 +27,17 @@ public machine scope(
 }
 
 public machine containing(
-    decls: @[|tw|::Declaration],
+    decls: @[|term_reduction|::Declaration],
     index: u64
 ) -> Group {
     let invalid: Group = Group { failed_decl: index, .. };
     let outcome: Group = match {
-        index >= decls.length || index >= (|lv|::U32_MAX as u64) -> invalid,
+        index >= decls.length || index >= (|levels|::U32_MAX as u64) -> invalid,
         _ -> {
-            let row: |tw|::Declaration = decls[index];
+            let row: |term_reduction|::Declaration = decls[index];
             match row.kind {
-                |tw|::DeclarationKind::Ordinary -> Group {
+                |term_reduction|::DeclarationKind::Ordinary ->
+                    Group {
                         valid: true,
                         first: index,
                         constructors: index + 1,
@@ -44,16 +45,16 @@ public machine containing(
                         end: index + 1,
                         ..
                     },
-                |tw|::DeclarationKind::Inductive { .. } -> from_head(decls, index, index),
-                |tw|::DeclarationKind::Constructor { slot } -> from_head(decls, index, slot.inductive as u64),
-                |tw|::DeclarationKind::Recursor { inductive } -> from_head(decls, index, inductive as u64)
+                |term_reduction|::DeclarationKind::Inductive { .. } -> from_head(decls, index, index),
+                |term_reduction|::DeclarationKind::Constructor { slot } -> from_head(decls, index, slot.inductive as u64),
+                |term_reduction|::DeclarationKind::Recursor { inductive } -> from_head(decls, index, inductive as u64)
             }
         }
     };
     outcome
 
     machine from_head(
-        decls: @[|tw|::Declaration],
+        decls: @[|term_reduction|::Declaration],
         index: u64,
         owner: u64
     ) -> Group {
@@ -61,19 +62,19 @@ public machine containing(
         let outcome: Group = match {
             owner >= decls.length || owner > index -> invalid,
             _ -> {
-                let anchor: |tw|::Declaration = decls[owner];
+                let anchor: |term_reduction|::Declaration = decls[owner];
                 match anchor.kind {
-                    |tw|::DeclarationKind::Inductive { block } -> {
+                    |term_reduction|::DeclarationKind::Inductive { block } -> {
                         let offset: u64 = block.mutual_index as u64;
                         let count: u64 = block.num_mutual as u64;
                         let key: u64 = block.num_constructors as u64;
                         match {
-                            offset > owner || offset >= count || owner >= (|lv|::U32_MAX as u64) -> invalid,
+                            offset > owner || offset >= count || owner >= (|levels|::U32_MAX as u64) -> invalid,
                             _ -> {
                                 let first: u64 = owner - offset;
                                 let end: u64 = first + count + key + count;
                                 match {
-                                    end > decls.length || end >(|lv|::U32_MAX as u64) || index >= end || first >= decls.length -> invalid,
+                                    end > decls.length || end >(|levels|::U32_MAX as u64) || index >= end || first >= decls.length -> invalid,
                                     _ -> {
                                         let group: Group = Group {
                                             valid: true,
@@ -97,9 +98,9 @@ public machine containing(
     }
 
     machine validate(
-        decls: @[|tw|::Declaration],
+        decls: @[|term_reduction|::Declaration],
         group: Group,
-        shape: |tw|::Inductive,
+        shape: |term_reduction|::Inductive,
         arity: u32,
         index: u64
     ) -> Group
@@ -109,16 +110,16 @@ public machine containing(
         let bad: Group = Group { failed_decl: index, .. };
         let outcome: Group = match {
             index == group.end -> group,
-            index >= decls.length || index >= (|lv|::U32_MAX as u64) || index < group.first || arity == |lv|::U32_MAX -> bad,
+            index >= decls.length || index >= (|levels|::U32_MAX as u64) || index < group.first || arity == |levels|::U32_MAX -> bad,
             _ -> {
-                let row: |tw|::Declaration = decls[index];
+                let row: |term_reduction|::Declaration = decls[index];
                 let valid: bool8 = match {
                     row.has_body -> false,
                     index < group.constructors ->
-                        row.level_arity == arity && |tw|::same_kind(
+                        row.level_arity == arity && |term_reduction|::same_kind(
                             row.kind,
-                            |tw|::DeclarationKind::Inductive {
-                                block: |tw|::Inductive {
+                            |term_reduction|::DeclarationKind::Inductive {
+                                block: |term_reduction|::Inductive {
                                     num_mutual: shape.num_mutual,
                                     num_params: shape.num_params,
                                     num_constructors: shape.num_constructors,
@@ -128,14 +129,14 @@ public machine containing(
                         ),
                     index < group.recursors ->
                         match row.kind {
-                            |tw|::DeclarationKind::Constructor { slot } ->
+                            |term_reduction|::DeclarationKind::Constructor { slot } ->
                                 row.level_arity == arity && (slot.inductive as u64) >= group.first && (slot.inductive as u64) < group.constructors
                                     && (slot.constructor_index as u64) == index - group.constructors,
                             _ -> false
                         },
                     _ ->
                         match row.kind {
-                            |tw|::DeclarationKind::Recursor { inductive } ->
+                            |term_reduction|::DeclarationKind::Recursor { inductive } ->
                                 row.level_arity == arity + 1 && (inductive as u64) >= group.first && (inductive as u64) - group.first == index - group.recursors,
                             _ -> false
                         }

@@ -8,7 +8,8 @@ public trait Stage06PublicationTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_judgment_witness_retry_and_span_dedup()
     satisfies Stage06PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Witness-only failure reports failing witness indices (0-based from witness_start).
     mutable verdicts: [|publication|::VerdictRow; 5];
     verdicts[0u64] = |publication|::VerdictRow {
@@ -135,35 +137,37 @@ public machine test_judgment_witness_retry_and_span_dedup()
 
 public machine test_advisory_grouping_and_dedup()
     satisfies Stage06PublicationTests::run
-    crashes? Trap {
-    mutable out: [|publication|::AdvisoryEntry; 8];
-    mutable part1: [|publication|::AdvisoryEntry; 3];
-    part1[0u64] = |publication|::AdvisoryEntry { is_note: false, message_id: 10u64, span_key: 1u64 };
-    part1[1u64] = |publication|::AdvisoryEntry { is_note: true, message_id: 11u64, span_key: 1u64 };
-    part1[2u64] = |publication|::AdvisoryEntry { is_note: false, message_id: 20u64, span_key: 2u64 };
+    crashes? Trap
+{
+    mutable output_buffer: [|publication|::AdvisoryEntry; 8];
+    mutable first_advisory_entry_buffer: [|publication|::AdvisoryEntry; 3];
+    first_advisory_entry_buffer[0u64] = |publication|::AdvisoryEntry { is_note: false, message_id: 10u64, span_key: 1u64 };
+    first_advisory_entry_buffer[1u64] = |publication|::AdvisoryEntry { is_note: true, message_id: 11u64, span_key: 1u64 };
+    first_advisory_entry_buffer[2u64] = |publication|::AdvisoryEntry { is_note: false, message_id: 20u64, span_key: 2u64 };
 
-    let len1: u64 = |publication|::append_part_advisories(@mutable out[..], 0u64, @part1[..], 3u64);
+    let len1: u64 = |publication|::append_part_advisories(@mutable output_buffer[..], 0u64, @first_advisory_entry_buffer[..], 3u64);
     assert_true(len1 == 3u64);
 
     // Part 2 repeats the first warning+note block (deduped) and adds a new warning+different note.
-    mutable part2: [|publication|::AdvisoryEntry; 4];
-    part2[0u64] = part1[0u64];
-    part2[1u64] = part1[1u64];
-    part2[2u64] = |publication|::AdvisoryEntry { is_note: false, message_id: 10u64, span_key: 1u64 };
-    part2[3u64] = |publication|::AdvisoryEntry { is_note: true, message_id: 12u64, span_key: 1u64 };
+    mutable second_advisory_entry_buffer: [|publication|::AdvisoryEntry; 4];
+    second_advisory_entry_buffer[0u64] = first_advisory_entry_buffer[0u64];
+    second_advisory_entry_buffer[1u64] = first_advisory_entry_buffer[1u64];
+    second_advisory_entry_buffer[2u64] = |publication|::AdvisoryEntry { is_note: false, message_id: 10u64, span_key: 1u64 };
+    second_advisory_entry_buffer[3u64] = |publication|::AdvisoryEntry { is_note: true, message_id: 12u64, span_key: 1u64 };
 
-    let len2: u64 = |publication|::append_part_advisories(@mutable out[..], len1, @part2[..], 4u64);
+    let len2: u64 = |publication|::append_part_advisories(@mutable output_buffer[..], len1, @second_advisory_entry_buffer[..], 4u64);
     assert_true(len2 == 5u64);
-    assert_true(out[0u64].message_id == 10u64);
-    assert_true(out[1u64].message_id == 11u64);
-    assert_true(out[2u64].message_id == 20u64);
-    assert_true(out[3u64].message_id == 10u64);
-    assert_true(out[4u64].message_id == 12u64);
+    assert_true(output_buffer[0u64].message_id == 10u64);
+    assert_true(output_buffer[1u64].message_id == 11u64);
+    assert_true(output_buffer[2u64].message_id == 20u64);
+    assert_true(output_buffer[3u64].message_id == 10u64);
+    assert_true(output_buffer[4u64].message_id == 12u64);
 }
 
 public machine test_mathematical_carrier_publication_and_sort_guard()
     satisfies Stage06PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|publication|::MathCarrierRow; 6];
     mutable incoming: [|publication|::MathCarrierRow; 3];
 
@@ -188,8 +192,13 @@ public machine test_mathematical_carrier_publication_and_sort_guard()
 
     // 3. Conflicting carrier key for existing type_identity fails cleanly.
     incoming[0u64] = |publication|::MathCarrierRow { type_identity: 2u64, carrier_key: 99u64 };
-    let r3: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], r2.row_count, @incoming[..], 1u64);
-    assert_true(!r3.ok);
+    let third_math_publish_result: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(
+        @mutable rows[..],
+        r2.row_count,
+        @incoming[..],
+        1u64
+    );
+    assert_true(!third_math_publish_result.ok);
 
     // 4. Out-of-bounds incoming_count or existing_count fails closed instead of clamping.
     let r_oob_in: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], r2.row_count, @incoming[..], 4u64);
@@ -200,7 +209,8 @@ public machine test_mathematical_carrier_publication_and_sort_guard()
 
 public machine test_wired_verdict_publication_entrypoints()
     satisfies Stage06PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Goal form provision classification positive + negative twins
     assert_true(|publication|::verdict_classify_goal_form_provision(1u64, true) != 0u64);
     assert_true(|publication|::verdict_classify_goal_form_provision(1u64, false) == 0u64);

@@ -130,14 +130,14 @@ impl<'a> DescriptorDataflow<'a> {
                     DescriptorPathSegment::UnknownContents | DescriptorPathSegment::AnyElement
                 )
             }) {
-                let is_exclusive_borrow_param = matches!(
+                let is_exclusive_borrow_parameter = matches!(
                     machine.place_definition(location.root),
                     Some(DescriptorDefinition::Parameter {
                         access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
                         ..
                     })
                 );
-                if !is_exclusive_borrow_param {
+                if !is_exclusive_borrow_parameter {
                     return Ok(None);
                 }
                 location.path.truncate(cut);

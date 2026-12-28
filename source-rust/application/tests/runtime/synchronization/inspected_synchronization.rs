@@ -302,12 +302,12 @@ fn reviewed_adapters_run_with_their_declared_authority() {
             |con|::Console::write("sync-ok");
         }
     "#;
-    let positive_dir = program::project::stage(
+    let positive_directory = program::project::stage(
         "omega-sync-adapter-pos",
         &[("build.omg", positive_build), ("main.omg", positive_main)],
     );
     let positive = program::project::omega(
-        positive_dir.path(),
+        positive_directory.path(),
         &["run", "--target", "wasm32_wasi", "build.omg"],
     );
     assert!(
@@ -342,11 +342,14 @@ fn reviewed_adapters_run_with_their_declared_authority() {
             transition first <= next { true -> {}, false -> { crash Trap; } }
         }
     "#;
-    let clock_dir = program::project::stage(
+    let clock_directory = program::project::stage(
         "omega-sync-adapter-clock",
         &[("build.omg", &clock_build), ("main.omg", clock_main)],
     );
-    let clock = program::project::omega(clock_dir.path(), &["run", "--target", host, "build.omg"]);
+    let clock = program::project::omega(
+        clock_directory.path(),
+        &["run", "--target", host, "build.omg"],
+    );
     assert!(
         clock.status.success(),
         "{}",
@@ -368,7 +371,7 @@ fn reviewed_adapters_run_with_their_declared_authority() {
 
 #[test]
 fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
-    let asm_main = r#"
+    let assembly_main = r#"
         public asm machine entry() { mfence; ret; }
     "#;
     let native_build = r#"
@@ -378,12 +381,12 @@ fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
             Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
         }
     "#;
-    let native_dir = program::project::stage(
+    let native_directory = program::project::stage(
         "omega-native-asm-pos",
-        &[("build.omg", native_build), ("main.omg", asm_main)],
+        &[("build.omg", native_build), ("main.omg", assembly_main)],
     );
     let native = program::project::omega(
-        native_dir.path(),
+        native_directory.path(),
         &["build", "--target", "linux_x86_64", "build.omg"],
     );
     assert!(
@@ -393,7 +396,7 @@ fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
         String::from_utf8_lossy(&native.stderr),
     );
     let psi_run = program::project::omega(
-        native_dir.path(),
+        native_directory.path(),
         &["run", "--target", "linux_x86_64", "build.omg"],
     );
     let psi_stderr = String::from_utf8_lossy(&psi_run.stderr);
@@ -409,12 +412,12 @@ fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
             Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
         }
     "#;
-    let wasm_dir = program::project::stage(
+    let wasm_directory = program::project::stage(
         "omega-wasm-asm-neg",
-        &[("build.omg", wasm_build), ("main.omg", asm_main)],
+        &[("build.omg", wasm_build), ("main.omg", assembly_main)],
     );
     let wasm = program::project::omega(
-        wasm_dir.path(),
+        wasm_directory.path(),
         &["build", "--target", "wasm32_wasi", "build.omg"],
     );
     let wasm_stderr = String::from_utf8_lossy(&wasm.stderr);
@@ -461,7 +464,7 @@ fn multi_target_local_synchronous_providers_execute_on_both_engines() {
             Build::select_provider::<|app|::OuterSync, |app|::ArmOuter>(builder, windows_arm64);
         }
     "#;
-    let main = r#"
+    let main_source = r#"
         boundary trait LeafCheck {
             machine tag() -> u64 reaches none;
         }
@@ -495,18 +498,19 @@ fn multi_target_local_synchronous_providers_execute_on_both_engines() {
         }
     "#;
     let host = target::TargetProfile::host().target_name();
-    let dir = program::project::stage(
+    let directory = program::project::stage(
         "omega-multi-target-sync-local",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
-    let native = program::project::omega(dir.path(), &["build", "--target", host, "build.omg"]);
+    let native =
+        program::project::omega(directory.path(), &["build", "--target", host, "build.omg"]);
     assert!(
         native.status.success(),
         "multi-target local synchronous providers must build natively:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&native.stdout),
         String::from_utf8_lossy(&native.stderr),
     );
-    let psi = program::project::omega(dir.path(), &["run", "--target", host, "build.omg"]);
+    let psi = program::project::omega(directory.path(), &["run", "--target", host, "build.omg"]);
     assert!(
         psi.status.success(),
         "multi-target local synchronous providers must run in Psi:\nstdout:\n{}\nstderr:\n{}",

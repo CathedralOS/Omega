@@ -675,14 +675,14 @@ machine compare_pool_path_loop(
     byte_length: u64,
     target: @[u8],
     index: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> i8
     requires start <= pool.length && byte_length <= pool.length - start
-    requires min_len <= byte_length && min_len <= target.length && index <= min_len
+    requires minimum_length <= byte_length && minimum_length <= target.length && index <= minimum_length
     reaches none
-    terminates by min_len - index
+    terminates by minimum_length - index
 {
-    let outcome: i8 = match index < min_len {
+    let outcome: i8 = match index < minimum_length {
         false ->
             match byte_length < target.length {
                 true -> PATH_CMP_LESS,
@@ -700,7 +700,7 @@ machine compare_pool_path_loop(
                 false ->
                     match first_byte > byte {
                         true -> PATH_CMP_GREATER,
-                        false -> compare_pool_path_loop(pool, start, byte_length, target, index + 1u64, min_len)
+                        false -> compare_pool_path_loop(pool, start, byte_length, target, index + 1u64, minimum_length)
                     }
             }
         }
@@ -720,11 +720,11 @@ machine compare_row_path(
     let outcome: i8 = match start <= pool.length && byte_length <= pool.length - start {
         false -> PATH_CMP_LESS,
         true -> {
-            let min_len: u64 = match byte_length < target.length {
+            let minimum_length: u64 = match byte_length < target.length {
                 true -> byte_length,
                 false -> target.length
             };
-            compare_pool_path_loop(pool, start, byte_length, target, 0u64, min_len)
+            compare_pool_path_loop(pool, start, byte_length, target, 0u64, minimum_length)
         }
     };
     outcome
@@ -752,11 +752,11 @@ machine bsearch_by_path(
                 false -> PathSearchResult { found: false, pos: low },
                 true -> {
                     let mid: u64 = low + half;
-                    let file_idx: u64 = by_path[mid] as u64;
-                    match file_idx < files.length {
+                    let file_index: u64 = by_path[mid] as u64;
+                    match file_index < files.length {
                         false -> PathSearchResult { found: false, pos: mid },
                         true -> {
-                            let ord: i8 = compare_row_path(path_pool, files[file_idx], target);
+                            let ord: i8 = compare_row_path(path_pool, files[file_index], target);
                             match ord == PATH_CMP_EQUAL {
                                 true -> PathSearchResult { found: true, pos: mid },
                                 false ->
@@ -776,37 +776,37 @@ machine bsearch_by_path(
 
 machine copy_bytes_into_observed_pool(
     destination: @mutable [u8],
-    dst_start: u64,
+    destination_start: u64,
     source: @[u8],
     index: u64
 )
-    requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
+    requires index <= source.length && destination_start <= destination.length && source.length <= destination.length - destination_start
     reaches none
     terminates by source.length - index
 {
     match index < source.length {
         false -> {},
         true -> {
-            destination[dst_start + index] = source[index];
-            copy_bytes_into_observed_pool(destination, dst_start, source, index + 1u64)
+            destination[destination_start + index] = source[index];
+            copy_bytes_into_observed_pool(destination, destination_start, source, index + 1u64)
         }
     };
 }
 
 machine shift_by_path_right(
     by_path: @mutable [u32],
-    insert_pos: u64,
+    insert_position: u64,
     cursor: u64
 )
-    requires insert_pos <= cursor && cursor < by_path.length
+    requires insert_position <= cursor && cursor < by_path.length
     reaches none
-    terminates by cursor - insert_pos
+    terminates by cursor - insert_position
 {
-    match cursor > insert_pos {
+    match cursor > insert_position {
         false -> {},
         true -> {
             by_path[cursor] = by_path[cursor - 1u64];
-            shift_by_path_right(by_path, insert_pos, cursor - 1u64)
+            shift_by_path_right(by_path, insert_position, cursor - 1u64)
         }
     };
 }

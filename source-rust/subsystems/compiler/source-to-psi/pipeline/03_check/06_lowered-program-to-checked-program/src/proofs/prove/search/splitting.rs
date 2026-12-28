@@ -1336,18 +1336,18 @@ impl<'a> Prover<'a> {
                         &self.definitions,
                     ));
                 }
-                for fact_idx in parent_len..self.facts.len() {
+                for fact_index in parent_len..self.facts.len() {
                     if let Proposition::Equal(
                         ScalarTerm::Value { id, .. },
                         semantic_vocabulary::scalar_integer_literal!()
                         | ScalarTerm::Boolean(_)
                         | ScalarTerm::IeeeFloatLiteral(_),
-                    ) = self.facts[fact_idx].proposition()
+                    ) = self.facts[fact_index].proposition()
                         && new_def_ids.contains(id)
                         && self.definitions.get(*id) == Some(&None)
                     {
                         let eq_idx = self.equations.len();
-                        self.equations.push(fact_idx);
+                        self.equations.push(fact_index);
                         if let Some(slot) = self.definitions.get_mut(*id) {
                             *slot = Some(eq_idx);
                         }

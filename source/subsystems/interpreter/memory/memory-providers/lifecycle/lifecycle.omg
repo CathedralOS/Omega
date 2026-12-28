@@ -102,18 +102,18 @@ machine lower_bound_u64(
     let outcome: u64 = match low == high {
         true -> low,
         false -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            match values[mid] < target {
+            let midpoint: u64 = low + (high - low) / 2u64;
+            match values[midpoint] < target {
                 true -> {
-                    let next_low: u64 = mid + 1u64;
+                    let next_low: u64 = midpoint + 1u64;
                     match high - next_low < high - low {
                         true -> lower_bound_u64(values, next_low, high, target),
                         false -> high
                     }
                 },
                 false -> {
-                    match mid - low < high - low {
-                        true -> lower_bound_u64(values, low, mid, target),
+                    match midpoint - low < high - low {
+                        true -> lower_bound_u64(values, low, midpoint, target),
                         false -> low
                     }
                 }
@@ -231,25 +231,25 @@ public machine domain_slice_insert_sorted(
 }
 
 machine insert_sorted_identity(
-    ids: @mutable [u64],
+    identifiers: @mutable [u64],
     count: u64,
     identity: u64,
     duplicate_status: u8
 ) -> SliceCountOutcome
-    ensures result.count <= ids.length
+    ensures result.count <= identifiers.length
 {
-    let outcome: SliceCountOutcome = match count <= ids.length {
+    let outcome: SliceCountOutcome = match count <= identifiers.length {
         false -> SliceCountOutcome { status: LIFECYCLE_ERR_MALFORMED, count: 0u64 },
         true -> {
-            let position: u64 = lower_bound_u64(@ids[..], 0u64, count, identity);
-            match position < count && ids[position] == identity {
+            let position: u64 = lower_bound_u64(@identifiers[..], 0u64, count, identity);
+            match position < count && identifiers[position] == identity {
                 true -> SliceCountOutcome { status: duplicate_status, count: count },
                 false -> {
-                    match count < ids.length {
+                    match count < identifiers.length {
                         false -> SliceCountOutcome { status: LIFECYCLE_ERR_CAPACITY, count: count },
                         true -> {
-                            shift_u64_right(ids, position, count);
-                            ids[position] = identity;
+                            shift_u64_right(identifiers, position, count);
+                            identifiers[position] = identity;
                             SliceCountOutcome { status: LIFECYCLE_OK, count: count + 1u64 }
                         }
                     }
@@ -274,18 +274,18 @@ machine lower_bound_transported(
     let outcome: u64 = match low == high {
         true -> low,
         false -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            match entries[mid].path_tag < target_path_tag {
+            let midpoint: u64 = low + (high - low) / 2u64;
+            match entries[midpoint].path_tag < target_path_tag {
                 true -> {
-                    let next_low: u64 = mid + 1u64;
+                    let next_low: u64 = midpoint + 1u64;
                     match high - next_low < high - low {
                         true -> lower_bound_transported(entries, next_low, high, target_path_tag),
                         false -> high
                     }
                 },
                 false -> {
-                    match mid - low < high - low {
-                        true -> lower_bound_transported(entries, low, mid, target_path_tag),
+                    match midpoint - low < high - low {
+                        true -> lower_bound_transported(entries, low, midpoint, target_path_tag),
                         false -> low
                     }
                 }

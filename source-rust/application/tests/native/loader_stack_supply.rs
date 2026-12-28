@@ -34,7 +34,7 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "
     );
-    let main = format!(
+    let main_source = format!(
         "use {{omega}}/language/core/authority/process_authority.omg;
 use {{system}}/console/console.omg;
 data Buffers {{
@@ -50,7 +50,7 @@ public machine main() reaches |process_authority|::StandardOutput {{
 ",
         last = bytes - 1
     );
-    let scratch = project::stage(name, &[("build.omg", &build), ("main.omg", &main)]);
+    let scratch = project::stage(name, &[("build.omg", &build), ("main.omg", &main_source)]);
     let output = project::omega(
         scratch.path(),
         &[
@@ -150,7 +150,7 @@ fn linux_uses_a_guarded_mapping_only_above_the_loader_budget() {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 fn linux_large_cli_entry_preserves_the_argument_view() {
-    let main = r#"machine start(arguments: @[@[u8]]) crashes? Trap {
+    let main_source = r#"machine start(arguments: @[@[u8]]) crashes? Trap {
         mutable input: [u8; 9000000];
         match {
             arguments.length == 2 && arguments[1].length == 1 -> {
@@ -166,7 +166,7 @@ fn linux_large_cli_entry_preserves_the_argument_view() {
     );
     let scratch = project::stage(
         "large-cli-stack",
-        &[("build.omg", &build), ("main.omg", main)],
+        &[("build.omg", &build), ("main.omg", main_source)],
     );
     let target = if cfg!(target_arch = "x86_64") {
         "linux_x86_64"
@@ -221,7 +221,7 @@ machine build(
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
 }
 "#;
-    let main = r#"use {omega}/language/core/process/program_launch.omg;
+    let main_source = r#"use {omega}/language/core/process/program_launch.omg;
 use {system}/console_process/console_process.omg as process;
 public machine main()
     reaches |program_launch|::ProgramLaunch
@@ -251,7 +251,7 @@ public machine main()
 "#;
     let scratch = project::stage(
         "linux-child-stack",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     for target in ["linux_x86_64", "linux_arm64"] {
         let output = project::omega(

@@ -1,16 +1,16 @@
-use policy.omg as pol;
-use requirement_applications.omg as req;
+use policy.omg;
+use requirement_applications.omg;
 
 public machine classify_suffix(
     arithmetic_domain: u64
 ) -> u64 {
-    |pol|::classify_suffix(arithmetic_domain)
+    |policy|::classify_suffix(arithmetic_domain)
 }
 
 public machine is_shift_op(
     strict_op: u64
 ) -> bool8 {
-    |pol|::is_shift_op(strict_op)
+    |policy|::is_shift_op(strict_op)
 }
 
 public machine bitwise_not_allowed(
@@ -18,7 +18,7 @@ public machine bitwise_not_allowed(
     is_address: bool8,
     domain_count: u64
 ) -> bool8 {
-    |pol|::bitwise_not_allowed(is_integer, is_address, domain_count)
+    |policy|::bitwise_not_allowed(is_integer, is_address, domain_count)
 }
 
 public machine word_and(
@@ -26,24 +26,24 @@ public machine word_and(
     right: u64,
     bits: u64
 ) -> u64 {
-    |pol|::word_and(left, right, bits)
+    |policy|::word_and(left, right, bits)
 }
 
 public machine activation_exact_positions_mask(
     operation: u64
 ) -> u64 {
-    |req|::activation_exact_positions_mask(operation)
+    |requirement_applications|::activation_exact_positions_mask(operation)
 }
 
 public machine app_has_machine_arg(
-    app: @|req|::ReqAppSource
+    app: @|requirement_applications|::ReqAppSource
 ) -> bool8 {
-    |req|::app_has_machine_arg(app)
+    |requirement_applications|::app_has_machine_arg(app)
 }
 
 public machine callback_bounds_admits(
     required_mask: u64,
     behavior_bits: u64
 ) -> bool8 {
-    |req|::callback_bounds_admits(required_mask, behavior_bits)
+    |requirement_applications|::callback_bounds_admits(required_mask, behavior_bits)
 }

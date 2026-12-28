@@ -1,6 +1,6 @@
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use context.omg as ctx;
-use expressions.omg as ep;
+use expressions.omg;
 use operators/operators.omg;
 use operators/postfix.omg;
 use parse/state.omg as expr_state;
@@ -9,7 +9,7 @@ use primary/struct_literals.omg as constructors;
 use operators/outcome_proof_selectors.omg as selectors;
 use patterns/match_arms.omg as arms;
 use patterns/match_fields.omg as named_fields;
-use patterns/row_publication.omg as row_pub;
+use patterns/row_publication.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use primary/calls.omg;
 use primary/static_calls.omg;
@@ -22,20 +22,20 @@ use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/identifiers.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {stage01_pattern_bindings}/pattern_bindings.omg as pat_bindings;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait ExpressionListTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine create_static_pending(
 ) -> |static_calls|::Pending
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |static_calls|::Pending = match |static_calls|::pending_create() {
@@ -49,7 +49,7 @@ machine create_static_pending(
 
 machine create_arm_pending(
 ) -> |arms|::Pending
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |arms|::Pending = match |arms|::pending_create() {
@@ -63,7 +63,7 @@ machine create_arm_pending(
 
 machine create_field_pending(
 ) -> |named_fields|::Pending
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |named_fields|::Pending = match |named_fields|::pending_create() {
@@ -77,7 +77,7 @@ machine create_field_pending(
 
 machine create_expression_stack(
 ) -> |expr_state|::ExpressionStack
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |expr_state|::ExpressionStack = match |expr_state|::expression_stack_create() {
@@ -104,16 +104,16 @@ machine check(
 
 machine value(
     index: u32
-) -> |rel|::PageHandle {
-    |rel|::PageHandle { arena_index: index, generation: 7u32 }
+) -> |relocation|::PageHandle {
+    |relocation|::PageHandle { arena_index: index, generation: 7u32 }
 }
 
 machine finish(
     lists: @mutable |expr_state|::ExpressionLists,
-    pending: @[|rel|::PageHandle],
+    pending: @[|relocation|::PageHandle],
     base: u64,
-    page: @mutable [|rel|::PageHandle]
-) -> |rel|::PageHandleSpan
+    page: @mutable [|relocation|::PageHandle]
+) -> |relocation|::PageHandleSpan
     crashes? Trap
 {
     transition base <= lists.pending_count && lists.pending_count <= pending.length && (lists.page_used as u64) <= page.length && lists.pending_count - base <= page.length - (lists.page_used as u64)
@@ -131,8 +131,8 @@ machine test_nested_calls_and_arrays_publish_only_their_own_values()
 {
     // outer(before, [head, inner(left, right), tail], after)
     mutable lists: |expr_state|::ExpressionLists = |expr_state|::ExpressionLists { .. };
-    mutable pending: [|rel|::PageHandle; 4];
-    mutable page: [|rel|::PageHandle; 8];
+    mutable pending: [|relocation|::PageHandle; 4];
+    mutable page: [|relocation|::PageHandle; 8];
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(1u32)));
     let array_base: u64 = lists.pending_count;
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(2u32)));
@@ -140,16 +140,16 @@ machine test_nested_calls_and_arrays_publish_only_their_own_values()
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(3u32)));
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(4u32)));
     check(!|expr_state|::push_value(@mutable lists, @mutable pending[..], value(99u32)));
-    let inner: |rel|::PageHandleSpan = finish(@mutable lists, @pending[..], call_base, @mutable page[..]);
+    let inner: |relocation|::PageHandleSpan = finish(@mutable lists, @pending[..], call_base, @mutable page[..]);
     check(inner.start.arena_index == 1u32 && inner.start.generation == 11u32 && inner.count == 2u32);
     check(lists.pending_count == call_base && lists.page_used == 2u32);
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(5u32)));
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(6u32)));
-    let array: |rel|::PageHandleSpan = finish(@mutable lists, @pending[..], array_base, @mutable page[..]);
+    let array: |relocation|::PageHandleSpan = finish(@mutable lists, @pending[..], array_base, @mutable page[..]);
     check(array.start.arena_index == 3u32 && array.count == 3u32 && lists.pending_count == array_base);
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(7u32)));
     check(|expr_state|::push_value(@mutable lists, @mutable pending[..], value(8u32)));
-    let outer: |rel|::PageHandleSpan = finish(@mutable lists, @pending[..], 0u64, @mutable page[..]);
+    let outer: |relocation|::PageHandleSpan = finish(@mutable lists, @pending[..], 0u64, @mutable page[..]);
     check(outer.start.arena_index == 6u32 && outer.count == 3u32);
     check(lists.pending_count == 0u64 && lists.page_used == 8u32);
     check(page[0].arena_index == 3u32 && page[1].arena_index == 4u32 && page[1].generation == 7u32);
@@ -303,7 +303,7 @@ machine test_long_evidence_lane_shares_path_storage()
 
 machine test_uninvoked_arguments_need_a_live_name_after_rewind()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "encode::<Entry>";
@@ -329,14 +329,17 @@ machine test_uninvoked_arguments_need_a_live_name_after_rewind()
                     mutable table: |values|::ExpressionTable = move table_init;
                     mutable static_lists: |static_calls|::Pending = create_static_pending();
                     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
-                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 6 } };
+                    let location: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
+                        source_id: 1,
+                        span: |relocation|::SyntaxSpan { start: 0, end: 6 }
+                    };
                     let name: |identifiers|::Identifier = |identifiers|::ident_source_backed(7u32, location);
-                    let callee: |rel|::PageHandle = |values|::insert_name(
+                    let callee: |relocation|::PageHandle = |values|::insert_name(
                         @mutable table,
                         7u32,
                         location,
                         name,
-                        |rel|::PageHandleSpan { .. },
+                        |relocation|::PageHandleSpan { .. },
                         |values|::StaticSymbolApplication { .. }
                     );
                     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Uninvoked);
@@ -345,12 +348,12 @@ machine test_uninvoked_arguments_need_a_live_name_after_rewind()
                     |values|::rewind(@mutable table, saved);
                     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Invalid);
                     check(table.count == 0 && table.static_count == 0 && table.path_count == 0);
-                    let replacement: |rel|::PageHandle = |values|::insert_name(
+                    let replacement: |relocation|::PageHandle = |values|::insert_name(
                         @mutable table,
                         8u32,
                         location,
                         name,
-                        |rel|::PageHandleSpan { .. },
+                        |relocation|::PageHandleSpan { .. },
                         |values|::StaticSymbolApplication { .. }
                     );
                     check(replacement.arena_index == callee.arena_index && replacement.generation != callee.generation);
@@ -376,7 +379,7 @@ machine test_uninvoked_arguments_need_a_live_name_after_rewind()
 
 machine test_static_integers_fit_a_full_expression_page()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "::<42,0xffu32,>()";
@@ -418,7 +421,7 @@ machine test_static_integers_fit_a_full_expression_page()
                         7u32,
                         @mutable static_lists,
                         @mutable table,
-                        |rel|::PageHandle { .. }
+                        |relocation|::PageHandle { .. }
                     );
                     match result {
                         |static_calls|::Result::Call { items, opening } -> {
@@ -456,7 +459,7 @@ machine test_static_integers_fit_a_full_expression_page()
 
 machine test_invalid_static_integer_rejects_the_list_without_requesting_an_expression()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "::<42,0xffu0>()";
@@ -488,7 +491,7 @@ machine test_invalid_static_integer_rejects_the_list_without_requesting_an_expre
                     pending.count = 1;
                     table.static_count = 1u32;
                     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-                    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+                    let callee: |relocation|::PageHandle = |relocation|::PageHandle { .. };
                     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) in |static_calls|::Result::Invalid);
                     check(pending.count == 1 && pending.depth == 0 && table.static_count == 1 && table.count == 0);
                     |static_calls|::pending_release(move pending);
@@ -502,7 +505,7 @@ machine test_invalid_static_integer_rejects_the_list_without_requesting_an_expre
 
 machine test_static_type_uses_no_expression_path_or_qualifier_slots()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "::<|wire|::Frame::Packet in Ready>()";
@@ -540,7 +543,7 @@ machine test_static_type_uses_no_expression_path_or_qualifier_slots()
                     mutable pending: |static_calls|::Pending = create_static_pending();
                     table.path_count = table.path_members.length as u32;
                     table.qualifier_count = table.qualifiers.length;
-                    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+                    let callee: |relocation|::PageHandle = |relocation|::PageHandle { .. };
                     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
                         |static_calls|::Result::TypeArgument { operand } -> check(!operand.as_value && operand.cursor.pos == 2),
                         _ -> check(false)
@@ -558,7 +561,7 @@ machine test_static_type_uses_no_expression_path_or_qualifier_slots()
 
 machine test_applied_static_type_with_domain_suspends_as_type()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Generic argument followed by `in <domain>` must suspend to the type parser
@@ -593,7 +596,7 @@ machine test_applied_static_type_with_domain_suspends_as_type()
                 |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
                     mutable table: |values|::ExpressionTable = move table_init;
                     mutable pending: |static_calls|::Pending = create_static_pending();
-                    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+                    let callee: |relocation|::PageHandle = |relocation|::PageHandle { .. };
                     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
                         |static_calls|::Result::TypeArgument { operand } -> check(!operand.as_value && operand.cursor.pos == 2),
                         _ -> check(false)
@@ -610,7 +613,7 @@ machine test_applied_static_type_with_domain_suspends_as_type()
 
 machine test_applied_static_argument_without_domain_stays_inline()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "::<Item<T>>()";
@@ -639,7 +642,7 @@ machine test_applied_static_argument_without_domain_stays_inline()
                 |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
                     mutable table: |values|::ExpressionTable = move table_init;
                     mutable pending: |static_calls|::Pending = create_static_pending();
-                    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+                    let callee: |relocation|::PageHandle = |relocation|::PageHandle { .. };
                     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
                         |static_calls|::Result::Call { items,.. } -> check(items.arguments.count == 1),
                         _ -> check(false)
@@ -655,7 +658,7 @@ machine test_applied_static_argument_without_domain_stays_inline()
 
 machine test_evidence_projection_fits_a_full_path_page()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "::<witness.key>()";
@@ -685,13 +688,13 @@ machine test_evidence_projection_fits_a_full_path_page()
                     table.path_count = table.path_members.length as u32;
                     // The projection is complete at the closing angle. No scratch slot
                     // should be needed even when the enclosing list fills its buffers past 128 rows.
-                    check(|dyn|::ensure_len_zeroed_in_place::<|values|::StaticMachineArgument>(@mutable static_lists.items, 129u64));
-                    check(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable static_lists.ends, 129u64));
-                    let initial_items_len: u64 = static_lists.items.length;
-                    let initial_ends_len: u64 = static_lists.ends.length;
-                    let full_count: u64 = match initial_items_len <= initial_ends_len {
-                        true -> initial_items_len,
-                        false -> initial_ends_len
+                    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|values|::StaticMachineArgument>(@mutable static_lists.items, 129u64));
+                    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable static_lists.ends, 129u64));
+                    let initial_items_length: u64 = static_lists.items.length;
+                    let initial_ends_length: u64 = static_lists.ends.length;
+                    let full_count: u64 = match initial_items_length <= initial_ends_length {
+                        true -> initial_items_length,
+                        false -> initial_ends_length
                     };
                     check(full_count >= 129u64);
                     static_lists.count = full_count;
@@ -703,11 +706,11 @@ machine test_evidence_projection_fits_a_full_path_page()
                         7u32,
                         @mutable static_lists,
                         @mutable table,
-                        |rel|::PageHandle { .. }
+                        |relocation|::PageHandle { .. }
                     );
                     check(result in |static_calls|::Result::Call);
                     check((table.path_count as u64) == table.path_members.length && table.static_count == 1);
-                    check(static_lists.count == full_count && static_lists.items.length == initial_items_len && static_lists.ends.length == initial_ends_len);
+                    check(static_lists.count == full_count && static_lists.items.length == initial_items_length && static_lists.ends.length == initial_ends_length);
                     check(|values|::expr_static_arguments_get(@table, 0u64) in |values|::StaticMachineArgument::EvidenceProjection);
                     |static_calls|::pending_release(move static_lists);
                     |tokens|::compact_token_stream_release(move stream);
@@ -720,17 +723,23 @@ machine test_evidence_projection_fits_a_full_path_page()
 
 machine test_named_match_fields_publish_only_a_complete_span()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "header payload";
     let header: |identifiers|::Identifier = |identifiers|::ident_source_backed(
         7u32,
-        |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 6 } }
+        |relocation|::SyntaxSourceSpan {
+            source_id: 1,
+            span: |relocation|::SyntaxSpan { start: 0, end: 6 }
+        }
     );
     let payload: |identifiers|::Identifier = |identifiers|::ident_source_backed(
         7u32,
-        |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 7, end: 14 } }
+        |relocation|::SyntaxSourceSpan {
+            source_id: 1,
+            span: |relocation|::SyntaxSpan { start: 7, end: 14 }
+        }
     );
     match |values|::expression_table_create() {
         |values|::ExpressionTableCreateOutcome::Failed -> {
@@ -765,10 +774,10 @@ machine test_named_match_fields_publish_only_a_complete_span()
                     bindings.bound = 0;
                     frame.binding_base = 0;
                     check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
-                    let span: |rel|::PageHandleSpan = decomposition.fields;
+                    let span: |relocation|::PageHandleSpan = decomposition.fields;
                     check(span.start.arena_index == capacity - 1u32 && span.start.generation == 7 && span.count == 2);
                     check(table.match_field_count == capacity && table.count == 3 && bindings.bound == 2 && pending.used == 1);
-                    let bindings_view: @[|pat_bindings|::BoundFieldDescriptor] = |dyn|::as_slice::<|pat_bindings|::BoundFieldDescriptor>(@bindings.bindings);
+                    let bindings_view: @[|pat_bindings|::BoundFieldDescriptor] = |dynamic_buffer|::as_slice::<|pat_bindings|::BoundFieldDescriptor>(@bindings.bindings);
                     match bindings_view.length >= 2u64 {
                         true -> {
                             check(bindings_view[0].member_id == capacity - 1u32);
@@ -779,7 +788,7 @@ machine test_named_match_fields_publish_only_a_complete_span()
                         }
                     };
                     check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
-                    let empty: |rel|::PageHandleSpan = decomposition.fields;
+                    let empty: |relocation|::PageHandleSpan = decomposition.fields;
                     check(empty.start.arena_index == 0 && empty.start.generation == 0 && empty.count == 0);
                     check(table.match_field_count == capacity && pending.used == 1 && bindings.bound == 2);
                 }
@@ -828,7 +837,7 @@ machine test_refused_proof_selector_suffix_preserves_the_next_slot()
                             check(|selectors|::parse(source, @stream, truncated, 7u32, @mutable page, @mutable next) in |expr_state|::ExpressionResult::Expected);
                             check(page.used.outcome_proof_selectors == 1 && next.proof_selectors.start.arena_index == 0);
                             check(|selectors|::parse(source, @stream, rest, 7u32, @mutable page, @mutable next) in |expr_state|::ExpressionResult::Parsed);
-                            let span: |rel|::PageHandleSpan = next.proof_selectors;
+                            let span: |relocation|::PageHandleSpan = next.proof_selectors;
                             check(span.start.arena_index == 2 && span.start.generation == 7 && span.count == 2);
                             check(page.used.outcome_proof_selectors == 3);
                             check(|flow|::disp_outcome_proof_selectors_get(@page, 0).binding.source_span.span.start == 0);
@@ -921,7 +930,7 @@ machine test_failed_qualified_paths_restore_members_text_and_file_uses()
 
 machine test_single_static_argument_finishes_inside_the_last_pending_owner()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "::<'scope,Buffer<Entry,>>()";
@@ -958,7 +967,7 @@ machine test_single_static_argument_finishes_inside_the_last_pending_owner()
                     mutable pending: |static_calls|::Pending = create_static_pending();
                     let first: u64 = 129u64;
                     pending.count = first;
-                    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+                    let callee: |relocation|::PageHandle = |relocation|::PageHandle { .. };
                     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
                         |static_calls|::Result::Call { items, opening } -> {
                             check(items.lifetimes.count == 1 && items.arguments.start.arena_index == 2 && items.arguments.count == 1 && opening.pos == 11);
@@ -984,7 +993,7 @@ machine test_single_static_argument_finishes_inside_the_last_pending_owner()
 
 machine test_nested_static_arguments_grow_together_and_reject_reserved_handles()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "::<Header,Buffer<Entry>,Footer>()";
@@ -1019,7 +1028,7 @@ machine test_nested_static_arguments_grow_together_and_reject_reserved_handles()
                     mutable table: |values|::ExpressionTable = move table_init;
                     mutable static_lists: |static_calls|::Pending = create_static_pending();
                     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-                    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+                    let callee: |relocation|::PageHandle = |relocation|::PageHandle { .. };
                     // Simulate a suspended caller past the retired 128-entry limit. Neither a
                     // refused append nor the successful retry can consume its pending rows or parent frames.
                     let parent_count: u64 = 129u64;
@@ -1092,9 +1101,9 @@ machine test_empty_list_preserves_the_parent_on_a_full_page()
     crashes? Trap
 {
     mutable lists: |expr_state|::ExpressionLists = |expr_state|::ExpressionLists { pending_count: 1u64, page_used: 1u32 };
-    let pending: [|rel|::PageHandle; 1] = [value(2u32)];
-    mutable page: [|rel|::PageHandle; 1] = [value(1u32)];
-    let empty: |rel|::PageHandleSpan = finish(@mutable lists, @pending[..], 1u64, @mutable page[..]);
+    let pending: [|relocation|::PageHandle; 1] = [value(2u32)];
+    mutable page: [|relocation|::PageHandle; 1] = [value(1u32)];
+    let empty: |relocation|::PageHandleSpan = finish(@mutable lists, @pending[..], 1u64, @mutable page[..]);
     check(empty.start.arena_index == 0u32 && empty.start.generation == 0u32 && empty.count == 0u32);
     check(lists.pending_count == 1u64 && lists.page_used == 1u32 && page[0].arena_index == 1u32);
 }
@@ -1106,9 +1115,9 @@ machine field_name(
 {
     |identifiers|::ident_source_backed(
         3u32,
-        |rel|::SyntaxSourceSpan {
+        |relocation|::SyntaxSourceSpan {
             source_id: 23u32,
-            span: |rel|::SyntaxSpan { start: start as u32, end: (start + 1u64) as u32 }
+            span: |relocation|::SyntaxSpan { start: start as u32, end: (start + 1u64) as u32 }
         }
     )
 }
@@ -1166,7 +1175,7 @@ machine test_nested_literals_keep_fields_qualifiers_and_omissions_local()
                         field_base: table.pending_fields
                     };
                     check(|constructors|::begin_field(inner, @mutable table, field_name(6u64), field_name(8u64)));
-                    check(!|constructors|::finish_field(inner, @mutable table, |rel|::PageHandle { .. }));
+                    check(!|constructors|::finish_field(inner, @mutable table, |relocation|::PageHandle { .. }));
                     check(|constructors|::finish_field(inner, @mutable table, value(1u32)));
                     check(!|constructors|::finish_field(inner, @mutable table, value(9u32)));
                     let operand: [u8; 2] = [marker, |tokens|::KIND_IDENTIFIER];
@@ -1250,7 +1259,7 @@ public machine test_plain_and_qualified_member_reads_do_not_need_free_path_slots
                     let limit: u32 = table.path_members.length as u32;
                     table.path_count = limit;
                     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1);
-                    let receiver: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 7 };
+                    let receiver: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 7 };
                     match |postfix|::parse_member_suffix(source, @stream, start, receiver, @mutable table) {
                         |postfix|::MemberResult::Parsed { value, after } -> {
                             check(value.qualifier.start == 1 && value.qualifier.end == 2);
@@ -1275,13 +1284,13 @@ public machine test_wired_all_expressions_entrypoints()
     crashes? Trap
 {
     // context.omg through facade
-    check(|ep|::ctx_allows_struct_literal(|ctx|::CTX_DEFAULT));
-    check(!|ep|::ctx_allows_struct_literal(|ctx|::CTX_NO_STRUCT_LITERAL));
-    check(|ep|::ctx_boolean(|ctx|::CTX_LOGICAL_VALUE) == |ctx|::CTX_GROUPED_LOGICAL_PROOF_FACT);
+    check(|expressions|::ctx_allows_struct_literal(|ctx|::CTX_DEFAULT));
+    check(!|expressions|::ctx_allows_struct_literal(|ctx|::CTX_NO_STRUCT_LITERAL));
+    check(|expressions|::ctx_boolean(|ctx|::CTX_LOGICAL_VALUE) == |ctx|::CTX_GROUPED_LOGICAL_PROOF_FACT);
 
     // parse.omg through facade
-    check(|ep|::type_message(|expr_state|::TypeIssue::LateLifetime).length > 0u64);
-    check(|ep|::error_message(|expr_state|::ExpressionError::ExpectedExpression).length > 0u64);
+    check(|expressions|::type_message(|expr_state|::TypeIssue::LateLifetime).length > 0u64);
+    check(|expressions|::error_message(|expr_state|::ExpressionError::ExpectedExpression).length > 0u64);
 
     // operators/field_conditions.omg through facade (empty span succeeds; invalid non-empty fails closed)
     match |values|::expression_table_create() {
@@ -1290,18 +1299,18 @@ public machine test_wired_all_expressions_entrypoints()
         },
         |values|::ExpressionTableCreateOutcome::Ok { value as fc_table_init } -> {
             mutable fc_table: |values|::ExpressionTable = move fc_table_init;
-            mutable fc_result: |rel|::PageHandle = |rel|::PageHandle { .. };
-            let empty_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
-            check(|ep|::build_field_conditions(@mutable fc_table, |rel|::PageHandle { .. }, empty_span, @mutable fc_result));
-            let bad_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
-                start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+            mutable fc_result: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+            let empty_span: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { .. };
+            check(|expressions|::build_field_conditions(@mutable fc_table, |relocation|::PageHandle { .. }, empty_span, @mutable fc_result));
+            let bad_span: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
                 count: 1u32
             };
-            check(!|ep|::build_field_conditions(@mutable fc_table, |rel|::PageHandle { .. }, bad_span, @mutable fc_result));
+            check(!|expressions|::build_field_conditions(@mutable fc_table, |relocation|::PageHandle { .. }, bad_span, @mutable fc_result));
 
             // patterns/row_publication.omg through facade (valid move + fail-closed invalid)
-            check(|ep|::row_publication_placement(8u64, 1u64, 3u64, 0u64, 0u64) in |row_pub|::Placement::Move);
-            check(|ep|::row_publication_placement(4u64, 0u64, 5u64, 0u64, 0u64) in |row_pub|::Placement::Invalid);
+            check(|expressions|::row_publication_placement(8u64, 1u64, 3u64, 0u64, 0u64) in |row_publication|::Placement::Move);
+            check(|expressions|::row_publication_placement(4u64, 0u64, 5u64, 0u64, 0u64) in |row_publication|::Placement::Invalid);
             |values|::expression_table_release(move fc_table);
         }
     };
@@ -1401,11 +1410,11 @@ machine parse_single_fast_unary(
     table: @mutable |values|::ExpressionTable,
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |expr_state|::ExpressionStack
-) -> |rel|::PageHandle
-    reaches |vm|::OsPageMemory
+) -> |relocation|::PageHandle
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |rel|::PageHandle = match text.length <= 4294967295u64 {
+    let outcome: |relocation|::PageHandle = match text.length <= 4294967295u64 {
         false -> {
             crash Trap;
         },
@@ -1424,7 +1433,7 @@ machine parse_single_fast_unary(
                     let status: u8 = |parse|::parse_expr_fast(text, @stream, |input|::cursor_new(@stream, 1), 1u32, table, types, stack, 0u64);
                     check(status == |expr_state|::FAST_PARSED);
                     check(stack.fast_pos == stream.token_len);
-                    let result_handle: |rel|::PageHandle = stack.fast_handle;
+                    let result_handle: |relocation|::PageHandle = stack.fast_handle;
                     |tokens|::compact_token_stream_release(move stream);
                     result_handle
                 }
@@ -1436,7 +1445,7 @@ machine parse_single_fast_unary(
 
 machine expect_unary_node(
     table: @|values|::ExpressionTable,
-    handle: |rel|::PageHandle,
+    handle: |relocation|::PageHandle,
     expected: |values|::UnaryOperator
 )
     crashes? Trap
@@ -1462,13 +1471,13 @@ machine expect_unary_node(
 
 public trait FastUnaryPrefixTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine test_fast_unary_prefix_operators()
     satisfies FastUnaryPrefixTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |values|::expression_table_create() {
@@ -1485,7 +1494,7 @@ machine test_fast_unary_prefix_operators()
                     mutable types: |types|::TypeReferenceTable = move types_init;
                     mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
 
-                    let h_not: |rel|::PageHandle = parse_single_fast_unary(
+                    let h_not: |relocation|::PageHandle = parse_single_fast_unary(
                         "!x",
                         |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION,
                         |tokens|::KIND_IDENTIFIER,
@@ -1495,7 +1504,7 @@ machine test_fast_unary_prefix_operators()
                     );
                     expect_unary_node(@table, h_not, |values|::UnaryOperator::LogicalNot);
 
-                    let h_bnot: |rel|::PageHandle = parse_single_fast_unary(
+                    let h_bnot: |relocation|::PageHandle = parse_single_fast_unary(
                         "~x",
                         |tokens|::PUNCT_BASE + |punctuation|::PUNCT_TILDE,
                         |tokens|::KIND_IDENTIFIER,
@@ -1505,7 +1514,7 @@ machine test_fast_unary_prefix_operators()
                     );
                     expect_unary_node(@table, h_bnot, |values|::UnaryOperator::BitwiseNot);
 
-                    let h_deref: |rel|::PageHandle = parse_single_fast_unary(
+                    let h_deref: |relocation|::PageHandle = parse_single_fast_unary(
                         "$x",
                         |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR,
                         |tokens|::KIND_IDENTIFIER,
@@ -1515,7 +1524,7 @@ machine test_fast_unary_prefix_operators()
                     );
                     expect_unary_node(@table, h_deref, |values|::UnaryOperator::Dereference);
 
-                    let h_neg: |rel|::PageHandle = parse_single_fast_unary(
+                    let h_neg: |relocation|::PageHandle = parse_single_fast_unary(
                         "-149",
                         |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS,
                         |tokens|::INT_BASE + |tokens|::NUM_BASE_DECIMAL * 4u8,
@@ -1549,7 +1558,7 @@ machine test_fast_unary_prefix_operators()
 
 machine test_fast_prefixes_preserve_operator_and_source_order()
     satisfies ExpressionListTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "@$~!x";
@@ -1577,7 +1586,7 @@ machine test_fast_prefixes_preserve_operator_and_source_order()
                             crash Trap;
                         },
                         |types|::TypeReferenceTableCreateOutcome::Ok { value as refs_init } -> {
-                            mutable refs: |types|::TypeReferenceTable = move refs_init;
+                            mutable type_references: |types|::TypeReferenceTable = move refs_init;
                             mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
                             check(|parse|::parse_expr_fast(
                                 source,
@@ -1585,7 +1594,7 @@ machine test_fast_prefixes_preserve_operator_and_source_order()
                                 |input|::cursor_new(@stream, 1u32),
                                 7u32,
                                 @mutable table,
-                                @mutable refs,
+                                @mutable type_references,
                                 @mutable stack,
                                 0
                             ) == |expr_state|::FAST_PARSED);
@@ -1620,7 +1629,7 @@ machine test_fast_prefixes_preserve_operator_and_source_order()
                             check(|values|::expr_nodes_get(@table, 4u64) in |values|::ExpressionNode::Borrow);
                             |expr_state|::expression_stack_release(move stack);
                             |tokens|::compact_token_stream_release(move stream);
-                            |types|::type_reference_table_release(move refs);
+                            |types|::type_reference_table_release(move type_references);
                         }
                     };
                     |values|::expression_table_release(move table);
@@ -1632,7 +1641,7 @@ machine test_fast_prefixes_preserve_operator_and_source_order()
 
 public trait MatchDecompositionResetTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1645,12 +1654,12 @@ machine drive_match_expression(
     stack: @mutable |expr_state|::ExpressionStack,
     step: |expr_state|::Step,
     fuel: u64
-) -> |rel|::PageHandle
-    reaches |vm|::OsPageMemory
+) -> |relocation|::PageHandle
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     terminates by fuel
 {
-    let outcome: |rel|::PageHandle = match {
+    let outcome: |relocation|::PageHandle = match {
         fuel == 0 -> {
             crash Trap;
         },
@@ -1679,8 +1688,8 @@ machine parse_match_tokens(
     table: @mutable |values|::ExpressionTable,
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |expr_state|::ExpressionStack
-) -> |rel|::PageHandle
-    reaches |vm|::OsPageMemory
+) -> |relocation|::PageHandle
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     stack.goal = |expr_state|::Goal::Expression;
@@ -1690,7 +1699,7 @@ machine parse_match_tokens(
 
 machine test_match_arms_clears_decomposition_between_arms()
     satisfies MatchDecompositionResetTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = "matchx{A{f}->1,_->2}";
@@ -1733,7 +1742,7 @@ machine test_match_arms_clears_decomposition_between_arms()
                         |types|::TypeReferenceTableCreateOutcome::Ok { value as types_init } -> {
                             mutable types: |types|::TypeReferenceTable = move types_init;
                             mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
-                            let root: |rel|::PageHandle = parse_match_tokens(source, @stream, 7u32, @mutable table, @mutable types, @mutable stack);
+                            let root: |relocation|::PageHandle = parse_match_tokens(source, @stream, 7u32, @mutable table, @mutable types, @mutable stack);
                             match root.arena_index > 0u32 && (root.arena_index as u64) <= table.nodes.length {
                                 false -> {
                                     crash Trap;
@@ -1790,7 +1799,7 @@ machine test_match_arms_clears_decomposition_between_arms()
 
 machine test_match_arms_clears_stale_decomposition_on_reused_stack()
     satisfies MatchDecompositionResetTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let kw_match: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH;
@@ -1863,7 +1872,7 @@ machine test_match_arms_clears_stale_decomposition_on_reused_stack()
                                                 },
                                                 |types|::TypeReferenceTableCreateOutcome::Ok { value as second_types_init } -> {
                                                     mutable second_types: |types|::TypeReferenceTable = move second_types_init;
-                                                    let second_root: |rel|::PageHandle = parse_match_tokens(
+                                                    let second_root: |relocation|::PageHandle = parse_match_tokens(
                                                         second_source,
                                                         @second_stream,
                                                         7u32,

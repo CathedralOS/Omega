@@ -8,7 +8,7 @@
 // - `token_input_test.omg`: Psi + native verification suite.
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {psi_tokens}/keywords.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/delimiters.omg;
@@ -21,16 +21,16 @@ public const CTX_NO_STRUCT_LITERAL: u8 = 1u8;
 
 public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
 
-public const PUNCT_COMMA: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
-public const PUNCT_LEFT_BRACE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
-public const PUNCT_LEFT_BRACKET: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
-public const PUNCT_LEFT_PAREN: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
-public const PUNCT_RIGHT_BRACE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
-public const PUNCT_RIGHT_BRACKET: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
-public const PUNCT_RIGHT_PAREN: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
-public const PUNCT_PIPE: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
-public const PUNCT_COLON_COLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON;
-public const PUNCT_SEMICOLON: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
+public const PUNCT_COMMA: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
+public const PUNCT_LEFT_BRACE: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE;
+public const PUNCT_LEFT_BRACKET: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET;
+public const PUNCT_LEFT_PAREN: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+public const PUNCT_RIGHT_BRACE: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
+public const PUNCT_RIGHT_BRACKET: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET;
+public const PUNCT_RIGHT_PAREN: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
+public const PUNCT_PIPE: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
+public const PUNCT_COLON_COLON: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON;
+public const PUNCT_SEMICOLON: u8 = |compact|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
 
 public const REFUSAL_UNEXPECTED_TOKEN: u8 = 0u8;
 public const REFUSAL_UNEXPECTED_END: u8 = 1u8;
@@ -65,38 +65,38 @@ public data ParseRefusal [copy] {
 }
 
 public machine skip_trivia_within(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     position: u64,
     limit: u64
 ) -> u64
-    requires position <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    requires position <= limit && limit <= |compact|::COMPACT_MAX_TOKENS
     ensures result >= position
     ensures result <= limit
 {
-    |cm|::stream_next_semantic(stream, position, limit)
+    |compact|::stream_next_semantic(stream, position, limit)
 }
 
 // Matches `token_limit`: any cursor offset beyond COMPACT_MAX_TOKENS is already past EOF.
 public machine bounded_pos(
     position: u64
 ) -> u32
-    ensures (result as u64) <= |cm|::COMPACT_MAX_TOKENS
+    ensures (result as u64) <= |compact|::COMPACT_MAX_TOKENS
 {
-    transition position <= |cm|::COMPACT_MAX_TOKENS {
+    transition position <= |compact|::COMPACT_MAX_TOKENS {
         true -> position as u32,
-        false -> |cm|::COMPACT_MAX_TOKENS as u32
+        false -> |compact|::COMPACT_MAX_TOKENS as u32
     }
 }
 
 machine token_limit(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     end: u64
 ) -> u64
-    ensures result <= |cm|::COMPACT_MAX_TOKENS
+    ensures result <= |compact|::COMPACT_MAX_TOKENS
 {
-    let length: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    let length: u64 = match stream.token_len <= |compact|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
+        _ -> |compact|::COMPACT_MAX_TOKENS
     };
     transition end < length {
         true -> end,
@@ -105,10 +105,10 @@ machine token_limit(
 }
 
 public machine skip_trivia_from(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     position: u64
 ) -> u64
-    ensures result <= |cm|::COMPACT_MAX_TOKENS
+    ensures result <= |compact|::COMPACT_MAX_TOKENS
 {
     let limit: u64 = token_limit(stream, stream.token_len);
     transition position < limit {
@@ -118,7 +118,7 @@ public machine skip_trivia_from(
 }
 
 public machine cursor_new(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     source_id: u32
 ) -> ParserCursor {
     let end: u64 = token_limit(stream, stream.token_len);
@@ -152,17 +152,17 @@ public machine cursor_slice_before(
 }
 
 public machine cursor_advance(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> ParserCursor {
-    let kinds: @[u8] = |cm|::stream_kinds(stream);
+    let kinds: @[u8] = |compact|::stream_kinds(stream);
     let cur_end: u64 = cursor.end as u64;
-    let cur_pos: u64 = cursor.pos as u64;
+    let current_position: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cur_end);
-    let next_position: u64 = match cur_pos < limit && limit <= kinds.length {
+    let next_position: u64 = match current_position < limit && limit <= kinds.length {
         false -> limit,
         true -> {
-            let step_one: u64 = cur_pos + 1u64;
+            let step_one: u64 = current_position + 1u64;
             match step_one < limit {
                 false -> limit,
                 true -> {
@@ -217,7 +217,7 @@ public data DeepenResult {
 }
 
 public machine cursor_deepen(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> DeepenResult {
     let outcome: DeepenResult = match cursor.depth < PARSER_MAX_NESTING_DEPTH {
@@ -241,20 +241,20 @@ public machine cursor_deepen(
 // A consumed span needs at least one semantic token. Only the trivia at its
 // edges is excluded. The final start offset is the end sentinel for the stream.
 public machine cursor_source_span_until(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     start_cursor: ParserCursor,
     rest_cursor: ParserCursor
 ) -> SourceSpan
     crashes? Trap
 {
     let outcome: SourceSpan = match stream.finished && start_cursor.source_id == rest_cursor.source_id && start_cursor.pos <= rest_cursor.pos
-            && rest_cursor.pos <= start_cursor.end && start_cursor.end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+            && rest_cursor.pos <= start_cursor.end && start_cursor.end <= stream.token_len && stream.token_len <= |compact|::COMPACT_MAX_TOKENS {
         false -> {
             crash Trap;
         },
         true -> {
-            let kinds: @[u8] = |cm|::stream_kinds(stream);
-            let starts: @[u32] = |cm|::stream_starts(stream);
+            let kinds: @[u8] = |compact|::stream_kinds(stream);
+            let starts: @[u32] = |compact|::stream_starts(stream);
             match start_cursor.end <= kinds.length && start_cursor.end < starts.length {
                 false -> {
                     crash Trap;
@@ -315,16 +315,16 @@ public machine cursor_source_span_until(
 // Given a consumed semantic token and the next cursor, return the
 // exclusive token bound before any trailing whitespace or comments.
 public machine trim_trailing_trivia(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     first_token: u64,
     token_end: u64
 ) -> u64
-    requires first_token < token_end && token_end <= |cm|::COMPACT_MAX_TOKENS
+    requires first_token < token_end && token_end <= |compact|::COMPACT_MAX_TOKENS
     ensures result > first_token && result <= token_end
     terminates by token_end - first_token
 {
     let last_token: u64 = token_end - 1u64;
-    let selected_branch: bool8 = last_token > first_token && |cm|::compact_is_trivia(|cm|::stream_kind(stream, last_token));
+    let selected_branch: bool8 = last_token > first_token && |compact|::compact_is_trivia(|compact|::stream_kind(stream, last_token));
     transition selected_branch {
         true -> trim_trailing_trivia(stream, first_token, last_token),
         false -> token_end
@@ -334,13 +334,13 @@ public machine trim_trailing_trivia(
 // Input::compact_kinds. The bounded raw sequence includes trivia, so
 // consecutive punctuation entries always touch in the source.
 public machine compact_kinds(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> @[u8] {
     let limit: u64 = token_limit(stream, (cursor.end as u64));
     transition cursor.pos < limit {
-        true -> |cm|::stream_kinds_range(stream, (cursor.pos as u64), limit),
-        false -> |cm|::stream_kinds_range(stream, 0u64, 0)
+        true -> |compact|::stream_kinds_range(stream, (cursor.pos as u64), limit),
+        false -> |compact|::stream_kinds_range(stream, 0u64, 0)
     }
 }
 
@@ -399,14 +399,14 @@ machine scan_top_level_direct(
 
 // Return the raw token offset from the cursor, including intervening trivia.
 public machine find_top_level_punctuation(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     delimiter_code: u8
 ) -> OptionalTokenOffset {
     let start: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cursor.end as u64);
-    let kinds: @[u8] = |cm|::stream_kinds(stream);
-    let outcome: OptionalTokenOffset = match start < limit && limit <= kinds.length && |cm|::compact_is_punctuation(delimiter_code) {
+    let kinds: @[u8] = |compact|::stream_kinds(stream);
+    let outcome: OptionalTokenOffset = match start < limit && limit <= kinds.length && |compact|::compact_is_punctuation(delimiter_code) {
         true -> {
             let found: u64 = scan_top_level_direct(kinds, start, limit, delimiter_code, false, 0u64, 0u64, 0u64);
             match found < limit {
@@ -427,15 +427,15 @@ public data StaticArgumentEnd [copy] {
 // Look ahead before parsing a nested application. The caller can check
 // the follower without parsing the same arguments again on a failed guess.
 public machine after_static_argument_list_with_brace_mode(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     allow_operand_braces: bool8
 ) -> StaticArgumentEnd {
     let limit: u64 = token_limit(stream, (cursor.end as u64));
-    let outcome: StaticArgumentEnd = match cursor.pos < limit && |cm|::stream_kind(stream, cursor.pos as u64) == |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
+    let outcome: StaticArgumentEnd = match cursor.pos < limit && |compact|::stream_kind(stream, cursor.pos as u64) == |compact|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
         false -> StaticArgumentEnd::Unclosed,
         true -> {
-            let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, limit);
+            let kinds: @[u8] = |compact|::stream_kinds_range(stream, 0u64, limit);
             let braces: |delimiters|::BraceRole = match allow_operand_braces {
                 true -> |delimiters|::BraceRole::OperandGroup,
                 false -> |delimiters|::BraceRole::BodyBoundary
@@ -455,7 +455,7 @@ public machine after_static_argument_list_with_brace_mode(
 }
 
 public machine after_static_argument_list(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> StaticArgumentEnd {
     after_static_argument_list_with_brace_mode(stream, cursor, true)
@@ -463,12 +463,12 @@ public machine after_static_argument_list(
 
 // A comma in a call such as ready(a, b) cannot start a tuple pattern.
 public machine leading_paren_group_has_top_level_comma(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> bool8 {
     let start: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cursor.end as u64);
-    let kinds: @[u8] = |cm|::stream_kinds(stream);
+    let kinds: @[u8] = |compact|::stream_kinds(stream);
     let outcome: bool8 = match start < limit && limit <= kinds.length && kinds[start] == PUNCT_LEFT_PAREN {
         true -> scan_top_level_direct(kinds, start + 1u64, limit, PUNCT_COMMA, true, 0u64, 0u64, 0u64) < limit,
         false -> false
@@ -477,7 +477,7 @@ public machine leading_paren_group_has_top_level_comma(
 }
 
 public machine expected_one_of_here(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     expected_count: u8
 ) -> ParseRefusal {
@@ -485,7 +485,7 @@ public machine expected_one_of_here(
 }
 
 machine refusal_here(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     token_refusal_kind: u8,
     expected_count: u8
@@ -493,7 +493,7 @@ machine refusal_here(
     let limit: u64 = token_limit(stream, (cursor.end as u64));
     let outcome: ParseRefusal = match cursor.pos < limit {
         true -> {
-            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
+            let token_span: |compact|::TokenSpan = |compact|::stream_span(stream, (cursor.pos as u64));
             ParseRefusal {
                 kind: token_refusal_kind,
                 source_span: SourceSpan {
@@ -503,7 +503,7 @@ machine refusal_here(
                 },
                 expected_count: expected_count,
                 found_eof: false,
-                found_kind: |cm|::stream_kind(stream, cursor.pos as u64)
+                found_kind: |compact|::stream_kind(stream, cursor.pos as u64)
             }
         },
         _ ->
@@ -516,7 +516,7 @@ machine refusal_here(
                 },
                 expected_count: expected_count,
                 found_eof: true,
-                found_kind: |cm|::TAG_INVALID
+                found_kind: |compact|::TAG_INVALID
             }
     };
     outcome
@@ -524,12 +524,12 @@ machine refusal_here(
 
 // Respect the cursor's own end when parsing a slice of a larger file.
 public machine cursor_code(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> u8 {
-    transition cursor.pos < cursor.end && cursor.pos < stream.token_len && cursor.pos < |cm|::COMPACT_MAX_TOKENS {
-        true -> |cm|::stream_kind(stream, cursor.pos as u64),
-        false -> |cm|::TAG_INVALID
+    transition cursor.pos < cursor.end && cursor.pos < stream.token_len && cursor.pos < |compact|::COMPACT_MAX_TOKENS {
+        true -> |compact|::stream_kind(stream, cursor.pos as u64),
+        false -> |compact|::TAG_INVALID
     }
 }
 
@@ -537,28 +537,28 @@ public machine cursor_code(
 // Input::current_word_spelling, inspect the bounded kind first. An empty
 // span has no spelling and can never name an identifier or keyword.
 public machine current_word_span(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
-) -> |cm|::TokenSpan {
+) -> |compact|::TokenSpan {
     let code: u8 = cursor_code(stream, cursor);
-    let outcome: |cm|::TokenSpan = match code == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(code) {
-        true -> |cm|::stream_span(stream, (cursor.pos as u64)),
-        false -> |cm|::TokenSpan { .. }
+    let outcome: |compact|::TokenSpan = match code == |compact|::KIND_IDENTIFIER || |compact|::compact_is_keyword(code) {
+        true -> |compact|::stream_span(stream, (cursor.pos as u64)),
+        false -> |compact|::TokenSpan { .. }
     };
     outcome
 }
 
 public machine at_contextual(
     source: @[u8],
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     word: @[u8]
 ) -> bool8 {
     let code: u8 = cursor_code(stream, cursor);
-    let outcome: bool8 = match word.length != 0u64 && (code == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(code)) {
+    let outcome: bool8 = match word.length != 0u64 && (code == |compact|::KIND_IDENTIFIER || |compact|::compact_is_keyword(code)) {
         false -> false,
         true -> {
-            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
+            let token_span: |compact|::TokenSpan = |compact|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = token_span.start as u64;
             let end_offset: u64 = token_span.end as u64;
             end_offset >= start_offset && end_offset - start_offset == word.length && end_offset <= source.length && |keywords|::lexeme_equals(
@@ -572,10 +572,10 @@ public machine at_contextual(
 
 // Leave ::< for expression arguments, including when trivia precedes '<'.
 public machine at_path_member(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> bool8 {
-    cursor_code(stream, cursor) == PUNCT_COLON_COLON && cursor_code(stream, cursor_advance(stream, cursor)) != |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS
+    cursor_code(stream, cursor) == PUNCT_COLON_COLON && cursor_code(stream, cursor_advance(stream, cursor)) != |compact|::PUNCT_BASE + |punctuation|::PUNCT_LESS
 }
 
 public data IdentifierResult [copy] {
@@ -585,14 +585,14 @@ public data IdentifierResult [copy] {
 
 // token_input/cursor.rs::take_identifier. Keep the spelling in its source.
 public machine take_identifier(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     source_generation: u32
 ) -> IdentifierResult {
-    let outcome: IdentifierResult = match |cm|::compact_is_identifier_for_parser(cursor_code(stream, cursor)) {
+    let outcome: IdentifierResult = match |compact|::compact_is_identifier_for_parser(cursor_code(stream, cursor)) {
         false -> IdentifierResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
         true -> {
-            let span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
+            let span: |compact|::TokenSpan = |compact|::stream_span(stream, (cursor.pos as u64));
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u32,
                 span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
@@ -614,7 +614,7 @@ public data OptionalLabel [copy] {
 }
 
 public machine take_optional_label(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     generation: u32
 ) -> OptionalLabel {
@@ -622,7 +622,7 @@ public machine take_optional_label(
     let outcome: OptionalLabel = match take_identifier(stream, cursor, generation) {
         IdentifierResult::Refused { .. } -> absent,
         IdentifierResult::Taken { member, rest } -> {
-            match cursor_code(stream, rest) == |cm|::PUNCT_BASE + |punctuation|::PUNCT_COLON {
+            match cursor_code(stream, rest) == |compact|::PUNCT_BASE + |punctuation|::PUNCT_COLON {
                 true -> OptionalLabel { binding: member, rest: cursor_advance(stream, rest) },
                 false -> absent
             }
@@ -639,7 +639,7 @@ public data FileQualifierResult [copy] {
 }
 
 public machine take_optional_file_qualifier(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     generation: u32
 ) -> FileQualifierResult {
@@ -652,25 +652,27 @@ public machine take_optional_file_qualifier(
         true -> {
             let limit: u64 = token_limit(stream, (cursor.end as u64));
             // Fast path for contiguous `|alias|::` with no internal trivia.
-            let cur_pos: u64 = cursor.pos as u64;
-            match cur_pos < |cm|::COMPACT_MAX_TOKENS - 3u64 && cur_pos + 3u64 < limit {
+            let current_position: u64 = cursor.pos as u64;
+            match current_position < |compact|::COMPACT_MAX_TOKENS - 3u64 && current_position + 3u64 < limit {
                 true -> {
-                    let alias_pos: u64 = cur_pos + 1u64;
-                    let close_pipe_pos: u64 = cur_pos + 2u64;
-                    let sep_pos: u64 = cur_pos + 3u64;
-                    match |cm|::compact_is_identifier_for_parser(|cm|::stream_kind(stream, alias_pos)) && |cm|::stream_kind(stream, close_pipe_pos) == PUNCT_PIPE
-                            && |cm|::stream_kind(stream, sep_pos) == PUNCT_COLON_COLON {
+                    let alias_position: u64 = current_position + 1u64;
+                    let close_pipe_position: u64 = current_position + 2u64;
+                    let separator_position: u64 = current_position + 3u64;
+                    match |compact|::compact_is_identifier_for_parser(|compact|::stream_kind(stream, alias_position)) && |compact|::stream_kind(
+                            stream,
+                            close_pipe_position
+                        ) == PUNCT_PIPE && |compact|::stream_kind(stream, separator_position) == PUNCT_COLON_COLON {
                         true -> {
-                            let alias_span: |cm|::TokenSpan = |cm|::stream_span(stream, alias_pos);
+                            let alias_span: |compact|::TokenSpan = |compact|::stream_span(stream, alias_position);
                             let alias_location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                                 source_id: cursor.source_id as u32,
                                 span: |spans|::SyntaxSpan { start: alias_span.start as u32, end: alias_span.end as u32 }
                             };
                             mutable separator_cursor: ParserCursor = cursor;
-                            separator_cursor.pos = (sep_pos) as u32;
+                            separator_cursor.pos = (separator_position) as u32;
                             FileQualifierResult::Taken {
                                 qualifier: |identifiers|::ident_source_backed(generation, alias_location),
-                                offset: |cm|::stream_span(stream, (cursor.pos as u64)).start as u64,
+                                offset: |compact|::stream_span(stream, (cursor.pos as u64)).start as u64,
                                 rest: cursor_advance(stream, separator_cursor)
                             }
                         },
@@ -685,13 +687,13 @@ public machine take_optional_file_qualifier(
 }
 
 machine take_optional_file_qualifier_slow(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     generation: u32
 ) -> FileQualifierResult {
     let alias: ParserCursor = cursor_advance(stream, cursor);
     let outcome: FileQualifierResult = match take_identifier(stream, alias, generation) {
-        IdentifierResult::Refused { refusal } -> FileQualifierResult::Expected { site: alias, code: |cm|::KIND_IDENTIFIER },
+        IdentifierResult::Refused { refusal } -> FileQualifierResult::Expected { site: alias, code: |compact|::KIND_IDENTIFIER },
         IdentifierResult::Taken { member, rest } -> {
             let separator: ParserCursor = cursor_advance(stream, rest);
             match {
@@ -700,7 +702,7 @@ machine take_optional_file_qualifier_slow(
                 _ ->
                     FileQualifierResult::Taken {
                         qualifier: member,
-                        offset: |cm|::stream_span(stream, (cursor.pos as u64)).start as u64,
+                        offset: |compact|::stream_span(stream, (cursor.pos as u64)).start as u64,
                         rest: cursor_advance(stream, separator)
                     }
             }
@@ -717,7 +719,7 @@ public data StringResult [copy] {
 }
 
 public machine take_string_bytes(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> StringResult {
     take_literal(stream, cursor, false)
@@ -725,26 +727,26 @@ public machine take_string_bytes(
 
 // Only text consumers such as utf16 require well-formed UTF-8.
 public machine take_string(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> StringResult {
     take_literal(stream, cursor, true)
 }
 
 machine take_literal(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     require_utf8: bool8
 ) -> StringResult {
     let outcome: StringResult = match cursor.pos < cursor.end {
         false -> StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
         true -> {
-            let literal: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(stream, (cursor.pos as u64));
+            let literal: |compact|::LiteralBytesSlice = |compact|::stream_literal_bytes(stream, (cursor.pos as u64));
             let start: u64 = literal.byte_start as u64;
             let end: u64 = literal.byte_end as u64;
             match {
                 !literal.found -> StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
-                require_utf8 && !|bytes|::valid_utf8(|cm|::stream_decoded_range(stream, start, end)) ->
+                require_utf8 && !|bytes|::valid_utf8(|compact|::stream_decoded_range(stream, start, end)) ->
                     StringResult::Refused {
                         refusal: refusal_here(stream, cursor, REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED, 0u8)
                     },
@@ -766,13 +768,13 @@ public data ReferenceAccess [copy] {
 
 public machine take_reference_access(
     source: @[u8],
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor
 ) -> ReferenceAccess {
-    let outcome: ReferenceAccess = match cursor_code(stream, cursor) == |cm|::KIND_IDENTIFIER {
+    let outcome: ReferenceAccess = match cursor_code(stream, cursor) == |compact|::KIND_IDENTIFIER {
         false -> ReferenceAccess { mode: |semantics|::REF_SHARED, rest: cursor },
         true -> {
-            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
+            let token_span: |compact|::TokenSpan = |compact|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = token_span.start as u64;
             let end_offset: u64 = token_span.end as u64;
             let byte_length: u64 = match end_offset >= start_offset {
@@ -798,13 +800,13 @@ public machine take_reference_access(
 
 // parse_item applies visibility to the declaration after all public prefixes.
 public machine skip_public(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     cursor: ParserCursor,
     remaining: u64
 ) -> ParserCursor
     terminates by remaining
 {
-    let outcome: ParserCursor = match remaining > 0 && cursor_code(stream, cursor) == |cm|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
+    let outcome: ParserCursor = match remaining > 0 && cursor_code(stream, cursor) == |compact|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
         true -> skip_public(stream, cursor_advance(stream, cursor), remaining - 1),
         false -> cursor
     };

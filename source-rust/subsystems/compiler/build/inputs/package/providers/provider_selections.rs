@@ -981,9 +981,9 @@ mod tests {
         assert_eq!(verified_sources.lookup(&diff_root), Some(other_root_index));
         assert_eq!(verified_sources.lookup(&key_first), Some(entry_first));
 
-        let mut diff_ptr = key_first;
-        diff_ptr.header.source_ptr = distinct_text.as_ptr() as usize;
-        assert!(verified_sources.lookup(&diff_ptr).is_none());
+        let mut diff_pointer = key_first;
+        diff_pointer.header.source_ptr = distinct_text.as_ptr() as usize;
+        assert!(verified_sources.lookup(&diff_pointer).is_none());
 
         let mut diff_len = key_first;
         diff_len.header.source_len = key_first.header.source_len.saturating_sub(1);

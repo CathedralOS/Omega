@@ -194,12 +194,12 @@ impl NormalSubjects<'_> {
         &self,
         type_index: &StructuralTypeIndex<'_>,
         row: &RuntimeDomainMembership,
-        args: Option<inputs::Arguments<'_>>,
+        arguments: Option<inputs::Arguments<'_>>,
     ) -> Judged<SubjectBinding> {
         if is_result_subject(&self.result, row) {
             Ok(self.result.clone())
         } else {
-            inputs::formal_binding(type_index, self.values, self.places, row, args)
+            inputs::formal_binding(type_index, self.values, self.places, row, arguments)
                 .map(|(_, _, binding)| binding)
         }
     }
@@ -254,7 +254,7 @@ fn append_structural_declaration(
     type_index: &StructuralTypeIndex<'_>,
     machine: Option<MachineId>,
     root: PlaceId,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     whole: &[StructuralDomainId],
     projected: &[StructuralPathQualification],
     facts: &mut Vec<Fact>,
@@ -281,7 +281,7 @@ fn append_structural_declaration(
             subject: Subject::Storage {
                 version: ContentPlaceVersion::Current,
                 location: type_index
-                    .descriptor_location(root, ty, &row.path, None)
+                    .descriptor_location(root, type_id, &row.path, None)
                     .ok_or_else(|| {
                         unavailable(
                             machine,
@@ -299,12 +299,14 @@ pub(super) fn structural_declaration(
     type_index: &StructuralTypeIndex<'_>,
     machine: Option<MachineId>,
     root: PlaceId,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     whole: &[StructuralDomainId],
     projected: &[StructuralPathQualification],
 ) -> Judged<Vec<Fact>> {
     let mut facts = Vec::with_capacity(whole.len() + projected.len());
-    append_structural_declaration(type_index, machine, root, ty, whole, projected, &mut facts)?;
+    append_structural_declaration(
+        type_index, machine, root, type_id, whole, projected, &mut facts,
+    )?;
     Ok(facts)
 }
 

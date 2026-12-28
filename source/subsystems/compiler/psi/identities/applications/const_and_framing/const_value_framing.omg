@@ -10,9 +10,9 @@ public data HexParseResult [copy] {
 // canonical float encodings without temporary string allocation.
 public machine parse_canonical_lowercase_hex(
     spelling: @[u8],
-    expected_len: u64
+    expected_length: u64
 ) -> HexParseResult {
-    transition spelling.length != expected_len || expected_len > 16u64 {
+    transition spelling.length != expected_length || expected_length > 16u64 {
         true -> HexParseResult { ok: false, bits: 0u64 },
         false -> walk(spelling, 0u64, 0u64)
     }

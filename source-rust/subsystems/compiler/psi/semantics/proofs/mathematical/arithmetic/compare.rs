@@ -254,11 +254,11 @@ fn add_nonneg_from_sub(
         let int_type = (decl core.int);
         let nk = (call core.int_nonneg, witness_nat);
         let sub = (call core.int_sub, right_term, left_term);
-        let s2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (shift left_term, 0, 1))), nk, sub,
+        let congruence_proof_2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (shift left_term, 0, 1))), nk, sub,
             (sym int_type, sub, nk, hypothesis));
         (trans_chain int_type, (call core.int_add, left_term, nk),
             [(call core.int_add, nk, left_term), (call order_laws.int_add_comm, left_term, nk)],
-            [(call core.int_add, sub, left_term), s2],
+            [(call core.int_add, sub, left_term), congruence_proof_2],
             [right_term, (call order_laws.int_add_cancel_sub, right_term, left_term)])
     })
 }
@@ -278,14 +278,14 @@ fn lt_from_add_succ(
         let one = (decl core.int_one);
         let nk = (call core.int_nonneg, witness_nat);
         let nsk = (call core.int_nonneg, (call core.nat_succ, witness_nat));
-        let s2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift left_term, 0, 1), (var _w))),
+        let congruence_proof_2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift left_term, 0, 1), (var _w))),
             (call core.int_add, one, nk), nsk,
             (call order_laws.int_add_nonneg_add, (call core.nat_succ, (decl core.nat_zero)), witness_nat));
         (ascribe (call core.int_lt, left_term, right_term),
             (pair witness_nat,
                 (trans_chain int_type, (call core.int_add, (call core.int_add, left_term, one), nk),
                     [(call core.int_add, left_term, (call core.int_add, one, nk)), (call order_laws.int_add_assoc, left_term, one, nk)],
-                    [(call core.int_add, left_term, nsk), s2], [right_term, eq])))
+                    [(call core.int_add, left_term, nsk), congruence_proof_2], [right_term, eq])))
     })
 }
 
@@ -304,8 +304,8 @@ fn add_succ_from_lt(
     let nk = builder.app1(core.int_nonneg, witness_nat);
     let nsk = builder.app1(core.int_nonneg, builder.app1(core.nat_succ, witness_nat));
     let start = builder.app2(core.int_add, left_term, nsk);
-    let mid1 = builder.app2(core.int_add, left_term, builder.app2(core.int_add, one, nk));
-    let mid2 = builder.app2(core.int_add, builder.app2(core.int_add, left_term, one), nk);
+    let integer_sum_1 = builder.app2(core.int_add, left_term, builder.app2(core.int_add, one, nk));
+    let integer_sum_2 = builder.app2(core.int_add, builder.app2(core.int_add, left_term, one), nk);
     let one_nat = builder.app1(core.nat_succ, builder.c0(core.nat_zero));
     let one_plus_nk = builder.app2(order_laws.int_add_nonneg_add, one_nat, witness_nat);
     let nsk_eq = builder.sym(
@@ -318,7 +318,7 @@ fn add_succ_from_lt(
         let a1 = builder.shift(left_term, 0, 1);
         builder.app2(core.int_add, a1, builder.var("_w"))
     });
-    let s1 = builder.cong(
+    let congruence_proof_1 = builder.cong(
         int_type,
         int_type,
         add_a_fn,
@@ -326,14 +326,20 @@ fn add_succ_from_lt(
         builder.app2(core.int_add, one, nk),
         nsk_eq,
     );
-    let assoc = builder.apps(builder.c0(order_laws.int_add_assoc), &[left_term, one, nk]);
-    let s2 = builder.sym(int_type, mid2, mid1, assoc);
+    let integer_add_associativity =
+        builder.apps(builder.c0(order_laws.int_add_assoc), &[left_term, one, nk]);
+    let symmetry_proof_2 = builder.sym(
+        int_type,
+        integer_sum_2,
+        integer_sum_1,
+        integer_add_associativity,
+    );
     let eq = builder.trans_chain(
         int_type,
         start,
         &[
-            (mid1, s1),
-            (mid2, s2),
+            (integer_sum_1, congruence_proof_1),
+            (integer_sum_2, symmetry_proof_2),
             (right_term, builder.snd(hypothesis)),
         ],
     );
@@ -357,16 +363,16 @@ fn lt_rev_from_sub_negsucc(
         let neg_k_plus_a = (call core.int_add, neg_k, left_term);
         let a_plus_neg_k = (call core.int_add, left_term, neg_k);
         let add_pos_fn = (lam [_w: int_type] (call core.int_add, (var _w), (shift pos_sk, 0, 1)));
-        let s1 = (cong int_type, int_type, add_pos_fn, right_term, neg_k_plus_a,
+        let congruence_proof_1 = (cong int_type, int_type, add_pos_fn, right_term, neg_k_plus_a,
             (call order_laws.int_sub_right_inv, right_term, left_term, neg_k, hypothesis));
-        let s4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift left_term, 0, 1), (var _w))),
+        let congruence_proof_4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift left_term, 0, 1), (var _w))),
             (call core.int_add, neg_k, pos_sk), (decl core.int_zero),
             (call order_laws.int_add_neg_right, neg_k));
-        let eq = (trans_chain int_type, (call core.int_add, right_term, pos_sk), [(call core.int_add, neg_k_plus_a, pos_sk), s1],
+        let eq = (trans_chain int_type, (call core.int_add, right_term, pos_sk), [(call core.int_add, neg_k_plus_a, pos_sk), congruence_proof_1],
             [(call core.int_add, a_plus_neg_k, pos_sk), (cong int_type, int_type, add_pos_fn, neg_k_plus_a, a_plus_neg_k,
                     (call order_laws.int_add_comm, neg_k, left_term))],
             [(call core.int_add, left_term, (call core.int_add, neg_k, pos_sk)), (call order_laws.int_add_assoc, left_term, neg_k, pos_sk)],
-            [(call core.int_add, left_term, (decl core.int_zero)), s4],
+            [(call core.int_add, left_term, (decl core.int_zero)), congruence_proof_4],
             [left_term, (call order_laws.int_add_zero_right, left_term)]);
         (expr lt_from_add_succ(
         builder,
@@ -413,16 +419,16 @@ fn sub_eq_negsucc_from_lt_rev(
         let neg_k = (call core.int_negsucc, witness_nat);
         let pos_sk = (call core.int_nonneg, (call core.nat_succ, witness_nat));
         let y_plus_pos = (call core.int_add, right_term, pos_sk);
-        let s2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (shift neg_k, 0, 1))), left_term,
+        let congruence_proof_2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (shift neg_k, 0, 1))), left_term,
             y_plus_pos, (sym int_type, y_plus_pos, left_term, eq));
-        let s4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift right_term, 0, 1), (var _w))),
+        let congruence_proof_4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift right_term, 0, 1), (var _w))),
             (call core.int_add, pos_sk, neg_k), (decl core.int_zero), (call order_laws.int_add_neg_left, neg_k));
         let neg_k_eq_sub = (call order_laws.int_add_right_inv, neg_k, left_term, right_term,
             (trans_chain int_type, (call core.int_add, neg_k, left_term),
                 [(call core.int_add, left_term, neg_k), (call order_laws.int_add_comm, neg_k, left_term)],
-                [(call core.int_add, y_plus_pos, neg_k), s2],
+                [(call core.int_add, y_plus_pos, neg_k), congruence_proof_2],
                 [(call core.int_add, right_term, (call core.int_add, pos_sk, neg_k)), (call order_laws.int_add_assoc, right_term, pos_sk, neg_k)],
-                [(call core.int_add, right_term, (decl core.int_zero)), s4],
+                [(call core.int_add, right_term, (decl core.int_zero)), congruence_proof_4],
                 [right_term, (call order_laws.int_add_zero_right, right_term)]));
         (sym int_type, neg_k, (call core.int_sub, right_term, left_term), neg_k_eq_sub)
     })
@@ -431,7 +437,7 @@ fn sub_eq_negsucc_from_lt_rev(
 fn split_sub_pred(
     builder: &Builder<'_>,
     core: IntegerCore,
-    pred_decl: u32,
+    pred_declaration: u32,
     expected: TermHandle,
     build_goal: impl Fn(&Builder<'_>, TermHandle, TermHandle) -> TermHandle,
     build_nonneg: impl FnOnce(
@@ -461,12 +467,12 @@ fn split_sub_pred(
                 let right_term = (var y);
                 let goal_type = (expr build_goal(builder, left_term, right_term));
                 (arrow (id int_type, (call core.int_sub, right_term, left_term), (var d)),
-                    (id two, (call pred_decl, (var d)), expected), goal_type)
+                    (id two, (call pred_declaration, (var d)), expected), goal_type)
             });
             let nonneg = (lam [
                 k: nat_type,
                 h: (id int_type, (call core.int_sub, (var y), (var a)), (call core.int_nonneg, (var k))),
-                p: (id two, (call pred_decl, (call core.int_nonneg, (var k))), expected),
+                p: (id two, (call pred_declaration, (call core.int_nonneg, (var k))), expected),
             ] {
                 let left_term = (var a);
                 let right_term = (var y);
@@ -477,7 +483,7 @@ fn split_sub_pred(
             let negsucc = (lam [
                 k: nat_type,
                 h: (id int_type, (call core.int_sub, (var y), (var a)), (call core.int_negsucc, (var k))),
-                p: (id two, (call pred_decl, (call core.int_negsucc, (var k))), expected),
+                p: (id two, (call pred_declaration, (call core.int_negsucc, (var k))), expected),
             ] {
                 let left_term = (var a);
                 let right_term = (var y);
@@ -601,8 +607,8 @@ pub(super) fn emit_compare_laws(
                                 let sub_eq = sub_eq_negsucc_from_lt_rev(
                                     builder, core, order_laws, left_term, right_term, step_nat, eq,
                                 );
-                                let pred = kernel_term!(builder, (lam [_w: int_type] (call ops.int_is_nonneg, (var _w))));
-                                kernel_term!(builder, (cong int_type, two, pred, (call core.int_sub, right_term, left_term), (call core.int_negsucc, step_nat),
+                                let lambda_term = kernel_term!(builder, (lam [_w: int_type] (call ops.int_is_nonneg, (var _w))));
+                                kernel_term!(builder, (cong int_type, two, lambda_term, (call core.int_sub, right_term, left_term), (call core.int_negsucc, step_nat),
         sub_eq))
     }))
             }
@@ -635,10 +641,10 @@ pub(super) fn emit_compare_laws(
         (two_disc false, (call core.int_lt, (var a), (var y)), (var pz))));
                         let s_case = kernel_term!(builder, (lam [m: nat_type] {
         let dm = (call core.int_nonneg, (var m));
-        let ih_ty = (arrow (id int_type, (call core.int_sub, (var y), (var a)), dm), (id two, (call ops.int_is_pos, dm), (two_one)),
+        let induction_hypothesis_type = (arrow (id int_type, (call core.int_sub, (var y), (var a)), dm), (id two, (call ops.int_is_pos, dm), (two_one)),
             (call core.int_lt, (var a), (var y)));
         (lam [
-            _ih: ih_ty,
+            _ih: induction_hypothesis_type,
             hs: (id int_type, (call core.int_sub, (var y), (var a)), (call core.int_nonneg, (call core.nat_succ, (var m)))),
             _ps: (id two, (two_one), (two_one)),
         ] {
@@ -691,8 +697,8 @@ pub(super) fn emit_compare_laws(
                                 let sub_eq = sub_eq_nonneg_from_add(
                                     builder, core, order_laws, left_term, right_term, nsk, eq,
                                 );
-                                let pred = kernel_term!(builder, (lam [_w: int_type] (call ops.int_is_pos, (var _w))));
-                                kernel_term!(builder, (cong int_type, two, pred, (call core.int_sub, right_term, left_term), nsk, sub_eq))
+                                let lambda_term = kernel_term!(builder, (lam [_w: int_type] (call ops.int_is_pos, (var _w))));
+                                kernel_term!(builder, (cong int_type, two, lambda_term, (call core.int_sub, right_term, left_term), nsk, sub_eq))
     }))
             }
         }?;
@@ -736,10 +742,10 @@ pub(super) fn emit_compare_laws(
     }));
                         let s_case = kernel_term!(builder, (lam [m: nat_type] {
         let dm = (call core.int_nonneg, (var m));
-        let ih_ty = (arrow (id int_type, (call core.int_sub, (var y), (var a)), dm), (id two, (call ops.int_is_pos, dm), (two_zero)),
+        let induction_hypothesis_type = (arrow (id int_type, (call core.int_sub, (var y), (var a)), dm), (id two, (call ops.int_is_pos, dm), (two_zero)),
             (call core.int_le, (var y), (var a)));
         (lam [
-            _ih: ih_ty,
+            _ih: induction_hypothesis_type,
             _hs: (id int_type, (call core.int_sub, (var y), (var a)), (call core.int_nonneg, (call core.nat_succ, (var m)))),
             ps: (id two, (two_one), (two_zero)),
         ]
@@ -777,18 +783,18 @@ pub(super) fn emit_compare_laws(
                     (id two, (call ops.int_lt_bool, (var a), (var y)), (two_zero))));
             let z_case = (lam [eq: (id int_type, (var y), (var a))] {
                 let left_term = (var a);
-                let s1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_sub, (var _w), (shift left_term, 0, 1))), (var y),
+                let congruence_proof_1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_sub, (var _w), (shift left_term, 0, 1))), (var y),
                     left_term, (var eq));
                 (cong int_type, two, (lam [_w: int_type] (call ops.int_is_pos, (var _w))),
                     (call core.int_sub, (var y), left_term), (decl core.int_zero),
                     (trans int_type, (call core.int_sub, (var y), left_term), (call core.int_sub, left_term, left_term),
-                        (decl core.int_zero), s1, (call order_laws.int_sub_self_zero, left_term)))
+                        (decl core.int_zero), congruence_proof_1, (call order_laws.int_sub_self_zero, left_term)))
             });
             let s_case = (lam [m: nat_type] {
-                let ih_ty = (arrow (id int_type, (call core.int_add, (var y), (call core.int_nonneg, (var m))), (var a)),
+                let induction_hypothesis_type = (arrow (id int_type, (call core.int_add, (var y), (call core.int_nonneg, (var m))), (var a)),
                     (id two, (call ops.int_lt_bool, (var a), (var y)), (two_zero)));
                 (lam [
-                    _ih: ih_ty,
+                    _ih: induction_hypothesis_type,
                     eq: (id int_type, (call core.int_add, (var y), (call core.int_nonneg, (call core.nat_succ, (var m)))), (var a)),
                 ] {
                     let left_term = (var a);
@@ -849,10 +855,10 @@ pub(super) fn emit_compare_laws(
                             (var p)))
                 });
                 let s_case = (lam [m: nat_type] {
-                    let ih_ty = (arrow (id int_type, (call core.int_sub, (var y), (var a)), (call core.int_nonneg, (var m))),
+                    let induction_hypothesis_type = (arrow (id int_type, (call core.int_sub, (var y), (var a)), (call core.int_nonneg, (var m))),
                         (tagged_sum (call core.int_lt, (var a), (var y)), (call core.int_lt, (var y), (var a))));
                     (lam [
-                        _ih: ih_ty,
+                        _ih: induction_hypothesis_type,
                         hs: (id int_type, (call core.int_sub, (var y), (var a)), (call core.int_nonneg, (call core.nat_succ, (var m)))),
                     ] {
                         let left_term = (var a);

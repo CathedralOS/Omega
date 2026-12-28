@@ -176,8 +176,8 @@ public machine validate_scope_facts(
     {
         let width: u64 = target_id as u64;
         let lo: u64 = width & 65535u64;
-        let hi: u64 = (width >> 16u64) & 65535u64;
-        let folded: u64 = (lo + (hi * 37u64)) & 65535u64;
+        let upper_bound: u64 = (width >> 16u64) & 65535u64;
+        let folded: u64 = (lo + (upper_bound * 37u64)) & 65535u64;
         let mixed: u64 = folded * 40503u64;
         (mixed ^ (mixed >> 16u64)) & mask
     }
@@ -215,14 +215,14 @@ public machine validate_scope_facts(
         {
             let outcome: bool8 = match probes < slots.length {
                 true -> {
-                    let enc: u16 = slots[slot];
-                    match enc > 0u16 {
+                    let encoded_slot: u16 = slots[slot];
+                    match encoded_slot > 0u16 {
                         false -> {
                             slots[slot] = (index as u16) + 1u16;
                             true
                         },
                         true -> {
-                            let stored: u64 = (enc - 1u16) as u64;
+                            let stored: u64 = (encoded_slot - 1u16) as u64;
                             match stored < index && rows[stored].target_id == row.target_id {
                                 true -> scopes_agree_pair(rows[stored], row),
                                 false -> step(rows, index, row, slots, mask, (slot + 1u64) & mask, probes + 1u64)
@@ -337,9 +337,9 @@ public machine validate_scope_facts(
         let outcome: u8 = match index == rows.length {
             true -> SCOPE_OK,
             false -> {
-                let st: u8 = validate_one_scope_facts(rows[index]);
-                match st != SCOPE_OK {
-                    true -> st,
+                let status_code: u8 = validate_one_scope_facts(rows[index]);
+                match status_code != SCOPE_OK {
+                    true -> status_code,
                     false -> check_each_scope(rows, index + 1u64)
                 }
             }
@@ -456,8 +456,8 @@ public machine is_invariant_const_policy(
         let outcome: bool8 = match index == rows.length {
             true -> true,
             false -> {
-                let sym: u32 = rows[index].symbol;
-                match contains_u32(refs, sym, 0u64) || contains_u32(deps, sym, 0u64) {
+                let symbol_id: u32 = rows[index].symbol;
+                match contains_u32(refs, symbol_id, 0u64) || contains_u32(deps, symbol_id, 0u64) {
                     true -> false,
                     false -> none_referenced(rows, refs, deps, index + 1u64)
                 }
@@ -497,13 +497,13 @@ public machine partition_written_holders(
         let outcome: u64 = match lo == hi {
             true -> lo,
             false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let midpoint: u64 = lo + (hi - lo) / 2u64;
+                match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                     false -> lo,
                     true ->
-                        match rows[mid].identity < target {
-                            true -> lower_bound(rows, mid + 1u64, hi, target),
-                            false -> lower_bound(rows, lo, mid, target)
+                        match rows[midpoint].identity < target {
+                            true -> lower_bound(rows, midpoint + 1u64, hi, target),
+                            false -> lower_bound(rows, lo, midpoint, target)
                         }
                 }
             }
@@ -550,17 +550,17 @@ machine bsearch_u32(
     let outcome: bool8 = match lo == hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let current: u32 = sorted[mid];
+                    let current: u32 = sorted[midpoint];
                     match current == target {
                         true -> true,
                         false ->
                             match current < target {
-                                true -> bsearch_u32(sorted, mid + 1u64, hi, target),
-                                false -> bsearch_u32(sorted, lo, mid, target)
+                                true -> bsearch_u32(sorted, midpoint + 1u64, hi, target),
+                                false -> bsearch_u32(sorted, lo, midpoint, target)
                             }
                     }
                 }
@@ -673,11 +673,11 @@ public machine policy_depends_on_non_layout_with_scratch(
         let outcome: PushRangeOutcome = match current == end {
             true -> PushRangeOutcome { hit_holder: false, overflow: false, sp: sp },
             false -> {
-                let sym: u32 = source[current];
-                match bsearch_u32(holders, 0u64, holders.length, sym) {
+                let symbol_id: u32 = source[current];
+                match bsearch_u32(holders, 0u64, holders.length, symbol_id) {
                     true -> PushRangeOutcome { hit_holder: true, overflow: false, sp: sp },
                     false -> {
-                        let slot: u64 = sym as u64;
+                        let slot: u64 = symbol_id as u64;
                         match slot < nodes_len {
                             false -> push_u32_range(nodes_len, holders, stack, visited, sp, source, current + 1u64, end),
                             true ->
@@ -688,7 +688,7 @@ public machine policy_depends_on_non_layout_with_scratch(
                                             false -> PushRangeOutcome { hit_holder: false, overflow: true, sp: sp },
                                             true -> {
                                                 visited[slot] = 1u8;
-                                                stack[sp] = sym;
+                                                stack[sp] = symbol_id;
                                                 push_u32_range(nodes_len, holders, stack, visited, sp + 1u64, source, current + 1u64, end)
                                             }
                                         }

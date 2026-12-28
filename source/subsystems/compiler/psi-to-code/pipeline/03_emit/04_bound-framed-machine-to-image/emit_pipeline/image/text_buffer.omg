@@ -16,17 +16,17 @@ data EncodeCursor [copy] {
 machine append_text_slice(
     source: @[u8],
     count: u64,
-    text_len: u64,
+    text_length: u64,
     destination: @mutable [u8]
 ) -> u64
     requires count <= source.length
 {
     let capacity: u64 = destination.length;
-    let outcome: u64 = match text_len > capacity || count > capacity - text_len {
+    let outcome: u64 = match text_length > capacity || count > capacity - text_length {
         true -> INVALID_OFFSET,
         false -> {
-            copy_loop(source, 0u64, count, text_len, text_len + count, destination);
-            text_len + count
+            copy_loop(source, 0u64, count, text_length, text_length + count, destination);
+            text_length + count
         }
     };
     outcome
@@ -35,23 +35,23 @@ machine append_text_slice(
         from: @[u8],
         offset: u64,
         limit: u64,
-        dst_pos: u64,
-        dst_end: u64,
+        destination_position: u64,
+        destination_end: u64,
         to: @mutable [u8]
     )
-        requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
+        requires offset <= limit && limit <= from.length && destination_position <= destination_end && destination_end <= to.length
         terminates by limit - offset
     {
         match {
-            limit - offset >= 8u64 && dst_end - dst_pos >= 8u64 -> {
-                |byte_obs|::store_u64_le(to, dst_pos, |byte_obs|::load_u64_le(from, offset));
-                copy_loop(from, offset + 8u64, limit, dst_pos + 8u64, dst_end, to)
+            limit - offset >= 8u64 && destination_end - destination_position >= 8u64 -> {
+                |byte_obs|::store_u64_le(to, destination_position, |byte_obs|::load_u64_le(from, offset));
+                copy_loop(from, offset + 8u64, limit, destination_position + 8u64, destination_end, to)
             },
-            limit - offset >= 4u64 && dst_end - dst_pos >= 4u64 -> {
-                |byte_obs|::store_u32_le(to, dst_pos, |byte_obs|::load_u32_le(from, offset));
-                copy_loop(from, offset + 4u64, limit, dst_pos + 4u64, dst_end, to)
+            limit - offset >= 4u64 && destination_end - destination_position >= 4u64 -> {
+                |byte_obs|::store_u32_le(to, destination_position, |byte_obs|::load_u32_le(from, offset));
+                copy_loop(from, offset + 4u64, limit, destination_position + 4u64, destination_end, to)
             },
-            _ -> copy_tail(from, offset, limit, dst_pos, dst_end, to)
+            _ -> copy_tail(from, offset, limit, destination_position, destination_end, to)
         };
     }
 
@@ -60,17 +60,17 @@ machine append_text_slice(
         from: @[u8],
         offset: u64,
         limit: u64,
-        dst_pos: u64,
-        dst_end: u64,
+        destination_position: u64,
+        destination_end: u64,
         to: @mutable [u8]
     )
-        requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
+        requires offset <= limit && limit <= from.length && destination_position <= destination_end && destination_end <= to.length
         terminates by limit - offset
     {
-        match offset < limit && dst_pos < dst_end {
+        match offset < limit && destination_position < destination_end {
             true -> {
-                to[dst_pos] = from[offset];
-                copy_tail(from, offset + 1u64, limit, dst_pos + 1u64, dst_end, to)
+                to[destination_position] = from[offset];
+                copy_tail(from, offset + 1u64, limit, destination_position + 1u64, destination_end, to)
             },
             false -> {}
         };
@@ -79,15 +79,15 @@ machine append_text_slice(
 
 machine append_u32_le_text(
     word: u32,
-    text_len: u64,
+    text_length: u64,
     destination: @mutable [u8]
 ) -> u64 {
     let capacity: u64 = destination.length;
-    let outcome: u64 = match capacity < 4u64 || text_len > capacity - 4u64 {
+    let outcome: u64 = match capacity < 4u64 || text_length > capacity - 4u64 {
         true -> INVALID_OFFSET,
         false -> {
-            |byte_obs|::store_u32_le(destination, text_len, word);
-            text_len + 4u64
+            |byte_obs|::store_u32_le(destination, text_length, word);
+            text_length + 4u64
         }
     };
     outcome

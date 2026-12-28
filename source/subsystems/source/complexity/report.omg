@@ -627,12 +627,12 @@ machine run_partial_helpers_loop(
     machines: @[|paths|::PathMachine],
     machine_count: u64,
     blocks: @[|paths|::PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[|paths|::StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
     operations: @[|paths|::PathOperation],
     edges: @[|paths|::PathEdge],
-    scalar_args: @[u64],
-    view_args: @[|paths|::StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
     cleanup_actions: @[|paths|::CleanupAction],
     cycle_blocks: @[u64],
     entry_machine_id: u64,
@@ -660,15 +660,17 @@ machine run_partial_helpers_loop(
                 },
                 _ -> {
                     let fuel_after_fee: u64 = state.remaining_fuel - 1u64;
-                    let divisor: u64 = match state.remaining_helpers > 0u64 {
-                        true -> state.remaining_helpers,
-                        false -> 1u64
-                    };
+                    let divisor: u64 = match
+                    state.remaining_helpers > 0u64 {
+                        true -> state.remaining_helpers, false -> 1u64
+                    }
+                    ;
                     let share: u64 = fuel_after_fee / divisor;
-                    state.remaining_helpers = match state.remaining_helpers > 0u64 {
-                        true -> state.remaining_helpers - 1u64,
-                        false -> 0u64
-                    };
+                    state.remaining_helpers = match
+                    state.remaining_helpers > 0u64 {
+                        true -> state.remaining_helpers - 1u64, false -> 0u64
+                    }
+                    ;
                     clear_summary_table_loop(summary_table, 0u64);
                     mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
                     mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
@@ -676,12 +678,12 @@ machine run_partial_helpers_loop(
                         machines,
                         machine_count,
                         blocks,
-                        header_params,
-                        structural_params,
+                        header_parameters,
+                        structural_parameters,
                         operations,
                         edges,
-                        scalar_args,
-                        view_args,
+                        scalar_arguments,
+                        view_arguments,
                         cleanup_actions,
                         cycle_blocks,
                         candidate_id,
@@ -739,12 +741,12 @@ machine run_partial_helpers_loop(
                 machines,
                 machine_count,
                 blocks,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 operations,
                 edges,
-                scalar_args,
-                view_args,
+                scalar_arguments,
+                view_arguments,
                 cleanup_actions,
                 cycle_blocks,
                 entry_machine_id,
@@ -768,12 +770,12 @@ public machine analyze_complexity_program_slices(
     machines: @[|paths|::PathMachine],
     machine_count: u64,
     blocks: @[|paths|::PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[|paths|::StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
     operations: @[|paths|::PathOperation],
     edges: @[|paths|::PathEdge],
-    scalar_args: @[u64],
-    view_args: @[|paths|::StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
     cleanup_actions: @[|paths|::CleanupAction],
     cycle_blocks: @[u64],
     has_entry: bool8,
@@ -823,12 +825,12 @@ public machine analyze_complexity_program_slices(
                 machines,
                 machine_count,
                 blocks,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 operations,
                 edges,
-                scalar_args,
-                view_args,
+                scalar_arguments,
+                view_arguments,
                 cleanup_actions,
                 cycle_blocks,
                 entry_machine_id,
@@ -877,12 +879,12 @@ public machine analyze_complexity_program_slices(
                         machines,
                         machine_count,
                         blocks,
-                        header_params,
-                        structural_params,
+                        header_parameters,
+                        structural_parameters,
                         operations,
                         edges,
-                        scalar_args,
-                        view_args,
+                        scalar_arguments,
+                        view_arguments,
                         cleanup_actions,
                         cycle_blocks,
                         entry_machine_id,
@@ -1262,14 +1264,14 @@ public machine render_complexity_report(
     name_starts: @[u64],
     name_lengths: @[u64],
     partial_helpers: @[PartialHelperEntry],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> RenderedReport
-    ensures result.written_length <= out.length
+    ensures result.written_length <= output_bytes.length
 {
-    let preflight: RenderedReport = render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, out, false);
+    let preflight: RenderedReport = render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, output_bytes, false);
     transition !preflight.ok {
         true -> RenderedReport { .. },
-        false -> render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, out, true)
+        false -> render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, output_bytes, true)
     }
 }
 
@@ -1303,13 +1305,13 @@ machine render_complexity_review_line_inner(
 
 public machine render_complexity_review_line(
     review_code: u8,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> RenderOutcome
-    ensures result.written_length <= out.length
+    ensures result.written_length <= output_bytes.length
 {
-    let preflight: RenderOutcome = render_complexity_review_line_inner(review_code, out, false);
+    let preflight: RenderOutcome = render_complexity_review_line_inner(review_code, output_bytes, false);
     transition !preflight.ok {
         true -> RenderOutcome { .. },
-        false -> render_complexity_review_line_inner(review_code, out, true)
+        false -> render_complexity_review_line_inner(review_code, output_bytes, true)
     }
 }

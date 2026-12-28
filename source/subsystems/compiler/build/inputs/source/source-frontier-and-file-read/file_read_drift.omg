@@ -7,7 +7,7 @@
 // time, and Unix `(dev, ino, ctime, ctime_nsec)` / Windows `(creation_time,
 // file_attributes)` fields while streaming 64 KiB chunks.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public const CANONICAL_READ_CHUNK_BYTES: u64 = 65536u64;
 
@@ -70,7 +70,7 @@ public machine metadata_is_unchanged(
 // Atomic: pre-checks all drift and length conditions in exact precedence order
 // so `enc` is left untouched on any error.
 public machine hash_canonical_source_file_checked(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     initial_meta: CanonicalFileMetadata,
     opened_meta: CanonicalFileMetadata,
     completed_meta: CanonicalFileMetadata,
@@ -119,12 +119,12 @@ public machine hash_canonical_source_file_checked(
                                                     fail
                                                 },
                                                 _ -> {
-                                                    |dde|::dde_init(enc, "");
+                                                    |digest_encoder|::dde_init(enc, "");
                                                     stream_chunks(enc, streamed_bytes, chunk_bytes, 0u64, streamed_bytes.length);
                                                     mutable ok: DriftCheckedHashResult;
                                                     ok.status = FILE_READ_OK;
                                                     ok.observed_bytes = streamed_bytes.length;
-                                                    ok.digest = |dde|::dde_finish(enc);
+                                                    ok.digest = |digest_encoder|::dde_finish(enc);
                                                     ok
                                                 }
                                             }
@@ -166,7 +166,7 @@ public machine hash_canonical_source_file_checked(
     }
 
     machine stream_chunks(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         streamed_bytes: @[u8],
         chunk_bytes: u64,
         position: u64,
@@ -184,7 +184,7 @@ public machine hash_canonical_source_file_checked(
                     true -> remaining,
                     _ -> chunk_bytes
                 };
-                |dde|::dde_raw(enc, @streamed_bytes[position..position + step]);
+                |digest_encoder|::dde_raw(enc, @streamed_bytes[position..position + step]);
                 stream_chunks(enc, streamed_bytes, chunk_bytes, position + step, remaining - step)
             }
         };

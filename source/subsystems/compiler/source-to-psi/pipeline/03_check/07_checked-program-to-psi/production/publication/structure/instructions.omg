@@ -32,7 +32,7 @@ use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 machine is_erased_call_inst(
     typed: @|typed_table|::LoweredTypes,
@@ -200,9 +200,9 @@ machine emit_block_ops(
         match offset < inst_count {
             false -> finish_pending_views(inst_base, inst_count, state, workspace, arenas),
             true -> {
-                let inst_slot: u64 = inst_base + offset;
-                let original: |lowered_ir|::LoweredInst = match inst_slot < insts.length {
-                    true -> insts[inst_slot],
+                let instruction_slot: u64 = inst_base + offset;
+                let original: |lowered_ir|::LoweredInst = match instruction_slot < insts.length {
+                    true -> insts[instruction_slot],
                     false -> zero_value::<|lowered_ir|::LoweredInst>()
                 };
                 emit_one_inst(
@@ -264,25 +264,39 @@ machine emit_one_inst(
 )
     requires offset < inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base
 {
-    let inst_slot: u64 = inst_base + offset;
+    let instruction_slot: u64 = inst_base + offset;
     let raw_opcode: u8 = original.op;
-    workspace.diagnostic_inst = inst_slot +| 1u64;
+    workspace.diagnostic_inst = instruction_slot +| 1u64;
     workspace.diagnostic_op = raw_opcode;
     match raw_opcode {
-        |lowered_ir|::OP_CONST_UINT -> emit_const_int_op(typed, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_CONST_INT -> emit_const_int_op(typed, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_CONST_BOOL -> emit_const_bool_op(typed, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_CONST_INTEGER128 -> emit_const_int128(typed, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_CONST_FLOAT -> emit_const_float(typed, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_SIZE_OF -> emit_layout_const_op(typed, verdict, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_ALIGN_OF -> emit_layout_const_op(typed, verdict, original, inst_slot, state, workspace, arenas),
+        |lowered_ir|::OP_CONST_UINT -> emit_const_int_op(typed, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_CONST_INT -> emit_const_int_op(typed, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_CONST_BOOL -> emit_const_bool_op(typed, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_CONST_INTEGER128 -> emit_const_int128(typed, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_CONST_FLOAT -> emit_const_float(typed, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_SIZE_OF -> emit_layout_const_op(typed, verdict, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_ALIGN_OF -> emit_layout_const_op(typed, verdict, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_PARAM ->
-            emit_load_or_param(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_load_or_param(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_LOAD_LOCAL ->
-            emit_load_or_param(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_load_or_param(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_STORE_LOCAL ->
-            emit_store_local(resolved, typed, verdict, program, original, inst_slot, inst_base, inst_count, local_start, local_count, state, workspace, arenas),
-        |lowered_ir|::OP_BLOCK_PARAM -> emit_block_param(resolved, typed, program, original, inst_slot, offset, inst_count, state, workspace, arenas),
+            emit_store_local(
+                resolved,
+                typed,
+                verdict,
+                program,
+                original,
+                instruction_slot,
+                inst_base,
+                inst_count,
+                local_start,
+                local_count,
+                state,
+                workspace,
+                arenas
+            ),
+        |lowered_ir|::OP_BLOCK_PARAM -> emit_block_param(resolved, typed, program, original, instruction_slot, offset, inst_count, state, workspace, arenas),
         |lowered_ir|::OP_CALL ->
             emit_call_or_boundary(
                 resolved,
@@ -290,7 +304,7 @@ machine emit_one_inst(
                 verdict,
                 program,
                 original,
-                inst_slot,
+                instruction_slot,
                 inst_base,
                 offset,
                 inst_count,
@@ -306,7 +320,7 @@ machine emit_one_inst(
                 verdict,
                 program,
                 original,
-                inst_slot,
+                instruction_slot,
                 inst_base,
                 offset,
                 inst_count,
@@ -316,40 +330,93 @@ machine emit_one_inst(
                 companion_names
             ),
         |lowered_ir|::OP_INDIRECT_CALL ->
-            emit_indirect_call(resolved, typed, verdict, program, original, inst_slot, inst_base, offset, inst_count, state, workspace, arenas, companion_names),
+            emit_indirect_call(
+                resolved,
+                typed,
+                verdict,
+                program,
+                original,
+                instruction_slot,
+                inst_base,
+                offset,
+                inst_count,
+                state,
+                workspace,
+                arenas,
+                companion_names
+            ),
         |lowered_ir|::OP_CAST ->
-            emit_cast_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
-        |lowered_ir|::OP_ADD -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_SUB -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_MUL -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_DIV -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_MOD -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_SHL -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_SHR -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_EQ -> emit_comparison_op(typed, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_NE -> emit_comparison_op(typed, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_LT -> emit_comparison_op(typed, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_LE -> emit_comparison_op(typed, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_GT -> emit_comparison_op(typed, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_GE -> emit_comparison_op(typed, program, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_LOG_AND -> emit_logical_op(typed, original, inst_slot, state, workspace, arenas),
-        |lowered_ir|::OP_LOG_OR -> emit_logical_op(typed, original, inst_slot, state, workspace, arenas),
+            emit_cast_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
+        |lowered_ir|::OP_ADD -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_SUB -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_MUL -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_DIV -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_MOD -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_SHL -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_SHR -> emit_arithmetic_op(typed, verdict, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_EQ -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_NE -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_LT -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_LE -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_GT -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_GE -> emit_comparison_op(typed, program, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_LOG_AND -> emit_logical_op(typed, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_LOG_OR -> emit_logical_op(typed, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_BORROW ->
-            emit_borrow_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_borrow_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_DEREF ->
-            emit_deref_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_deref_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_FIELD_READ ->
-            emit_field_read_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_field_read_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_MACHINE_VALUE -> emit_machine_value_op(typed, program, original, local_start, local_count, state, arenas),
         |lowered_ir|::OP_STRUCT_INIT ->
-            emit_erased_or_place_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_erased_or_place_op(
+                resolved,
+                typed,
+                verdict,
+                program,
+                original,
+                instruction_slot,
+                inst_base,
+                local_start,
+                local_count,
+                state,
+                workspace,
+                arenas
+            ),
         |lowered_ir|::OP_CASE_INIT ->
-            emit_erased_or_place_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_erased_or_place_op(
+                resolved,
+                typed,
+                verdict,
+                program,
+                original,
+                instruction_slot,
+                inst_base,
+                local_start,
+                local_count,
+                state,
+                workspace,
+                arenas
+            ),
         |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
-            emit_erased_or_place_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+            emit_erased_or_place_op(
+                resolved,
+                typed,
+                verdict,
+                program,
+                original,
+                instruction_slot,
+                inst_base,
+                local_start,
+                local_count,
+                state,
+                workspace,
+                arenas
+            ),
         |lowered_ir|::OP_SCALAR_BIT -> {
             let current: |block_state|::MachineBlockState = $state;
-            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_scalar_bit_op(typed, original, inst_slot, current, workspace, arenas);
+            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_scalar_bit_op(typed, original, instruction_slot, current, workspace, arenas);
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_CPU_PAUSE -> {
@@ -359,7 +426,14 @@ machine emit_one_inst(
         },
         |lowered_ir|::OP_CPU_SUPPORTS -> {
             let current: |block_state|::MachineBlockState = $state;
-            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_cpu_supports_op(typed, original, inst_slot, current, workspace, arenas);
+            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_cpu_supports_op(
+                typed,
+                original,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_FLOAT_OPERATION -> {
@@ -368,7 +442,7 @@ machine emit_one_inst(
                 typed,
                 program,
                 original,
-                inst_slot,
+                instruction_slot,
                 current,
                 workspace,
                 arenas
@@ -378,19 +452,35 @@ machine emit_one_inst(
         |lowered_ir|::OP_BYTE_WORD_READ -> {
             workspace.value_places_dirty = true;
             let current: |block_state|::MachineBlockState = $state;
-            let next: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(typed, verdict, program, inst_slot, current, workspace, arenas);
+            let next: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(
+                typed,
+                verdict,
+                program,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_BYTE_WORD_WRITE -> {
             workspace.value_places_dirty = true;
             let current: |block_state|::MachineBlockState = $state;
-            let next: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(typed, verdict, program, inst_slot, current, workspace, arenas);
+            let next: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(
+                typed,
+                verdict,
+                program,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_ATOMIC_OP -> {
             workspace.value_places_dirty = true;
             let current: |block_state|::MachineBlockState = $state;
-            let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(typed, program, original, inst_slot, current, workspace, arenas);
+            let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(typed, program, original, instruction_slot, current, workspace, arenas);
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_BORROW_AT -> {
@@ -404,7 +494,7 @@ machine emit_one_inst(
             // wire tag; fail closed until Stage 05 lowers them to typed register ops.
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
         },
-        _ -> emit_other_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
+        _ -> emit_other_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas)
     };
 }
 
@@ -574,9 +664,9 @@ machine emit_scalar_view_op(
                 program,
                 inst_slot,
                 inst_base,
-                |dyn|::as_mut_slice::<|projection|::Place>(@mutable arenas.value_places),
-                |dyn|::as_slice::<u64>(@arenas.val_remap),
-                |dyn|::as_slice::<u16>(@arenas.val_types),
+                |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.value_places),
+                |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
+                |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
                 state.next_op_id,
                 state.next_value_id,
                 @mutable workspace.input
@@ -966,20 +1056,20 @@ machine emit_block_param(
             }
         },
         false -> {
-            let param_slot: u64 = workspace.input.blocks.param_count;
-            let param_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, type_id);
+            let parameter_slot: u64 = workspace.input.blocks.param_count;
+            let parameter_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, type_id);
             match {
-                !|storage|::value_scalar(param_type) -> {
+                !|storage|::value_scalar(parameter_type) -> {
                     state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
                 },
-                param_slot >= |scalar_body|::MAX_BLOCK_PARAMS -> {
+                parameter_slot >= |scalar_body|::MAX_BLOCK_PARAMS -> {
                     state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                 },
                 _ -> {
-                    workspace.input.blocks.params[param_slot] = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: param_type };
-                    workspace.input.blocks.param_count = param_slot + 1u64;
+                    workspace.input.blocks.params[parameter_slot] = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: parameter_type };
+                    workspace.input.blocks.param_count = parameter_slot + 1u64;
                     |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
-                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(param_type));
+                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(parameter_type));
                     advance_op_and_value(state, false, true);
                 }
             }
@@ -1139,34 +1229,34 @@ machine emit_store_cell_place(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
-    let ref_ty: u32 = |lowered_ir|::locals_at(program, local_slot).type_id as u32;
+    let reference_type: u32 = |lowered_ir|::locals_at(program, local_slot).type_id as u32;
     let owned: bool8 = cell_place.access == |declaration|::ACCESS_OWNED && |lowered_ir|::locals_at(program, local_slot).is_mutable && |storage|::value_scalar(|storage|::scalar_type_for_type_id(
         typed,
-        ref_ty
+        reference_type
     ));
-    let referent_ty: u32 = match owned {
-        true -> ref_ty,
-        false -> |typed_table|::type_data_a(@typed.pool, ref_ty)
+    let referent_type: u32 = match owned {
+        true -> reference_type,
+        false -> |typed_table|::type_data_a(@typed.pool, reference_type)
     };
-    let writable_cell: bool8 = owned || (|returned_borrow|::writable(cell_place.access) && |typed_table|::type_kind(@typed.pool, ref_ty) == |typed_table|::TY_KIND_REFERENCE);
+    let writable_cell: bool8 = owned || (|returned_borrow|::writable(cell_place.access) && |typed_table|::type_kind(@typed.pool, reference_type) == |typed_table|::TY_KIND_REFERENCE);
     let path_slot: u64 = match returned {
         true -> cell_place.first_seg as u64,
         false -> 0u64
     };
-    let struct_idx: u64 = workspace.input.struct_op_count;
+    let struct_index: u64 = workspace.input.struct_op_count;
     let target_slot: u64 = workspace.input.op_count;
     match {
-        stored_value == 0u64 || !|storage|::value_scalar(stored_type) || !writable_cell || !|scalar_body|::same_type(stored_type, |storage|::scalar_type_for_type_id(typed, referent_ty)) -> {
+        stored_value == 0u64 || !|storage|::value_scalar(stored_type) || !writable_cell || !|scalar_body|::same_type(stored_type, |storage|::scalar_type_for_type_id(typed, referent_type)) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         !|canonical_publish|::primitive_carrier(@workspace.input, cell_place.storage, stored_type) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
-        path_slot >= workspace.input.path_segs.length || struct_idx >= workspace.input.struct_ops.length || target_slot >= workspace.input.ops.length -> {
+        path_slot >= workspace.input.path_segs.length || struct_index >= workspace.input.struct_ops.length || target_slot >= workspace.input.ops.length -> {
             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
         },
         _ -> {
-            workspace.input.struct_ops[struct_idx] = |canonical_publish|::PublishedStructOp {
+            workspace.input.struct_ops[struct_index] = |canonical_publish|::PublishedStructOp {
                 op_tag: match returned {
                     true -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
                     false -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
@@ -1178,25 +1268,25 @@ machine emit_store_cell_place(
                 count_a: cell_place.seg_count,
                 ..
             };
-            workspace.input.struct_op_count = struct_idx + 1u64;
+            workspace.input.struct_op_count = struct_index + 1u64;
             workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
                 id: state.next_op_id,
                 result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
                 kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-                constant: struct_idx,
+                constant: struct_index,
                 ..
             };
             workspace.input.op_count = target_slot + 1u64;
-            let next_op: u64 = |block_state|::increment_u64_clamped(state.next_op_id);
+            let next_operation: u64 = |block_state|::increment_u64_clamped(state.next_op_id);
             match {
                 returned && (state.pending_views == 0u64 || path_slot >= workspace.input.path_seg_count || workspace.input.path_segs[path_slot].tag != |declaration|::SEG_REFERENT) -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
-                returned && !|canonical_publish|::release_reference(@mutable workspace.input, next_op, cell_place_id) -> {
+                returned && !|canonical_publish|::release_reference(@mutable workspace.input, next_operation, cell_place_id) -> {
                     state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                 },
                 _ -> {
-                    state.next_op_id = next_op;
+                    state.next_op_id = next_operation;
                     match returned {
                         true -> {
                             |arenas_mod|::set_local_places(arenas, local_slot, |projection|::Place { .. });
@@ -1300,16 +1390,16 @@ machine emit_process_exit_call(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
-    let arg_index: u64 = instruction.arg_b as u64;
-    match state.numbering.base != 0u64 || instruction.imm_u64 != 1u64 || arg_index >= (program.arg_count as u64) || arg_index >= program.args.length {
+    let argument_index: u64 = instruction.arg_b as u64;
+    match state.numbering.base != 0u64 || instruction.imm_u64 != 1u64 || argument_index >= (program.arg_count as u64) || argument_index >= program.args.length {
         true -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         false -> {
-            let arg_source: u32 = |lowered_ir|::args_at(program, arg_index);
-            let arg_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), arg_source);
-            let arg_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), arg_source);
-            match arg_value == 0u64 || !|scalar_body|::same_type(arg_type, |scalar_body|::signed_type(32u16)) {
+            let argument_source: u32 = |lowered_ir|::args_at(program, argument_index);
+            let argument_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), argument_source);
+            let argument_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), argument_source);
+            match argument_value == 0u64 || !|scalar_body|::same_type(argument_type, |scalar_body|::signed_type(32u16)) {
                 true -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
@@ -1333,7 +1423,7 @@ machine emit_process_exit_call(
                             match state.error_code == |publisher|::CANONICAL_PUB_OK {
                                 true -> {
                                     state.exit_boundary_id = exit_id;
-                                    state.exit_arg_val = arg_value;
+                                    state.exit_arg_val = argument_value;
                                 },
                                 false -> {}
                             };
@@ -1361,7 +1451,7 @@ machine emit_machine_call(
 )
     requires inst_slot <= 2147483647u64 && offset < inst_count
 {
-    let inst_one_based: u32 = (inst_slot + 1u64) as u32;
+    let instruction_one_based: u32 = (inst_slot + 1u64) as u32;
     let opcode: u8 = instruction.op;
     let result_shape: |machine_results|::Shape = |machine_results|::describe(
         resolved,
@@ -1404,9 +1494,9 @@ machine emit_machine_call(
                 state.next_op_id,
                 output,
                 |machine_results|::destination_type(result_shape),
-                |dyn|::as_slice::<u64>(@arenas.val_remap),
-                |dyn|::as_slice::<u16>(@arenas.val_types),
-                |dyn|::as_slice::<|projection|::Place>(@arenas.value_places),
+                |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
+                |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
+                |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
                 @verdict.moved_into_argument,
                 @mutable workspace.input
             ),
@@ -1422,9 +1512,9 @@ machine emit_machine_call(
                 state.caller_may_block,
                 output,
                 result_shape,
-                |dyn|::as_slice::<u64>(@arenas.val_remap),
-                |dyn|::as_slice::<u16>(@arenas.val_types),
-                |dyn|::as_slice::<|projection|::Place>(@arenas.value_places),
+                |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
+                |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
+                |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
                 @arenas.storage_types,
                 @verdict.moved_into_argument,
                 @mutable workspace.boundaries,
@@ -1447,7 +1537,7 @@ machine emit_machine_call(
         !emitted.ok || call_slot >= workspace.input.ops.length || inst_slot >= program.origins.length -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
-        borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(@typed.pool, program, instruction, |dyn|::as_slice::<|projection|::Place>(@arenas.value_places), |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes)) -> {
+        borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(@typed.pool, program, instruction, |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places), |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes)) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         !progress_ok -> {
@@ -1474,7 +1564,7 @@ machine emit_machine_call(
                     );
                     match registration {
                         true -> {
-                            |arenas_mod|::set_value_place_resident_source(arenas, inst_slot, inst_one_based);
+                            |arenas_mod|::set_value_place_resident_source(arenas, inst_slot, instruction_one_based);
                         },
                         false -> {}
                     };
@@ -1490,8 +1580,8 @@ machine emit_machine_call(
                     false -> 0u16
                 }
             );
-            let next_op_after_call: u64 = |block_state|::increment_u64_clamped(state.next_op_id);
-            let next_val_after_call: u64 = match unit {
+            let next_operation_after_call: u64 = |block_state|::increment_u64_clamped(state.next_op_id);
+            let next_value_after_call: u64 = match unit {
                 true -> state.next_value_id,
                 false -> |block_state|::increment_u64_clamped(value)
             };
@@ -1500,10 +1590,10 @@ machine emit_machine_call(
                 instruction,
                 |arenas_mod|::value_places_mut_slice(arenas),
                 @mutable workspace.input,
-                next_op_after_call,
+                next_operation_after_call,
                 state.pending_views
             );
-            let released: u64 = after -| next_op_after_call;
+            let released: u64 = after -| next_operation_after_call;
             match ((borrowed || registration) && |arenas_mod|::value_places_at(arenas, inst_slot).id == 0u64) || after == 0u64 || released > state.pending_views
                     || (released != 0u64 && |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_REFERENCE) {
                 true -> {
@@ -1521,7 +1611,7 @@ machine emit_machine_call(
                         false -> state.pending_views -| released
                     };
                     state.next_op_id = after;
-                    state.next_value_id = next_val_after_call;
+                    state.next_value_id = next_value_after_call;
                 }
             }
         }
@@ -1846,21 +1936,21 @@ machine emit_float_compare(
 ) {
     let opcode: u8 = instruction.op;
     let target_slot: u64 = workspace.input.op_count;
-    let struct_idx: u64 = workspace.input.struct_op_count;
+    let struct_index: u64 = workspace.input.struct_op_count;
     let left_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
     let right_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
     let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
     let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
     match {
-        target_slot >= |canonical_publish|::CANONICAL_MAX_OPS || struct_idx >= workspace.input.struct_ops.length -> {
+        target_slot >= |canonical_publish|::CANONICAL_MAX_OPS || struct_index >= workspace.input.struct_ops.length -> {
             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
         },
         left_value == 0u64 || right_value == 0u64 || !|scalar_body|::same_type(left_type, right_type) || !|scalar_body|::is_boolean(result_scalar_type) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         _ -> {
-            let cmp_tag: u8 = match opcode {
+            let comparison_tag: u8 = match opcode {
                 |lowered_ir|::OP_EQ -> |structural|::FLOAT_CMP_EQUAL,
                 |lowered_ir|::OP_NE -> |structural|::FLOAT_CMP_NOT_EQUAL,
                 |lowered_ir|::OP_LT -> |structural|::FLOAT_CMP_LESS,
@@ -1868,20 +1958,20 @@ machine emit_float_compare(
                 |lowered_ir|::OP_GT -> |structural|::FLOAT_CMP_GREATER,
                 _ -> |structural|::FLOAT_CMP_GREATER_OR_EQUAL
             };
-            workspace.input.struct_ops[struct_idx] = |canonical_publish|::PublishedStructOp {
+            workspace.input.struct_ops[struct_index] = |canonical_publish|::PublishedStructOp {
                 op_tag: |structural|::OP_IEEE_FLOAT_COMPARE,
-                sub_tag: cmp_tag,
+                sub_tag: comparison_tag,
                 result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
                 id_a: left_value,
                 id_b: right_value,
                 ..
             };
-            workspace.input.struct_op_count = struct_idx + 1u64;
+            workspace.input.struct_op_count = struct_index + 1u64;
             workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
                 id: state.next_op_id,
                 result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: result_scalar_type },
                 kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-                constant: struct_idx,
+                constant: struct_index,
                 ..
             };
             workspace.input.op_count = target_slot + 1u64;
@@ -1922,10 +2012,10 @@ machine emit_other_op(
     requires inst_slot <= 2147483647u64
 {
     let opcode: u8 = instruction.op;
-    let is_place_op: bool8 = |place_uses|::establishes_storage(opcode) || |place_uses|::storage_query(opcode) || opcode == |lowered_ir|::OP_BYTE_PREDICATE
+    let is_place_operation: bool8 = |place_uses|::establishes_storage(opcode) || |place_uses|::storage_query(opcode) || opcode == |lowered_ir|::OP_BYTE_PREDICATE
         || opcode == |lowered_ir|::OP_COLLECTION_LENGTH || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_CONST_BYTES
         || |place_uses|::projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || opcode == |lowered_ir|::OP_INDEX_WRITE;
-    transition is_place_op {
+    transition is_place_operation {
         true -> emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         false -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
     }
@@ -1985,7 +2075,7 @@ machine emit_scalar_leaf(
                                 arity == 1u8 -> left_value != 0u64,
                                 _ -> left_value != 0u64 && right_value != 0u64
                             };
-                            let emitted_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+                            let emitted_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
                                 id: state.next_op_id,
                                 result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: result_scalar_type },
                                 kind: scalar_kind,
@@ -1994,12 +2084,12 @@ machine emit_scalar_leaf(
                                 right: right_value,
                                 ..
                             };
-                            match !operands_present || !|scalar_body|::valid_leaf(@emitted_op, left_type, right_type) {
+                            match !operands_present || !|scalar_body|::valid_leaf(@emitted_operation, left_type, right_type) {
                                 true -> {
                                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                                 },
                                 false -> {
-                                    workspace.input.ops[target_slot] = emitted_op;
+                                    workspace.input.ops[target_slot] = emitted_operation;
                                     workspace.input.op_count = target_slot + 1u64;
                                     |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
                                     |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar_type));

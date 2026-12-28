@@ -144,12 +144,12 @@ pub(in super::super) fn resolve_provider_application_type_args(
     let Some(arg_handles) = graph.static_arguments.span(app.arguments) else {
         return (Vec::new(), Vec::new(), Vec::new());
     };
-    let mut type_args = Vec::with_capacity(arg_handles.len());
+    let mut type_arguments = Vec::with_capacity(arg_handles.len());
     let mut type_arg_refs = Vec::with_capacity(arg_handles.len());
     let mut type_arg_domains = Vec::with_capacity(arg_handles.len());
     for &arg_handle in arg_handles {
         let Some(arg_op) = graph.operands.try_get(arg_handle) else {
-            type_args.push(0);
+            type_arguments.push(0);
             type_arg_refs.push(syntax_trees::types::TypeReferenceHandle::invalid());
             type_arg_domains.push(Vec::new());
             continue;
@@ -157,22 +157,22 @@ pub(in super::super) fn resolve_provider_application_type_args(
         if arg_op.structural_type.is_valid() {
             let (ty_raw, ref_handle, domains) =
                 resolve_provider_operand_type(typed, root_index, graph, arg_op.structural_type, 0);
-            type_args.push(ty_raw);
+            type_arguments.push(ty_raw);
             type_arg_refs.push(ref_handle);
             type_arg_domains.push(domains);
         } else if let Some(integer) = &arg_op.integer
             && let Some(value) = integer.value_u64()
         {
-            type_args.push(typed.typed.type_pool.intern_const_u64(value).raw());
+            type_arguments.push(typed.typed.type_pool.intern_const_u64(value).raw());
             type_arg_refs.push(syntax_trees::types::TypeReferenceHandle::invalid());
             type_arg_domains.push(Vec::new());
         } else {
-            type_args.push(0);
+            type_arguments.push(0);
             type_arg_refs.push(syntax_trees::types::TypeReferenceHandle::invalid());
             type_arg_domains.push(Vec::new());
         }
     }
-    (type_args, type_arg_refs, type_arg_domains)
+    (type_arguments, type_arg_refs, type_arg_domains)
 }
 
 fn resolve_provider_operand_type(
@@ -311,14 +311,14 @@ fn resolve_provider_operand_type(
             let Some(arg_handles) = graph.type_arguments.span(*arguments) else {
                 return (0, invalid, Vec::new());
             };
-            let mut resolved_args = Vec::with_capacity(arg_handles.len());
+            let mut resolved_arguments = Vec::with_capacity(arg_handles.len());
             for &child in arg_handles {
                 let (child_raw, _, _) =
                     resolve_provider_operand_type(typed, root_index, graph, child, depth + 1);
                 if child_raw == 0 {
                     return (0, invalid, Vec::new());
                 }
-                resolved_args.push(child_raw);
+                resolved_arguments.push(child_raw);
             }
             let target = root_index.item_by_span(decl_span).and_then(|item| {
                 let sym = typed.resolved.item_symbol(&typed.dense_index, item)?;
@@ -344,7 +344,7 @@ fn resolve_provider_operand_type(
                 return (0, invalid, Vec::new());
             };
             if let Some(alias) = alias_opt {
-                let params: Vec<String> = typed
+                let parameters: Vec<String> = typed
                     .ast
                     .items
                     .type_parameters(alias.type_parameters)
@@ -354,8 +354,8 @@ fn resolve_provider_operand_type(
                 let expanded = resolve_alias_expansion_type(
                     typed,
                     root_index,
-                    &params,
-                    &resolved_args,
+                    &parameters,
+                    &resolved_arguments,
                     alias.expansion,
                     depth + 1,
                 );
@@ -364,7 +364,7 @@ fn resolve_provider_operand_type(
             let ty = typed
                 .typed
                 .type_pool
-                .intern_generic_instance(base_sym.raw(), &resolved_args);
+                .intern_generic_instance(base_sym.raw(), &resolved_arguments);
             (ty.raw(), invalid, Vec::new())
         }
         ProductOperandType::CanonicalConst(value) => {
@@ -429,8 +429,8 @@ fn resolve_provider_operand_type(
 fn resolve_alias_expansion_type(
     typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     root_index: &SelectionRootIndex,
-    param_names: &[String],
-    param_args: &[u32],
+    parameter_names: &[String],
+    parameter_arguments: &[u32],
     reference: syntax_trees::types::TypeReferenceHandle,
     depth: usize,
 ) -> u32 {
@@ -445,8 +445,8 @@ fn resolve_alias_expansion_type(
         TypeReferenceNode::Unit => TypeId::UNIT.raw(),
         TypeReferenceNode::Named(ident) => {
             let text = ident.as_str(&typed.ast);
-            if let Some(index) = param_names.iter().position(|name| name == text)
-                && let Some(&arg_raw) = param_args.get(index)
+            if let Some(index) = parameter_names.iter().position(|name| name == text)
+                && let Some(&arg_raw) = parameter_arguments.get(index)
             {
                 return arg_raw;
             }
@@ -475,25 +475,25 @@ fn resolve_alias_expansion_type(
                 .map_or(0, |ty| ty.raw())
         }
         TypeReferenceNode::Generic { arguments, .. } => {
-            let arg_handles: Vec<_> = typed
+            let argument_handles: Vec<_> = typed
                 .ast
                 .type_references
                 .type_reference_handles(arguments)
                 .to_vec();
-            let mut resolved_args = Vec::with_capacity(arg_handles.len());
-            for child in arg_handles {
+            let mut resolved_arguments = Vec::with_capacity(argument_handles.len());
+            for child in argument_handles {
                 let child_raw = resolve_alias_expansion_type(
                     typed,
                     root_index,
-                    param_names,
-                    param_args,
+                    parameter_names,
+                    parameter_arguments,
                     child,
                     depth + 1,
                 );
                 if child_raw == 0 {
                     return 0;
                 }
-                resolved_args.push(child_raw);
+                resolved_arguments.push(child_raw);
             }
             let Some(base_sym) = typed.resolved.type_symbol(&typed.dense_index, reference) else {
                 return 0;
@@ -502,21 +502,21 @@ fn resolve_alias_expansion_type(
                 let Item::TypeAlias(alias) = typed.ast.root_item(item) else {
                     return None;
                 };
-                let params: Vec<String> = typed
+                let parameters: Vec<String> = typed
                     .ast
                     .items
                     .type_parameters(alias.type_parameters)
                     .iter()
                     .map(|param| param.name.as_str(&typed.ast).to_owned())
                     .collect();
-                Some((params, alias.expansion))
+                Some((parameters, alias.expansion))
             });
             if let Some((nested_params, nested_expansion)) = nested_alias {
                 return resolve_alias_expansion_type(
                     typed,
                     root_index,
                     &nested_params,
-                    &resolved_args,
+                    &resolved_arguments,
                     nested_expansion,
                     depth + 1,
                 );
@@ -524,7 +524,7 @@ fn resolve_alias_expansion_type(
             typed
                 .typed
                 .type_pool
-                .intern_generic_instance(base_sym.raw(), &resolved_args)
+                .intern_generic_instance(base_sym.raw(), &resolved_arguments)
                 .raw()
         }
         TypeReferenceNode::FixedArray { .. }

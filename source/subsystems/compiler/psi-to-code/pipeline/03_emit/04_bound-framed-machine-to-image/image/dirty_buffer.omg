@@ -60,17 +60,17 @@ public machine dirty_range_write_bytes(
     machine copy_loop(
         source: @[u8],
         destination: @mutable [u8],
-        dst_pos: u64,
+        destination_position: u64,
         source_index: u64
     )
-        requires source_index <= source.length && dst_pos <= destination.length
+        requires source_index <= source.length && destination_position <= destination.length
         reaches none
         terminates by source.length - source_index
     {
-        match source_index < source.length && dst_pos < destination.length {
+        match source_index < source.length && destination_position < destination.length {
             true -> {
-                destination[dst_pos] = source[source_index];
-                copy_loop(source, destination, dst_pos + 1u64, source_index + 1u64)
+                destination[destination_position] = source[source_index];
+                copy_loop(source, destination, destination_position + 1u64, source_index + 1u64)
             },
             false -> {}
         };
@@ -87,10 +87,11 @@ public machine dirty_range_reset(
     ensures result <= buffer.length
     reaches none
 {
-    let limit: u64 = match state.dirty_end <= buffer.length {
-        true -> state.dirty_end,
-        false -> buffer.length
-    };
+    let limit: u64 = match
+    state.dirty_end <= buffer.length {
+        true -> state.dirty_end, false -> buffer.length
+    }
+    ;
     state.len = 0u64;
     state.dirty_end = 0u64;
     zero_chunks(buffer, 0u64, limit);

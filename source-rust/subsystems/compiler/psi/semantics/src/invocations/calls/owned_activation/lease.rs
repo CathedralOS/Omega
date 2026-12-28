@@ -112,12 +112,12 @@ pub struct ResumeLeaseShape {
 
 fn operands<'a>(
     module: &'a TerminalModule,
-    ty: &StructuralTypeDeclaration,
+    value_type: &StructuralTypeDeclaration,
     family: &str,
 ) -> Result<Vec<&'a str>, &'static str> {
     let identity = module
         .identities
-        .text(ty.identity)
+        .text(value_type.identity)
         .ok_or("suspension lease carrier has no identity")?;
     application_identity::type_identity::named_application_operands(
         identity,
@@ -300,13 +300,17 @@ fn lease_publication_anchor(
     Ok((field.id, field.identity))
 }
 
-fn schema_reference_payload(ty: &str, mutable: bool, region: usize) -> Option<&str> {
+fn schema_reference_payload(value_type: &str, mutable: bool, region: usize) -> Option<&str> {
     let form = if mutable {
         TypeForm::MutableReference
     } else {
         TypeForm::Reference
     };
-    application_identity::type_identity::schema_referent(ty, form, u32::try_from(region).ok()?)
+    application_identity::type_identity::schema_referent(
+        value_type,
+        form,
+        u32::try_from(region).ok()?,
+    )
 }
 
 pub fn lease_park_shape(
@@ -506,24 +510,25 @@ fn check_lease_carrier(
     {
         return Err("suspension lease carrier does not match opaque linear activation owner");
     }
-    let ready_args = operands(module, ready_type, "ReadyActivation")?;
-    let lease_args = operands(module, lease_type, "SuspensionLease")?;
+    let ready_arguments = operands(module, ready_type, "ReadyActivation")?;
+    let lease_arguments = operands(module, lease_type, "SuspensionLease")?;
     // ReadyActivation has [backing?, Args, R, Entry, Plan] (4 or 5 operands).
     // SuspensionLease has [backing?, slot?, Args, R, Mode, Payload, Reply, Entry, Plan] (7..=9 operands).
-    let (r_args, r_out, r_entry, r_plan) = match ready_args.as_slice() {
+    let (r_args, r_out, r_entry, r_plan) = match ready_arguments.as_slice() {
         [args, result, entry, plan] | [_, args, result, entry, plan] => {
             (*args, *result, *entry, *plan)
         }
         _ => return Err("ready owner has unexpected generic operands"),
     };
-    let (l_args, l_out, l_mode, l_payload, l_reply, l_entry, l_plan) = match lease_args.as_slice() {
-        [args, result, mode, payload, reply, entry, plan]
-        | [_, args, result, mode, payload, reply, entry, plan]
-        | [_, _, args, result, mode, payload, reply, entry, plan] => {
-            (*args, *result, *mode, *payload, *reply, *entry, *plan)
-        }
-        _ => return Err("suspension lease has unexpected generic operands"),
-    };
+    let (l_args, l_out, l_mode, l_payload, l_reply, l_entry, l_plan) =
+        match lease_arguments.as_slice() {
+            [args, result, mode, payload, reply, entry, plan]
+            | [_, args, result, mode, payload, reply, entry, plan]
+            | [_, _, args, result, mode, payload, reply, entry, plan] => {
+                (*args, *result, *mode, *payload, *reply, *entry, *plan)
+            }
+            _ => return Err("suspension lease has unexpected generic operands"),
+        };
     if (l_args, l_out, l_entry, l_plan) != (r_args, r_out, r_entry, r_plan)
         || LeaseMode::from_type_identity(l_mode) != Some(expected_mode)
         || (l_payload != expected_payload && l_payload != stored_reply(expected_payload))
@@ -909,9 +914,9 @@ pub fn lease_get_shape(
         }
         _ => return Err("lease get carrier lost its reply operand"),
     };
-    let mut type_args = [""; 5];
-    let arg_count = if let Some(mode_value) = mode_text {
-        type_args = [
+    let mut type_arguments = [""; 5];
+    let argument_count = if let Some(mode_value) = mode_text {
+        type_arguments = [
             text(args)?,
             text(out)?,
             mode_value,
@@ -920,15 +925,15 @@ pub fn lease_get_shape(
         ];
         5
     } else {
-        type_args[0] = text(args)?;
-        type_args[1] = text(out)?;
-        type_args[2] = declared_payload;
-        type_args[3] = declared_reply;
+        type_arguments[0] = text(args)?;
+        type_arguments[1] = text(out)?;
+        type_arguments[2] = declared_payload;
+        type_arguments[3] = declared_reply;
         4
     };
     let application = worker_application_commitment(
         text(closed.template_callable)?,
-        &type_args[..arg_count],
+        &type_arguments[..argument_count],
         text(identity)?,
         text(plan)?,
     )?;

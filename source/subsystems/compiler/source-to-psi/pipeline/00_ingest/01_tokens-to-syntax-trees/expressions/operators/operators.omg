@@ -5,7 +5,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 
 const EQUALITY: u8 = 3u8;
 const ORDERING: u8 = 4u8;
@@ -556,7 +556,7 @@ public data Infix [copy] {
 
 public data Operator [copy] {
     infix: Infix;
-    span: |rel|::SyntaxSourceSpan;
+    span: |relocation|::SyntaxSourceSpan;
     spelling_end: u64;
     rest: |input|::ParserCursor;
 }
@@ -751,9 +751,9 @@ public machine compound_operator(
 }
 
 public machine binary_node(
-    left: |rel|::PageHandle,
+    left: |relocation|::PageHandle,
     infix: Infix,
-    right: |rel|::PageHandle
+    right: |relocation|::PageHandle
 ) -> |values|::ExpressionNode {
     let binary: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
         left: left,
@@ -785,9 +785,9 @@ public machine next_operator(
         false -> {
             let candidate: Infix = infix_for_code(code);
             let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-            let span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+            let span: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u32,
-                span: |rel|::SyntaxSpan { start: first.start as u32, end: first.end as u32 }
+                span: |relocation|::SyntaxSpan { start: first.start as u32, end: first.end as u32 }
             };
             let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
             match code == greater && (cursor.pos as u64) < |tokens|::COMPACT_MAX_TOKENS - 1u64 && (cursor.pos as u64) + 1u64 < (cursor.end as u64)
@@ -810,13 +810,13 @@ public machine next_operator(
 machine take_right_shift(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    first: |rel|::SyntaxSourceSpan
+    first: |relocation|::SyntaxSourceSpan
 ) -> Operator
     requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64
 {
-    let suffix_pos: u64 = (cursor.pos as u64) + 2u64;
-    let suffix_code: u8 = match suffix_pos < cursor.end && suffix_pos < stream.token_len && suffix_pos < |tokens|::COMPACT_MAX_TOKENS {
-        true -> |tokens|::stream_kind(stream, suffix_pos),
+    let suffix_position: u64 = (cursor.pos as u64) + 2u64;
+    let suffix_code: u8 = match suffix_position < cursor.end && suffix_position < stream.token_len && suffix_position < |tokens|::COMPACT_MAX_TOKENS {
+        true -> |tokens|::stream_kind(stream, suffix_position),
         false -> |tokens|::TAG_INVALID
     };
     let policy: u8 = match suffix_code >= |tokens|::PUNCT_BASE {
@@ -829,12 +829,12 @@ machine take_right_shift(
                 _ -> |domain|::ARITH_EXACT
             }
     };
-    mutable span: |rel|::SyntaxSourceSpan = first;
+    mutable span: |relocation|::SyntaxSourceSpan = first;
     span.span.end = |tokens|::stream_span(stream, (cursor.pos as u64) + 1u64).end as u32;
     mutable last: |input|::ParserCursor = cursor;
     last.pos = match policy == |domain|::ARITH_EXACT {
         true -> ((cursor.pos as u64) + 1u64) as u32,
-        false -> suffix_pos as u32
+        false -> suffix_position as u32
     };
     Operator {
         infix: infix(|values|::BinaryOperator::ShiftRight, SHIFT, policy),

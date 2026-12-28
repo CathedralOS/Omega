@@ -98,7 +98,7 @@ fn quotient_beta_is_propositional_evidence_not_conversion() {
         let a = variable(&mut arena, 0);
         let projected_a = family.project(&mut arena, a);
         let p = variable(&mut arena, 4);
-        let left_ty = apply(&mut arena, p, projected_a);
+        let left_type = apply(&mut arena, p, projected_a);
         let p = variable(&mut arena, 4);
         let sets = variable(&mut arena, 3);
         let d = variable(&mut arena, 2);
@@ -114,7 +114,7 @@ fn quotient_beta_is_propositional_evidence_not_conversion() {
         let d = variable(&mut arena, 2);
         let a = variable(&mut arena, 0);
         let case = apply(&mut arena, d, a);
-        id(&mut arena, left_ty, section, case)
+        id(&mut arena, left_type, section, case)
     };
     check_type(&mut arena, &context, point, expected, &mut budget).unwrap();
 }
@@ -127,8 +127,8 @@ fn quotient_lift_rejects_a_malformed_congruence() {
     let signature = quotient_signature(&mut arena);
     let zero = Level::Constant(0);
 
-    let two_ty = two(&mut arena);
-    let set_b = is_set_zero(&mut arena, two_ty);
+    let two_type = two(&mut arena);
+    let set_b = is_set_zero(&mut arena, two_type);
     let operation = {
         let domain = two(&mut arena);
         let codomain = two(&mut arena);
@@ -138,14 +138,14 @@ fn quotient_lift_rejects_a_malformed_congruence() {
         let domain = two(&mut arena);
         let inner_domain = two(&mut arena);
         let related = two_identity(&mut arena, 1, 0);
-        let ty = two(&mut arena);
+        let type_term = two(&mut arena);
         let f = variable(&mut arena, 3);
         let b = variable(&mut arena, 1);
         let left = apply(&mut arena, f, b);
         let f = variable(&mut arena, 3);
         let a = variable(&mut arena, 2);
         let right = apply(&mut arena, f, a);
-        let conclusion = id(&mut arena, ty, left, right);
+        let conclusion = id(&mut arena, type_term, left, right);
         let inner = pi(&mut arena, related, conclusion);
         let middle = pi(&mut arena, inner_domain, inner);
         pi(&mut arena, domain, middle)
@@ -162,12 +162,12 @@ fn quotient_lift_rejects_a_malformed_congruence() {
     let operation = variable(&mut arena, 2);
     let flipped = variable(&mut arena, 1);
     let element = variable(&mut arena, 0);
-    let result_ty = two(&mut arena);
+    let result_type = two(&mut arena);
     let wrong = family.law(
         &mut arena,
         QUOTIENT_LIFT,
         vec![zero.clone()],
-        &[result_ty, set_b, operation, flipped, element],
+        &[result_type, set_b, operation, flipped, element],
     );
     let error = infer_type(&mut arena, &context, wrong, &mut budget).unwrap_err();
     assert!(
@@ -178,8 +178,8 @@ fn quotient_lift_rejects_a_malformed_congruence() {
     let lift = constant(&mut arena, QUOTIENT_LIFT, vec![zero.clone(); 3]);
     let applied = apply(&mut arena, lift, family.carrier);
     let applied = apply(&mut arena, applied, family.relation);
-    let result_ty = two(&mut arena);
-    let applied = apply(&mut arena, applied, result_ty);
+    let result_type = two(&mut arena);
+    let applied = apply(&mut arena, applied, result_type);
     let set_b = variable(&mut arena, 3);
     let applied = apply(&mut arena, applied, set_b);
     let operation = variable(&mut arena, 2);
@@ -268,10 +268,10 @@ fn quotient_scheme_rejects_a_wrong_derived_body() {
     let mut declarations = quotient_scheme(&mut arena);
 
     let sound_arity = declarations[QUOTIENT_SOUND as usize].level_arity;
-    let sound_ty = declarations[QUOTIENT_SOUND as usize].ty;
+    let sound_type = declarations[QUOTIENT_SOUND as usize].ty;
     let wrong_body = {
         let a_ty = type_sort(&mut arena, 0);
-        let rel_ty = {
+        let rel_type = {
             let a = variable(&mut arena, 0);
             let codomain = type_sort(&mut arena, 1);
             let a_inner = variable(&mut arena, 1);
@@ -291,11 +291,11 @@ fn quotient_scheme_rejects_a_wrong_derived_body() {
         let inner = lambda(&mut arena, b_ty, inner);
         let a_ty2 = variable(&mut arena, 1);
         let inner = lambda(&mut arena, a_ty2, inner);
-        let inner = lambda(&mut arena, rel_ty, inner);
+        let inner = lambda(&mut arena, rel_type, inner);
         lambda(&mut arena, a_ty, inner)
     };
     declarations[QUOTIENT_SOUND as usize] =
-        Declaration::definition(sound_arity, sound_ty, wrong_body);
+        Declaration::definition(sound_arity, sound_type, wrong_body);
     let error = check_signature(&mut arena, &declarations, &mut budget).unwrap_err();
     assert!(
         matches!(error, crate::argument_error_pair_pattern!()),

@@ -430,8 +430,8 @@ fn resolve_base_place(
     {
         return Some(access.place);
     }
-    let vreg = function.virtual_register(base_register)?;
-    match vreg.origin {
+    let virtual_register = function.virtual_register(base_register)?;
+    match virtual_register.origin {
         VirtualRegisterOrigin::StructuralParameter { place, .. }
         | VirtualRegisterOrigin::StructuralObservation { place, .. }
         | VirtualRegisterOrigin::AbiTransport { place, .. } => Some(place),

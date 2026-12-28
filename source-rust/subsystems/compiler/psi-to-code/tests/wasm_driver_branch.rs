@@ -99,13 +99,13 @@ fn build_recursive_factorial_module() -> TerminalModule {
     let entry_id = MachineId::new(1).unwrap();
     let mut module = TerminalModule::for_entry(entry_id);
 
-    let n = val_decl(1, i64_ty());
+    let factorial_input = val_decl(1, i64_ty());
     let one = val_decl(2, i64_ty());
-    let cond = val_decl(3, ScalarType::Boolean);
-    let one_ret = val_decl(4, i64_ty());
-    let n_minus_1 = val_decl(5, i64_ty());
-    let rec = val_decl(6, i64_ty());
-    let prod = val_decl(7, i64_ty());
+    let base_condition = val_decl(3, ScalarType::Boolean);
+    let base_result = val_decl(4, i64_ty());
+    let decremented_input = val_decl(5, i64_ty());
+    let recursive_result = val_decl(6, i64_ty());
+    let factorial_product = val_decl(7, i64_ty());
 
     let fact_machine = TerminalMachine {
         id: entry_id,
@@ -119,7 +119,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
             Block {
                 assembly_exit: None,
                 id: BlockId::new(1).unwrap(),
-                parameters: vec![n].into(),
+                parameters: vec![factorial_input].into(),
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
                 structural_parameters: Default::default(),
@@ -133,16 +133,16 @@ fn build_recursive_factorial_module() -> TerminalModule {
                     ),
                     op(
                         2,
-                        cond,
+                        base_condition,
                         OperationKind::IntegerLessOrEqual {
-                            left: n.id,
+                            left: factorial_input.id,
                             right: one.id,
                         },
                     ),
                 ]
                 .into(),
                 terminator: Terminator::Conditional {
-                    condition: cond.id,
+                    condition: base_condition.id,
                     when_true: empty_successor(1, 2),
                     when_false: empty_successor(2, 3),
                 },
@@ -156,7 +156,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 structural_parameters: Default::default(),
                 operations: vec![op(
                     3,
-                    one_ret,
+                    base_result,
                     OperationKind::IntegerConstant {
                         value: IntegerValue::Signed(1),
                     },
@@ -164,7 +164,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 .into(),
                 terminator: Terminator::Return {
                     edge: EdgeId::new(3).unwrap(),
-                    value: one_ret.id,
+                    value: base_result.id,
                     cleanup_actions: Vec::new(),
                 },
             },
@@ -178,20 +178,20 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 operations: vec![
                     op(
                         4,
-                        n_minus_1,
+                        decremented_input,
                         OperationKind::TrappingInteger {
                             operation: TrappingIntegerOperation::Subtract {
-                                left: n.id,
+                                left: factorial_input.id,
                                 right: one.id,
                             },
                         },
                     ),
                     op(
                         5,
-                        rec,
+                        recursive_result,
                         OperationKind::Call {
                             callee: entry_id,
-                            arguments: vec![n_minus_1.id],
+                            arguments: vec![decremented_input.id],
                             erased_arguments: Vec::new(),
                             erased_proof_arguments: Vec::new(),
                             requirement_obligations: Vec::new(),
@@ -200,11 +200,11 @@ fn build_recursive_factorial_module() -> TerminalModule {
                     ),
                     op(
                         6,
-                        prod,
+                        factorial_product,
                         OperationKind::TrappingInteger {
                             operation: TrappingIntegerOperation::Multiply {
-                                left: n.id,
-                                right: rec.id,
+                                left: factorial_input.id,
+                                right: recursive_result.id,
                             },
                         },
                     ),
@@ -212,7 +212,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 .into(),
                 terminator: Terminator::Return {
                     edge: EdgeId::new(4).unwrap(),
-                    value: prod.id,
+                    value: factorial_product.id,
                     cleanup_actions: Vec::new(),
                 },
             },
@@ -224,7 +224,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
         contract: MachineContract {
             selected_application: None,
             declaration: None,
-            parameters: vec![n],
+            parameters: vec![factorial_input],
             parameter_order: vec![BoundaryParameterKind::Scalar],
             structural_parameters: Vec::new(),
             entry_claims: Vec::new(),

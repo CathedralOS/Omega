@@ -691,9 +691,15 @@ impl MemberFrontier<'_> {
         };
         let mut encoded_types = Vec::with_capacity(supplied_type_handles.len());
         for &arg_handle in supplied_type_handles {
-            let arg = graph.operands.get(arg_handle);
-            let encoded =
-                self.encode_static_type_operand(syntax, supplier, graph, arg, static_type_env, 0)?;
+            let argument = graph.operands.get(arg_handle);
+            let encoded = self.encode_static_type_operand(
+                syntax,
+                supplier,
+                graph,
+                argument,
+                static_type_env,
+                0,
+            )?;
             encoded_types.push(encoded.into_boxed_str());
         }
         Ok((encoded_lifetimes, encoded_types))
@@ -742,11 +748,11 @@ impl MemberFrontier<'_> {
                 .iter()
                 .find(|param| param.name.as_str(syntax) == raw_text)
         {
-            let param_span = param.name.source_span();
+            let parameter_span = param.name.source_span();
             if let Some((_, binding)) = static_env
                 .bindings
                 .iter()
-                .find(|(_, entry)| entry.parameter == param_span)
+                .find(|(_, entry)| entry.parameter == parameter_span)
             {
                 let bound = static_env.graph.operands.get(binding.argument);
                 return self.encode_static_type_operand(
@@ -786,7 +792,7 @@ impl MemberFrontier<'_> {
         // File-qualified or package-qualified nominal Product type argument.
         let locator = semantic_vocabulary::SourceLocator::parse(&raw_text)
             .ok_or_else(|| format!("invalid type argument `{raw_text}`"))?;
-        let arg_scope = if let Some(alias) = locator.alias {
+        let argument_scope = if let Some(alias) = locator.alias {
             let resolved_source =
                 resolve_file_alias(self.bindings, self.files, self.author_source, alias)?;
             TargetScope::File(resolved_source)
@@ -802,7 +808,7 @@ impl MemberFrontier<'_> {
                 "type argument `{raw_text}` is not a visible Product type"
             ));
         };
-        let decl_name = if locator.alias.is_some() {
+        let declaration_name = if locator.alias.is_some() {
             locator.declaration
         } else {
             locator
@@ -820,11 +826,11 @@ impl MemberFrontier<'_> {
                     return None;
                 };
                 let span = data.name.source_span();
-                (arg_scope.contains(self.files, span.source_id)
-                    && data.name.as_str(syntax) == decl_name)
+                (argument_scope.contains(self.files, span.source_id)
+                    && data.name.as_str(syntax) == declaration_name)
                     .then_some((span, data.is_public))
             });
-        let (decl_span, is_public) = matches.next().ok_or_else(|| {
+        let (declaration_span, is_public) = matches.next().ok_or_else(|| {
             format!(
                 "type argument `{raw_text}` is not visible from this build occurrence's package"
             )
@@ -834,20 +840,20 @@ impl MemberFrontier<'_> {
         }
         let target_file = self
             .files
-            .get(decl_span.source_id)
+            .get(declaration_span.source_id)
             .ok_or("type argument file is absent")?;
         if !self
             .files
             .product_description_visible(supplier, target_file, is_public)
             || !self
                 .files
-                .reference_can_see_stratum(self.occurrence, decl_span)
+                .reference_can_see_stratum(self.occurrence, declaration_span)
         {
             return Err(format!(
                 "type argument `{raw_text}` is not visible from this build occurrence's package"
             ));
         }
-        encode_nominal_type(self.files, decl_span, decl_name)
+        encode_nominal_type(self.files, declaration_span, declaration_name)
     }
 
     fn parameter(

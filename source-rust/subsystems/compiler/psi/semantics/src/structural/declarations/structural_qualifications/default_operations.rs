@@ -607,7 +607,7 @@ impl<'a> DefaultRequirements<'a> {
         visit: &mut (impl FnMut(Changed<'_>) -> Judged<()> + ?Sized),
     ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>)>> {
         use crate::descriptor_results::DescriptorCallOrigin;
-        let ty = self
+        let value_type = self
             .declared
             .row(root)
             .map(|row| row.1)
@@ -631,9 +631,12 @@ impl<'a> DefaultRequirements<'a> {
                 .iter()
                 .all(|step| matches!(step, StructuralPathSegment::Field(_)))
                 .then(|| {
-                    references
-                        .type_index()
-                        .descriptor_location(root, ty, &path[..crossing], None)
+                    references.type_index().descriptor_location(
+                        root,
+                        value_type,
+                        &path[..crossing],
+                        None,
+                    )
                 })
                 .flatten()
         } else if borrowed_arrival
@@ -688,7 +691,7 @@ impl<'a> DefaultRequirements<'a> {
         }
         let location = references
             .type_index()
-            .descriptor_location(root, ty, prefix, None)
+            .descriptor_location(root, value_type, prefix, None)
             .ok_or_else(|| self.error("default restoration has no exact descriptor location"))?;
         let captured = if payload
             && !prefix.contains(&StructuralPathSegment::Referent)
@@ -772,16 +775,16 @@ impl<'a> DefaultRequirements<'a> {
                         .ok_or_else(|| {
                             self.error("default restoration has no unique incoming lender")
                         })?;
-                    let ty = self
-                        .declared
-                        .row(unique.root)
-                        .map(|row| row.1)
-                        .ok_or_else(|| {
-                            self.error("default restoration lost its incoming carrier")
-                        })?;
+                    let value_type =
+                        self.declared
+                            .row(unique.root)
+                            .map(|row| row.1)
+                            .ok_or_else(|| {
+                                self.error("default restoration lost its incoming carrier")
+                            })?;
                     let path = references
                         .type_index()
-                        .descriptor_path(ty, &unique.path)
+                        .descriptor_path(value_type, &unique.path)
                         .ok_or_else(|| {
                             self.error("default restoration lost its incoming storage path")
                         })?;

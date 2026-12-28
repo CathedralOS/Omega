@@ -31,13 +31,13 @@ use arguments/directory_inputs.omg as inputs;
 use saved_program/input.omg as saved;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_execution}/execution.omg as exec_entry;
-use {cli_execution}/observation_and_cases.omg as obs_fmt;
-use {build_registered_tests_observations}/execution_scheduling.omg as test_schedule;
+use {cli_execution}/observation_and_cases.omg;
+use {build_registered_tests_observations}/execution_scheduling.omg;
 use {cli_execution}/policy.omg as exec_policy;
 use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
 use {cli_execution}/host_cpu_features.omg as host_cpu;
 use {cli_execution}/run.omg as run_policy;
-use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use project_build/inputs/host_target.omg as hosted;
@@ -46,13 +46,13 @@ use {cli_options}/compile.omg;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg as vmst;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {system}/arguments/arguments.omg as argv;
 use {wire}/record_views.omg as views;
-use {system}/console/stderr.omg as err;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/console/stderr.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/virtual_memory/virtual_memory.omg;
 use commands/inspect/inspection_error.omg;
 use project_build/planning/staged_entry.omg as staged;
 use project_build/inputs/build_inputs.omg as catalog;
@@ -88,7 +88,7 @@ public machine take_product(
 public machine release_product(
     runtime: ProductRun
 )
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { options as _, directories } = move runtime;
     |inputs|::release(move directories);
@@ -101,10 +101,10 @@ public data RunScratch {
 
 machine allocate_bytes_buffer(
     initial_length: u64
-) -> |db|::CreateOutcome<u8>
-    reaches |vmem|::OsPageMemory
+) -> |dynamic_buffer|::CreateOutcome<u8>
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::allocate_zeroed::<u8>(initial_length)
+    |dynamic_buffer|::allocate_zeroed::<u8>(initial_length)
 }
 
 machine present_execution_exit(
@@ -135,30 +135,30 @@ machine present_execution_exit(
 machine present(
     event: |engine|::RunEvent,
     target: u8,
-    outputs_arg_index: u64
+    outputs_argument_index: u64
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let outcome: i32 = match outputs_arg_index == 0 {
+    let outcome: i32 = match outputs_argument_index == 0 {
         true -> execution_result(event, target),
         false -> {
             match event {
-                |engine|::RunEvent::CompleteUnit -> blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Returned, 0i32, ""),
+                |engine|::RunEvent::CompleteUnit -> blocks? write_termination(outputs_argument_index, |exec_policy|::PsiTerminationKind::Returned, 0i32, ""),
                 |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code } ->
-                    blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Exited, code, ""),
+                    blocks? write_termination(outputs_argument_index, |exec_policy|::PsiTerminationKind::Exited, code, ""),
                 |engine|::RunEvent::Crashed { cause } -> {
                     let crash_label: @[u8] = match cause == 2u8 {
                         true -> "Abort",
                         false -> "Trap"
                     };
-                    blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Crashed, 0i32, crash_label)
+                    blocks? write_termination(outputs_argument_index, |exec_policy|::PsiTerminationKind::Crashed, 0i32, crash_label)
                 },
                 |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
                     mutable message: [u8; 256];
                     let size: u64 = |observation|::work_exhausted(@mutable message[..], work_used, remaining_units, required_units, schedule_marker);
-                    blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Incomplete, 0i32, @message[..size])
+                    blocks? write_termination(outputs_argument_index, |exec_policy|::PsiTerminationKind::Incomplete, 0i32, @message[..size])
                 },
                 _ -> execution_result(event, target)
             }
@@ -168,19 +168,19 @@ machine present(
 }
 
 machine write_termination(
-    outputs_arg_index: u64,
+    outputs_argument_index: u64,
     kind: |exec_policy|::PsiTerminationKind,
     code: i32,
     detail: @[u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     mutable record: [u8; 288];
-    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(@mutable record[..], kind, code, detail);
-    let outcome: i32 = match formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
-        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], |exec_policy|::is_termination_complete(kind)),
+    let formatted: |observation_and_cases|::FormatResult = |exec_entry|::format_termination_tsv(@mutable record[..], kind, code, detail);
+    let outcome: i32 = match formatted.status == |observation_and_cases|::FMT_OK && formatted.len <= record.length {
+        true -> blocks? |observation|::write(outputs_argument_index, "", "", @record[..formatted.len], |exec_policy|::is_termination_complete(kind)),
         false -> |run_policy|::RUN_FAILURE_EXIT
     };
     outcome
@@ -194,24 +194,24 @@ machine execution_result(
 {
     let outcome: i32 = match ev {
         |engine|::RunEvent::NoTargetEntry -> {
-            |err|::ErrorConsole::write_line("Psi compile FAILED:");
-            |err|::ErrorConsole::write("  error: target `");
-            |err|::ErrorConsole::write(|targets|::profile_target_name(target));
-            |err|::ErrorConsole::write_line("` has no unique checked entry contract");
+            |stderr|::ErrorConsole::write_line("Psi compile FAILED:");
+            |stderr|::ErrorConsole::write("  error: target `");
+            |stderr|::ErrorConsole::write(|targets|::profile_target_name(target));
+            |stderr|::ErrorConsole::write_line("` has no unique checked entry contract");
             |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::InvalidArtifact -> {
-            |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write_line("  error: cannot inspect Psi artifact: invalid or rejected PSIART module");
+            |stderr|::ErrorConsole::write_line("compilation failed");
+            |stderr|::ErrorConsole::write_line("  error: cannot inspect Psi artifact: invalid or rejected PSIART module");
             |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::ManifestMismatch -> {
-            |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write_line("  error: saved Psi manifest differs from the artifact authorized by this host");
+            |stderr|::ErrorConsole::write_line("compilation failed");
+            |stderr|::ErrorConsole::write_line("  error: saved Psi manifest differs from the artifact authorized by this host");
             |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::SynchronizationRefused -> {
-            |err|::ErrorConsole::write_line("Psi synchronization admission refused: saved execution requires a closed synchronization-free module");
+            |stderr|::ErrorConsole::write_line("Psi synchronization admission refused: saved execution requires a closed synchronization-free module");
             |run_policy|::compile_failure_exit_status(true, false)
         },
         // A host operation cannot be discharged by the neutral profile.
@@ -234,32 +234,32 @@ machine execution_result(
         |engine|::RunEvent::Crashed { cause } -> {
             match cause == 2u8 {
                 true -> {
-                    |err|::ErrorConsole::write_line("Psi crash: Abort");
+                    |stderr|::ErrorConsole::write_line("Psi crash: Abort");
                 },
                 false -> {
-                    |err|::ErrorConsole::write_line("Psi crash: Trap");
+                    |stderr|::ErrorConsole::write_line("Psi crash: Trap");
                 }
             };
             present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::Crashed, |run_policy|::RunStatusKind::Crashed, 0i32)
         },
         |engine|::RunEvent::CompleteNonUnit -> {
-            |err|::ErrorConsole::write_line("Psi: program entry returned a non-process result");
+            |stderr|::ErrorConsole::write_line("Psi: program entry returned a non-process result");
             present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::CompleteNonUnit, |run_policy|::RunStatusKind::CompleteNonUnit, 0i32)
         },
         |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
             mutable message: [u8; 256];
             let size: u64 = |observation|::work_exhausted(@mutable message[..], work_used, remaining_units, required_units, schedule_marker);
-            |err|::ErrorConsole::write("Psi: ");
-            |err|::ErrorConsole::write(@message[..size]);
-            |err|::ErrorConsole::write_line("; raise --psi-work-budget to permit more work");
+            |stderr|::ErrorConsole::write("Psi: ");
+            |stderr|::ErrorConsole::write(@message[..size]);
+            |stderr|::ErrorConsole::write_line("; raise --psi-work-budget to permit more work");
             present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::SponsorExhausted, |run_policy|::RunStatusKind::SponsorExhausted, 0i32)
         },
         |engine|::RunEvent::Unavailable -> {
-            |err|::ErrorConsole::write_line("Psi: UNAVAILABLE (unsupported host operation or boundary)");
+            |stderr|::ErrorConsole::write_line("Psi: UNAVAILABLE (unsupported host operation or boundary)");
             present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32)
         },
         |engine|::RunEvent::Malformed { code as _ } -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: malformed or unsupported Psi execution state");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: malformed or unsupported Psi execution state");
             present_execution_exit(
                 false,
                 false,
@@ -288,15 +288,15 @@ machine cpu_observations(
 // Slot zero holds the executable name. Resolve explicit targets after artifact
 // inspection and trust checks so a bad artifact retains diagnostic priority.
 machine run_target(
-    target_arg_index: u64
+    target_argument_index: u64
 ) -> u8
     reaches |process|::ProcessArguments + |process|::StandardError
 {
     mutable text: [u8; 4096];
-    let outcome: u8 = match target_arg_index == 0 {
+    let outcome: u8 = match target_argument_index == 0 {
         true -> |hosted|::HostTarget::profile(),
         false ->
-            match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable text[..]) {
+            match |argv|::ProcessArgumentReader::read_argument(target_argument_index, @mutable text[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
                     match length <= text.length {
                         true -> {
@@ -306,10 +306,10 @@ machine run_target(
                                 true -> {
                                     mutable message: [u8; 18432];
                                     let written: u64 = |compile|::render_target_refusal(name, false, false, @mutable message[..]);
-                                    |err|::ErrorConsole::write("Psi compile FAILED:");
+                                    |stderr|::ErrorConsole::write("Psi compile FAILED:");
                                     match written > 0 && written <= message.length {
-                                        true -> |err|::ErrorConsole::write_line(@message[..written]),
-                                        false -> |err|::ErrorConsole::write_line("\n  error: invalid target profile")
+                                        true -> |stderr|::ErrorConsole::write_line(@message[..written]),
+                                        false -> |stderr|::ErrorConsole::write_line("\n  error: invalid target profile")
                                     };
                                 },
                                 false -> {}
@@ -331,13 +331,13 @@ machine execute_saved_checked(
     artifact_capacity: u64,
     limits: |closed|::PsiLoadLimits,
     has_trusted_artifact: bool8,
-    trusted_arg_index: u64,
-    target_arg_index: u64,
+    trusted_argument_index: u64,
+    target_argument_index: u64,
     product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -346,25 +346,25 @@ machine execute_saved_checked(
         false ->
             match |storage|::create_catalog_buffers() {
                 |storage|::CatalogBuffersOutcome::Failed -> {
-                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                    |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                     |run_policy|::RUN_FAILURE_EXIT
                 },
                 |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
-                    mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                    mutable catalog_buffers: |storage|::CatalogBuffers = move owned_cat;
                     let status: i32 = blocks? execute_saved_with_catalog(
                         path,
                         artifact_bytes,
                         artifact_capacity,
                         limits,
                         has_trusted_artifact,
-                        trusted_arg_index,
-                        target_arg_index,
+                        trusted_argument_index,
+                        target_argument_index,
                         product_run,
                         scratch,
                         dec_scratch,
-                        @mutable catalog_bufs
+                        @mutable catalog_buffers
                     );
-                    |storage|::release_catalog_buffers(move catalog_bufs);
+                    |storage|::release_catalog_buffers(move catalog_buffers);
                     status
                 }
             }
@@ -378,14 +378,14 @@ machine execute_saved_with_catalog(
     artifact_capacity: u64,
     limits: |closed|::PsiLoadLimits,
     has_trusted_artifact: bool8,
-    trusted_arg_index: u64,
+    trusted_argument_index: u64,
     target_arg_index: u64,
     product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage,
-    catalog_bufs: @mutable |storage|::CatalogBuffers
+    catalog_buffers: @mutable |storage|::CatalogBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -393,29 +393,35 @@ machine execute_saved_with_catalog(
     let outcome: i32 = match |engine|::read_catalog_for_execution(
             artifact_bytes,
             limits,
-            |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-            |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+            |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
             @mutable scratch.runtime.metadata,
             @mutable scratch.runtime.tables,
-            catalog_bufs
+            catalog_buffers
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let sem_start: u64 = summary.sections.semantic_start;
-            let sem_len: u64 = summary.sections.semantic_len;
-            match |diag_policy|::validate_semantic_section_bounds(summary.matched_seal_count, summary.seal_count, sem_start, sem_len, length, artifact_capacity)
-                    && sem_start <= length && sem_len <= length - sem_start && summary.expanded_length == scratch.runtime.tables.expanded.layout.length {
+            let semantic_length: u64 = summary.sections.semantic_len;
+            match |diag_policy|::validate_semantic_section_bounds(
+                    summary.matched_seal_count,
+                    summary.seal_count,
+                    sem_start,
+                    semantic_length,
+                    length,
+                    artifact_capacity
+                ) && sem_start <= length && semantic_length <= length - sem_start && summary.expanded_length == scratch.runtime.tables.expanded.layout.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("compilation failed");
-                    |err|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
+                    |stderr|::ErrorConsole::write_line("compilation failed");
+                    |stderr|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
                     |run_policy|::compile_failure_exit_status(true, false)
                 },
                 true -> {
                     let saved_route: |run_policy|::SavedProgramRoute = |run_policy|::select_saved_program_route(has_trusted_artifact);
                     mutable hex: [u8; 128];
-                    let manifest_len: u64 = match saved_route {
+                    let manifest_length: u64 = match saved_route {
                         |run_policy|::SavedProgramRoute::Contained -> 0u64,
                         |run_policy|::SavedProgramRoute::Trusted ->
-                            match |argv|::ProcessArgumentReader::read_argument(trusted_arg_index, @mutable hex[..]) {
+                            match |argv|::ProcessArgumentReader::read_argument(trusted_argument_index, @mutable hex[..]) {
                                 |argv|::ArgumentRead::Ok { length as read_length } -> read_length,
                                 _ -> 0u64
                             }
@@ -427,12 +433,12 @@ machine execute_saved_with_catalog(
                     };
                     match {
                         !contained_admitted -> {
-                            |err|::ErrorConsole::write_line("Psi execution FAILED: contained execution policy refused");
+                            |stderr|::ErrorConsole::write_line("Psi execution FAILED: contained execution policy refused");
                             |run_policy|::RUN_FAILURE_EXIT
                         },
-                        manifest_len > 64u64 || (has_trusted_artifact && manifest_len != 64u64) ->
+                        manifest_length > 64u64 || (has_trusted_artifact && manifest_length != 64u64) ->
                             execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
-                        manifest_len == 64u64 && !|engine|::verify_trusted_manifest(artifact_bytes, @summary, @hex[..64u64]) ->
+                        manifest_length == 64u64 && !|engine|::verify_trusted_manifest(artifact_bytes, @summary, @hex[..64u64]) ->
                             execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
                         _ -> {
                             let budget: u64 = |exec_policy|::resolve_run_work_budget(product_run.options.has_work_budget, product_run.options.work_budget, true);
@@ -452,7 +458,7 @@ machine execute_saved_with_catalog(
                                                     limits,
                                                     target,
                                                     contained_run,
-                                                    |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                                                    |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                                                     @mutable scratch.verify_scratch
                                                 ) {
                                                 |executable|::SavedExecutionCheck::MissingTargetEntry ->
@@ -470,8 +476,8 @@ machine execute_saved_with_catalog(
                                                         scratch,
                                                         dec_scratch,
                                                         artifact_bytes,
-                                                        @hex[..manifest_len],
-                                                        catalog_bufs
+                                                        @hex[..manifest_length],
+                                                        catalog_buffers
                                                     )
                                             };
                                             |installation|::release(move bindings);
@@ -486,8 +492,8 @@ machine execute_saved_with_catalog(
             }
         },
         refusal -> {
-            |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write("  error: ");
+            |stderr|::ErrorConsole::write_line("compilation failed");
+            |stderr|::ErrorConsole::write("  error: ");
             |inspection_error|::report(refusal);
             |run_policy|::compile_failure_exit_status(true, false)
         }
@@ -497,49 +503,50 @@ machine execute_saved_with_catalog(
 
 machine run_in_scratch(
     path: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     has_trusted_artifact: bool8,
-    trusted_arg_index: u64,
+    trusted_argument_index: u64,
     product_run: @mutable ProductRun,
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
     let outcome: i32 = match !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) {
         true -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |run_policy|::RUN_FAILURE_EXIT
         },
         false ->
-            match blocks? |saved|::read_artifact(path, artifact_bytes, has_max_bytes, max_bytes) {
+            match blocks? |saved|::read_artifact(path, artifact_bytes, has_maximum_bytes, maximum_bytes) {
                 |saved|::Result::Failed { reason } -> {
-                    |err|::ErrorConsole::write_line("compilation failed");
-                    |err|::ErrorConsole::write("  error: cannot read Psi artifact ");
-                    |err|::ErrorConsole::write(path);
-                    |err|::ErrorConsole::write(": ");
+                    |stderr|::ErrorConsole::write_line("compilation failed");
+                    |stderr|::ErrorConsole::write("  error: cannot read Psi artifact ");
+                    |stderr|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write(": ");
                     |saved|::report(reason);
                     |run_policy|::compile_failure_exit_status(true, false)
                 },
                 |saved|::Result::Ok { length } -> {
-                    let caller_size_ok: bool8 = |run_policy|::check_artifact_read_size(has_max_bytes, max_bytes, length) in |run_policy|::ArtifactReadStatus::WithinLimit;
+                    let caller_size_ok: bool8 = |run_policy|::check_artifact_read_size(has_maximum_bytes, maximum_bytes, length) in |run_policy|::ArtifactReadStatus::WithinLimit;
                     let buffer_size_ok: bool8 = |report_metrics|::artifact_bytes_within_limit(length, length, true, artifact_bytes.length);
                     match caller_size_ok && buffer_size_ok && length <= artifact_bytes.length {
                         false -> {
-                            |err|::ErrorConsole::write_line("compilation failed");
-                            |err|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
+                            |stderr|::ErrorConsole::write_line("compilation failed");
+                            |stderr|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
                             |run_policy|::compile_failure_exit_status(true, false)
                         },
                         true -> {
                             let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-                            let limits: |closed|::PsiLoadLimits = match has_max_bytes {
-                                true -> |closed|::PsiLoadLimits {
+                            let limits: |closed|::PsiLoadLimits = match has_maximum_bytes {
+                                true ->
+                                    |closed|::PsiLoadLimits {
                                         has_max_input_bytes: true,
-                                        max_input_bytes: max_bytes,
+                                        max_input_bytes: maximum_bytes,
                                         work_units: base_limits.work_units
                                     },
                                 false -> base_limits
@@ -550,7 +557,7 @@ machine run_in_scratch(
                                 artifact_bytes.length,
                                 limits,
                                 has_trusted_artifact,
-                                trusted_arg_index,
+                                trusted_argument_index,
                                 product_run.options.target_arg_index,
                                 product_run,
                                 scratch,
@@ -566,31 +573,31 @@ machine run_in_scratch(
 
 machine run_in_scratch_slots(
     path: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     has_trusted_artifact: bool8,
-    trusted_arg_index: u64,
+    trusted_argument_index: u64,
     product_run: @mutable ProductRun,
     slots: @mutable [RunScratch],
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
     let outcome: i32 = match slots.length > 0u64 {
         false -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
             |run_policy|::RUN_FAILURE_EXIT
         },
         true ->
             blocks? run_in_scratch(
                 path,
-                has_max_bytes,
-                max_bytes,
+                has_maximum_bytes,
+                maximum_bytes,
                 has_trusted_artifact,
-                trusted_arg_index,
+                trusted_argument_index,
                 product_run,
                 @mutable slots[0u64],
                 dec_scratch,
@@ -602,45 +609,45 @@ machine run_in_scratch_slots(
 
 machine run_artifact_with_buffer(
     path: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     has_trusted_artifact: bool8,
-    trusted_arg_index: u64,
+    trusted_argument_index: u64,
     product_run: @mutable ProductRun,
     slots: @mutable [RunScratch]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
     let outcome: i32 = match allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
             |run_policy|::RUN_FAILURE_EXIT
         },
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
             match |decode|::allocate() {
                 |decode|::Allocation::Failed -> {
-                    |db|::release::<u8>(move active);
-                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                    |dynamic_buffer|::release::<u8>(move active);
+                    |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                     |run_policy|::RUN_FAILURE_EXIT
                 },
                 |decode|::Allocation::Ready { storage as dec_buffer } -> {
                     mutable dec_active: |decode|::Storage = move dec_buffer;
                     let code: i32 = blocks? run_in_scratch_slots(
                         path,
-                        has_max_bytes,
-                        max_bytes,
+                        has_maximum_bytes,
+                        maximum_bytes,
                         has_trusted_artifact,
-                        trusted_arg_index,
+                        trusted_argument_index,
                         product_run,
                         slots,
                         @mutable dec_active,
-                        |db|::as_mut_slice::<u8>(@mutable active)
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable active)
                     );
                     |decode|::release(move dec_active);
-                    |db|::release::<u8>(move active);
+                    |dynamic_buffer|::release::<u8>(move active);
                     code
                 }
             }
@@ -657,7 +664,7 @@ public machine run_artifact(
     trusted_arg_index: u64,
     product_run: @mutable ProductRun
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -665,11 +672,11 @@ public machine run_artifact(
 {
     match {
         product_run.options.build_dir_mapping_count > 0u64 -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         product_run.options.run_allow_program_launch -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         _ -> {
@@ -694,7 +701,7 @@ public machine run_artifact(
                     };
                 },
                 |vm_pages|::ZeroedAllocation::Failed -> {
-                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                    |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                     |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                 }
             }
@@ -705,8 +712,8 @@ public machine run_artifact(
 // Process arguments are read literally, after Build has finished. Keep
 // their bytes separate from the Build section and the interpreter arena.
 data GuestArgumentsBuffers [linear] {
-    spans: |db|::DynamicBuffer<|views|::FieldSpan>;
-    bytes: |db|::DynamicBuffer<u8>;
+    spans: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data GuestArgumentsOutcome {
@@ -717,26 +724,26 @@ data GuestArgumentsOutcome {
 machine release_guest_arguments(
     buffers: GuestArgumentsBuffers
 )
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { spans, bytes } = move buffers;
-    |db|::release::<u8>(move bytes);
-    |db|::release::<|views|::FieldSpan>(move spans);
+    |dynamic_buffer|::release::<u8>(move bytes);
+    |dynamic_buffer|::release::<|views|::FieldSpan>(move spans);
 }
 
 machine allocate_guest_arguments(
 ) -> GuestArgumentsOutcome
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: GuestArgumentsOutcome = match |db|::allocate::<|views|::FieldSpan>(64u64) {
-        |db|::CreateOutcome::Failed -> GuestArgumentsOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as spans } ->
+    let outcome: GuestArgumentsOutcome = match |dynamic_buffer|::allocate::<|views|::FieldSpan>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> GuestArgumentsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as spans } ->
             match allocate_bytes_buffer(4096u64) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|views|::FieldSpan>(move spans);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|views|::FieldSpan>(move spans);
                     GuestArgumentsOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as bytes } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bytes } ->
                     GuestArgumentsOutcome::Ok {
                         buffers: GuestArgumentsBuffers { spans: move spans, bytes: move bytes }
                     }
@@ -748,12 +755,12 @@ machine allocate_guest_arguments(
 machine read_one_arg(
     index: u64,
     used: u64,
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 ) -> |argv|::ArgumentRead
     reaches |process|::ProcessArguments
 {
-    transition used <= buf.length {
-        true -> |argv|::ProcessArgumentReader::read_argument(index, @mutable buf[used..]),
+    transition used <= buffer.length {
+        true -> |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[used..]),
         false -> |argv|::ArgumentRead::Error
     }
 }
@@ -764,39 +771,39 @@ machine read_guest(
     used: u64,
     guest: @mutable GuestArgumentsBuffers
 ) -> bool8
-    reaches |process|::ProcessArguments + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
     requires first <= end
     terminates?
 {
     let outcome: bool8 = match first == end {
-        true -> |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, used),
+        true -> |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, used),
         false -> {
-            let current_len: u64 = |db|::len::<u8>(@guest.bytes);
-            let available: u64 = match used <= current_len {
-                true -> current_len - used,
+            let current_length: u64 = |dynamic_buffer|::len::<u8>(@guest.bytes);
+            let available: u64 = match used <= current_length {
+                true -> current_length - used,
                 false -> 0u64
             };
             match available == 0u64 {
                 true -> {
                     let target: u64 = used +| 4096u64;
-                    match |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, target) {
+                    match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, target) {
                         true -> read_guest(first, end, used, guest),
                         false -> false
                     }
                 },
                 false -> {
-                    let item: |argv|::ArgumentRead = read_one_arg(first, used, |db|::as_mut_slice::<u8>(@mutable guest.bytes));
+                    let item: |argv|::ArgumentRead = read_one_arg(first, used, |dynamic_buffer|::as_mut_slice::<u8>(@mutable guest.bytes));
                     match item {
                         |argv|::ArgumentRead::InsufficientStorage { required } -> {
                             let needed: u64 = used +| required;
-                            match needed > current_len && |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, needed) {
+                            match needed > current_length && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, needed) {
                                 true -> read_guest(first, end, used, guest),
                                 false -> false
                             }
                         },
                         |argv|::ArgumentRead::Ok { length } -> {
                             let next_used: u64 = used +| length;
-                            match next_used >= used && next_used <= current_len && |db|::push_in_place::<|views|::FieldSpan>(
+                            match next_used >= used && next_used <= current_length && |dynamic_buffer|::push_in_place::<|views|::FieldSpan>(
                                     @mutable guest.spans,
                                     |views|::FieldSpan { offset: used, length: length }
                                 ) {
@@ -828,9 +835,9 @@ machine source_failure(
 ) -> i32
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write_line("Psi compile FAILED:");
-    |err|::ErrorConsole::write("  error: ");
-    |err|::ErrorConsole::write_line(reason);
+    |stderr|::ErrorConsole::write_line("Psi compile FAILED:");
+    |stderr|::ErrorConsole::write("  error: ");
+    |stderr|::ErrorConsole::write_line(reason);
     |run_policy|::compile_failure_exit_status(true, false)
 }
 
@@ -849,7 +856,7 @@ machine compile_and_run(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -960,7 +967,7 @@ machine finish_checked_source(
     frontend_workspace: @|frontend|::Stage06Workspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1015,18 +1022,18 @@ machine launch_guest(
     dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
     manifest: @[u8],
-    catalog_bufs: @mutable |storage|::CatalogBuffers,
+    catalog_buffers: @mutable |storage|::CatalogBuffers,
     guest: @GuestArgumentsBuffers,
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
     terminates?
 {
-    let spans: @[|views|::FieldSpan] = |db|::as_slice::<|views|::FieldSpan>(@guest.spans);
-    let bytes: @[u8] = |db|::as_slice::<u8>(@guest.bytes);
+    let spans: @[|views|::FieldSpan] = |dynamic_buffer|::as_slice::<|views|::FieldSpan>(@guest.spans);
+    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@guest.bytes);
     let name: @[u8] = |targets|::profile_target_name(target);
     let outcome: |engine|::RunEvent = match program {
         GuestProgram::Published { publication, linux_cli } -> {
-            vm.cpu_observations = cpu_observations(target, false);
+            interpreter.cpu_observations = cpu_observations(target, false);
             |engine|::execute_compilation(
                 linux_cli,
                 spans,
@@ -1038,12 +1045,12 @@ machine launch_guest(
                 publication.entry_machine_id,
                 name,
                 budget,
-                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-                |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
                 @mutable scratch.runtime.metadata,
                 @mutable scratch.runtime.tables,
-                catalog_bufs,
-                vm
+                catalog_buffers,
+                interpreter
             )
         },
         GuestProgram::Saved { limits, contained } -> {
@@ -1052,7 +1059,7 @@ machine launch_guest(
                 true -> |targets|::entry_slot_boundary_schema(slot),
                 false -> ""
             };
-            vm.cpu_observations = cpu_observations(target, contained);
+            interpreter.cpu_observations = cpu_observations(target, contained);
             |engine|::execute_artifact(
                 artifact,
                 limits,
@@ -1063,14 +1070,14 @@ machine launch_guest(
                 spans,
                 bytes,
                 budget,
-                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-                |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
                 @mutable scratch.runtime.metadata,
                 @mutable scratch.runtime.tables,
-                catalog_bufs,
+                catalog_buffers,
                 material,
                 reviewed,
-                vm
+                interpreter
             )
         }
     };
@@ -1082,8 +1089,8 @@ machine guest_failure(
 ) -> i32
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("Psi execution FAILED: ");
-    |err|::ErrorConsole::write_line(reason);
+    |stderr|::ErrorConsole::write("Psi execution FAILED: ");
+    |stderr|::ErrorConsole::write_line(reason);
     |run_policy|::RUN_FAILURE_EXIT
 }
 
@@ -1099,17 +1106,17 @@ machine execute_guest(
     dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
     manifest: @[u8],
-    catalog_bufs: @mutable |storage|::CatalogBuffers,
+    catalog_buffers: @mutable |storage|::CatalogBuffers,
     guest: @mutable GuestArgumentsBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
     let first: u64 = product_run.options.guest_first;
     let end: u64 = product_run.options.guest_end;
     let retained: bool8 = first <= end && read_guest(first, end, 0u64, guest);
-    let outcome: i32 = match retained && |db|::len::<|views|::FieldSpan>(@guest.spans) == end -| first {
+    let outcome: i32 = match retained && |dynamic_buffer|::len::<|views|::FieldSpan>(@guest.spans) == end -| first {
         false -> {
             guest_failure("could not retain process arguments")
         },
@@ -1119,22 +1126,22 @@ machine execute_guest(
                     guest_failure("virtual memory allocation failed")
                 },
                 |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-                    mutable vm: |storage|::InterpreterState = move live_vm;
+                    mutable interpreter: |storage|::InterpreterState = move live_vm;
                     let enabled: bool8 = product_run.options.run_dir_mapping_count != 0 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64
                         || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64;
                     let active: |mounts|::Installation = blocks? |mounts|::install(@mutable product_run.directories, enabled);
                     match enabled && active in |mounts|::Installation::Absent {
                         true -> {
                             |mounts|::finish(move active);
-                            |storage|::release_interpreter_state(move vm);
+                            |storage|::release_interpreter_state(move interpreter);
                             guest_failure("could not install Product directory mappings")
                         },
                         false -> {
-                            vm.filesystem = match enabled {
+                            interpreter.filesystem = match enabled {
                                 true -> |storage|::FilesystemMode::Product,
                                 false -> |storage|::FilesystemMode::Disabled
                             };
-                            vm.live_stdin = true;
+                            interpreter.live_stdin = true;
                             let first_event: |engine|::RunEvent = launch_guest(
                                 program,
                                 material,
@@ -1146,20 +1153,20 @@ machine execute_guest(
                                 dec_scratch,
                                 artifact,
                                 manifest,
-                                catalog_bufs,
+                                catalog_buffers,
                                 guest,
-                                @mutable vm
+                                @mutable interpreter
                             );
                             let event: |engine|::RunEvent = blocks? |streams|::finish(
                                 @active,
                                 first_event,
                                 artifact,
                                 @scratch.runtime.tables,
-                                catalog_bufs,
-                                @mutable vm
+                                catalog_buffers,
+                                @mutable interpreter
                             );
                             |mounts|::finish(move active);
-                            |storage|::release_interpreter_state(move vm);
+                            |storage|::release_interpreter_state(move interpreter);
                             execution_result(event, target)
                         }
                     }
@@ -1181,9 +1188,9 @@ machine run_guest(
     dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
     manifest: @[u8],
-    catalog_bufs: @mutable |storage|::CatalogBuffers
+    catalog_buffers: @mutable |storage|::CatalogBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -1203,7 +1210,7 @@ machine run_guest(
                 dec_scratch,
                 artifact,
                 manifest,
-                catalog_bufs,
+                catalog_buffers,
                 @mutable guest
             );
             release_guest_arguments(move guest);
@@ -1223,7 +1230,7 @@ machine run_cli_entry(
     bound_checked: @|frontend|::Stage06Workspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1280,7 +1287,7 @@ machine execute_source(
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -1294,7 +1301,7 @@ machine execute_source(
             match |storage|::create_catalog_buffers() {
                 |storage|::CatalogBuffersOutcome::Failed -> guest_failure("virtual memory allocation failed"),
                 |storage|::CatalogBuffersOutcome::Ok { buffers as owned } -> {
-                    mutable catalog_bufs: |storage|::CatalogBuffers = move owned;
+                    mutable catalog_buffers: |storage|::CatalogBuffers = move owned;
                     let no_lock: [|native|::Binding; 0] = [];
                     let code: i32 = blocks? run_guest(
                         GuestProgram::Published { publication: published, linux_cli: linux_cli },
@@ -1308,9 +1315,9 @@ machine execute_source(
                         dec_scratch,
                         @artifact_bytes[..published.written],
                         "",
-                        @mutable catalog_bufs
+                        @mutable catalog_buffers
                     );
-                    |storage|::release_catalog_buffers(move catalog_bufs);
+                    |storage|::release_catalog_buffers(move catalog_buffers);
                     code
                 }
             }
@@ -1329,7 +1336,7 @@ machine run_source_with_workspaces(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1383,7 +1390,7 @@ machine run_source_with_workspaces(
                             }
                         },
                         _ -> {
-                            |err|::ErrorConsole::write("Psi compile FAILED:");
+                            |stderr|::ErrorConsole::write("Psi compile FAILED:");
                             |diagnostics|::report_preparation(entry, path, @resolved[..], false);
                             |run_policy|::compile_failure_exit_status(true, false)
                         }
@@ -1413,7 +1420,7 @@ machine run_build_with_slabs(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1433,9 +1440,9 @@ machine run_build_with_slabs(
         false -> |run_policy|::compile_failure_exit_status(true, false),
         true -> {
             match allocate_bytes_buffer(0u64) {
-                |db|::CreateOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
-                |db|::CreateOutcome::Ok { buffer } -> {
-                    mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
+                |dynamic_buffer|::CreateOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable library_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
                     let code: i32 = blocks? run_build_with_library_bytes(
                         display_path,
                         logical_path,
@@ -1454,7 +1461,7 @@ machine run_build_with_slabs(
                         slabs,
                         @mutable library_bytes
                     );
-                    |db|::release::<u8>(move library_bytes);
+                    |dynamic_buffer|::release::<u8>(move library_bytes);
                     code
                 }
             }
@@ -1479,9 +1486,9 @@ machine run_build_with_library_bytes(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1652,7 +1659,7 @@ machine run_source_in_slots(
     slots: @mutable [SourceRunScratch],
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1694,21 +1701,30 @@ machine run_source_with_buffer(
     tests: bool8,
     slots: @mutable [SourceRunScratch]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: i32 = match allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
             |run_policy|::RUN_FAILURE_EXIT
         },
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let code: i32 = blocks? run_source_in_slots(inventory, path, target, budget, product_run, tests, slots, |db|::as_mut_slice::<u8>(@mutable active));
-            |db|::release::<u8>(move active);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let code: i32 = blocks? run_source_in_slots(
+                inventory,
+                path,
+                target,
+                budget,
+                product_run,
+                tests,
+                slots,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable active)
+            );
+            |dynamic_buffer|::release::<u8>(move active);
             code
         }
     };
@@ -1721,7 +1737,7 @@ public machine run_source(
     product_run: @mutable ProductRun,
     tests: bool8
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -1729,15 +1745,15 @@ public machine run_source(
 {
     match {
         product_run.options.build_dir_mapping_count > 0u64 -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         product_run.options.run_allow_program_launch -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
+            |stderr|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         _ -> {
@@ -1745,7 +1761,7 @@ public machine run_source(
                 && |run_policy|::compiled_product_matches_request(|run_policy|::ExecutionProductKind::Runtime, |run_policy|::ExecutionProductKind::Runtime);
             match !mode_valid {
                 true -> {
-                    |err|::ErrorConsole::write_line("Psi execution FAILED: source execution policy rejected");
+                    |stderr|::ErrorConsole::write_line("Psi execution FAILED: source execution policy rejected");
                     |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                 },
                 false -> {
@@ -1753,7 +1769,7 @@ public machine run_source(
                         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
                             mutable storage: |vm_pages|::PageBuffer<SourceRunScratch> = move owned;
                             let budget: u64 = match tests {
-                                true -> |test_schedule|::resolve_test_work_budget(product_run.options.has_work_budget, product_run.options.work_budget),
+                                true -> |execution_scheduling|::resolve_test_work_budget(product_run.options.has_work_budget, product_run.options.work_budget),
                                 false -> |exec_policy|::resolve_run_work_budget(product_run.options.has_work_budget, product_run.options.work_budget, false)
                             };
                             let exit_code: i32 = blocks? run_source_with_buffer(
@@ -1774,7 +1790,7 @@ public machine run_source(
                             };
                         },
                         |vm_pages|::ZeroedAllocation::Failed -> {
-                            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                            |stderr|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                         }
                     }

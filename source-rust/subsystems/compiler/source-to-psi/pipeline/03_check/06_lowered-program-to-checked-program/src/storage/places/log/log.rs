@@ -1428,7 +1428,7 @@ impl<'a> Storage<'a> {
                     return false;
                 }
                 let arguments = operation.kind.structural_arguments();
-                let has_mutable_arg = arguments.iter().any(|argument| {
+                let has_mutable_argument = arguments.iter().any(|argument| {
                     matches!(
                         argument.access,
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
@@ -1437,7 +1437,7 @@ impl<'a> Storage<'a> {
                             .native_write_ceiling(operation, Construct::Operation(operation.id))
                             .is_ok_and(|(upgrade, _)| upgrade))
                 });
-                if !has_mutable_arg {
+                if !has_mutable_argument {
                     return false;
                 }
                 let result_borrows =
@@ -1480,7 +1480,7 @@ impl<'a> Storage<'a> {
             std::cell::OnceCell::new();
         let mut writes = Vec::new();
         for block in &self.lowered.blocks {
-            for (reg_pos, operation) in block.operations.iter().enumerate() {
+            for (register_position, operation) in block.operations.iter().enumerate() {
                 if operation.kind.declared_invocation().is_none()
                     && operation.kind.callable_invocation().is_none()
                 {
@@ -1510,7 +1510,7 @@ impl<'a> Storage<'a> {
                         )
                     });
                 let concerns = Construct::Operation(operation.id);
-                let reg_pos_u32 = crate::position(reg_pos, self.machine)?;
+                let reg_pos_u32 = crate::position(register_position, self.machine)?;
                 let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
                     terminal_semantics::reference_call_lifetimes_indexed(
                         self.module,
@@ -1557,7 +1557,7 @@ impl<'a> Storage<'a> {
                         references,
                         &destination,
                         block.id,
-                        reg_pos,
+                        register_position,
                         concerns,
                         true,
                     )?
@@ -1633,12 +1633,12 @@ impl<'a> Storage<'a> {
                         else {
                             continue;
                         };
-                        let live_idx = live_pos as usize;
-                        if live_idx < target_block.operations.len() {
+                        let live_index = live_pos as usize;
+                        if live_index < target_block.operations.len() {
                             if !loan.lifetime.live.contains(&(live_block, live_pos + 1))
-                                && !already_written_at(live_block, live_idx + 1)
+                                && !already_written_at(live_block, live_index + 1)
                             {
-                                let op_at = &target_block.operations[live_idx];
+                                let op_at = &target_block.operations[live_index];
                                 if transparent_reference
                                     && op_at.kind.declared_invocation().is_none()
                                     && op_at.kind.callable_invocation().is_none()
@@ -1649,13 +1649,13 @@ impl<'a> Storage<'a> {
                                     destination: destination.clone(),
                                     backing: backing.clone(),
                                     block: live_block,
-                                    position: live_idx + 1,
+                                    position: live_index + 1,
                                     operation: op_at.id,
                                     stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
                                 });
                             }
                         } else if !transparent_reference
-                            && live_idx == target_block.operations.len()
+                            && live_index == target_block.operations.len()
                             && !already_written_at(live_block, target_block.operations.len())
                             && flow
                                 .as_ref()
@@ -1782,14 +1782,14 @@ impl<'a> Storage<'a> {
 
     fn type_cannot_mutate_extent_descriptor(
         &self,
-        ty: semantic_vocabulary::StructuralTypeId,
+        type_id: semantic_vocabulary::StructuralTypeId,
         visited: &mut Vec<semantic_vocabulary::StructuralTypeId>,
     ) -> bool {
-        if visited.contains(&ty) {
+        if visited.contains(&type_id) {
             return true;
         }
-        visited.push(ty);
-        let Some(decl) = self.type_index.find(ty) else {
+        visited.push(type_id);
+        let Some(decl) = self.type_index.find(type_id) else {
             return false;
         };
         match &decl.shape {
@@ -2130,7 +2130,7 @@ impl Storage<'_> {
             else {
                 continue;
             };
-            let (res_subj, arg_subj) = if left_operand.root() == result_formal_place
+            let (res_subj, argument_subj) = if left_operand.root() == result_formal_place
                 && right_operand.root() != result_formal_place
             {
                 (left_operand, right_operand)
@@ -2144,7 +2144,7 @@ impl Storage<'_> {
             let Some((position, formal)) = formals
                 .iter()
                 .enumerate()
-                .find(|(_, formal)| formal.place == arg_subj.root())
+                .find(|(_, formal)| formal.place == argument_subj.root())
             else {
                 continue;
             };
@@ -2174,40 +2174,40 @@ impl Storage<'_> {
             let Some(dest_segments) = to_segments(&res_path) else {
                 continue;
             };
-            let dest = produced_root.beneath(&dest_segments);
+            let destination = produced_root.beneath(&dest_segments);
             let actual = self.argument(actual_arg, concerns)?;
-            let arg_path = if arg_subj.path().is_empty() {
+            let argument_path = if argument_subj.path().is_empty() {
                 Vec::new()
             } else {
                 let Some(actual_type) = self.projection_type(&actual, concerns) else {
                     continue;
                 };
                 if formal.structural_type == actual_type {
-                    arg_subj.path().to_vec()
+                    argument_subj.path().to_vec()
                 } else {
                     let Some(translated) = terminal_semantics::call_projection::translate(
                         self.types,
                         formal.structural_type,
                         actual_type,
-                        arg_subj.path(),
+                        argument_subj.path(),
                     ) else {
                         continue;
                     };
                     translated
                 }
             };
-            let Some(src_segments) = to_segments(&arg_path) else {
+            let Some(src_segments) = to_segments(&argument_path) else {
                 continue;
             };
             let source = actual.beneath(&src_segments);
-            if self.shape(&dest, concerns).is_err()
+            if self.shape(&destination, concerns).is_err()
                 || self.shape(&source, concerns).is_err()
                 || !self.is_pure_value_projection(&produced_root, &dest_segments, concerns)?
                 || !self.is_pure_value_projection(&actual, &src_segments, concerns)?
             {
                 continue;
             }
-            transfers.push((dest, Stored::IdentityTransfer(source)));
+            transfers.push((destination, Stored::IdentityTransfer(source)));
         }
         Ok(transfers)
     }

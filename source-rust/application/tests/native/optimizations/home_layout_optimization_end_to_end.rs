@@ -345,7 +345,7 @@ public machine main() crashes? Trap {
     drop(scratch);
 
     // Negative twin 1: incompatible encodings with equal sizes (total OptNonZeroU32 -> restricted OptAtLeastFive).
-    let neg_restricted = r#"data NonZeroU32 [copy] requires value != 0u32 { value: u32; }
+    let negative_restricted = r#"data NonZeroU32 [copy] requires value != 0u32 { value: u32; }
 data AtLeastFive [copy] requires value >= 5u32 { value: u32; }
 data OptNonZeroU32 [copy] { case None; case Some(item: NonZeroU32); }
 data OptAtLeastFive [copy] { case None; case Some(item: AtLeastFive); }
@@ -357,7 +357,7 @@ public machine main() {
 "#;
     let scratch_neg1 = project::stage(
         "home-layout-e2e-neg-restricted",
-        &[("build.omg", &build), ("main.omg", neg_restricted)],
+        &[("build.omg", &build), ("main.omg", negative_restricted)],
     );
     let neg1 = run_psi(scratch_neg1.path(), &library);
     assert!(
@@ -367,7 +367,7 @@ public machine main() {
     drop(scratch_neg1);
 
     // Negative twin 2: incompatible encodings with equal sizes (4-byte tagged TagOnly -> 4-byte zero-sentinel OptNonZeroU32).
-    let neg_tagged = r#"data NonZeroU32 [copy] requires value != 0u32 { value: u32; }
+    let negative_tagged = r#"data NonZeroU32 [copy] requires value != 0u32 { value: u32; }
 data OptNonZeroU32 [copy] { case None; case Some(item: NonZeroU32); }
 data TagOnly [copy] { case A; case B; }
 public machine main() {
@@ -378,7 +378,7 @@ public machine main() {
 "#;
     let scratch_neg2 = project::stage(
         "home-layout-e2e-neg-tagged",
-        &[("build.omg", &build), ("main.omg", neg_tagged)],
+        &[("build.omg", &build), ("main.omg", negative_tagged)],
     );
     let neg2 = run_psi(scratch_neg2.path(), &library);
     assert!(
@@ -388,7 +388,7 @@ public machine main() {
     drop(scratch_neg2);
 
     // Negative twin 3: mutable raw-word alias of non-total zero-sentinel sum must be refused.
-    let neg_mut_word = r#"data AtLeastFive [copy] requires value >= 5u32 { value: u32; }
+    let negative_mut_word = r#"data AtLeastFive [copy] requires value >= 5u32 { value: u32; }
 data OptAtLeastFive [copy] { case None; case Some(item: AtLeastFive); }
 data RawWord [copy] { bits: u32; }
 machine corrupt(storage: @mutable OptAtLeastFive) {
@@ -402,7 +402,7 @@ public machine main() {
 "#;
     let scratch_neg3 = project::stage(
         "home-layout-e2e-neg-mut-word",
-        &[("build.omg", &build), ("main.omg", neg_mut_word)],
+        &[("build.omg", &build), ("main.omg", negative_mut_word)],
     );
     let neg3 = run_psi(scratch_neg3.path(), &library);
     assert!(

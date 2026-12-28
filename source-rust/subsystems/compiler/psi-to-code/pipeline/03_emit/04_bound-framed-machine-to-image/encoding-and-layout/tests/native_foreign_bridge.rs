@@ -838,12 +838,12 @@ fn independently_authored_x86_64_r10_and_stack_policy_and_duplicate_r10_refusal(
         scalar_parameters: vec![signed64, signed64],
     };
     let planned = plan_native_foreign_bridge(request).expect("plan authored r10 + stack bridge");
-    let ops = &planned.instructions().operations;
-    let call_index = ops
+    let operations = &planned.instructions().operations;
+    let call_index = operations
         .iter()
         .position(|op| matches!(op, AdapterOperation::Call))
         .expect("call instruction");
-    let stack_store_index = ops[..call_index]
+    let stack_store_index = operations[..call_index]
         .iter()
         .rposition(|op| {
             matches!(
@@ -857,7 +857,7 @@ fn independently_authored_x86_64_r10_and_stack_policy_and_duplicate_r10_refusal(
             )
         })
         .expect("outgoing stack argument store at offset 0");
-    let r10_load_index = ops[..call_index]
+    let r10_load_index = operations[..call_index]
         .iter()
         .rposition(|op| {
             matches!(

@@ -82,9 +82,9 @@ pub fn plan_callable_entry(
 ) -> Result<CallableEntryPlan, Error> {
     let internal = &abi.call_plan;
     let boundary = &inbound.call;
-    let param_count = internal.parameters.len();
+    let parameter_count = internal.parameters.len();
     const COUNT_ERROR: Error = Error::Mismatch("callable entry formal count differs");
-    if boundary.parameters.len() != param_count {
+    if boundary.parameters.len() != parameter_count {
         return Err(COUNT_ERROR);
     }
     if abi.scalar_parameters.len() + abi.structural_parameters.len() != internal.parameters.len() {
@@ -104,18 +104,18 @@ pub fn plan_callable_entry(
     // permutation check for every arity.
     let mut inline = [false; 64];
     let mut spill;
-    let seen = if param_count <= inline.len() {
-        &mut inline[..param_count]
+    let seen = if parameter_count <= inline.len() {
+        &mut inline[..parameter_count]
     } else {
-        spill = vec![false; param_count];
+        spill = vec![false; parameter_count];
         spill.as_mut_slice()
     };
-    let mut parameters = arena::Arena::with_capacity(param_count);
+    let mut parameters = arena::Arena::with_capacity(parameter_count);
     let mut ordinals = inbound_ordinals.into_iter();
     for (internal_ordinal, placement) in internal.parameters.iter().enumerate() {
         let ordinal = ordinals.next().ok_or(COUNT_ERROR)?;
         let index = usize::try_from(ordinal).map_err(|_| Error::Overflow)?;
-        if index >= param_count || std::mem::replace(&mut seen[index], true) {
+        if index >= parameter_count || std::mem::replace(&mut seen[index], true) {
             return Err(Error::Mismatch(
                 "callable entry ordinals are not a permutation",
             ));

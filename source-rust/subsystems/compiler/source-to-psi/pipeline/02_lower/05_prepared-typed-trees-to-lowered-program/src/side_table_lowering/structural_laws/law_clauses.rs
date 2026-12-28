@@ -77,8 +77,8 @@ pub(super) fn data_symbol_of_expression(
     context: &SideTableContext<'_>,
     expression: ExpressionHandle,
 ) -> Option<u32> {
-    let ty = context.effective_expression_type(None, expression)?;
-    let row = context.typed.type_pool.row(ty)?;
+    let value_type = context.effective_expression_type(None, expression)?;
+    let row = context.typed.type_pool.row(value_type)?;
     matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance).then_some(row.data_first)
 }
 
@@ -97,8 +97,8 @@ pub(super) fn expand_binary_relation_operands(
         return None;
     };
     let op_state = entry(syntax, op_machine)?;
-    let params = syntax.items.state_parameters(op_state.parameters);
-    if params.len() != 2 {
+    let parameters = syntax.items.state_parameters(op_state.parameters);
+    if parameters.len() != 2 {
         return None;
     }
     let left_val = reader.proof_value(binary.left, bindings, depth + 1)?;
@@ -107,7 +107,7 @@ pub(super) fn expand_binary_relation_operands(
         (
             syntax
                 .items
-                .state_parameter(params[0])
+                .state_parameter(parameters[0])
                 .name
                 .as_str(syntax)
                 .to_owned(),
@@ -116,7 +116,7 @@ pub(super) fn expand_binary_relation_operands(
         (
             syntax
                 .items
-                .state_parameter(params[1])
+                .state_parameter(parameters[1])
                 .name
                 .as_str(syntax)
                 .to_owned(),
@@ -203,16 +203,16 @@ pub(super) fn expand_math_relation_call_operands(
         }
         _ => return None,
     };
-    let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
-    let call_args = syntax.expressions.expression_handles(call.arguments);
-    if param_handles.len() != call_args.len() {
+    let parameter_handles = syntax.items.mathematical_parameters(math_def.parameters);
+    let call_arguments = syntax.expressions.expression_handles(call.arguments);
+    if parameter_handles.len() != call_arguments.len() {
         return None;
     }
-    let mut rel_bindings = Vec::with_capacity(param_handles.len());
-    for (&param_h, &arg_h) in param_handles.iter().zip(call_args.iter()) {
-        let param = syntax.items.mathematical_parameter(param_h);
+    let mut rel_bindings = Vec::with_capacity(parameter_handles.len());
+    for (&param_h, &arg_h) in parameter_handles.iter().zip(call_arguments.iter()) {
+        let parameter = syntax.items.mathematical_parameter(param_h);
         let value = reader.proof_value(arg_h, bindings, depth + 1)?;
-        rel_bindings.push((param.name.as_str(syntax).to_owned(), value));
+        rel_bindings.push((parameter.name.as_str(syntax).to_owned(), value));
     }
     let Value::Term(left) = reader.proof_value(body_left, &rel_bindings, depth + 1)? else {
         return None;
@@ -257,9 +257,9 @@ pub(super) fn expand_math_relation_call(
         }
         _ => return None,
     };
-    let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
-    let call_args = syntax.expressions.expression_handles(call.arguments);
-    if param_handles.len() != call_args.len() {
+    let parameter_handles = syntax.items.mathematical_parameters(math_def.parameters);
+    let call_arguments = syntax.expressions.expression_handles(call.arguments);
+    if parameter_handles.len() != call_arguments.len() {
         return None;
     }
     let resolve_param = |expr_h: ExpressionHandle| -> Option<ExpressionHandle> {
@@ -271,10 +271,10 @@ pub(super) fn expand_math_relation_call(
             return None;
         }
         let target = idents[0].as_str(syntax);
-        for (param_index, &param_h) in param_handles.iter().enumerate() {
-            let param = syntax.items.mathematical_parameter(param_h);
-            if param.name.as_str(syntax) == target {
-                return call_args.get(param_index).copied();
+        for (param_index, &param_h) in parameter_handles.iter().enumerate() {
+            let parameter = syntax.items.mathematical_parameter(param_h);
+            if parameter.name.as_str(syntax) == target {
+                return call_arguments.get(param_index).copied();
             }
         }
         None
@@ -649,12 +649,12 @@ pub(super) fn ensure_quotient_declaration(
 }
 pub(super) fn render_expr_text(
     syntax: &syntax_trees::SyntaxTrees,
-    expr: ExpressionHandle,
+    expression: ExpressionHandle,
 ) -> String {
-    if !expr.is_valid() {
+    if !expression.is_valid() {
         return String::new();
     }
-    match syntax.expressions.expression(expr) {
+    match syntax.expressions.expression(expression) {
         ExpressionNode::Name { members, .. } => syntax
             .expressions
             .identifier_path_members(*members)
@@ -670,13 +670,13 @@ pub(super) fn render_expr_text(
             } else {
                 String::new()
             };
-            let args: Vec<String> = syntax
+            let arguments: Vec<String> = syntax
                 .expressions
                 .expression_handles(call.arguments)
                 .iter()
                 .map(|&arg| render_expr_text(syntax, arg))
                 .collect();
-            format!("{head}({})", args.join(", "))
+            format!("{head}({})", arguments.join(", "))
         }
         ExpressionNode::Member(member_handle) => {
             let member = syntax.expressions.member(*member_handle);
@@ -700,28 +700,28 @@ pub(super) fn render_expr_text(
 
 pub(super) fn callable_term_type(
     signature: &mut MathematicalSignature,
-    carrier_ty: TermHandle,
+    carrier_type: TermHandle,
     arity: usize,
 ) -> TermHandle {
-    let mut ty = carrier_ty;
+    let mut value_type = carrier_type;
     for _ in 0..arity {
-        ty = signature.arena.insert(Term::Pi {
-            domain: carrier_ty,
-            codomain: ty,
+        value_type = signature.arena.insert(Term::Pi {
+            domain: carrier_type,
+            codomain: value_type,
         });
     }
-    ty
+    value_type
 }
 
 pub(super) fn expr_mentions_ident(
     syntax: &syntax_trees::SyntaxTrees,
-    expr: ExpressionHandle,
+    expression: ExpressionHandle,
     target: &str,
 ) -> bool {
-    if !expr.is_valid() {
+    if !expression.is_valid() {
         return false;
     }
-    match syntax.expressions.expression(expr) {
+    match syntax.expressions.expression(expression) {
         ExpressionNode::Name { members, .. } => syntax
             .expressions
             .identifier_path_members(*members)

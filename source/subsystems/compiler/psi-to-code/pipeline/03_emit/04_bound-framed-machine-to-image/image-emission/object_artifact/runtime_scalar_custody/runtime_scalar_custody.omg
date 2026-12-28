@@ -99,9 +99,9 @@ public machine settlement_carries_only_runtime_scalars(
 machine span_within_function(
     code_offset: u64,
     byte_count: u64,
-    function_byte_len: u64
+    function_byte_length: u64
 ) -> bool8 {
-    code_offset <= MAX_U64 - byte_count && (code_offset + byte_count) <= function_byte_len
+    code_offset <= MAX_U64 - byte_count && (code_offset + byte_count) <= function_byte_length
 }
 
 public machine selected_byte_output_shape_is_exact(

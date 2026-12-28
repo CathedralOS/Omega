@@ -202,7 +202,7 @@ impl SignaturePrefixTable {
         if declarations.is_empty() || start_index >= declarations.len() {
             return;
         }
-        let sig_index = self.signatures.len() as u32;
+        let signature_index = self.signatures.len() as u32;
         self.signatures.push(signature.clone());
         for (offset, declaration) in declarations[start_index..].iter().enumerate() {
             let index = start_index + offset;
@@ -221,7 +221,7 @@ impl SignaturePrefixTable {
                     declaration: declaration.clone(),
                     first_child: NO_NODE,
                     next_sibling: first_child,
-                    owner_signature: sig_index,
+                    owner_signature: signature_index,
                     exact_signature: None,
                     is_block_end,
                 });
@@ -254,11 +254,11 @@ pub fn verify_mathematical_proof_evidence_batch(
     let mut previous_source: Option<*const TermArena> = None;
 
     for (ordinal, (source, proof_evidence)) in proof_evidence.iter().enumerate() {
-        let source_ptr = std::ptr::from_ref(*source);
-        let proof_evidence = if previous_source == Some(source_ptr) {
+        let source_pointer = std::ptr::from_ref(*source);
+        let proof_evidence = if previous_source == Some(source_pointer) {
             imported.proof_evidence_reusing_source(source, proof_evidence)
         } else {
-            previous_source = Some(source_ptr);
+            previous_source = Some(source_pointer);
             imported.proof_evidence(source, proof_evidence)
         }
         .map_err(|error| MathematicalProofEvidenceBatchError { ordinal, error })?;
@@ -275,7 +275,7 @@ pub fn verify_mathematical_proof_evidence_batch(
                 if prefix_len == signature_len {
                     base_sig
                 } else {
-                    let checked_sig = check_signature_extension_with_scratch(
+                    let checked_signature = check_signature_extension_with_scratch(
                         imported.arena,
                         base_sig,
                         &proof_evidence.signature,
@@ -288,12 +288,12 @@ pub fn verify_mathematical_proof_evidence_batch(
                         &proof_evidence.signature,
                         node_index,
                         prefix_len,
-                        checked_sig.clone(),
+                        checked_signature.clone(),
                     );
-                    checked_sig
+                    checked_signature
                 }
             } else {
-                let checked_sig = check_signature_extension_with_scratch(
+                let checked_signature = check_signature_extension_with_scratch(
                     imported.arena,
                     Signature::new(),
                     &proof_evidence.signature,
@@ -306,9 +306,9 @@ pub fn verify_mathematical_proof_evidence_batch(
                     &proof_evidence.signature,
                     NO_NODE,
                     0,
-                    checked_sig.clone(),
+                    checked_signature.clone(),
                 );
-                checked_sig
+                checked_signature
             };
             verify_proof_evidence_judgment(
                 imported.arena,

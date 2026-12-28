@@ -1,4 +1,4 @@
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use arguments/arguments.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -27,12 +27,12 @@ boundary trait MacosArm64CommandLineIo {
 
 public MacosArm64CommandLine satisfies |arguments|::CommandLine {
     machine read_command_line_slice(
-        out_line: @mutable [u8]
+        output_line: @mutable [u8]
     ) -> u64
-        ensures result <= out_line.length
+        ensures result <= output_line.length
         reaches |process|::ProcessArguments
     {
-        read_macos_cmdline(out_line)
+        read_macos_cmdline(output_line)
     }
 }
 
@@ -111,14 +111,14 @@ machine procargs2_argv_start(
 }
 
 machine read_macos_cmdline(
-    out_line: @mutable [u8]
+    output_line: @mutable [u8]
 ) -> u64
-    ensures result <= out_line.length
+    ensures result <= output_line.length
     reaches |process|::ProcessArguments
 {
-    let capacity: u64 = out_line.length;
+    let capacity: u64 = output_line.length;
     transition capacity > 0 {
-        true -> read_macos_cmdline_small(out_line, capacity),
+        true -> read_macos_cmdline_small(output_line, capacity),
         false -> 0
     }
 }
@@ -141,33 +141,33 @@ machine read_macos_cmdline_small(
 }
 
 machine read_macos_cmdline_medium(
-    out_line: @mutable [u8],
-    pid: i32
+    output_line: @mutable [u8],
+    process_id: i32
 ) -> u64
-    ensures result <= out_line.length
+    ensures result <= output_line.length
     reaches |process|::ProcessArguments
 {
-    let capacity: u64 = out_line.length;
+    let capacity: u64 = output_line.length;
     mutable raw: [u8; 16384];
-    let size: u64 = query_procargs2::<16384>(pid, @mutable raw);
+    let size: u64 = query_procargs2::<16384>(process_id, @mutable raw);
     transition size >= 4 && capacity > 0 {
-        true -> parse_procargs2_cmdline(@raw[0..size], out_line, capacity),
-        false -> read_macos_cmdline_large(out_line, pid)
+        true -> parse_procargs2_cmdline(@raw[0..size], output_line, capacity),
+        false -> read_macos_cmdline_large(output_line, process_id)
     }
 }
 
 machine read_macos_cmdline_large(
-    out_line: @mutable [u8],
-    pid: i32
+    output_line: @mutable [u8],
+    process_id: i32
 ) -> u64
-    ensures result <= out_line.length
+    ensures result <= output_line.length
     reaches |process|::ProcessArguments
 {
-    let capacity: u64 = out_line.length;
+    let capacity: u64 = output_line.length;
     mutable raw: [u8; 65536];
-    let size: u64 = query_procargs2::<65536>(pid, @mutable raw);
+    let size: u64 = query_procargs2::<65536>(process_id, @mutable raw);
     transition size >= 4 && capacity > 0 {
-        true -> parse_procargs2_cmdline(@raw[0..size], out_line, capacity),
+        true -> parse_procargs2_cmdline(@raw[0..size], output_line, capacity),
         false -> 0
     }
 }
@@ -261,7 +261,7 @@ machine parse_procargs2_cmdline(
     // wrapping tokens containing space/tab in `"..."` unless already quoted.
     machine copy_args(
         raw: @[u8],
-        out_line: @mutable [u8],
+        output_line: @mutable [u8],
         position: u64,
         written: u64,
         remaining: u64,
@@ -269,7 +269,7 @@ machine parse_procargs2_cmdline(
         need_space: bool8,
         capacity: u64
     ) -> u64
-        requires position <= raw.length && written <= capacity && remaining <= raw.length && raw.length < 65536 && capacity == out_line.length
+        requires position <= raw.length && written <= capacity && remaining <= raw.length && raw.length < 65536 && capacity == output_line.length
         ensures result <= capacity
         terminates by remaining
     {
@@ -292,7 +292,7 @@ machine parse_procargs2_cmdline(
                     false -> {
                         let after_space: u64 = match need_space {
                             true -> {
-                                out_line[written] = 32;
+                                output_line[written] = 32;
                                 written + 1
                             },
                             false -> written
@@ -302,12 +302,12 @@ machine parse_procargs2_cmdline(
                             true ->
                                 match after_space < capacity {
                                     true -> {
-                                        out_line[after_space] = 34;
-                                        emit_token_bytes(raw, out_line, position, after_space + 1, remaining, remaining_args, true, capacity)
+                                        output_line[after_space] = 34;
+                                        emit_token_bytes(raw, output_line, position, after_space + 1, remaining, remaining_args, true, capacity)
                                     },
                                     false -> after_space
                                 },
-                            false -> emit_token_bytes(raw, out_line, position, after_space, remaining, remaining_args, false, capacity)
+                            false -> emit_token_bytes(raw, output_line, position, after_space, remaining, remaining_args, false, capacity)
                         }
                     }
                 }
@@ -378,39 +378,39 @@ machine read_macos_argument(
 ) -> |arguments|::ArgumentRead
     reaches |process|::ProcessArguments
 {
-    let pid: i32 = MacosArm64CommandLineIo::getpid();
+    let process_id: i32 = MacosArm64CommandLineIo::getpid();
     mutable raw: [u8; 4096];
-    let size: u64 = query_procargs2::<4096>(pid, @mutable raw);
+    let size: u64 = query_procargs2::<4096>(process_id, @mutable raw);
     transition size >= 4 {
         true -> parse_indexed_argument(@raw[0..size], index, output),
-        false -> read_macos_argument_medium(index, output, pid)
+        false -> read_macos_argument_medium(index, output, process_id)
     }
 }
 
 machine read_macos_argument_medium(
     index: u64,
     output: @mutable [u8],
-    pid: i32
+    process_id: i32
 ) -> |arguments|::ArgumentRead
     reaches |process|::ProcessArguments
 {
     mutable raw: [u8; 16384];
-    let size: u64 = query_procargs2::<16384>(pid, @mutable raw);
+    let size: u64 = query_procargs2::<16384>(process_id, @mutable raw);
     transition size >= 4 {
         true -> parse_indexed_argument(@raw[0..size], index, output),
-        false -> read_macos_argument_large(index, output, pid)
+        false -> read_macos_argument_large(index, output, process_id)
     }
 }
 
 machine read_macos_argument_large(
     index: u64,
     output: @mutable [u8],
-    pid: i32
+    process_id: i32
 ) -> |arguments|::ArgumentRead
     reaches |process|::ProcessArguments
 {
     mutable raw: [u8; 65536];
-    let size: u64 = query_procargs2::<65536>(pid, @mutable raw);
+    let size: u64 = query_procargs2::<65536>(process_id, @mutable raw);
     transition size >= 4 {
         true -> parse_indexed_argument(@raw[0..size], index, output),
         false -> |arguments|::ArgumentRead::Error
@@ -424,10 +424,10 @@ machine parse_indexed_argument(
 ) -> |arguments|::ArgumentRead
     requires raw.length >= 4 && raw.length < 65536
 {
-    let argc: u64 = procargs2_argc(raw);
+    let argument_count: u64 = procargs2_argc(raw);
     let argv_start: u64 = procargs2_argv_start(raw);
     transition {
-        index >= argc -> |arguments|::ArgumentRead::End,
+        index >= argument_count -> |arguments|::ArgumentRead::End,
         argv_start < raw.length -> locate_arg(raw, index, output, argv_start, raw.length - argv_start),
         _ -> |arguments|::ArgumentRead::Error
     }
@@ -483,7 +483,7 @@ machine parse_indexed_argument(
     {
         let outcome: |arguments|::ArgumentRead = match byte_length <= output.length {
             true -> {
-                _ = |slice_ops|::copy_bytes_range(raw, output, start, 0u64, byte_length);
+                _ = |slice_operations|::copy_bytes_range(raw, output, start, 0u64, byte_length);
                 |arguments|::ArgumentRead::Ok { length: byte_length }
             },
             false -> |arguments|::ArgumentRead::InsufficientStorage { required: byte_length }
@@ -499,7 +499,7 @@ public MacosArm64ProcessEnvironment satisfies |arguments|::ProcessEnvironmentRea
     ) -> |arguments|::EnvironmentRead
         reaches |process|::ProcessArguments
     {
-        let invalid: bool8 = name.length == 0 || |slice_ops|::find_byte(name, 0u8, 0u64) < name.length || |slice_ops|::find_byte(name, 61u8, 0u64) < name.length;
+        let invalid: bool8 = name.length == 0 || |slice_operations|::find_byte(name, 0u8, 0u64) < name.length || |slice_operations|::find_byte(name, 61u8, 0u64) < name.length;
         transition invalid {
             true -> |arguments|::EnvironmentRead::InvalidEncoding,
             false -> read_macos_env_tiered(name, output, false)
@@ -526,7 +526,7 @@ machine copy_environment_slice(
 {
     let outcome: |arguments|::EnvironmentRead = match length <= output.length {
         true -> {
-            _ = |slice_ops|::copy_bytes_range(raw, output, start, 0u64, length);
+            _ = |slice_operations|::copy_bytes_range(raw, output, start, 0u64, length);
             |arguments|::EnvironmentRead::Ok { length: length }
         },
         false -> |arguments|::EnvironmentRead::InsufficientStorage { required: length }
@@ -605,7 +605,7 @@ machine parse_exec_path(
 ) -> |arguments|::EnvironmentRead
     requires raw.length >= 4 && raw.length < 65536
 {
-    let nul_offset: u64 = |slice_ops|::find_byte(raw, 0u8, 4u64);
+    let nul_offset: u64 = |slice_operations|::find_byte(raw, 0u8, 4u64);
     transition nul_offset > 4u64 && nul_offset < raw.length {
         true -> copy_environment_slice(raw, output, 4u64, nul_offset - 4u64),
         false -> |arguments|::EnvironmentRead::Missing
@@ -656,14 +656,14 @@ machine parse_environment(
         terminates by remaining
     {
         let nul_offset: u64 = match position < raw.length && remaining > 0 && raw[position] != 0 {
-            true -> |slice_ops|::find_byte(raw, 0u8, position),
+            true -> |slice_operations|::find_byte(raw, 0u8, position),
             false -> raw.length
         };
         let entry_length: u64 = match nul_offset >= position && nul_offset < raw.length {
             true -> nul_offset - position,
             false -> 0
         };
-        let matched: bool8 = entry_length > name.length && raw[position + name.length] == 61 && |slice_ops|::bytes_equal(
+        let matched: bool8 = entry_length > name.length && raw[position + name.length] == 61 && |slice_operations|::bytes_equal(
             @raw[position..position + name.length],
             name
         );

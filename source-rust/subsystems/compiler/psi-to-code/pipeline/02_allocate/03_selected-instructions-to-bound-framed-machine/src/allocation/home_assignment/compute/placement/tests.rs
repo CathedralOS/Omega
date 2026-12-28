@@ -173,7 +173,7 @@ fn two_hop_copy_chain_coalesces_into_higher_assigned_target() {
     ];
     let viable = ViableViewPool::from_domains(&domains);
 
-    let empty_two_addr = PreparedTwoAddressPreferences::empty();
+    let empty_two_address = PreparedTwoAddressPreferences::empty();
     let read_state = PlacementReadState {
         domains: &domains,
         active: &active,
@@ -182,7 +182,7 @@ fn two_hop_copy_chain_coalesces_into_higher_assigned_target() {
     };
     let prepared = PreparedPlacementTables {
         affinities: &affinities,
-        two_address: &empty_two_addr,
+        two_address: &empty_two_address,
         consecutive: &consecutive,
         conflicts: &conflicts,
     };
@@ -279,7 +279,7 @@ fn multi_partner_votes_prefer_net_gain_view_over_zero_gain_lower_view() {
     ];
     let viable = ViableViewPool::from_domains(&domains);
 
-    let empty_two_addr = PreparedTwoAddressPreferences::empty();
+    let empty_two_address = PreparedTwoAddressPreferences::empty();
     let read_state = PlacementReadState {
         domains: &domains,
         active: &active,
@@ -288,7 +288,7 @@ fn multi_partner_votes_prefer_net_gain_view_over_zero_gain_lower_view() {
     };
     let prepared = PreparedPlacementTables {
         affinities: &affinities,
-        two_address: &empty_two_addr,
+        two_address: &empty_two_address,
         consecutive: &consecutive,
         conflicts: &conflicts,
     };
@@ -393,7 +393,7 @@ fn unreachable_partner_peak_preserves_neighbor_affinity_avoidance() {
         RegisterMask::bit(usize::from(low.0)),
         RegisterMask::EMPTY,
     ];
-    let empty_two_addr = PreparedTwoAddressPreferences::empty();
+    let empty_two_address = PreparedTwoAddressPreferences::empty();
     let read_state = PlacementReadState {
         domains: &domains,
         active: &active,
@@ -402,7 +402,7 @@ fn unreachable_partner_peak_preserves_neighbor_affinity_avoidance() {
     };
     let prepared = PreparedPlacementTables {
         affinities: &affinities,
-        two_address: &empty_two_addr,
+        two_address: &empty_two_address,
         consecutive: &consecutive,
         conflicts: &conflicts,
     };
@@ -494,10 +494,10 @@ fn consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2() {
     let mut homes = [None, None, None, None];
     let assigned_partner_mask = [RegisterMask::EMPTY; 4];
 
-    let empty_two_addr = PreparedTwoAddressPreferences::empty();
+    let empty_two_address = PreparedTwoAddressPreferences::empty();
     let prepared = PreparedPlacementTables {
         affinities: &affinities,
-        two_address: &empty_two_addr,
+        two_address: &empty_two_address,
         consecutive: &consecutive,
         conflicts: &conflicts,
     };
@@ -1507,7 +1507,7 @@ fn partner_votes_inline_spill_and_consecutive_unmapped_agree_with_fallback() {
         &affinities,
     )
     .unwrap();
-    let empty_two_addr = PreparedTwoAddressPreferences::empty();
+    let empty_two_address = PreparedTwoAddressPreferences::empty();
 
     let mut active = vec![true; count];
     active[0] = false;
@@ -1528,7 +1528,7 @@ fn partner_votes_inline_spill_and_consecutive_unmapped_agree_with_fallback() {
     };
     let prepared = PreparedPlacementTables {
         affinities: &affinities,
-        two_address: &empty_two_addr,
+        two_address: &empty_two_address,
         consecutive: &consecutive,
         conflicts: &conflicts,
     };
@@ -1670,7 +1670,7 @@ fn loop_depth_weighted_affinities_prefer_inner_loop_partner_over_outer_loop() {
         &affinities,
     )
     .unwrap();
-    let empty_two_addr = PreparedTwoAddressPreferences::empty();
+    let empty_two_address = PreparedTwoAddressPreferences::empty();
     let consecutive = PreparedConsecutiveTuples::new(domains.len(), &domain_of, &[]);
     let active = vec![false; count];
     let homes = vec![Some(view_outer), Some(view_inner), None];
@@ -1684,7 +1684,7 @@ fn loop_depth_weighted_affinities_prefer_inner_loop_partner_over_outer_loop() {
     };
     let prepared = PreparedPlacementTables {
         affinities: &affinities,
-        two_address: &empty_two_addr,
+        two_address: &empty_two_address,
         consecutive: &consecutive,
         conflicts: &conflicts,
     };
@@ -1716,7 +1716,7 @@ fn loop_depth_weighted_affinities_prefer_inner_loop_partner_over_outer_loop() {
 fn build_synthetic_function(
     env: &register_environment::ValidatedTargetRegisterEnvironment,
     machine_id: u64,
-    reg_count: u32,
+    register_count: u32,
     max_candidates: usize,
     clique_width: u32,
 ) -> (FunctionAllocationLegality, FunctionLiveRanges) {
@@ -1733,12 +1733,12 @@ fn build_synthetic_function(
         .collect::<Vec<_>>()
         .into();
     let machine = MachineId::new(machine_id).unwrap();
-    let mut legality_regs = Vec::with_capacity(reg_count as usize);
-    let mut range_regs = Vec::with_capacity(reg_count as usize);
-    let mut frag_slab = Vec::with_capacity(reg_count as usize);
+    let mut legality_regs = Vec::with_capacity(register_count as usize);
+    let mut range_regs = Vec::with_capacity(register_count as usize);
+    let mut frag_slab = Vec::with_capacity(register_count as usize);
     let mut interference = Vec::new();
     let mut copy_affinities = Vec::new();
-    for id in 0..reg_count {
+    for id in 0..register_count {
         let start = LiveRangePoint(id * 2);
         let end = LiveRangePoint((id + clique_width) * 2);
         legality_regs.push((
@@ -1762,7 +1762,7 @@ fn build_synthetic_function(
             fragments: selected_instructions::LiveRangeSlice::from_parts(frag_start, 1),
             edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
         });
-        let upper = (id + clique_width).min(reg_count);
+        let upper = (id + clique_width).min(register_count);
         for other in (id + 1)..upper {
             interference.push(selected_instructions::VirtualInterference {
                 lower: VirtualRegisterId(id),
@@ -1828,9 +1828,9 @@ fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
             let vector = view("q29");
             let class = physical.model().view(vector).unwrap().class;
             legality.virtual_registers[7].class = class;
-            let span_idx = legality.virtual_registers[7].spans.start as usize;
+            let span_index = legality.virtual_registers[7].spans.start as usize;
             let vec_cands: std::sync::Arc<[RegisterViewId]> = [vector].into();
-            legality.spans[span_idx].candidates_id =
+            legality.spans[span_index].candidates_id =
                 FunctionAllocationLegality::intern_candidate_set(
                     &mut legality.candidate_sets,
                     &vec_cands,

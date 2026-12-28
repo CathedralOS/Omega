@@ -156,15 +156,23 @@ mod tests {
 
     #[test]
     fn windows_share_only_touched_pages_and_preserve_sparse_positions() {
-        let ty = StructuralTypeId::new(1).unwrap();
-        let sequence = PlainElementSequence::new(1024, 8, ty, 49_159, None).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
+        let sequence =
+            PlainElementSequence::new(1024, 8, structural_type_id, 49_159, None).unwrap();
         let window = sequence.clone();
         assert!(window.iter_range(0..usize::MAX).next().is_none());
         for position in [74, 5, 49_158] {
             let (address, element, slot) = sequence.prepare(position, None).unwrap();
-            assert_eq!((address, element), (1024 + 8 * position as u64, ty));
-            slot.set(TerminalStructuralValue::minted(address, ty, Vec::new()))
-                .unwrap();
+            assert_eq!(
+                (address, element),
+                (1024 + 8 * position as u64, structural_type_id)
+            );
+            slot.set(TerminalStructuralValue::minted(
+                address,
+                structural_type_id,
+                Vec::new(),
+            ))
+            .unwrap();
             assert_eq!(window.element(position).unwrap().opaque_identity, address);
         }
         assert_eq!(

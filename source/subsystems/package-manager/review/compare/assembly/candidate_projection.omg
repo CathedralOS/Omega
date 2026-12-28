@@ -116,11 +116,11 @@ machine sift_down_reviews(
     let tail_count: u64 = end - start;
     match tail_count > start + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (start + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (start + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match review_lt(reviews[left], reviews[right]) {
                         true -> right,
                         false -> left
@@ -190,11 +190,11 @@ machine sift_down_custodies(
     let tail_count: u64 = end - start;
     match tail_count > start + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (start + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (start + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match custodies[left].key_id < custodies[right].key_id {
                         true -> right,
                         false -> left
@@ -316,10 +316,10 @@ machine check_duplicates_loop(
 {
     let outcome: CheckError = match (index < count && index > 0u64) {
         true -> {
-            let prev_key: u64 = reviews[index - 1u64].key_id;
-            match (prev_key == reviews[index].key_id && reviews[index - 1u64].purpose == reviews[index].purpose) {
+            let previous_key: u64 = reviews[index - 1u64].key_id;
+            match (previous_key == reviews[index].key_id && reviews[index - 1u64].purpose == reviews[index].purpose) {
                 true -> {
-                    CheckError { status: ERR_DUPLICATE_REVIEW, key: prev_key }
+                    CheckError { status: ERR_DUPLICATE_REVIEW, key: previous_key }
                 },
                 false -> {
                     check_duplicates_loop(reviews, index + 1u64, count)
@@ -343,11 +343,14 @@ machine check_duplicate_custodies_loop(
 {
     let outcome: CheckError = match (index < count && index > 0u64) {
         true -> {
-            let prev: CustodyRow = custodies[index - 1u64];
+            let previous_custody_row: CustodyRow = custodies[index - 1u64];
             let current: CustodyRow = custodies[index];
-            match (prev.key_id == current.key_id) {
+            match (previous_custody_row.key_id == current.key_id) {
                 true -> {
-                    CheckError { status: ERR_DUPLICATE_REVIEW, key: prev.key_id }
+                    CheckError {
+                        status: ERR_DUPLICATE_REVIEW,
+                        key: previous_custody_row.key_id
+                    }
                 },
                 false -> {
                     check_duplicate_custodies_loop(custodies, index + 1u64, count)
@@ -527,7 +530,7 @@ machine match_equal_reviews_loop(
     ri: u64,
     rcount: u64,
     custody_key: u64,
-    custody_res: u64,
+    custody_resolution_id: u64,
     steps: u64
 ) -> MatchCustodyOutcome
     requires rcount <= reviews.length && rcount <= 1000000000u64 && ri <= rcount && steps <= ri
@@ -538,12 +541,12 @@ machine match_equal_reviews_loop(
         true -> {
             match (reviews[ri].key_id == custody_key) {
                 true -> {
-                    match (reviews[ri].resolution_id != custody_res) {
+                    match (reviews[ri].resolution_id != custody_resolution_id) {
                         true -> {
                             MatchCustodyOutcome { status: ERR_RESOLUTION_DIFFERS, ri: ri, steps: steps + 1u64 }
                         },
                         false -> {
-                            match_equal_reviews_loop(reviews, ri + 1u64, rcount, custody_key, custody_res, steps + 1u64)
+                            match_equal_reviews_loop(reviews, ri + 1u64, rcount, custody_key, custody_resolution_id, steps + 1u64)
                         }
                     }
                 },
@@ -679,12 +682,12 @@ public machine validate_candidate_reviews_in_slice(
         true -> {
             let r_sorts: u64 = maybe_sort_reviews(reviews, review_count);
             let c_sorts: u64 = maybe_sort_custodies(custodies, custody_count);
-            let dup: CheckError = match review_count > 1u64 {
+            let check_error: CheckError = match review_count > 1u64 {
                 true -> check_duplicates_loop(@reviews[..], 1u64, review_count),
                 false -> CheckError { status: PROJ_OK, key: 0u64 }
             };
-            let cust_dup: CheckError = match dup.status != PROJ_OK {
-                true -> dup,
+            let cust_dup: CheckError = match check_error.status != PROJ_OK {
+                true -> check_error,
                 false ->
                     match custody_count > 1u64 {
                         true -> check_duplicate_custodies_loop(@custodies[..], 1u64, custody_count),

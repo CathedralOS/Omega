@@ -203,7 +203,7 @@ public machine completed_from_native_checked(
     native_identity_hash: u64,
     psi_manifest_hash: u64,
     psi_semantic_hash: u64,
-    psi_byte_len: u64
+    psi_byte_length: u64
 ) -> ProductTransitionResult {
     let outcome: ProductTransitionResult = match requested_kind == NATIVE_ID_DIRECT || requested_kind == NATIVE_ID_DYNAMIC_ELF || requested_kind == NATIVE_ID_WASM
             || requested_kind == NATIVE_ID_ALPHA {
@@ -219,7 +219,7 @@ public machine completed_from_native_checked(
                     native_identity_hash,
                     psi_manifest_hash,
                     psi_semantic_hash,
-                    psi_byte_len
+                    psi_byte_length
                 )
             },
         true ->
@@ -234,7 +234,7 @@ public machine completed_from_native_checked(
                     native_identity_hash,
                     psi_manifest_hash,
                     psi_semantic_hash,
-                    psi_byte_len
+                    psi_byte_length
                 )
             }
     };
@@ -386,11 +386,11 @@ public machine has_contained_terminal_artifact(
 public machine package_is_consistent(
     app: NativeApplicationMeta,
     exec: ExecutableReceiptMeta,
-    pkg: PackageReceiptMeta
+    package_receipt_meta: PackageReceiptMeta
 ) -> bool8 {
-    let identity_matches: bool8 = app.has_name && app.name_hash == pkg.app_name_hash && app.has_identifier && app.identifier_hash == pkg.app_identifier_hash;
-    let binds_exec: bool8 = pkg.replay_valid && pkg.inner_executable_path_hash == exec.output_path_hash && pkg.container_digest_hash == exec.container_digest_hash
-        && pkg.byte_count == exec.byte_count;
+    let identity_matches: bool8 = app.has_name && app.name_hash == package_receipt_meta.app_name_hash && app.has_identifier && app.identifier_hash == package_receipt_meta.app_identifier_hash;
+    let binds_exec: bool8 = package_receipt_meta.replay_valid && package_receipt_meta.inner_executable_path_hash == exec.output_path_hash && package_receipt_meta.container_digest_hash == exec.container_digest_hash
+        && package_receipt_meta.byte_count == exec.byte_count;
     identity_matches && binds_exec
 }
 
@@ -538,12 +538,12 @@ public machine record_native_publication(
     position: CompletedProductState,
     exec: ExecutableReceiptMeta,
     has_package: bool8,
-    pkg: PackageReceiptMeta
+    package_receipt_meta: PackageReceiptMeta
 ) -> ProductTransitionResult {
     let outcome: ProductTransitionResult = match position.product_kind != PRODUCT_RETAINED_NATIVE_ARTIFACT || position.wrote_output {
         true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: position },
         false ->
-            match has_package && !package_is_consistent(position.application, exec, pkg) {
+            match has_package && !package_is_consistent(position.application, exec, package_receipt_meta) {
                 true -> ProductTransitionResult { status: OUT_ERR_PACKAGE_DISAGREES, product: position },
                 false ->
                     ProductTransitionResult {
@@ -559,7 +559,7 @@ public machine record_native_publication(
                             has_executable: true,
                             executable: exec,
                             has_package: has_package,
-                            package_receipt: pkg,
+                            package_receipt: package_receipt_meta,
                             native_identity_hash: position.native_identity_hash,
                             psi_manifest_hash: position.psi_manifest_hash,
                             psi_semantic_hash: position.psi_semantic_hash,
@@ -729,13 +729,13 @@ public machine path_has_psi_extension(
         true -> last_sep + 1u64,
         false -> 0u64
     };
-    let fname_len: u64 = path.length - fname_start;
+    let fname_length: u64 = path.length - fname_start;
     // Must have at least 1 stem byte + ".psi" (5 bytes total, so `.psi` alone has no extension in Rust `Path::extension`).
-    let outcome: bool8 = match fname_len < 5u64 {
+    let outcome: bool8 = match fname_length < 5u64 {
         true -> false,
         false -> {
-            let dot_pos: u64 = path.length - 4u64;
-            path[dot_pos] == 46u8 && ascii_lower(path[dot_pos + 1u64]) == 112u8 && ascii_lower(path[dot_pos + 2u64]) == 115u8 && ascii_lower(path[dot_pos + 3u64]) == 105u8
+            let dot_position: u64 = path.length - 4u64;
+            path[dot_position] == 46u8 && ascii_lower(path[dot_position + 1u64]) == 112u8 && ascii_lower(path[dot_position + 2u64]) == 115u8 && ascii_lower(path[dot_position + 3u64]) == 105u8
         }
     };
     outcome

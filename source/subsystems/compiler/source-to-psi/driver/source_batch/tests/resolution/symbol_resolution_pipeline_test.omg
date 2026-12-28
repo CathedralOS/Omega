@@ -500,36 +500,36 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
                             pages_entry = move _p1_entry_tmp;
                             require_ok(contains (|resolve_batch|::symbols(@symbols, bindings[0].type_syms), cell, _p1_tref_cnt));
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-                            mutable sf1_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-                            sf1_a.has_package_identity = true;
-                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            mutable first_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+                            first_source_file.has_package_identity = true;
+                            |packed|::set_source_file(@mutable pages, 1, first_source_file);
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
                             // A packaged Product can have the same local cycle. Both aliases
                             // must still refer to the original declaration on the entry page.
-                            mutable sf0_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 0);
-                            sf0_a.has_package_identity = true;
-                            |packed|::set_source_file(@mutable pages, 0, sf0_a);
+                            mutable second_source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 0);
+                            second_source_file.has_package_identity = true;
+                            |packed|::set_source_file(@mutable pages, 0, second_source_file);
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-                            sf0_a.package_identity.digest[0] = 17;
-                            |packed|::set_source_file(@mutable pages, 0, sf0_a);
-                            sf1_a.package_identity = sf0_a.package_identity;
-                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            second_source_file.package_identity.digest[0] = 17;
+                            |packed|::set_source_file(@mutable pages, 0, second_source_file);
+                            first_source_file.package_identity = second_source_file.package_identity;
+                            |packed|::set_source_file(@mutable pages, 1, first_source_file);
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
                             require_ok(symbols.file_alias_count == 3);
                             require_ok(|side|::file_aliases_get(@symbols, 2).same_instance);
                             require_ok(|side|::file_aliases_get(@symbols, 2).scope == first.module_scope);
                             let packaged: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
                             require_ok(contains (|resolve_batch|::symbols(@symbols, bindings[0].type_syms), packaged, _p1_tref_cnt));
-                            sf1_a.package_identity.digest[0] = 18;
-                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            first_source_file.package_identity.digest[0] = 18;
+                            |packed|::set_source_file(@mutable pages, 1, first_source_file);
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-                            sf1_a.package_identity = sf0_a.package_identity;
-                            sf1_a.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
-                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            first_source_file.package_identity = second_source_file.package_identity;
+                            first_source_file.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
+                            |packed|::set_source_file(@mutable pages, 1, first_source_file);
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
                             // Even with matching keys a dependency-rooted alias is not local.
-                            sf1_a.resolution_stratum = |custody|::STRATUM_BASE;
-                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            first_source_file.resolution_stratum = |custody|::STRATUM_BASE;
+                            |packed|::set_source_file(@mutable pages, 1, first_source_file);
                             mutable _p1_mod: |syntax|::ParsedText = move pages_entry;
                             require_ok(|packed|::read(|packed|::view(@pages), 1, @mutable _p1_mod));
                             mutable _p1_imp0: |imports|::UseItem = |parser|::root_imports_get(@_p1_mod.roots, 0);
@@ -538,7 +538,7 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
                             |packed|::block_clear(@mutable pages);
                             require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable _p1_mod));
                             pages_entry = move _p1_mod;
-                            require_ok(|packed|::append(@mutable pages, 0, sf0_a, @pages_entry));
+                            require_ok(|packed|::append(@mutable pages, 0, second_source_file, @pages_entry));
                             // Re-parse page 1 is unnecessary if we restore into a second scratch, so check stratum refusal above and import root mutation below.
                             match |syntax|::parsed_text_create() {
                                 |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -550,7 +550,7 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
                                     mutable _p1_rw_imp0: |imports|::UseItem = |parser|::root_imports_get(@_p1_rw.roots, 0);
                                     _p1_rw_imp0.root = _p1_rw_imp0.alias;
                                     |parser|::root_imports_set(@mutable _p1_rw.roots, 0, _p1_rw_imp0);
-                                    require_ok(|packed|::append(@mutable pages, 1, sf1_a, @_p1_rw));
+                                    require_ok(|packed|::append(@mutable pages, 1, first_source_file, @_p1_rw));
                                     |syntax|::parsed_text_release(move _p1_rw);
                                 }
                             };

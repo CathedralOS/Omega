@@ -1,19 +1,19 @@
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Assign distinct IDs before branch fusion, even if both edges originally
 // named the same block. Admission has already numbered the original blocks.
 public machine branch_targets(
-    term: |ir|::AbstractTerminatorEntry,
+    term: |abstract_operation_program|::AbstractTerminatorEntry,
     slot: u64
-) -> |ir|::AbstractTerminatorEntry
+) -> |abstract_operation_program|::AbstractTerminatorEntry
     requires slot < |selected|::MAX_SELECTED_BLOCKS
 {
-    mutable result: |ir|::AbstractTerminatorEntry = term;
-    let base: u64 = |ir|::MAX_ABSTRACT_BLOCKS + 2 * slot;
-    match term.terminator_kind == |ir|::ADMIT_TERM_BRANCH {
+    mutable result: |abstract_operation_program|::AbstractTerminatorEntry = term;
+    let base: u64 = |abstract_operation_program|::MAX_ABSTRACT_BLOCKS + 2 * slot;
+    match term.terminator_kind == |abstract_operation_program|::ADMIT_TERM_BRANCH {
         true -> {
             match term.scalar_edges.taken.count != 0 {
                 true -> {
@@ -34,10 +34,10 @@ public machine branch_targets(
 }
 
 public machine emit_slice_with_scratch(
-    binding_rows: @[|ir|::ScalarBinding],
+    binding_rows: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64,
-    original: |ir|::AbstractTerminatorEntry,
-    targets: |ir|::AbstractTerminatorEntry,
+    original: |abstract_operation_program|::AbstractTerminatorEntry,
+    targets: |abstract_operation_program|::AbstractTerminatorEntry,
     temp: u64,
     defined: @[bool8],
     last_read: @mutable [u64],
@@ -61,12 +61,12 @@ public machine emit_slice_with_scratch(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
-    let edges: |ir|::ScalarSuccessors = original.scalar_edges;
+    let edges: |abstract_operation_program|::ScalarSuccessors = original.scalar_edges;
     let end: u64 = program.block_count;
     let outcome: bool8 = match {
         edges.taken.count == 0 && edges.other.count == 0 -> true,
         end == 0 || end > si_blocks.length -> false,
-        original.terminator_kind == |ir|::ADMIT_TERM_BRANCH ->
+        original.terminator_kind == |abstract_operation_program|::ADMIT_TERM_BRANCH ->
             transfer_with_scratch(
                 binding_rows,
                 binding_count,
@@ -104,7 +104,7 @@ public machine emit_slice_with_scratch(
                 si_arg_vregs,
                 si_arg_param_bits
             ),
-        original.terminator_kind == |ir|::ADMIT_TERM_JUMP && edges.other.count == 0 ->
+        original.terminator_kind == |abstract_operation_program|::ADMIT_TERM_JUMP && edges.other.count == 0 ->
             transfer_with_scratch(
                 binding_rows,
                 binding_count,
@@ -130,10 +130,10 @@ public machine emit_slice_with_scratch(
 }
 
 public machine emit_slice(
-    binding_rows: @[|ir|::ScalarBinding],
+    binding_rows: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64,
-    original: |ir|::AbstractTerminatorEntry,
-    targets: |ir|::AbstractTerminatorEntry,
+    original: |abstract_operation_program|::AbstractTerminatorEntry,
+    targets: |abstract_operation_program|::AbstractTerminatorEntry,
     temp: u64,
     defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram,
@@ -152,23 +152,23 @@ public machine emit_slice(
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let edges: |ir|::ScalarSuccessors = original.scalar_edges;
+    let edges: |abstract_operation_program|::ScalarSuccessors = original.scalar_edges;
     let outcome: bool8 = match edges.taken.count == 0 && edges.other.count == 0 {
         true -> true,
         false ->
-            match |dyn|::allocate_zeroed::<u64>(|selected|::MAX_SELECTED_VREGS) {
-                |dyn|::CreateOutcome::Failed -> false,
-                |dyn|::CreateOutcome::Ok { buffer as raw_lr } ->
-                    match |dyn|::allocate_zeroed::<u64>(|selected|::MAX_SELECTED_VREGS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u64>(move raw_lr);
+            match |dynamic_buffer|::allocate_zeroed::<u64>(|selected|::MAX_SELECTED_VREGS) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_lr } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(|selected|::MAX_SELECTED_VREGS) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move raw_lr);
                             false
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as raw_sv } -> {
-                            mutable lr_buf: |dyn|::DynamicBuffer<u64> = move raw_lr;
-                            mutable sv_buf: |dyn|::DynamicBuffer<u64> = move raw_sv;
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_sv } -> {
+                            mutable lr_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_lr;
+                            mutable sv_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_sv;
                             let ok: bool8 = emit_slice_with_scratch(
                                 binding_rows,
                                 binding_count,
@@ -176,8 +176,8 @@ public machine emit_slice(
                                 targets,
                                 temp,
                                 defined,
-                                |dyn|::as_mut_slice::<u64>(@mutable lr_buf),
-                                |dyn|::as_mut_slice::<u64>(@mutable sv_buf),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable lr_buffer),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sv_buffer),
                                 program,
                                 si_functions,
                                 si_blocks,
@@ -187,8 +187,8 @@ public machine emit_slice(
                                 si_arg_vregs,
                                 si_arg_param_bits
                             );
-                            |dyn|::release::<u64>(move sv_buf);
-                            |dyn|::release::<u64>(move lr_buf);
+                            |dynamic_buffer|::release::<u64>(move sv_buffer);
+                            |dynamic_buffer|::release::<u64>(move lr_buffer);
                             ok
                         }
                     }
@@ -198,33 +198,33 @@ public machine emit_slice(
 }
 
 machine transfer_with_scratch(
-    binding_rows: @[|ir|::ScalarBinding],
+    binding_rows: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64,
-    edge: |ir|::ScalarEdge,
+    edge: |abstract_operation_program|::ScalarEdge,
     bridge: u64,
     target: u64,
-    temp: u64,
+    temporary: u64,
     defined: @[bool8],
     last_read: @mutable [u64],
     saved_slots: @mutable [u64],
     program: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    selected_functions: @mutable [|selected|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16]
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16]
 ) -> bool8
     requires last_read.length >= |selected|::MAX_SELECTED_VREGS
     requires saved_slots.length >= |selected|::MAX_SELECTED_VREGS
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
     let before: u64 = program.instruction_count;
     let slot: u64 = program.block_count;
@@ -235,28 +235,28 @@ machine transfer_with_scratch(
         edge_count == 0 -> true,
         end > binding_rows.length || edge_start > end || edge_count > end - edge_start || edge_start > binding_rows.length || edge_count > binding_rows.length - edge_start ->
             false,
-        slot == 0 || slot > si_blocks.length || (bridge != 0 && slot == si_blocks.length) -> false,
-        !parallel_copy_with_scratch(@binding_rows[edge_start..edge_start + edge_count], temp, defined, last_read, saved_slots, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) ->
+        slot == 0 || slot > selected_blocks.length || (bridge != 0 && slot == selected_blocks.length) -> false,
+        !parallel_copy_with_scratch(@binding_rows[edge_start..edge_start + edge_count], temporary, defined, last_read, saved_slots, program, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits) ->
             false,
         program.instruction_count < before -> false,
         bridge == 0 -> {
-            let start: u64 = si_blocks[slot - 1].instructions_start;
+            let start: u64 = selected_blocks[slot - 1].instructions_start;
             match start <= before {
                 false -> false,
                 true -> {
-                    si_blocks[slot - 1].instructions_len = program.instruction_count - start;
+                    selected_blocks[slot - 1].instructions_len = program.instruction_count - start;
                     true
                 }
             }
         },
         _ -> {
-            si_blocks[slot] = |selected|::SelectedBlockEntry {
+            selected_blocks[slot] = |selected|::SelectedBlockEntry {
                 block_id: bridge,
                 instructions_start: before,
                 instructions_len: program.instruction_count - before,
                 ..
             };
-            si_terminators[slot] = |selected|::SelectedTerminatorEntry {
+            selected_terminators[slot] = |selected|::SelectedTerminatorEntry {
                 terminator_kind: |selected|::SEL_TERM_JUMP,
                 taken_target_block: target,
                 ..
@@ -271,8 +271,8 @@ machine transfer_with_scratch(
 // Preserve the old value of a parameter only when a later assignment
 // reads it. Every use of that old value shares one snapshot.
 machine parallel_copy_with_scratch(
-    pairs: @[|ir|::ScalarBinding],
-    temp: u64,
+    pairs: @[|abstract_operation_program|::ScalarBinding],
+    temporary: u64,
     defined: @[bool8],
     last_read: @mutable [u64],
     saved_slots: @mutable [u64],
@@ -282,8 +282,8 @@ machine parallel_copy_with_scratch(
     si_instructions: @mutable [|selected|::SelectedInstructionEntry],
     si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16]
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16]
 ) -> bool8
     requires last_read.length >= |selected|::MAX_SELECTED_VREGS
     requires saved_slots.length >= |selected|::MAX_SELECTED_VREGS
@@ -292,13 +292,13 @@ machine parallel_copy_with_scratch(
     requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
-    let copied_ok: bool8 = last_reads(pairs, 0, temp, defined, last_read) && copies(
+    let copied_ok: bool8 = last_reads(pairs, 0, temporary, defined, last_read) && copies(
         pairs,
         0,
-        temp,
+        temporary,
         @last_read[..],
         saved_slots,
         program,
@@ -307,47 +307,49 @@ machine parallel_copy_with_scratch(
         si_instructions,
         si_terminators,
         si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits
+        selected_argument_virtual_registers,
+        selected_argument_parameter_bits
     );
     clear_touched_scratch(pairs, 0, last_read, saved_slots);
     copied_ok
 
     machine clear_touched_scratch(
-        rows: @[|ir|::ScalarBinding],
+        rows: @[|abstract_operation_program|::ScalarBinding],
         row_index: u64,
-        last_read_buf: @mutable [u64],
-        saved_slots_buf: @mutable [u64]
+        last_read_buffer: @mutable [u64],
+        saved_slots_buffer: @mutable [u64]
     )
-        requires last_read_buf.length >= |selected|::MAX_SELECTED_VREGS && saved_slots_buf.length >= |selected|::MAX_SELECTED_VREGS && row_index <= rows.length
+        requires last_read_buffer.length >= |selected|::MAX_SELECTED_VREGS
+            && saved_slots_buffer.length >= |selected|::MAX_SELECTED_VREGS
+            && row_index <= rows.length
         terminates by rows.length - row_index
     {
         match row_index < rows.length {
             false -> {},
             true -> {
-                let source_reg: u64 = rows[row_index].argument as u64;
-                let dest_reg: u64 = rows[row_index].parameter as u64;
-                match source_reg < |selected|::MAX_SELECTED_VREGS {
+                let source_register: u64 = rows[row_index].argument as u64;
+                let destination_register: u64 = rows[row_index].parameter as u64;
+                match source_register < |selected|::MAX_SELECTED_VREGS {
                     true -> {
-                        last_read_buf[source_reg] = 0u64;
-                        saved_slots_buf[source_reg] = 0u64;
+                        last_read_buffer[source_register] = 0u64;
+                        saved_slots_buffer[source_register] = 0u64;
                     },
                     false -> {}
                 };
-                match dest_reg < |selected|::MAX_SELECTED_VREGS {
+                match destination_register < |selected|::MAX_SELECTED_VREGS {
                     true -> {
-                        last_read_buf[dest_reg] = 0u64;
-                        saved_slots_buf[dest_reg] = 0u64;
+                        last_read_buffer[destination_register] = 0u64;
+                        saved_slots_buffer[destination_register] = 0u64;
                     },
                     false -> {}
                 };
-                clear_touched_scratch(rows, row_index + 1u64, last_read_buf, saved_slots_buf)
+                clear_touched_scratch(rows, row_index + 1u64, last_read_buffer, saved_slots_buffer)
             }
         };
     }
 
     machine last_reads(
-        rows: @[|ir|::ScalarBinding],
+        rows: @[|abstract_operation_program|::ScalarBinding],
         index: u64,
         limit: u64,
         available: @[bool8],
@@ -376,28 +378,28 @@ machine parallel_copy_with_scratch(
     }
 
     machine copies(
-        rows: @[|ir|::ScalarBinding],
+        rows: @[|abstract_operation_program|::ScalarBinding],
         index: u64,
         next: u64,
         last_read: @[u64],
         saved_slots: @mutable [u64],
-        out: @mutable |selected|::SelectedInstructionProgram,
-        si_functions: @mutable [|selected|::SelectedFunctionEntry],
-        si_blocks: @mutable [|selected|::SelectedBlockEntry],
-        si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-        si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+        output: @mutable |selected|::SelectedInstructionProgram,
+        selected_functions: @mutable [|selected|::SelectedFunctionEntry],
+        selected_blocks: @mutable [|selected|::SelectedBlockEntry],
+        selected_instructions: @mutable [|selected|::SelectedInstructionEntry],
+        selected_terminators: @mutable [|selected|::SelectedTerminatorEntry],
         si_trapping: @mutable [|selected|::TrappingInteger],
-        si_arg_vregs: @mutable [u64],
-        si_arg_param_bits: @mutable [u16]
+        si_argument_virtual_registers: @mutable [u64],
+        si_argument_parameter_bits: @mutable [u16]
     ) -> bool8
         requires last_read.length >= |selected|::MAX_SELECTED_VREGS && saved_slots.length >= |selected|::MAX_SELECTED_VREGS && index <= rows.length
-        requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-        requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-        requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+        requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+        requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+        requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+        requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
         requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-        requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+        requires si_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+        requires si_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
         terminates by rows.length - index
     {
         let outcome: bool8 = match index < rows.length {
@@ -414,14 +416,14 @@ machine parallel_copy_with_scratch(
                             next,
                             last_read,
                             saved_slots,
-                            out,
-                            si_functions,
-                            si_blocks,
-                            si_instructions,
-                            si_terminators,
+                            output,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
                             si_trapping,
-                            si_arg_vregs,
-                            si_arg_param_bits
+                            si_argument_virtual_registers,
+                            si_argument_parameter_bits
                         ),
                     _ -> {
                         let saved: u64 = saved_slots[source];
@@ -432,14 +434,14 @@ machine parallel_copy_with_scratch(
                         match {
                             last_read[destination] <= index -> {
                                 match emit_copy(
-                                        out,
-                                        si_functions,
-                                        si_blocks,
-                                        si_instructions,
-                                        si_terminators,
+                                        output,
+                                        selected_functions,
+                                        selected_blocks,
+                                        selected_instructions,
+                                        selected_terminators,
                                         si_trapping,
-                                        si_arg_vregs,
-                                        si_arg_param_bits,
+                                        si_argument_virtual_registers,
+                                        si_argument_parameter_bits,
                                         from,
                                         destination
                                     ) {
@@ -451,18 +453,18 @@ machine parallel_copy_with_scratch(
                                             next,
                                             last_read,
                                             saved_slots,
-                                            out,
-                                            si_functions,
-                                            si_blocks,
-                                            si_instructions,
-                                            si_terminators,
+                                            output,
+                                            selected_functions,
+                                            selected_blocks,
+                                            selected_instructions,
+                                            selected_terminators,
                                             si_trapping,
-                                            si_arg_vregs,
-                                            si_arg_param_bits
+                                            si_argument_virtual_registers,
+                                            si_argument_parameter_bits
                                         )
                                 }
                             },
-                            next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, destination, next) || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, from, destination) ->
+                            next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(output, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, si_argument_virtual_registers, si_argument_parameter_bits, destination, next) || !emit_copy(output, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, si_argument_virtual_registers, si_argument_parameter_bits, from, destination) ->
                                 false,
                             _ -> {
                                 saved_slots[destination] = next;
@@ -472,14 +474,14 @@ machine parallel_copy_with_scratch(
                                     next + 1,
                                     last_read,
                                     saved_slots,
-                                    out,
-                                    si_functions,
-                                    si_blocks,
-                                    si_instructions,
-                                    si_terminators,
+                                    output,
+                                    selected_functions,
+                                    selected_blocks,
+                                    selected_instructions,
+                                    selected_terminators,
                                     si_trapping,
-                                    si_arg_vregs,
-                                    si_arg_param_bits
+                                    si_argument_virtual_registers,
+                                    si_argument_parameter_bits
                                 )
                             }
                         }
@@ -493,31 +495,31 @@ machine parallel_copy_with_scratch(
 
 machine emit_copy(
     program: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    selected_functions: @mutable [|selected|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     source: u64,
     destination: u64
 ) -> bool8
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
     let at: u64 = program.instruction_count;
-    let outcome: bool8 = match at < si_instructions.length && destination < |selected|::MAX_SELECTED_VREGS && source < |selected|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match at < selected_instructions.length && destination < |selected|::MAX_SELECTED_VREGS && source < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
-            si_instructions[at] = |selected|::SelectedInstructionEntry {
+            selected_instructions[at] = |selected|::SelectedInstructionEntry {
                 opcode: |selected|::SEL_OP_COPY_I64,
-                register_class: |ir|::REG_CLASS_GPR64,
+                register_class: |abstract_operation_program|::REG_CLASS_GPR64,
                 source_left_vreg: source as u16,
                 destination_vreg: (destination) as u16,
                 ..

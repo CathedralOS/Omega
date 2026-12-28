@@ -33,14 +33,14 @@ public machine of_value(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     arguments: @[u64],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     id: u64
 ) -> |ranges|::ScalarInterval {
-    let no_exprs: [|conditions|::Term; 0] = [];
-    matching(body, table, block_rows, block_params, @no_exprs[..], arguments, params, prior, id, false)
+    let no_expressions: [|conditions|::Term; 0] = [];
+    matching(body, table, block_rows, block_parameters, @no_expressions[..], arguments, parameters, prior, id, false)
 }
 
 // Ranges merge at a join. An exact expression must hold at every
@@ -49,20 +49,21 @@ public machine matching(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
-    expr_rows: @[|conditions|::Term],
+    block_parameters: @[|scalar|::ScalarValue],
+    expression_rows: @[|conditions|::Term],
     arguments: @[u64],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     id: u64,
     check_result: bool8
 ) -> |ranges|::ScalarInterval {
-    let known: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, @table.intervals.rows[..], params, prior, id);
+    let known: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, @table.intervals.rows[..], parameters, prior, id);
     let outcome: |ranges|::ScalarInterval = match {
-        known.valid && check_result && !|scalar|::matches_result(table, expr_rows, @body.result_bound, prior, id, known) -> |ranges|::ScalarInterval { .. },
+        known.valid && check_result && !|scalar|::matches_result(table, expression_rows, @body.result_bound, prior, id, known) ->
+            |ranges|::ScalarInterval { .. },
         known.valid || id == 0 || table.param_count == 0 -> known,
         body.first_block > block_rows.length || body.block_count > block_rows.length - body.first_block -> known,
-        _ -> matching_pending(body, table, block_rows, block_params, expr_rows, arguments, params, prior, id, check_result, known)
+        _ -> matching_pending(body, table, block_rows, block_parameters, expression_rows, arguments, parameters, prior, id, check_result, known)
     };
     outcome
 }
@@ -406,7 +407,7 @@ machine excluded(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     target: u64,
     remaining: u64
@@ -421,9 +422,9 @@ machine excluded(
                 index >= block_rows.length -> false,
                 _ -> {
                     let source: |scalar|::ScalarBlock = block_rows[index];
-                    match blocked(table, body, params, prior, source, target) {
+                    match blocked(table, body, parameters, prior, source, target) {
                         true -> true,
-                        false -> excluded(body, table, block_rows, params, prior, source.id, remaining - 1)
+                        false -> excluded(body, table, block_rows, parameters, prior, source.id, remaining - 1)
                     }
                 }
             }
@@ -435,14 +436,14 @@ machine excluded(
 machine blocked(
     table: @|scalar|::ScalarBlocks,
     body: @|scalar|::ScalarBodyResult,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     source: |scalar|::ScalarBlock,
     target: u64
 ) -> bool8 {
     let outcome: bool8 = match source.exit {
         |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
-            let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, @table.intervals.rows[..], params, prior, condition);
+            let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, @table.intervals.rows[..], parameters, prior, condition);
             (when_true.target != target && decided(guard, 1)) || (when_false.target != target && decided(guard, 0))
         },
         _ -> false

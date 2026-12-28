@@ -195,7 +195,7 @@ machine find_duplicate_identifier(
     machine strictly_increasing(
         items: @[u64],
         current: u64,
-        prev: u64
+        previous: u64
     ) -> bool8
         requires current <= items.length
         terminates by (items.length - current) -> |nat|::Nat::Descending
@@ -204,7 +204,7 @@ machine find_duplicate_identifier(
             false -> true,
             true -> {
                 let id: u64 = items[current];
-                match current == 0u64 || id > prev {
+                match current == 0u64 || id > previous {
                     true -> strictly_increasing(items, current + 1u64, id),
                     false -> false
                 }

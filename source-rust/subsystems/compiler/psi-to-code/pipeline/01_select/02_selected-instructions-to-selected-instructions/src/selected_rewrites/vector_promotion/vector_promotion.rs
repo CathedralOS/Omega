@@ -819,20 +819,20 @@ pub(super) enum PtrOrigin {
 }
 
 pub(super) fn collect_block_local_ptrs(
-    insts: &[SelectedInstruction],
+    instructions: &[SelectedInstruction],
     is_local_slot: impl Fn(LocalStorageSlotId) -> bool,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> StampMap<PtrOrigin> {
     let mut ptrs = StampMap::new();
-    for inst in insts {
+    for instruction in instructions {
         // Local-pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
         if let SelectedInstructionKind::FrameAddress {
             slot: FrameStorageSlotId::Local(slot),
             byte_offset,
-        } = &inst.kind
+        } = &instruction.kind
             && is_local_slot(*slot)
         {
-            if let Some(destination) = inst
+            if let Some(destination) = instruction
                 .operands
                 .first()
                 .map(|operand| operand.virtual_register)
@@ -846,22 +846,23 @@ pub(super) fn collect_block_local_ptrs(
                     },
                 );
             }
-        } else if let SelectedInstructionKind::CopyI64 = &inst.kind
-            && inst.operands.len() == 2
+        } else if let SelectedInstructionKind::CopyI64 = &instruction.kind
+            && instruction.operands.len() == 2
         {
-            let destination = inst.operands[1].virtual_register;
+            let destination = instruction.operands[1].virtual_register;
             if !is_multi_def(destination)
-                && let Some(&orig) = ptrs.get(inst.operands[0].virtual_register.0)
+                && let Some(&orig) = ptrs.get(instruction.operands[0].virtual_register.0)
             {
                 ptrs.insert(destination.0, orig);
             }
-        } else if let SelectedInstructionKind::AddressOffset { byte_offset } = &inst.kind
-            && inst.operands.len() == 2
+        } else if let SelectedInstructionKind::AddressOffset { byte_offset } = &instruction.kind
+            && instruction.operands.len() == 2
         {
-            let destination = inst.operands[1].virtual_register;
+            let destination = instruction.operands[1].virtual_register;
             if !is_multi_def(destination)
-                && let Some(PtrOrigin::Local { slot, offset }) =
-                    ptrs.get(inst.operands[0].virtual_register.0).copied()
+                && let Some(PtrOrigin::Local { slot, offset }) = ptrs
+                    .get(instruction.operands[0].virtual_register.0)
+                    .copied()
                 && let Some(sum) = offset.checked_add(*byte_offset)
             {
                 ptrs.insert(destination.0, PtrOrigin::Local { slot, offset: sum });
@@ -931,12 +932,12 @@ pub(super) fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool
     }
 }
 
-pub(super) fn is_unconstrained_coalesce_inst(inst: &SelectedInstruction) -> bool {
-    !inst.provenance.has_any_obligations()
-        && inst.implicit_uses.is_empty()
-        && inst.implicit_defs.is_empty()
-        && inst.clobbers.is_empty()
-        && inst.operands.iter().all(|operand| {
+pub(super) fn is_unconstrained_coalesce_inst(instruction: &SelectedInstruction) -> bool {
+    !instruction.provenance.has_any_obligations()
+        && instruction.implicit_uses.is_empty()
+        && instruction.implicit_defs.is_empty()
+        && instruction.clobbers.is_empty()
+        && instruction.operands.iter().all(|operand| {
             operand.fixed_view.is_none()
                 && operand.tied_to.is_none()
                 && (operand.access == RegisterOperandAccess::Def || !operand.early_clobber)

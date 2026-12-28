@@ -15,16 +15,16 @@ const LEAF_REC: u32 = 2;
 
 /// `Leaf : Π(i : Two). Type 0`, `mk : Π(i : Two). Leaf i`, `Leaf.rec`.
 fn leaf_declarations(arena: &mut TermArena) -> Vec<Declaration> {
-    let two_ty = two(arena);
+    let two_type = two(arena);
     let type0 = type_sort(arena, 0);
-    let leaf_ty = pi(arena, two_ty, type0);
+    let leaf_type = pi(arena, two_type, type0);
     let mk_ty = {
         let head = constant(arena, LEAF, Vec::new());
         let i = variable(arena, 0);
         let ret = apply(arena, head, i);
-        pi(arena, two_ty, ret)
+        pi(arena, two_type, ret)
     };
-    declare_inductive_family(arena, LEAF, 0, 0, leaf_ty, &[mk_ty])
+    declare_inductive_family(arena, LEAF, 0, 0, leaf_type, &[mk_ty])
 }
 
 fn leaf_signature(arena: &mut TermArena) -> Signature {
@@ -43,9 +43,9 @@ fn leaf_mk(arena: &mut TermArena, index: TermHandle) -> TermHandle {
 }
 
 fn zero_position(arena: &mut TermArena) -> TermHandle {
-    let ty = two(arena);
+    let value_type = two(arena);
     let z = two_zero(arena);
-    id(arena, ty, z, z)
+    id(arena, value_type, z, z)
 }
 
 #[test]
@@ -171,8 +171,8 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
     let signature = leaf_signature(&mut arena);
 
     // Γ = a : Two (a = 0).
-    let two_ty = two(&mut arena);
-    let context = Context::empty().with_signature(signature).extend(two_ty);
+    let two_type = two(&mut arena);
+    let context = Context::empty().with_signature(signature).extend(two_type);
     let a = variable(&mut arena, 0);
     let derivation = leaf_mk(&mut arena, a);
     let at_a = leaf_at(&mut arena, a);
@@ -183,22 +183,22 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
         let i = variable(&mut arena, 0);
         let t_dom = leaf_at(&mut arena, i);
         let i1 = variable(&mut arena, 1);
-        let eq = id(&mut arena, two_ty, i1, i1);
+        let eq = id(&mut arena, two_type, i1, i1);
         let sq = squash(&mut arena, eq);
         let bx = boxed(&mut arena, sq);
         let inner = lambda(&mut arena, t_dom, bx);
-        lambda(&mut arena, two_ty, inner)
+        lambda(&mut arena, two_type, inner)
     };
 
     // `m_mk := λ(i : Two). box (sq (refl Two i))`
     let m_mk = {
         let i = variable(&mut arena, 0);
-        let eq = id(&mut arena, two_ty, i, i);
-        let proof = refl(&mut arena, two_ty, i);
+        let eq = id(&mut arena, two_type, i, i);
+        let proof = refl(&mut arena, two_type, i);
         let sq_proof = squash_intro(&mut arena, eq, proof);
         let payload = squash(&mut arena, eq);
         let body = box_intro(&mut arena, payload, sq_proof);
-        lambda(&mut arena, two_ty, body)
+        lambda(&mut arena, two_type, body)
     };
 
     let rec = constant(&mut arena, LEAF_REC, vec![Level::Constant(0)]);
@@ -217,9 +217,9 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
     let before = spent.remaining();
     let normal =
         weak_head_normalize(&mut arena, context.signature(), elimination, &mut spent).unwrap();
-    let eq_a = id(&mut arena, two_ty, a, a);
+    let eq_a = id(&mut arena, two_type, a, a);
     let sq_refl_a = {
-        let proof = refl(&mut arena, two_ty, a);
+        let proof = refl(&mut arena, two_type, a);
         squash_intro(&mut arena, eq_a, proof)
     };
     let expected_normal = {
@@ -234,7 +234,7 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
     let unbox_motive = {
         let domain = boxed(&mut arena, landing);
         let a1 = variable(&mut arena, 1);
-        let eq1 = id(&mut arena, two_ty, a1, a1);
+        let eq1 = id(&mut arena, two_type, a1, a1);
         let body = squash(&mut arena, eq1);
         lambda(&mut arena, domain, body)
     };
@@ -247,14 +247,14 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
     assert!(arena.structurally_equal(normal_unboxed, sq_refl_a));
 
     // A `Strict`-codomain motive is refused by `Leaf.rec`.
-    let strict_motive_ty = {
+    let strict_motive_type = {
         let i = variable(&mut arena, 0);
         let t_dom = leaf_at(&mut arena, i);
         let strict0 = strict_sort(&mut arena, 0);
         let inner = pi(&mut arena, t_dom, strict0);
-        pi(&mut arena, two_ty, inner)
+        pi(&mut arena, two_type, inner)
     };
-    let strict_ctx = context.extend(strict_motive_ty);
+    let strict_ctx = context.extend(strict_motive_type);
     let q_s = variable(&mut arena, 0);
     let refused = apply(&mut arena, rec, q_s);
     assert_type_mismatch(&mut arena, &strict_ctx, refused, &mut budget());
@@ -264,16 +264,16 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
 fn a_family_description_cannot_be_non_positive() {
     let mut arena = TermArena::new();
     let type0 = type_sort(&mut arena, 0);
-    let two_ty = two(&mut arena);
+    let two_type = two(&mut arena);
 
     // Negative self-reference: `Bad : Type 0`, `mk : Π(_ : Π(_ : Bad). Two). Bad`
     // is rejected by the kernel's strict-positivity check.
     let bad_head = constant(&mut arena, 0, Vec::new());
-    let neg_dom = pi(&mut arena, bad_head, two_ty);
+    let neg_dom = pi(&mut arena, bad_head, two_type);
     let bad_ctor = pi(&mut arena, neg_dom, bad_head);
     let bad_decls = declare_inductive_family(&mut arena, 0, 0, 0, type0, &[bad_ctor]);
-    let err = check_signature(&mut arena, &bad_decls, &mut budget()).unwrap_err();
-    assert!(matches!(err, CoreError::NonStrictlyPositiveOccurrence));
+    let error = check_signature(&mut arena, &bad_decls, &mut budget()).unwrap_err();
+    assert!(matches!(error, CoreError::NonStrictlyPositiveOccurrence));
 
     // Control: a *completed* inductive `Done : Type 0` embedded negatively
     // inside a later inductive `Wrap : Type 0` (`mk : Π(_ : Π(_ : Done). Two). Wrap`)
@@ -281,8 +281,8 @@ fn a_family_description_cannot_be_non_positive() {
     let mut control_decls = leaf_declarations(&mut arena); // 0..=2
     let wrap_base = control_decls.len() as u32;
     let z = two_zero(&mut arena);
-    let done_ty = leaf_at(&mut arena, z);
-    let fn_dom = pi(&mut arena, done_ty, two_ty);
+    let done_type = leaf_at(&mut arena, z);
+    let fn_dom = pi(&mut arena, done_type, two_type);
     let wrap_head = constant(&mut arena, wrap_base, Vec::new());
     let wrap_ctor = pi(&mut arena, fn_dom, wrap_head);
     control_decls.extend(declare_inductive_family(

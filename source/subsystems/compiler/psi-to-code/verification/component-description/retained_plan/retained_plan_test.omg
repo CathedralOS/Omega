@@ -1,4 +1,4 @@
-use retained_plan.omg as rp;
+use retained_plan.omg;
 
 public trait RetainedPlanTests {
     machine run()
@@ -16,12 +16,12 @@ public machine run_retained_plan_test<const Test: RetainedPlanTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> pass(),
         _ -> fail()
     }
@@ -40,13 +40,13 @@ machine require_true(
 }
 
 machine valid_header(
-) -> |rp|::ProviderPlanHeader {
-    |rp|::ProviderPlanHeader {
+) -> |retained_plan|::ProviderPlanHeader {
+    |retained_plan|::ProviderPlanHeader {
         bytes_len: 1024,
         cursor_end: 1024,
         actual_commitment: 999111,
         expected_commitment: 999111,
-        domain_tag: |rp|::PROVIDER_PLAN_DOMAIN_TAG,
+        domain_tag: |retained_plan|::PROVIDER_PLAN_DOMAIN_TAG,
         provider_id: 42,
         target_id: 7,
         has_provider_package: 1,
@@ -61,8 +61,8 @@ public machine test_valid_plan_and_checked_adapter_extraction()
     crashes? Trap
     reaches none
 {
-    mutable methods: [|rp|::MethodSchema; 16];
-    methods[0] = |rp|::MethodSchema {
+    mutable methods: [|retained_plan|::MethodSchema; 16];
+    methods[0] = |retained_plan|::MethodSchema {
         name_id: 10,
         requirement_id: 100,
         parameter_count: 2,
@@ -80,7 +80,7 @@ public machine test_valid_plan_and_checked_adapter_extraction()
         calling_app_start: 0,
         calling_app_count: 1
     };
-    methods[1] = |rp|::MethodSchema {
+    methods[1] = |retained_plan|::MethodSchema {
         name_id: 20,
         requirement_id: 200,
         parameter_count: 1,
@@ -99,43 +99,43 @@ public machine test_valid_plan_and_checked_adapter_extraction()
         calling_app_count: 0
     };
 
-    mutable entry_claims: [|rp|::EntryClaim; 16];
-    entry_claims[0] = |rp|::EntryClaim { position: 0, carrier_id: 11, domain_id: 1, carry_valid: 1 };
-    entry_claims[1] = |rp|::EntryClaim { position: 1, carrier_id: 12, domain_id: 1, carry_valid: 1 };
+    mutable entry_claims: [|retained_plan|::EntryClaim; 16];
+    entry_claims[0] = |retained_plan|::EntryClaim { position: 0, carrier_id: 11, domain_id: 1, carry_valid: 1 };
+    entry_claims[1] = |retained_plan|::EntryClaim { position: 1, carrier_id: 12, domain_id: 1, carry_valid: 1 };
 
-    mutable result_claims: [|rp|::ResultClaim; 16];
-    result_claims[0] = |rp|::ResultClaim { domain_id: 5, carry_valid: 1 };
+    mutable result_claims: [|retained_plan|::ResultClaim; 16];
+    result_claims[0] = |retained_plan|::ResultClaim { domain_id: 5, carry_valid: 1 };
 
-    mutable memberships: [|rp|::DomainMembership; 16];
-    memberships[0] = |rp|::DomainMembership {
-        subject_kind: |rp|::SUBJECT_NORMAL_RESULT,
+    mutable memberships: [|retained_plan|::DomainMembership; 16];
+    memberships[0] = |retained_plan|::DomainMembership {
+        subject_kind: |retained_plan|::SUBJECT_NORMAL_RESULT,
         subject_index: 0,
         path_hash: 1,
         domain_id: 5
     };
-    memberships[1] = |rp|::DomainMembership {
-        subject_kind: |rp|::SUBJECT_INPUT,
+    memberships[1] = |retained_plan|::DomainMembership {
+        subject_kind: |retained_plan|::SUBJECT_INPUT,
         subject_index: 1,
         path_hash: 2,
         domain_id: 6
     };
 
-    mutable invocations: [|rp|::SyncInvocation; 16];
-    invocations[0] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_PARAMETER,
+    mutable invocations: [|retained_plan|::SyncInvocation; 16];
+    invocations[0] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_PARAMETER,
         parameter_index: 0,
         service_id: 0,
         path_hash: 0
     };
-    invocations[1] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_SERVICE,
+    invocations[1] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_SERVICE,
         parameter_index: 0,
         service_id: 88,
         path_hash: 0
     };
 
-    mutable premises: [|rp|::ProgressPremise; 16];
-    premises[0] = |rp|::ProgressPremise {
+    mutable premises: [|retained_plan|::ProgressPremise; 16];
+    premises[0] = |retained_plan|::ProgressPremise {
         profile_id: 30,
         subject_tag: 1,
         parameter: 0,
@@ -143,8 +143,8 @@ public machine test_valid_plan_and_checked_adapter_extraction()
         routes_ordered: 1
     };
 
-    mutable apps: [|rp|::CallingApplication; 16];
-    apps[0] = |rp|::CallingApplication {
+    mutable apps: [|retained_plan|::CallingApplication; 16];
+    apps[0] = |retained_plan|::CallingApplication {
         actual_requirement: 100,
         declaring_application: 300,
         operands_hash: 9,
@@ -154,29 +154,29 @@ public machine test_valid_plan_and_checked_adapter_extraction()
         commitment_nonzero: 1
     };
 
-    mutable rows: [|rp|::RawProviderRow; 16];
-    rows[0] = |rp|::RawProviderRow {
+    mutable rows: [|retained_plan|::RawProviderRow; 16];
+    rows[0] = |retained_plan|::RawProviderRow {
         name_id: 10,
         requirement_id: 101,
         declared_requirement_id: 100,
         has_calling_signature: 1,
         calling_signature: 77,
         partition_hash: 1,
-        binding_tag: |rp|::BINDING_EVALUATED,
+        binding_tag: |retained_plan|::BINDING_EVALUATED,
         evaluated_subtag: 2,
         evaluated_commitment_len: 32,
         adapter_machine_id: 0,
         has_adapter_package: 0,
         adapter_package_id: 0
     };
-    rows[1] = |rp|::RawProviderRow {
+    rows[1] = |retained_plan|::RawProviderRow {
         name_id: 20,
         requirement_id: 200,
         declared_requirement_id: 200,
         has_calling_signature: 0,
         calling_signature: 0,
         partition_hash: 1,
-        binding_tag: |rp|::BINDING_CHECKED_ADAPTER,
+        binding_tag: |retained_plan|::BINDING_CHECKED_ADAPTER,
         evaluated_subtag: 0,
         evaluated_commitment_len: 0,
         adapter_machine_id: 900,
@@ -184,10 +184,10 @@ public machine test_valid_plan_and_checked_adapter_extraction()
         adapter_package_id: 901
     };
 
-    mutable out_rows: [|rp|::RetainedPlanRow; 2];
+    mutable output_rows: [|retained_plan|::RetainedPlanRow; 2];
     mutable covered: [u8; 2];
     mutable slots: [u64; 1];
-    let outcome: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let outcome: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -205,25 +205,25 @@ public machine test_valid_plan_and_checked_adapter_extraction()
         1,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(outcome.status == |rp|::STATUS_OK);
+    require_true(outcome.status == |retained_plan|::STATUS_OK);
     require_true(outcome.provider_id == 42);
     require_true(outcome.target_id == 7);
     require_true(outcome.row_count == 2);
-    require_true(out_rows[0].requirement_id == 101);
-    require_true(out_rows[0].declared_requirement_id == 100);
-    require_true(out_rows[0].calling_signature == 77);
-    require_true(out_rows[0].has_checked_adapter == 0);
-    require_true(out_rows[1].has_checked_adapter == 1);
-    require_true(out_rows[1].adapter_machine_id == 900);
-    require_true(out_rows[1].adapter_package_id == 901);
+    require_true(output_rows[0].requirement_id == 101);
+    require_true(output_rows[0].declared_requirement_id == 100);
+    require_true(output_rows[0].calling_signature == 77);
+    require_true(output_rows[0].has_checked_adapter == 0);
+    require_true(output_rows[1].has_checked_adapter == 1);
+    require_true(output_rows[1].adapter_machine_id == 900);
+    require_true(output_rows[1].adapter_package_id == 901);
 
-    require_true(|rp|::binary_search_method_unbounded(@methods[..], 2, 10, 100) == 0);
-    require_true(|rp|::binary_search_method_unbounded(@methods[..], 2, 20, 200) == 1);
-    require_true(|rp|::binary_search_method_unbounded(@methods[..], 2, 15, 150) == 2);
+    require_true(|retained_plan|::binary_search_method_unbounded(@methods[..], 2, 10, 100) == 0);
+    require_true(|retained_plan|::binary_search_method_unbounded(@methods[..], 2, 20, 200) == 1);
+    require_true(|retained_plan|::binary_search_method_unbounded(@methods[..], 2, 15, 150) == 2);
 }
 
 public machine test_refusals_for_tampering_and_schema_violations()
@@ -231,7 +231,7 @@ public machine test_refusals_for_tampering_and_schema_violations()
     crashes? Trap
     reaches none
 {
-    mutable methods: [|rp|::MethodSchema; 16];
+    mutable methods: [|retained_plan|::MethodSchema; 16];
     methods[0].name_id = 10;
     methods[0].requirement_id = 100;
     methods[0].parameter_count = 1;
@@ -239,29 +239,29 @@ public machine test_refusals_for_tampering_and_schema_violations()
     methods[1].requirement_id = 200;
     methods[1].parameter_count = 1;
 
-    mutable ec: [|rp|::EntryClaim; 16];
-    mutable rc: [|rp|::ResultClaim; 16];
-    mutable ms: [|rp|::DomainMembership; 16];
-    mutable iv: [|rp|::SyncInvocation; 16];
-    mutable pr: [|rp|::ProgressPremise; 16];
-    mutable ca: [|rp|::CallingApplication; 16];
+    mutable ec: [|retained_plan|::EntryClaim; 16];
+    mutable rc: [|retained_plan|::ResultClaim; 16];
+    mutable ms: [|retained_plan|::DomainMembership; 16];
+    mutable iv: [|retained_plan|::SyncInvocation; 16];
+    mutable pr: [|retained_plan|::ProgressPremise; 16];
+    mutable ca: [|retained_plan|::CallingApplication; 16];
 
-    mutable rows: [|rp|::RawProviderRow; 16];
+    mutable rows: [|retained_plan|::RawProviderRow; 16];
     rows[0].name_id = 10;
     rows[0].requirement_id = 100;
     rows[0].declared_requirement_id = 100;
     rows[0].partition_hash = 1;
-    rows[0].binding_tag = |rp|::BINDING_SCALAR;
+    rows[0].binding_tag = |retained_plan|::BINDING_SCALAR;
 
-    mutable out_rows: [|rp|::RetainedPlanRow; 16];
+    mutable output_rows: [|retained_plan|::RetainedPlanRow; 16];
     mutable covered: [u8; 16];
     mutable slots: [u64; 1];
 
     // 1. Over-budget / commitment mismatch refused.
-    mutable bad_hdr: |rp|::ProviderPlanHeader = valid_header();
-    bad_hdr.bytes_len = |rp|::MAX_BYTES + 1;
-    let second_value: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
-        bad_hdr,
+    mutable bad_header: |retained_plan|::ProviderPlanHeader = valid_header();
+    bad_header.bytes_len = |retained_plan|::MAX_BYTES + 1;
+    let second_provider_plan_summary: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
+        bad_header,
         @methods[..],
         2,
         @ec[..],
@@ -278,14 +278,14 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         1,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(second_value.status == |rp|::ERR_COMMITMENT_OR_BOUNDS);
+    require_true(second_provider_plan_summary.status == |retained_plan|::ERR_COMMITMENT_OR_BOUNDS);
 
     // 2. Missing coverage of method[1] refused.
-    let r2: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let provider_plan_input_unbounded_result_2: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -303,19 +303,19 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         1,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(r2.status == |rp|::ERR_INCOMPLETE_SCHEMA_COVERAGE);
+    require_true(provider_plan_input_unbounded_result_2.status == |retained_plan|::ERR_INCOMPLETE_SCHEMA_COVERAGE);
 
     // 3. Retired binding tag refused.
     rows[1].name_id = 20;
     rows[1].requirement_id = 200;
     rows[1].declared_requirement_id = 200;
     rows[1].partition_hash = 1;
-    rows[1].binding_tag = |rp|::BINDING_RETIRED;
-    let r3: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    rows[1].binding_tag = |retained_plan|::BINDING_RETIRED;
+    let provider_plan_input_unbounded_result_3: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -333,13 +333,13 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(r3.status == |rp|::ERR_RETIRED_BINDING_TAG);
-    rows[1].binding_tag = |rp|::BINDING_INDEXED;
-    let retired_indexed: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    require_true(provider_plan_input_unbounded_result_3.status == |retained_plan|::ERR_RETIRED_BINDING_TAG);
+    rows[1].binding_tag = |retained_plan|::BINDING_INDEXED;
+    let retired_indexed: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -357,13 +357,13 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(retired_indexed.status == |rp|::ERR_RETIRED_BINDING_TAG);
-    rows[1].binding_tag = |rp|::BINDING_IMPORT_A;
-    let retired_import_a: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    require_true(retired_indexed.status == |retained_plan|::ERR_RETIRED_BINDING_TAG);
+    rows[1].binding_tag = |retained_plan|::BINDING_IMPORT_A;
+    let retired_import_a: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -381,13 +381,13 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(retired_import_a.status == |rp|::ERR_RETIRED_BINDING_TAG);
-    rows[1].binding_tag = |rp|::BINDING_IMPORT_B;
-    let retired_import_b: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    require_true(retired_import_a.status == |retained_plan|::ERR_RETIRED_BINDING_TAG);
+    rows[1].binding_tag = |retained_plan|::BINDING_IMPORT_B;
+    let retired_import_b: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -405,17 +405,17 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(retired_import_b.status == |rp|::ERR_RETIRED_BINDING_TAG);
+    require_true(retired_import_b.status == |retained_plan|::ERR_RETIRED_BINDING_TAG);
 
     // 4. Closed provider row without calling signature refused.
-    rows[1].binding_tag = |rp|::BINDING_CHECKED_ADAPTER;
+    rows[1].binding_tag = |retained_plan|::BINDING_CHECKED_ADAPTER;
     rows[1].requirement_id = 201;
     rows[1].adapter_machine_id = 77;
-    let r4: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let provider_plan_input_unbounded_result_4: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -433,18 +433,18 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(r4.status == |rp|::ERR_CLOSED_ROW_CALLING_APP);
+    require_true(provider_plan_input_unbounded_result_4.status == |retained_plan|::ERR_CLOSED_ROW_CALLING_APP);
 
     // 5. Trailing bytes refused.
     rows[1].requirement_id = 200;
-    mutable trail_hdr: |rp|::ProviderPlanHeader = valid_header();
-    trail_hdr.cursor_end = 1020;
-    let r5: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
-        trail_hdr,
+    mutable trail_header: |retained_plan|::ProviderPlanHeader = valid_header();
+    trail_header.cursor_end = 1020;
+    let provider_plan_input_unbounded_result_5: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
+        trail_header,
         @methods[..],
         2,
         @ec[..],
@@ -461,16 +461,16 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(r5.status == |rp|::ERR_TRAILING_BYTES);
+    require_true(provider_plan_input_unbounded_result_5.status == |retained_plan|::ERR_TRAILING_BYTES);
 
     // 6. Non-0/1 boolean tags in header, method schema, claims, premises, and calling apps refused.
-    mutable bad_pkg_flag: |rp|::ProviderPlanHeader = valid_header();
+    mutable bad_pkg_flag: |retained_plan|::ProviderPlanHeader = valid_header();
     bad_pkg_flag.has_provider_package = 2;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         bad_pkg_flag,
         @methods[..],
         2,
@@ -488,14 +488,14 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_UNKNOWN_SCHEMA);
-    mutable bad_orig_flag: |rp|::ProviderPlanHeader = valid_header();
-    bad_orig_flag.has_origin_package = 2;
-    require_true(|rp|::read_provider_plan_input_unbounded(
-        bad_orig_flag,
+    ).status == |retained_plan|::ERR_UNKNOWN_SCHEMA);
+    mutable bad_original_flag: |retained_plan|::ProviderPlanHeader = valid_header();
+    bad_original_flag.has_origin_package = 2;
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
+        bad_original_flag,
         @methods[..],
         2,
         @ec[..],
@@ -512,13 +512,13 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_UNKNOWN_SCHEMA);
+    ).status == |retained_plan|::ERR_UNKNOWN_SCHEMA);
 
     methods[0].has_result = 2;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -536,15 +536,15 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_METHOD_ORDER_OR_DUP);
+    ).status == |retained_plan|::ERR_METHOD_ORDER_OR_DUP);
     methods[0].has_result = 0;
 
     methods[0].claim_count = 1;
-    ec[0] = |rp|::EntryClaim { position: 0, carrier_id: 1, domain_id: 1, carry_valid: 2 };
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    ec[0] = |retained_plan|::EntryClaim { position: 0, carrier_id: 1, domain_id: 1, carry_valid: 2 };
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -562,15 +562,15 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_ENTRY_CLAIM_ORDER);
+    ).status == |retained_plan|::ERR_ENTRY_CLAIM_ORDER);
     methods[0].claim_count = 0;
 
     methods[0].result_claim_count = 1;
-    rc[0] = |rp|::ResultClaim { domain_id: 1, carry_valid: 2 };
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    rc[0] = |retained_plan|::ResultClaim { domain_id: 1, carry_valid: 2 };
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -588,21 +588,21 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_RESULT_CLAIM_ORDER);
+    ).status == |retained_plan|::ERR_RESULT_CLAIM_ORDER);
     methods[0].result_claim_count = 0;
 
     methods[0].premise_count = 1;
-    pr[0] = |rp|::ProgressPremise {
+    pr[0] = |retained_plan|::ProgressPremise {
         profile_id: 1,
         subject_tag: 1,
         parameter: 0,
         projections_hash: 1,
         routes_ordered: 2
     };
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -620,14 +620,14 @@ public machine test_refusals_for_tampering_and_schema_violations()
         0,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_PROGRESS_PREMISE_ORDER);
+    ).status == |retained_plan|::ERR_PROGRESS_PREMISE_ORDER);
     methods[0].premise_count = 0;
 
     methods[0].calling_app_count = 1;
-    ca[0] = |rp|::CallingApplication {
+    ca[0] = |retained_plan|::CallingApplication {
         actual_requirement: 100,
         declaring_application: 1,
         operands_hash: 1,
@@ -636,7 +636,7 @@ public machine test_refusals_for_tampering_and_schema_violations()
         commitment_len: 32,
         commitment_nonzero: 1
     };
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -654,13 +654,13 @@ public machine test_refusals_for_tampering_and_schema_violations()
         1,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_CALLING_APP_INVALID);
+    ).status == |retained_plan|::ERR_CALLING_APP_INVALID);
     ca[0].operands_valid = 1;
     ca[0].commitment_nonzero = 2;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -678,20 +678,20 @@ public machine test_refusals_for_tampering_and_schema_violations()
         1,
         @rows[..],
         2,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable slots[..0]
-    ).status == |rp|::ERR_CALLING_APP_INVALID);
+    ).status == |retained_plan|::ERR_CALLING_APP_INVALID);
 }
 
 machine init_unbounded_methods_48(
-    methods: @mutable [|rp|::MethodSchema],
-    ec: @mutable [|rp|::EntryClaim],
-    rc: @mutable [|rp|::ResultClaim],
-    ms: @mutable [|rp|::DomainMembership],
-    iv: @mutable [|rp|::SyncInvocation],
-    pr: @mutable [|rp|::ProgressPremise],
-    ca: @mutable [|rp|::CallingApplication],
+    methods: @mutable [|retained_plan|::MethodSchema],
+    ec: @mutable [|retained_plan|::EntryClaim],
+    rc: @mutable [|retained_plan|::ResultClaim],
+    ms: @mutable [|retained_plan|::DomainMembership],
+    iv: @mutable [|retained_plan|::SyncInvocation],
+    pr: @mutable [|retained_plan|::ProgressPremise],
+    ca: @mutable [|retained_plan|::CallingApplication],
     index: u64
 )
     requires methods.length == 48
@@ -708,7 +708,7 @@ machine init_unbounded_methods_48(
         true -> {
             let name_id: u64 = 1000 + index * 10;
             let req_id: u64 = 50000 + (47 - index) * 17;
-            methods[index] = |rp|::MethodSchema {
+            methods[index] = |retained_plan|::MethodSchema {
                 name_id: name_id,
                 requirement_id: req_id,
                 parameter_count: 2,
@@ -726,33 +726,33 @@ machine init_unbounded_methods_48(
                 calling_app_start: index,
                 calling_app_count: 1
             };
-            ec[index] = |rp|::EntryClaim {
+            ec[index] = |retained_plan|::EntryClaim {
                 position: 0,
                 carrier_id: 10 + index,
                 domain_id: 20 + index,
                 carry_valid: 1
             };
-            rc[index] = |rp|::ResultClaim { domain_id: 30 + index, carry_valid: 1 };
-            ms[index] = |rp|::DomainMembership {
-                subject_kind: |rp|::SUBJECT_NORMAL_RESULT,
+            rc[index] = |retained_plan|::ResultClaim { domain_id: 30 + index, carry_valid: 1 };
+            ms[index] = |retained_plan|::DomainMembership {
+                subject_kind: |retained_plan|::SUBJECT_NORMAL_RESULT,
                 subject_index: 0,
                 path_hash: 100 + index,
                 domain_id: 40 + index
             };
-            iv[index] = |rp|::SyncInvocation {
-                kind: |rp|::INVOCATION_PARAMETER,
+            iv[index] = |retained_plan|::SyncInvocation {
+                kind: |retained_plan|::INVOCATION_PARAMETER,
                 parameter_index: 1,
                 service_id: 0,
                 path_hash: 0
             };
-            pr[index] = |rp|::ProgressPremise {
+            pr[index] = |retained_plan|::ProgressPremise {
                 profile_id: 1,
                 subject_tag: 1,
                 parameter: 0,
                 projections_hash: 200 + index,
                 routes_ordered: 1
             };
-            ca[index] = |rp|::CallingApplication {
+            ca[index] = |retained_plan|::CallingApplication {
                 actual_requirement: req_id,
                 declaring_application: 300 + index,
                 operands_hash: 400 + index,
@@ -768,8 +768,8 @@ machine init_unbounded_methods_48(
 }
 
 machine init_unbounded_rows_64(
-    methods: @[|rp|::MethodSchema],
-    rows: @mutable [|rp|::RawProviderRow],
+    methods: @[|retained_plan|::MethodSchema],
+    rows: @mutable [|retained_plan|::RawProviderRow],
     m_i: u64
 )
     requires methods.length == 48 && rows.length == 64 && m_i <= 48
@@ -777,15 +777,15 @@ machine init_unbounded_rows_64(
 {
     match m_i < 48 {
         true -> {
-            let mask: |rp|::MethodSchema = methods[m_i];
+            let mask: |retained_plan|::MethodSchema = methods[m_i];
             let base_tag: u64 = match m_i % 4 {
-                0 -> |rp|::BINDING_EVALUATED,
-                1 -> |rp|::BINDING_SCALAR,
-                2 -> |rp|::BINDING_NAMED,
-                _ -> |rp|::BINDING_CHECKED_ADAPTER
+                0 -> |retained_plan|::BINDING_EVALUATED,
+                1 -> |retained_plan|::BINDING_SCALAR,
+                2 -> |retained_plan|::BINDING_NAMED,
+                _ -> |retained_plan|::BINDING_CHECKED_ADAPTER
             };
-            let is_adapter: bool8 = base_tag == |rp|::BINDING_CHECKED_ADAPTER;
-            let base_row: |rp|::RawProviderRow = |rp|::RawProviderRow {
+            let is_adapter: bool8 = base_tag == |retained_plan|::BINDING_CHECKED_ADAPTER;
+            let base_row: |retained_plan|::RawProviderRow = |retained_plan|::RawProviderRow {
                 name_id: mask.name_id,
                 requirement_id: mask.requirement_id,
                 declared_requirement_id: mask.requirement_id,
@@ -812,7 +812,7 @@ machine init_unbounded_rows_64(
                 true -> {
                     let r_i: u64 = m_i * 2;
                     rows[r_i] = base_row;
-                    rows[r_i + 1] = |rp|::RawProviderRow {
+                    rows[r_i + 1] = |retained_plan|::RawProviderRow {
                         name_id: mask.name_id,
                         requirement_id: 90000 + m_i * 13,
                         declared_requirement_id: mask.requirement_id,
@@ -820,8 +820,8 @@ machine init_unbounded_rows_64(
                         calling_signature: 700 + m_i,
                         partition_hash: 2,
                         binding_tag: match m_i % 2 == 0 {
-                            true -> |rp|::BINDING_SCALAR,
-                            _ -> |rp|::BINDING_EVALUATED
+                            true -> |retained_plan|::BINDING_SCALAR,
+                            _ -> |retained_plan|::BINDING_EVALUATED
                         },
                         evaluated_subtag: 1,
                         evaluated_commitment_len: 32,
@@ -846,29 +846,29 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
     crashes? Trap
     reaches none
 {
-    mutable methods: [|rp|::MethodSchema; 48];
-    mutable ec: [|rp|::EntryClaim; 48];
-    mutable rc: [|rp|::ResultClaim; 48];
-    mutable ms: [|rp|::DomainMembership; 48];
-    mutable iv: [|rp|::SyncInvocation; 48];
-    mutable pr: [|rp|::ProgressPremise; 48];
-    mutable ca: [|rp|::CallingApplication; 48];
+    mutable methods: [|retained_plan|::MethodSchema; 48];
+    mutable ec: [|retained_plan|::EntryClaim; 48];
+    mutable rc: [|retained_plan|::ResultClaim; 48];
+    mutable ms: [|retained_plan|::DomainMembership; 48];
+    mutable iv: [|retained_plan|::SyncInvocation; 48];
+    mutable pr: [|retained_plan|::ProgressPremise; 48];
+    mutable ca: [|retained_plan|::CallingApplication; 48];
     init_unbounded_methods_48(@mutable methods[..], @mutable ec[..], @mutable rc[..], @mutable ms[..], @mutable iv[..], @mutable pr[..], @mutable ca[..], 0);
 
-    mutable raw_rows: [|rp|::RawProviderRow; 64];
+    mutable raw_rows: [|retained_plan|::RawProviderRow; 64];
     init_unbounded_rows_64(@methods[..], @mutable raw_rows[..], 0);
 
     // 1. Unbounded binary search exceeds MAX_METHODS=16 (found at index 0, 23, 47; absent returns 48)
-    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, methods[0].name_id, methods[0].requirement_id) == 0);
-    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, methods[23].name_id, methods[23].requirement_id) == 23);
-    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, methods[47].name_id, methods[47].requirement_id) == 47);
-    require_true(|rp|::binary_search_method_unbounded(@methods[..], 48, 999999, 1) == 48);
+    require_true(|retained_plan|::binary_search_method_unbounded(@methods[..], 48, methods[0].name_id, methods[0].requirement_id) == 0);
+    require_true(|retained_plan|::binary_search_method_unbounded(@methods[..], 48, methods[23].name_id, methods[23].requirement_id) == 23);
+    require_true(|retained_plan|::binary_search_method_unbounded(@methods[..], 48, methods[47].name_id, methods[47].requirement_id) == 47);
+    require_true(|retained_plan|::binary_search_method_unbounded(@methods[..], 48, 999999, 1) == 48);
 
     // 2. Small linear mode (<= 8 methods & rows) uses zero req_slots_scratch
-    mutable small_out: [|rp|::RetainedPlanRow; 8];
+    mutable small_output: [|retained_plan|::RetainedPlanRow; 8];
     mutable small_cov: [u8; 4];
     mutable empty_slots: [u64; 0];
-    let small_res: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let small_res: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         4,
@@ -886,19 +886,19 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @raw_rows[..],
         8,
-        @mutable small_out[..],
+        @mutable small_output[..],
         @mutable small_cov[..],
         @mutable empty_slots[..]
     );
-    require_true(small_res.status == |rp|::STATUS_OK && small_res.row_count == 8);
-    require_true(small_out[6].has_checked_adapter == 1 && small_out[6].adapter_machine_id == 8003 && small_out[6].adapter_package_id == 9003);
-    require_true(small_out[7].has_calling_signature == 1 && small_out[7].calling_signature == 703);
+    require_true(small_res.status == |retained_plan|::STATUS_OK && small_res.row_count == 8);
+    require_true(small_output[6].has_checked_adapter == 1 && small_output[6].adapter_machine_id == 8003 && small_output[6].adapter_package_id == 9003);
+    require_true(small_output[7].has_calling_signature == 1 && small_output[7].calling_signature == 703);
 
     // 3. Large open-addressed mode: 48 methods (3x MAX_METHODS) and 64 rows (4x MAX_PLAN_ROWS)
-    mutable out_rows: [|rp|::RetainedPlanRow; 64];
+    mutable output_rows: [|retained_plan|::RetainedPlanRow; 64];
     mutable covered: [u8; 48];
     mutable req_slots: [u64; 129];
-    let large_res: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let large_res: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         48,
@@ -916,21 +916,22 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @raw_rows[..],
         64,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable req_slots[..]
     );
-    require_true(large_res.status == |rp|::STATUS_OK && large_res.provider_id == 42 && large_res.target_id == 7 && large_res.row_count == 64);
+    require_true(large_res.status == |retained_plan|::STATUS_OK && large_res.provider_id == 42 && large_res.target_id == 7 && large_res.row_count == 64);
     // Method 47 -> row 63 (BINDING_CHECKED_ADAPTER, 47 % 8 == 7 != 3 -> no package)
-    require_true(out_rows[63].has_checked_adapter == 1 && out_rows[63].adapter_machine_id == 8047 && out_rows[63].has_adapter_package == 0);
+    require_true(output_rows[63].has_checked_adapter == 1 && output_rows[63].adapter_machine_id == 8047 && output_rows[63].has_adapter_package == 0);
     // Method 43 -> row 59 (BINDING_CHECKED_ADAPTER, 43 % 8 == 3 -> package 9043)
-    require_true(out_rows[59].has_checked_adapter == 1 && out_rows[59].adapter_machine_id == 8043 && out_rows[59].has_adapter_package == 1 && out_rows[59].adapter_package_id == 9043);
+    require_true(output_rows[59].has_checked_adapter == 1 && output_rows[59].adapter_machine_id == 8043 && output_rows[59].has_adapter_package == 1
+        && output_rows[59].adapter_package_id == 9043);
 
     // 4. Fail-closed twins
     // 4a. Duplicate method requirement caught by open-addressed table
-    mutable dup_methods: [|rp|::MethodSchema; 48] = methods;
+    mutable dup_methods: [|retained_plan|::MethodSchema; 48] = methods;
     dup_methods[40].requirement_id = dup_methods[5].requirement_id;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @dup_methods[..],
         48,
@@ -948,15 +949,15 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @raw_rows[..],
         64,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable req_slots[..]
-    ).status == |rp|::ERR_METHOD_ORDER_OR_DUP);
+    ).status == |retained_plan|::ERR_METHOD_ORDER_OR_DUP);
 
     // 4b. Duplicate row requirement caught by open-addressed table
-    mutable dup_rows: [|rp|::RawProviderRow; 64] = raw_rows;
+    mutable dup_rows: [|retained_plan|::RawProviderRow; 64] = raw_rows;
     dup_rows[55].requirement_id = dup_rows[10].requirement_id;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         48,
@@ -974,13 +975,13 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @dup_rows[..],
         64,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable req_slots[..]
-    ).status == |rp|::ERR_ROW_ORDER_OR_SCHEMA);
+    ).status == |retained_plan|::ERR_ROW_ORDER_OR_SCHEMA);
 
     // 4c. Incomplete schema coverage (63 rows omits method 47)
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         48,
@@ -998,15 +999,15 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @raw_rows[..],
         63,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable req_slots[..]
-    ).status == |rp|::ERR_INCOMPLETE_SCHEMA_COVERAGE);
+    ).status == |retained_plan|::ERR_INCOMPLETE_SCHEMA_COVERAGE);
 
     // 4d. Closed row with BINDING_NAMED refused
-    mutable bad_closed_rows: [|rp|::RawProviderRow; 64] = raw_rows;
-    bad_closed_rows[1].binding_tag = |rp|::BINDING_NAMED;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    mutable bad_closed_rows: [|retained_plan|::RawProviderRow; 64] = raw_rows;
+    bad_closed_rows[1].binding_tag = |retained_plan|::BINDING_NAMED;
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         48,
@@ -1024,14 +1025,14 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @bad_closed_rows[..],
         64,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable req_slots[..]
-    ).status == |rp|::ERR_CLOSED_ROW_CALLING_APP);
+    ).status == |retained_plan|::ERR_CLOSED_ROW_CALLING_APP);
 
     // 4e. Undersized out_rows, covered_scratch, and req_slots_scratch -> ERR_CAPACITY
-    mutable small_out_63: [|rp|::RetainedPlanRow; 63];
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    mutable small_out_63: [|retained_plan|::RetainedPlanRow; 63];
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         48,
@@ -1052,10 +1053,10 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         @mutable small_out_63[..],
         @mutable covered[..],
         @mutable req_slots[..]
-    ).status == |rp|::ERR_CAPACITY);
+    ).status == |retained_plan|::ERR_CAPACITY);
 
     mutable small_cov_47: [u8; 47];
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         48,
@@ -1073,13 +1074,13 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @raw_rows[..],
         64,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable small_cov_47[..],
         @mutable req_slots[..]
-    ).status == |rp|::ERR_CAPACITY);
+    ).status == |retained_plan|::ERR_CAPACITY);
 
     mutable small_slots_128: [u64; 128];
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         48,
@@ -1097,16 +1098,16 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @raw_rows[..],
         64,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable small_slots_128[..]
-    ).status == |rp|::ERR_CAPACITY);
+    ).status == |retained_plan|::ERR_CAPACITY);
 
     // 4f. Trailing bytes refused
-    mutable trailing_hdr: |rp|::ProviderPlanHeader = valid_header();
-    trailing_hdr.cursor_end = 1020;
-    require_true(|rp|::read_provider_plan_input_unbounded(
-        trailing_hdr,
+    mutable trailing_header: |retained_plan|::ProviderPlanHeader = valid_header();
+    trailing_header.cursor_end = 1020;
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
+        trailing_header,
         @methods[..],
         48,
         @ec[..],
@@ -1123,10 +1124,10 @@ public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
         48,
         @raw_rows[..],
         64,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable req_slots[..]
-    ).status == |rp|::ERR_TRAILING_BYTES);
+    ).status == |retained_plan|::ERR_TRAILING_BYTES);
 }
 
 public machine test_membership_invocation_ordering_and_package_canonicalization()
@@ -1134,8 +1135,8 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
     crashes? Trap
     reaches none
 {
-    mutable methods: [|rp|::MethodSchema; 16];
-    methods[0] = |rp|::MethodSchema {
+    mutable methods: [|retained_plan|::MethodSchema; 16];
+    methods[0] = |retained_plan|::MethodSchema {
         name_id: 10,
         requirement_id: 100,
         parameter_count: 2,
@@ -1154,68 +1155,68 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
         calling_app_count: 0
     };
 
-    mutable ec: [|rp|::EntryClaim; 16];
-    mutable rc: [|rp|::ResultClaim; 16];
-    mutable ms: [|rp|::DomainMembership; 16];
-    ms[0] = |rp|::DomainMembership {
-        subject_kind: |rp|::SUBJECT_NORMAL_RESULT,
+    mutable ec: [|retained_plan|::EntryClaim; 16];
+    mutable rc: [|retained_plan|::ResultClaim; 16];
+    mutable ms: [|retained_plan|::DomainMembership; 16];
+    ms[0] = |retained_plan|::DomainMembership {
+        subject_kind: |retained_plan|::SUBJECT_NORMAL_RESULT,
         subject_index: 0,
         path_hash: 1,
         domain_id: 5
     };
 
-    mutable iv: [|rp|::SyncInvocation; 16];
-    iv[0] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_PARAMETER,
+    mutable iv: [|retained_plan|::SyncInvocation; 16];
+    iv[0] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_PARAMETER,
         parameter_index: 0,
         service_id: 0,
         path_hash: 0
     };
-    iv[1] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_SERVICE,
+    iv[1] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_SERVICE,
         parameter_index: 0,
         service_id: 100,
         path_hash: 0
     };
-    iv[2] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_SERVICE,
+    iv[2] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_SERVICE,
         parameter_index: 0,
         service_id: 200,
         path_hash: 0
     };
-    iv[3] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_PROJECTED_PARAMETER,
+    iv[3] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_PROJECTED_PARAMETER,
         parameter_index: 0,
         service_id: 0,
         path_hash: 10
     };
-    iv[4] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_PROJECTED_PARAMETER,
+    iv[4] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_PROJECTED_PARAMETER,
         parameter_index: 0,
         service_id: 0,
         path_hash: 20
     };
 
-    mutable pr: [|rp|::ProgressPremise; 16];
-    mutable ca: [|rp|::CallingApplication; 16];
-    mutable rows: [|rp|::RawProviderRow; 16];
+    mutable pr: [|retained_plan|::ProgressPremise; 16];
+    mutable ca: [|retained_plan|::CallingApplication; 16];
+    mutable rows: [|retained_plan|::RawProviderRow; 16];
     rows[0].name_id = 10;
     rows[0].requirement_id = 100;
     rows[0].declared_requirement_id = 100;
     rows[0].partition_hash = 1;
-    rows[0].binding_tag = |rp|::BINDING_SCALAR;
+    rows[0].binding_tag = |retained_plan|::BINDING_SCALAR;
 
     // 1. Positive baseline + absent package canonicalization (stale package IDs cleared to 0).
-    mutable absent_pkg_hdr: |rp|::ProviderPlanHeader = valid_header();
-    absent_pkg_hdr.has_provider_package = 0;
-    absent_pkg_hdr.provider_package_id = 777;
-    absent_pkg_hdr.has_origin_package = 0;
-    absent_pkg_hdr.origin_package_id = 888;
-    mutable out_rows: [|rp|::RetainedPlanRow; 1];
+    mutable absent_pkg_header: |retained_plan|::ProviderPlanHeader = valid_header();
+    absent_pkg_header.has_provider_package = 0;
+    absent_pkg_header.provider_package_id = 777;
+    absent_pkg_header.has_origin_package = 0;
+    absent_pkg_header.origin_package_id = 888;
+    mutable output_rows: [|retained_plan|::RetainedPlanRow; 1];
     mutable covered: [u8; 1];
     mutable empty_slots: [u64; 0];
-    let ok_summary: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
-        absent_pkg_hdr,
+    let ok_summary: |retained_plan|::ProviderPlanSummary = |retained_plan|::read_provider_plan_input_unbounded(
+        absent_pkg_header,
         @methods[..],
         1,
         @ec[..],
@@ -1232,17 +1233,17 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
         0,
         @rows[..],
         1,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable empty_slots[..]
     );
-    require_true(ok_summary.status == |rp|::STATUS_OK && ok_summary.has_provider_package == 0 && ok_summary.provider_package_id == 0 && ok_summary.has_origin_package == 0
-        && ok_summary.origin_package_id == 0);
+    require_true(ok_summary.status == |retained_plan|::STATUS_OK && ok_summary.has_provider_package == 0 && ok_summary.provider_package_id == 0
+        && ok_summary.has_origin_package == 0 && ok_summary.origin_package_id == 0);
 
     // 2. SUBJECT_NORMAL_RESULT with nonzero subject_index is refused (prevents duplicate bypass).
-    mutable bad_ms: [|rp|::DomainMembership; 16] = ms;
+    mutable bad_ms: [|retained_plan|::DomainMembership; 16] = ms;
     bad_ms[0].subject_index = 1;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         1,
@@ -1260,18 +1261,18 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
         0,
         @rows[..],
         1,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable empty_slots[..]
-    ).status == |rp|::ERR_MEMBERSHIP_SUBJECT);
+    ).status == |retained_plan|::ERR_MEMBERSHIP_SUBJECT);
 
     // 3. INVOCATION_SERVICE with descending service_id disguised by ascending unused parameter_index is refused.
-    mutable bad_svc_iv: [|rp|::SyncInvocation; 16] = iv;
+    mutable bad_svc_iv: [|retained_plan|::SyncInvocation; 16] = iv;
     bad_svc_iv[1].parameter_index = 0;
     bad_svc_iv[1].service_id = 200;
     bad_svc_iv[2].parameter_index = 1;
     bad_svc_iv[2].service_id = 100;
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         1,
@@ -1289,20 +1290,20 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
         0,
         @rows[..],
         1,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable empty_slots[..]
-    ).status == |rp|::ERR_INVOCATION_INVALID);
+    ).status == |retained_plan|::ERR_INVOCATION_INVALID);
 
     // 4. Duplicate INVOCATION_PARAMETER disguised by differing unused service_id/path_hash is refused.
-    mutable dup_param_iv: [|rp|::SyncInvocation; 16] = iv;
-    dup_param_iv[1] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_PARAMETER,
+    mutable dup_parameter_iv: [|retained_plan|::SyncInvocation; 16] = iv;
+    dup_parameter_iv[1] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_PARAMETER,
         parameter_index: 0,
         service_id: 99,
         path_hash: 1
     };
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         1,
@@ -1312,7 +1313,7 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
         0,
         @ms[..],
         1,
-        @dup_param_iv[..],
+        @dup_parameter_iv[..],
         5,
         @pr[..],
         0,
@@ -1320,20 +1321,20 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
         0,
         @rows[..],
         1,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable empty_slots[..]
-    ).status == |rp|::ERR_INVOCATION_INVALID);
+    ).status == |retained_plan|::ERR_INVOCATION_INVALID);
 
     // 5. Duplicate INVOCATION_PROJECTED_PARAMETER disguised by differing unused service_id is refused.
-    mutable dup_proj_iv: [|rp|::SyncInvocation; 16] = iv;
-    dup_proj_iv[4] = |rp|::SyncInvocation {
-        kind: |rp|::INVOCATION_PROJECTED_PARAMETER,
+    mutable dup_proj_iv: [|retained_plan|::SyncInvocation; 16] = iv;
+    dup_proj_iv[4] = |retained_plan|::SyncInvocation {
+        kind: |retained_plan|::INVOCATION_PROJECTED_PARAMETER,
         parameter_index: 0,
         service_id: 55,
         path_hash: 10
     };
-    require_true(|rp|::read_provider_plan_input_unbounded(
+    require_true(|retained_plan|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         1,
@@ -1351,8 +1352,8 @@ public machine test_membership_invocation_ordering_and_package_canonicalization(
         0,
         @rows[..],
         1,
-        @mutable out_rows[..],
+        @mutable output_rows[..],
         @mutable covered[..],
         @mutable empty_slots[..]
-    ).status == |rp|::ERR_INVOCATION_INVALID);
+    ).status == |retained_plan|::ERR_INVOCATION_INVALID);
 }

@@ -8,14 +8,16 @@ public trait AdmitScalarCompletionAndCustodyTests {
 public data AdmitScalarCompletionAndCustodyTestFn = machine() crashes? Trap;
 
 public machine run_admit_scalar_completion_and_custody_test<const Test: AdmitScalarCompletionAndCustodyTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -26,8 +28,9 @@ machine assert_true(
 
 public machine test_product_scalar_extend_custody()
     satisfies AdmitScalarCompletionAndCustodyTests::run
-    crashes? Trap {
-    let prev_one: |scalar_completion_and_custody|::ProviderProposalCustody = |scalar_completion_and_custody|::ProviderProposalCustody {
+    crashes? Trap
+{
+    let previous_one: |scalar_completion_and_custody|::ProviderProposalCustody = |scalar_completion_and_custody|::ProviderProposalCustody {
         target_identifier: 1u64,
         terminal_psi_digest: 100u64,
         optimization_selection_digest: 200u64,
@@ -43,7 +46,7 @@ public machine test_product_scalar_extend_custody()
         selection_digest: 300u64,
         has_application_roots: true
     };
-    let previous: [|scalar_completion_and_custody|::ProviderProposalCustody; 1] = [prev_one];
+    let previous: [|scalar_completion_and_custody|::ProviderProposalCustody; 1] = [previous_one];
     let selected_with_roots: [|scalar_completion_and_custody|::ProviderProposalCustody; 1] = [sel_one];
     let completed: |scalar_completion_and_custody|::ScalarExtendSummary = |scalar_completion_and_custody|::validate_product_scalar_extend(
         100u64,
@@ -59,16 +62,16 @@ public machine test_product_scalar_extend_custody()
     assert_true(completed.root_entry_count == 1u64);
 
     // Slices with > 8 proposals work without fixed-capacity truncation.
-    let prev_nine: [|scalar_completion_and_custody|::ProviderProposalCustody; 9] = [
-        prev_one,
-        prev_one,
-        prev_one,
-        prev_one,
-        prev_one,
-        prev_one,
-        prev_one,
-        prev_one,
-        prev_one
+    let previous_nine: [|scalar_completion_and_custody|::ProviderProposalCustody; 9] = [
+        previous_one,
+        previous_one,
+        previous_one,
+        previous_one,
+        previous_one,
+        previous_one,
+        previous_one,
+        previous_one,
+        previous_one
     ];
     let sel_nine: [|scalar_completion_and_custody|::ProviderProposalCustody; 9] = [
         sel_one,
@@ -86,7 +89,7 @@ public machine test_product_scalar_extend_custody()
         100u64,
         1u64,
         1u64,
-        @prev_nine[..],
+        @previous_nine[..],
         @sel_nine[..],
         true
     );
@@ -122,7 +125,8 @@ public machine test_product_scalar_extend_custody()
 
 public machine test_native_scalar_closure_binding()
     satisfies AdmitScalarCompletionAndCustodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|scalar_completion_and_custody|::ExecutionMachineRecord; 2] = [
         |scalar_completion_and_custody|::ExecutionMachineRecord {
             machine_identifier: 1u64,
@@ -169,7 +173,8 @@ public machine test_native_scalar_closure_binding()
 
 public machine test_program_entry_calling_plan_single_pass_rules()
     satisfies AdmitScalarCompletionAndCustodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let methods: [u64; 3] = [10u64, 20u64, 30u64];
     let paired_ok: |scalar_completion_and_custody|::EntryPlanValidationSummary = |scalar_completion_and_custody|::validate_program_entry_calling_plan_rules(
         @methods[..],

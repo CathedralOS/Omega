@@ -5,150 +5,150 @@
 // - `lock_acceptance_and_budget.omg` — lockfile text budgets and acceptance stream validation
 // - `text_framing.omg`               — bounded framed reader and writer primitives
 
-use acceptance_wire.omg as aw;
-use lock_acceptance_and_budget.omg as lab;
-use text_framing.omg as tf;
+use acceptance_wire.omg;
+use lock_acceptance_and_budget.omg;
+use text_framing.omg;
 
 public machine row_kind_name(
     kind: u64
 ) -> @[u8] {
-    |aw|::row_kind_name(kind)
+    |acceptance_wire|::row_kind_name(kind)
 }
 
 public machine parse_row_kind_name(
     name: @[u8]
 ) -> u64 {
-    |aw|::parse_row_kind_name(name)
+    |acceptance_wire|::parse_row_kind_name(name)
 }
 
 public machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
 ) -> bool8 {
-    |aw|::digests_equal(left, right)
+    |acceptance_wire|::digests_equal(left, right)
 }
 
 public machine budget_owned(
-    right: @mutable |lab|::LockTextBudget,
+    right: @mutable |lock_acceptance_and_budget|::LockTextBudget,
     bytes: u64
 ) -> u64 {
-    |lab|::budget_owned(right, bytes)
+    |lock_acceptance_and_budget|::budget_owned(right, bytes)
 }
 
 public machine budget_entries(
-    right: @mutable |lab|::LockTextBudget,
+    right: @mutable |lock_acceptance_and_budget|::LockTextBudget,
     count: u64,
     elem_size: u64
 ) -> u64 {
-    |lab|::budget_entries(right, count, elem_size)
+    |lock_acceptance_and_budget|::budget_entries(right, count, elem_size)
 }
 
 public machine validate_acceptance_rows_stream_in_slice(
     schema_version: u64,
-    text_len: u64,
-    rows: @[|lab|::AcceptanceStreamRow],
+    text_length: u64,
+    rows: @[|lock_acceptance_and_budget|::AcceptanceStreamRow],
     row_count: u64,
     maximum_rows: u64,
     maximum_owned: u64
-) -> |lab|::AcceptanceReadOutcome {
-    |lab|::validate_acceptance_rows_stream_in_slice(schema_version, text_len, rows, row_count, maximum_rows, maximum_owned)
+) -> |lock_acceptance_and_budget|::AcceptanceReadOutcome {
+    |lock_acceptance_and_budget|::validate_acceptance_rows_stream_in_slice(schema_version, text_length, rows, row_count, maximum_rows, maximum_owned)
 }
 
 public machine match_occurrences_to_packages_in_slice(
-    pkg_ids: @[u64],
-    pkg_count: u64,
-    occ_pkg_ids: @[u64],
+    package_ids: @[u64],
+    package_count: u64,
+    occ_package_ids: @[u64],
     occ_count: u64
-) -> |lab|::OccurrenceMatchOutcome {
-    |lab|::match_occurrences_to_packages_in_slice(pkg_ids, pkg_count, occ_pkg_ids, occ_count)
+) -> |lock_acceptance_and_budget|::OccurrenceMatchOutcome {
+    |lock_acceptance_and_budget|::match_occurrences_to_packages_in_slice(package_ids, package_count, occ_package_ids, occ_count)
 }
 
 public machine slice_writer_new(
     maximum: u64,
     section_terminator: bool8
-) -> |tf|::FramedSliceWriter {
-    |tf|::slice_writer_new(maximum, section_terminator)
+) -> |text_framing|::FramedSliceWriter {
+    |text_framing|::slice_writer_new(maximum, section_terminator)
 }
 
 public machine slice_writer_append(
-    writer: @mutable |tf|::FramedSliceWriter,
-    out: @mutable [u8],
+    writer: @mutable |text_framing|::FramedSliceWriter,
+    output_bytes: @mutable [u8],
     source: @[u8]
 ) -> u64 {
-    |tf|::slice_writer_append(writer, out, source)
+    |text_framing|::slice_writer_append(writer, output_bytes, source)
 }
 
 public machine slice_writer_row_bytes(
-    writer: @mutable |tf|::FramedSliceWriter,
-    out: @mutable [u8],
+    writer: @mutable |text_framing|::FramedSliceWriter,
+    output_bytes: @mutable [u8],
     label: @[u8],
     value: @[u8]
 ) -> u64 {
-    |tf|::slice_writer_row_bytes(writer, out, label, value)
+    |text_framing|::slice_writer_row_bytes(writer, output_bytes, label, value)
 }
 
 public machine slice_writer_row_u64(
-    writer: @mutable |tf|::FramedSliceWriter,
-    out: @mutable [u8],
+    writer: @mutable |text_framing|::FramedSliceWriter,
+    output_bytes: @mutable [u8],
     label: @[u8],
     value: u64
 ) -> u64 {
-    |tf|::slice_writer_row_u64(writer, out, label, value)
+    |text_framing|::slice_writer_row_u64(writer, output_bytes, label, value)
 }
 
 public machine slice_writer_row_hex(
-    writer: @mutable |tf|::FramedSliceWriter,
-    out: @mutable [u8],
+    writer: @mutable |text_framing|::FramedSliceWriter,
+    output_bytes: @mutable [u8],
     label: @[u8],
     raw: @[u8]
 ) -> u64 {
-    |tf|::slice_writer_row_hex(writer, out, label, raw)
+    |text_framing|::slice_writer_row_hex(writer, output_bytes, label, raw)
 }
 
 public machine slice_writer_section(
-    writer: @mutable |tf|::FramedSliceWriter,
-    out: @mutable [u8],
+    writer: @mutable |text_framing|::FramedSliceWriter,
+    output_bytes: @mutable [u8],
     label: @[u8],
     payload: @[u8]
 ) -> u64 {
-    |tf|::slice_writer_section(writer, out, label, payload)
+    |text_framing|::slice_writer_section(writer, output_bytes, label, payload)
 }
 
 public machine reader_line_slice(
-    reader: @mutable |tf|::FramedReader,
+    reader: @mutable |text_framing|::FramedReader,
     buffer: @[u8]
-) -> |tf|::SliceOutcome {
-    |tf|::reader_line_slice(reader, buffer)
+) -> |text_framing|::SliceOutcome {
+    |text_framing|::reader_line_slice(reader, buffer)
 }
 
 public machine reader_field_slice(
-    reader: @mutable |tf|::FramedReader,
+    reader: @mutable |text_framing|::FramedReader,
     buffer: @[u8],
     label: @[u8]
-) -> |tf|::SliceOutcome {
-    |tf|::reader_field_slice(reader, buffer, label)
+) -> |text_framing|::SliceOutcome {
+    |text_framing|::reader_field_slice(reader, buffer, label)
 }
 
 public machine reader_count_slice(
-    reader: @mutable |tf|::FramedReader,
+    reader: @mutable |text_framing|::FramedReader,
     buffer: @[u8],
     label: @[u8],
     maximum: u64
-) -> |tf|::CountOutcome {
-    |tf|::reader_count_slice(reader, buffer, label, maximum)
+) -> |text_framing|::CountOutcome {
+    |text_framing|::reader_count_slice(reader, buffer, label, maximum)
 }
 
 public machine reader_section_slice(
-    reader: @mutable |tf|::FramedReader,
+    reader: @mutable |text_framing|::FramedReader,
     buffer: @[u8],
     label: @[u8],
     maximum: u64
-) -> |tf|::SliceOutcome {
-    |tf|::reader_section_slice(reader, buffer, label, maximum)
+) -> |text_framing|::SliceOutcome {
+    |text_framing|::reader_section_slice(reader, buffer, label, maximum)
 }
 
 public machine reader_finish_slice(
-    reader: |tf|::FramedReader
+    reader: |text_framing|::FramedReader
 ) -> u64 {
-    |tf|::reader_finish_slice(reader)
+    |text_framing|::reader_finish_slice(reader)
 }

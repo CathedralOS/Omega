@@ -98,18 +98,18 @@ machine binary_search_span_loop(
             match half < span && half < spans.length - lo {
                 false -> SearchResult { found: false, index: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
+                    let midpoint: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    match mid < spans.length && remaining >= 1u64 {
+                    match midpoint < spans.length && remaining >= 1u64 {
                         false -> SearchResult { found: false, index: 0u64 },
                         true -> {
-                            let current: u64 = spans[mid].instruction_id;
+                            let current: u64 = spans[midpoint].instruction_id;
                             match current == instruction_id {
-                                true -> SearchResult { found: true, index: mid },
+                                true -> SearchResult { found: true, index: midpoint },
                                 false ->
                                     match current < instruction_id {
                                         true -> {
-                                            let right_lo: u64 = mid + 1u64;
+                                            let right_lo: u64 = midpoint + 1u64;
                                             let right_span: u64 = remaining - 1u64;
                                             match right_lo <= spans.length && right_span <= spans.length - right_lo && right_span < span {
                                                 true -> binary_search_span_loop(spans, instruction_id, right_lo, right_span),
@@ -134,20 +134,20 @@ machine place_origins_loop(
     origins: @[PhysicalPortWrite],
     spans: @[PortWriteSpan],
     index: u64,
-    out_effects: @mutable [PlacedPortEffect]
+    output_effects: @mutable [PlacedPortEffect]
 ) -> u64
     requires index <= origins.length
-    requires origins.length <= out_effects.length
+    requires origins.length <= output_effects.length
     terminates by origins.length - index
 {
     let outcome: u64 = match index >= origins.length {
         true -> STATUS_OK,
         false -> {
-            let inst: PhysicalPortWrite = origins[index];
-            match inst.machine_id != machine_id {
+            let instruction: PhysicalPortWrite = origins[index];
+            match instruction.machine_id != machine_id {
                 true -> ERR_OWNER_MISMATCH,
                 false -> {
-                    let found: SearchResult = binary_search_span_loop(spans, inst.instruction_id, 0u64, spans.length);
+                    let found: SearchResult = binary_search_span_loop(spans, instruction.instruction_id, 0u64, spans.length);
                     match !found.found {
                         true -> ERR_MISSING_SPAN,
                         false ->
@@ -155,25 +155,25 @@ machine place_origins_loop(
                                 true -> ERR_MISSING_SPAN,
                                 false -> {
                                     let span: PortWriteSpan = spans[found.index];
-                                    match !span.is_port_write_variant_0 || !span.single_provenance_op || span.provenance_operation_id != inst.operation_id {
+                                    match !span.is_port_write_variant_0 || !span.single_provenance_op || span.provenance_operation_id != instruction.operation_id {
                                         true -> ERR_SPAN_MISMATCH,
                                         false ->
                                             match span.code_offset > MAX_U64 - section_offset {
                                                 true -> ERR_OVERFLOW,
                                                 false -> {
                                                     let text_offset: u64 = section_offset + span.code_offset;
-                                                    out_effects[index] = PlacedPortEffect {
+                                                    output_effects[index] = PlacedPortEffect {
                                                         machine_id: machine_id,
                                                         text_offset: text_offset,
-                                                        operation_id: inst.operation_id,
-                                                        operation_ordinal: inst.operation_ordinal,
-                                                        service_id: inst.service_id,
-                                                        port: inst.port,
-                                                        value: inst.value,
+                                                        operation_id: instruction.operation_id,
+                                                        operation_ordinal: instruction.operation_ordinal,
+                                                        service_id: instruction.service_id,
+                                                        port: instruction.port,
+                                                        value: instruction.value,
                                                         code_offset: span.code_offset,
                                                         byte_count: span.byte_count
                                                     };
-                                                    place_origins_loop(machine_id, section_offset, origins, spans, index + 1u64, out_effects)
+                                                    place_origins_loop(machine_id, section_offset, origins, spans, index + 1u64, output_effects)
                                                 }
                                             }
                                     }
@@ -302,7 +302,7 @@ machine has_dup_instruction_id_loop(
     origins: @[PhysicalPortWrite],
     limit: u64,
     index: u64,
-    target_inst: u64
+    target_instruction: u64
 ) -> bool8
     requires limit <= origins.length && index <= limit
     terminates by limit - index
@@ -310,9 +310,9 @@ machine has_dup_instruction_id_loop(
     let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
-            match origins[index].instruction_id == target_inst {
+            match origins[index].instruction_id == target_instruction {
                 true -> true,
-                false -> has_dup_instruction_id_loop(origins, limit, index + 1u64, target_inst)
+                false -> has_dup_instruction_id_loop(origins, limit, index + 1u64, target_instruction)
             }
     };
     outcome
@@ -369,14 +369,14 @@ machine validate_origins_loop(
     let outcome: u64 = match index >= origins.length {
         true -> STATUS_OK,
         false -> {
-            let inst: PhysicalPortWrite = origins[index];
-            match inst.machine_id != machine_id {
+            let instruction: PhysicalPortWrite = origins[index];
+            match instruction.machine_id != machine_id {
                 true -> ERR_OWNER_MISMATCH,
                 false ->
-                    match has_dup_instruction_id_loop(origins, index, 0u64, inst.instruction_id) {
+                    match has_dup_instruction_id_loop(origins, index, 0u64, instruction.instruction_id) {
                         true -> ERR_DUPLICATE_SPAN,
                         false -> {
-                            let found: SearchResult = binary_search_span_loop(spans, inst.instruction_id, 0u64, spans.length);
+                            let found: SearchResult = binary_search_span_loop(spans, instruction.instruction_id, 0u64, spans.length);
                             match !found.found {
                                 true -> ERR_MISSING_SPAN,
                                 false ->
@@ -384,7 +384,7 @@ machine validate_origins_loop(
                                         true -> ERR_MISSING_SPAN,
                                         false -> {
                                             let span: PortWriteSpan = spans[found.index];
-                                            match !span.is_port_write_variant_0 || !span.single_provenance_op || span.provenance_operation_id != inst.operation_id {
+                                            match !span.is_port_write_variant_0 || !span.single_provenance_op || span.provenance_operation_id != instruction.operation_id {
                                                 true -> ERR_SPAN_MISMATCH,
                                                 false ->
                                                     match span.code_offset > MAX_U64 - section_offset {
@@ -486,26 +486,26 @@ machine any_native_code_layout_loop(
 machine filtered_matches_pool_loop(
     rows: @[ImageAddressRow],
     pool_addresses: @[u64],
-    row_idx: u64,
-    pool_idx: u64
+    row_index: u64,
+    pool_index: u64
 ) -> bool8
-    requires row_idx <= rows.length
-    requires pool_idx <= pool_addresses.length
-    terminates by rows.length - row_idx
+    requires row_index <= rows.length
+    requires pool_index <= pool_addresses.length
+    terminates by rows.length - row_index
 {
-    let outcome: bool8 = match row_idx >= rows.length {
-        true -> pool_idx == pool_addresses.length,
+    let outcome: bool8 = match row_index >= rows.length {
+        true -> pool_index == pool_addresses.length,
         false -> {
-            let row: ImageAddressRow = rows[row_idx];
+            let row: ImageAddressRow = rows[row_index];
             match !row.is_native_code_layout {
-                true -> filtered_matches_pool_loop(rows, pool_addresses, row_idx + 1u64, pool_idx),
+                true -> filtered_matches_pool_loop(rows, pool_addresses, row_index + 1u64, pool_index),
                 false ->
-                    match pool_idx >= pool_addresses.length {
+                    match pool_index >= pool_addresses.length {
                         true -> false,
                         false ->
-                            match pool_addresses[pool_idx] != row.address_id {
+                            match pool_addresses[pool_index] != row.address_id {
                                 true -> false,
-                                false -> filtered_matches_pool_loop(rows, pool_addresses, row_idx + 1u64, pool_idx + 1u64)
+                                false -> filtered_matches_pool_loop(rows, pool_addresses, row_index + 1u64, pool_index + 1u64)
                             }
                     }
             }
@@ -605,9 +605,9 @@ public machine find_machine_origin_range_soa(
                 match half < byte_length && half < machine_ids.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match machine_ids[mid] < target {
-                            true -> lower_bound(machine_ids, mid + 1u64, byte_length - half - 1u64, target),
+                        let midpoint: u64 = lo + half;
+                        match machine_ids[midpoint] < target {
+                            true -> lower_bound(machine_ids, midpoint + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(machine_ids, lo, half, target)
                         }
                     }
@@ -634,9 +634,9 @@ public machine find_machine_origin_range_soa(
                 match half < byte_length && half < machine_ids.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match machine_ids[mid] <= target {
-                            true -> upper_bound(machine_ids, mid + 1u64, byte_length - half - 1u64, target),
+                        let midpoint: u64 = lo + half;
+                        match machine_ids[midpoint] <= target {
+                            true -> upper_bound(machine_ids, midpoint + 1u64, byte_length - half - 1u64, target),
                             false -> upper_bound(machine_ids, lo, half, target)
                         }
                     }

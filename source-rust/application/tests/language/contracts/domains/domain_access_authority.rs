@@ -167,8 +167,11 @@ machine main() {}
     ];
 
     for (label, source) in negatives {
-        let (out, report) = check_source(source);
-        assert!(!out.status.success(), "{label} must be rejected:\n{report}");
+        let (command_output, report) = check_source(source);
+        assert!(
+            !command_output.status.success(),
+            "{label} must be rejected:\n{report}"
+        );
         assert!(
             !report.contains("not supported yet"),
             "{label} must be a definite rejection, not unserved:\n{report}"
@@ -203,9 +206,9 @@ machine main() crashes? Trap {
     assert_source_silent_return(positive);
 
     let invalid = positive.replace("[65u8, 66u8, 67u8, 68u8]", "[65u8, 255u8, 67u8, 68u8]");
-    let (out, report) = check_source(&invalid);
+    let (command_output, report) = check_source(&invalid);
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "non-ASCII [u8; 4] as +Ascii must reject:\n{report}"
     );
 
@@ -300,9 +303,10 @@ machine main() crashes? Trap {
         "let t: Ticket in Req = issue_via::<LocalGrants>(42u32);",
         "let t: Ticket in Req = (Ticket { number: 42u32 }) as +Req;",
     );
-    let (out, report) = check_source(&rogue_issuer);
+    let (command_output, report) = check_source(&rogue_issuer);
     assert!(
-        !out.status.success() && report.contains("not one of the domain's establishment routes"),
+        !command_output.status.success()
+            && report.contains("not one of the domain's establishment routes"),
         "rogue issuer must reject:\n{report}"
     );
 
@@ -311,9 +315,9 @@ machine main() crashes? Trap {
         "Outcome::Ready { ticket: t } as +Outcome::HasTicket",
         "Outcome::Empty as +Outcome::HasTicket",
     );
-    let (out, report) = check_source(&bad_case_cast);
+    let (command_output, report) = check_source(&bad_case_cast);
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "invalid case cast as +Outcome::HasTicket must reject:\n{report}"
     );
 }
@@ -414,9 +418,9 @@ machine main() crashes? Trap {
         "Strict { left: 3u32, right: 10u32 }",
         "Strict { left: 10u32, right: 3u32 }",
     );
-    let (out, report) = check_source(&bad_strict);
+    let (command_output, report) = check_source(&bad_strict);
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "broken default-domain construction must reject:\n{report}"
     );
 
@@ -425,9 +429,9 @@ machine main() crashes? Trap {
         "Pair { left: 5u32, right: 6u32 }",
         "Pair { left: 0u32, right: 6u32 }",
     );
-    let (out, report) = check_source(&bad_direct_cast);
+    let (command_output, report) = check_source(&bad_direct_cast);
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "direct cast with false BothPos predicate must reject:\n{report}"
     );
 
@@ -436,9 +440,9 @@ machine main() crashes? Trap {
         "Pair { left: 10u32, right: 2u32 } as +LeftPos::Bounded",
         "Pair { left: 0u32, right: 2u32 } as +LeftPos::Bounded",
     );
-    let (out, report) = check_source(&bad_child);
+    let (command_output, report) = check_source(&bad_child);
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "child domain cast violating parent LeftPos must reject:\n{report}"
     );
 }
@@ -497,9 +501,9 @@ machine main() crashes? Trap {
     assert_source_silent_return(positive);
 
     let missing_repair = positive.replace("repair_step(p as -Balanced);\n", "");
-    let (out, report) = check_source(&missing_repair);
+    let (command_output, report) = check_source(&missing_repair);
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "unrepaired qualified owner must reject:\n{report}"
     );
 }

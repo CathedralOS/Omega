@@ -1,7 +1,7 @@
 use virtual_memory/platforms/linux/x86_64/virtual_memory_io.omg as linux_x64_vm_io;
 use virtual_memory/pages.omg;
 use virtual_memory/platforms/linux/virtual_memory.omg as linux_vm;
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
 
@@ -10,41 +10,41 @@ use {omega}/language/core/memory/region.omg;
 
 LinuxX64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
     machine mmap(
-        addr: u64,
+        address: u64,
         length: u64,
         prot: u64,
         flags: u64,
-        fd: i64,
+        file_descriptor: i64,
         offset: u64
     ) -> i64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mmap(addr, length, prot, flags, fd, offset)
+        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mmap(address, length, prot, flags, file_descriptor, offset)
     }
 
     machine munmap(
-        addr: u64,
+        address: u64,
         length: u64
     ) -> i64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::munmap(addr, length)
+        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::munmap(address, length)
     }
 }
 
-public LinuxX64VirtualMemory satisfies |vm|::VirtualMemoryHost {
+public LinuxX64VirtualMemory satisfies |virtual_memory|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
-    ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory
+    ) -> |virtual_memory|::VirtualMemoryResult
+        reaches |virtual_memory|::OsPageMemory
     {
         |linux_vm|::try_allocate::<LinuxX64VirtualMemorySyscalls>(byte_count)
     }
 
     machine deallocate(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         |linux_vm|::deallocate::<LinuxX64VirtualMemorySyscalls>(move storage);
     }
@@ -55,7 +55,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         // MADV_DONTNEED restores demand-zero pages on private anonymous mappings.
         |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::madvise(base, length, 4) == 0
@@ -63,7 +63,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
 
     machine page_size(
     ) -> u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         // Linux x86-64 base pages are 4 KiB.
         4096
@@ -72,7 +72,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
     machine reserve(
         length: u64
     ) -> u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let mapped: i64 = |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mmap(0, length, 0, 34, -1, 0);
         transition mapped > 0 {
@@ -85,7 +85,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mprotect(base, length, 3) == 0
     }
@@ -95,7 +95,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
         length: u64,
         protection: |pages|::Protection
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match protection {
             |pages|::Protection::Decommit ->
@@ -114,7 +114,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::munmap(base, length) == 0
     }

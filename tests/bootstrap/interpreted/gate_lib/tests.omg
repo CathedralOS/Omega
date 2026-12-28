@@ -1,7 +1,7 @@
-use epsilon_vectors.omg as eps_vec;
+use epsilon_vectors.omg;
 use frames.omg as wire_frames;
 use identity.omg as ident;
-use process.omg as proc_lib;
+use process.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {system}/virtual_memory/pages.omg;
 
@@ -16,7 +16,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -29,7 +30,8 @@ public machine test_frames_and_epsilon_vectors()
     satisfies GateLibTests::run
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |byte_buffer|::buffer_open(256u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Trap;
@@ -116,7 +118,8 @@ public machine test_identity_manifest()
     satisfies GateLibTests::run
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let sample_manifest: @[u8] = "EpsilonSourceClosureV2\n# packed 12345 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmember 12340 a.epsilon\nmember 5 b.epsilon\n";
     let bad_row: @[u8] = "EpsilonSourceClosureV2\n# packed 1 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmember a.epsilon\n";
     require_true(!|ident|::parse_omega_compiler_manifest(bad_row).ok);
@@ -128,36 +131,37 @@ public machine test_epsilon_vectors()
     satisfies GateLibTests::run
     terminates?
     crashes? Trap
-    crashes? Abort {
-    match |eps_vec|::observation_list_open() {
-        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+    crashes? Abort
+{
+    match |epsilon_vectors|::observation_list_open() {
+        |epsilon_vectors|::ObservationListOpenOutcome::Failed -> {
             crash Trap;
         },
-        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
-            match |eps_vec|::append_epsilon_envelope_observations(move init_list, "closure") {
-                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
-                    |eps_vec|::observation_list_close(move kept_list);
+        |epsilon_vectors|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |epsilon_vectors|::append_epsilon_envelope_observations(move init_list, "closure") {
+                |epsilon_vectors|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |epsilon_vectors|::observation_list_close(move kept_list);
                     crash Trap;
                 },
-                |eps_vec|::ObservationListStepOutcome::Ok { list as env_list } -> {
-                    require_true(|eps_vec|::observation_list_count(@env_list) == 49u64);
-                    |eps_vec|::observation_list_close(move env_list);
+                |epsilon_vectors|::ObservationListStepOutcome::Ok { list as env_list } -> {
+                    require_true(|epsilon_vectors|::observation_list_count(@env_list) == 49u64);
+                    |epsilon_vectors|::observation_list_close(move env_list);
                 }
             }
     };
-    match |eps_vec|::observation_list_open() {
-        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+    match |epsilon_vectors|::observation_list_open() {
+        |epsilon_vectors|::ObservationListOpenOutcome::Failed -> {
             crash Trap;
         },
-        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
-            match |eps_vec|::append_epsilon_observations(move init_list, "closure") {
-                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
-                    |eps_vec|::observation_list_close(move kept_list);
+        |epsilon_vectors|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |epsilon_vectors|::append_epsilon_observations(move init_list, "closure") {
+                |epsilon_vectors|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |epsilon_vectors|::observation_list_close(move kept_list);
                     crash Trap;
                 },
-                |eps_vec|::ObservationListStepOutcome::Ok { list as lang_list } -> {
-                    require_true(|eps_vec|::observation_list_count(@lang_list) == 5u64);
-                    |eps_vec|::observation_list_close(move lang_list);
+                |epsilon_vectors|::ObservationListStepOutcome::Ok { list as lang_list } -> {
+                    require_true(|epsilon_vectors|::observation_list_count(@lang_list) == 5u64);
+                    |epsilon_vectors|::observation_list_close(move lang_list);
                 }
             }
     };
@@ -167,22 +171,23 @@ public machine test_epsilon_historical_at()
     satisfies GateLibTests::run
     terminates?
     crashes? Trap
-    crashes? Abort {
-    let min_timeout: |proc_lib|::EnvSecondsOutcome = |proc_lib|::EnvSecondsOutcome { ok: true, seconds: 30u64 };
+    crashes? Abort
+{
+    let min_timeout: |process|::EnvSecondsOutcome = |process|::EnvSecondsOutcome { ok: true, seconds: 30u64 };
     require_true(min_timeout.ok && min_timeout.seconds == 30u64);
-    match |eps_vec|::observation_list_open() {
-        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+    match |epsilon_vectors|::observation_list_open() {
+        |epsilon_vectors|::ObservationListOpenOutcome::Failed -> {
             crash Trap;
         },
-        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
-            match |eps_vec|::append_epsilon_historical_at_observations(move init_list, "closure") {
-                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
-                    |eps_vec|::observation_list_close(move kept_list);
+        |epsilon_vectors|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |epsilon_vectors|::append_epsilon_historical_at_observations(move init_list, "closure") {
+                |epsilon_vectors|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |epsilon_vectors|::observation_list_close(move kept_list);
                     crash Trap;
                 },
-                |eps_vec|::ObservationListStepOutcome::Ok { list as hist_list } -> {
-                    require_true(|eps_vec|::observation_list_count(@hist_list) == 5u64);
-                    |eps_vec|::observation_list_close(move hist_list);
+                |epsilon_vectors|::ObservationListStepOutcome::Ok { list as hist_list } -> {
+                    require_true(|epsilon_vectors|::observation_list_count(@hist_list) == 5u64);
+                    |epsilon_vectors|::observation_list_close(move hist_list);
                 }
             }
     };
@@ -190,7 +195,8 @@ public machine test_epsilon_historical_at()
 
 public machine test_ocout_uses_the_assigned_coordinate_extent()
     satisfies GateLibTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable frame: [u8; 49];
     frame[0] = 255u8;
     frame[1] = 79u8;
@@ -240,7 +246,8 @@ public machine test_ocout_uses_the_assigned_coordinate_extent()
 
 public machine test_compiler_halt_is_distinct_from_runner_success()
     satisfies GateLibTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|byte_buffer|::bytes_equal(
         |wire_frames|::unexpected_compiler_outcome("\x00\x02\x00\x00\x00"),
         "Unexpected compiler outcome Incomplete (exit 2)"
@@ -252,7 +259,8 @@ public machine test_compiler_halt_is_distinct_from_runner_success()
 
 public machine test_compiler_refusal_keeps_the_location_and_resource_extents()
     satisfies GateLibTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable observation: [u8; 54];
     observation[1] = 2u8;
     observation[5] = 255u8;

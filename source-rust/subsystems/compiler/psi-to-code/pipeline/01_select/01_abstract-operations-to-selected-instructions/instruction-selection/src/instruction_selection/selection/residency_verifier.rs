@@ -292,11 +292,11 @@ mod tests {
     fn minimal_function(
         environment: &register_environment::ValidatedTargetRegisterEnvironment,
         slots: Vec<SelectedLocalStorageSlot>,
-        vregs: Vec<VirtualRegister>,
+        virtual_registers: Vec<VirtualRegister>,
         instructions: Vec<SelectedInstruction>,
     ) -> SelectedFunction {
         let keys = environment.selected_keys();
-        let return_inst = SelectedInstruction {
+        let return_instruction = SelectedInstruction {
             id: SelectedInstructionId(instructions.len() as u32),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: keys.return_unit,
@@ -319,7 +319,7 @@ mod tests {
                 normalized_foreign_calls: Vec::new(),
                 memory_accesses: Vec::new(),
                 boundary_settlements: Vec::new(),
-                virtual_registers: vregs,
+                virtual_registers,
             }),
             entry_block: SelectedBlockId(0),
             blocks: vec![SelectedBlock {
@@ -327,7 +327,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
                 instructions,
                 terminator: SelectedTerminator::Return {
-                    instruction: return_inst,
+                    instruction: return_instruction,
                     psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
                 },
             }]
@@ -405,7 +405,7 @@ mod tests {
             .class;
         assert_ne!(gpr_class, vec_class);
 
-        let vregs = vec![
+        let virtual_registers = vec![
             VirtualRegister {
                 id: VirtualRegisterId(0),
                 scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
@@ -461,7 +461,8 @@ mod tests {
             clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        let function = minimal_function(&environment, Vec::new(), vregs, vec![bad_copy]);
+        let function =
+            minimal_function(&environment, Vec::new(), virtual_registers, vec![bad_copy]);
         let error = verify_stage01_register_residency(
             &function,
             &[],
@@ -507,7 +508,7 @@ mod tests {
         .expect("dynamic call constraint");
         assert_eq!(instantiated.operands.len(), 3);
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let vregs: Vec<VirtualRegister> = instantiated
+        let virtual_registers: Vec<VirtualRegister> = instantiated
             .operands
             .iter()
             .enumerate()
@@ -551,7 +552,12 @@ mod tests {
             clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        let function = minimal_function(&environment, Vec::new(), vregs, vec![indirect_call]);
+        let function = minimal_function(
+            &environment,
+            Vec::new(),
+            virtual_registers,
+            vec![indirect_call],
+        );
         assert!(
             verify_stage01_register_residency(
                 &function,

@@ -114,8 +114,8 @@ machine edge_probe_insert_obligation(
                     DUP_STATUS_UNIQUE
                 },
                 true -> {
-                    let prev_idx: u64 = encoded - 1u64;
-                    match prev_idx < disposition_len && dispositions[prev_idx].obligation == obligation {
+                    let previous_index: u64 = encoded - 1u64;
+                    match previous_index < disposition_len && dispositions[previous_index].obligation == obligation {
                         true -> DUP_STATUS_DUPLICATE,
                         false ->
                             edge_probe_insert_obligation(
@@ -223,9 +223,9 @@ public machine edge_has_duplicate_obligation_indexed(
             true -> {
                 let ob: u64 = dispositions[index].obligation;
                 let start_slot: u64 = edge_obligation_slot_start(ob, slots.length);
-                let st: u8 = edge_probe_insert_obligation(dispositions, limit, slots, index, ob, start_slot, slots.length);
-                match st == DUP_STATUS_UNIQUE {
-                    false -> st,
+                let status_code: u8 = edge_probe_insert_obligation(dispositions, limit, slots, index, ob, start_slot, slots.length);
+                match status_code == DUP_STATUS_UNIQUE {
+                    false -> status_code,
                     true -> check_loop(dispositions, limit, slots, index + 1u64)
                 }
             }
@@ -258,7 +258,7 @@ public machine edge_dispositions_match_destination_slice(
         let outcome: bool8 = match index < limit {
             true -> {
                 let fk: u8 = dispositions[index].fate.kind;
-                let ok: bool8 = match fk == FATE_ABANDONED {
+                let check_passed: bool8 = match fk == FATE_ABANDONED {
                     true -> is_no_normal,
                     _ ->
                         match fk == FATE_CONTINUES {
@@ -266,7 +266,7 @@ public machine edge_dispositions_match_destination_slice(
                             false -> true
                         }
                 };
-                match ok {
+                match check_passed {
                     true -> check(dispositions, index + 1u64, limit, is_no_normal),
                     _ -> false
                 }

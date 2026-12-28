@@ -134,12 +134,12 @@ public machine runtime_projection(
             };
             let obligation: u64 = projection.segments[last].u64_b;
             let home: |local_records|::Place = locals.slots[place - 1];
-            let prefix_len: u64 = match is_2d {
+            let prefix_length: u64 = match is_2d {
                 true -> outer,
                 false -> last
             };
-            projection.len = prefix_len;
-            let primitive: bool8 = prefix_len == 0 && !is_2d && !leaf_selected;
+            projection.len = prefix_length;
+            let primitive: bool8 = prefix_length == 0 && !is_2d && !leaf_selected;
             let member: |local_records|::Member = match primitive {
                 true -> |local_records|::Member { .. },
                 false -> |local_records|::indexed_member(locals, place, projection)
@@ -175,7 +175,7 @@ public machine runtime_projection(
             let extent: u64 = match {
                 leaf_selected -> member.array_dims[0] as u64,
                 is_2d -> inner_extent,
-                prefix_len == 0 -> home.extent,
+                prefix_length == 0 -> home.extent,
                 _ -> member.width
             };
             match {
@@ -184,9 +184,9 @@ public machine runtime_projection(
                 !primitive && !is_2d && member.array_rank != 1 -> false,
                 !primitive && (member.storage == 0 || member.nested != leaf_selected || member.width == 0) -> false,
                 leaf_selected && (leaf.id == 0 || leaf.first < home.first) -> false,
-                prefix_len != 0 && (member.first >= home.count || member.width > home.count - member.first) -> false,
-                store && (|local_records|::is_shared(locals, place) || (prefix_len == 0 && home.requirements.end != 0)) -> false,
-                store && prefix_len != 0 && !|requirements|::preserves_range(bytes, locals, place, member.first, member.width, receiving) -> false,
+                prefix_length != 0 && (member.first >= home.count || member.width > home.count - member.first) -> false,
+                store && (|local_records|::is_shared(locals, place) || (prefix_length == 0 && home.requirements.end != 0)) -> false,
+                store && prefix_length != 0 && !|requirements|::preserves_range(bytes, locals, place, member.first, member.width, receiving) -> false,
                 store && (operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type())) -> false,
                 !store && !|scalar|::same_type(operation.result.scalar_type, element) -> false,
                 _ -> {
@@ -427,11 +427,11 @@ public machine read_scalar_projection(
                 },
                 _ -> invalid
             };
-            let ty: |scalar|::ScalarType = |field_layout|::local_field_type(layout, place, index);
+            let scalar_type_2: |scalar|::ScalarType = |field_layout|::local_field_type(layout, place, index);
             // field_position checks the declared extent and returns a flat
             // position. A record array's slot count describes one element.
             match {
-                index >= invalid || ty.tag == 0 -> false,
+                index >= invalid || scalar_type_2.tag == 0 -> false,
                 store -> {
                     let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     match stored.status == |err|::CODEC_OK && stored.value != 0 {
@@ -446,7 +446,7 @@ public machine read_scalar_projection(
                         }
                     }
                 },
-                !observe && !|scalar|::same_type(operation.result.scalar_type, ty) -> false,
+                !observe && !|scalar|::same_type(operation.result.scalar_type, scalar_type_2) -> false,
                 _ -> {
                     cursor_position.offset = reader.offset;
                     operation.left = place;

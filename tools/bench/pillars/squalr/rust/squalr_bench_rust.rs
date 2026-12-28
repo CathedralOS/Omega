@@ -40,8 +40,10 @@ const BASE_ADDR: u64 = 268_435_456;
 const FNV_OFFSET: u64 = 14_695_981_039_346_656_037;
 const FNV_PRIME: u64 = 1_099_511_628_211;
 
-fn mix_hit(ck: u64, a: u64, b: u64) -> u64 {
-    ck.wrapping_mul(FNV_PRIME).wrapping_add(a ^ b)
+fn mix_hit(checksum: u64, base_address: u64, region_size: u64) -> u64 {
+    checksum
+        .wrapping_mul(FNV_PRIME)
+        .wrapping_add(base_address ^ region_size)
 }
 
 fn bench_byte_array(
@@ -49,28 +51,28 @@ fn bench_byte_array(
     has_mask: bool,
     passes: usize,
 ) -> (u64, u64, u64, u64) {
-    let mut buf = vec![0u8; 65_536];
-    for i in 0..65_536usize {
-        buf[i] = ((i * 31 + 17) & 127) as u8;
+    let mut scan_bytes = vec![0u8; 65_536];
+    for byte_index in 0..65_536usize {
+        scan_bytes[byte_index] = ((byte_index * 31 + 17) & 127) as u8;
     }
-    for k in 0..16usize {
-        let off = k * 4096 + 128;
-        buf[off] = 222;
-        buf[off + 1] = 173;
-        buf[off + 2] = if has_mask {
-            ((k * 13 + 5) & 255) as u8
+    for hit_index in 0..16usize {
+        let byte_offset = hit_index * 4096 + 128;
+        scan_bytes[byte_offset] = 222;
+        scan_bytes[byte_offset + 1] = 173;
+        scan_bytes[byte_offset + 2] = if has_mask {
+            ((hit_index * 13 + 5) & 255) as u8
         } else {
             190
         };
-        buf[off + 3] = 239;
-        buf[off + 4] = 19;
-        buf[off + 5] = if has_mask {
-            ((k * 7 + 3) & 255) as u8
+        scan_bytes[byte_offset + 3] = 239;
+        scan_bytes[byte_offset + 4] = 19;
+        scan_bytes[byte_offset + 5] = if has_mask {
+            ((hit_index * 7 + 3) & 255) as u8
         } else {
             55
         };
-        buf[off + 6] = 202;
-        buf[off + 7] = 254;
+        scan_bytes[byte_offset + 6] = 202;
+        scan_bytes[byte_offset + 7] = 254;
     }
     let pattern: Vec<u8> = if has_mask {
         vec![222, 173, 0, 239, 19, 0, 202, 254]
@@ -80,7 +82,7 @@ fn bench_byte_array(
     let mask: Vec<u8> = vec![255, 255, 0, 255, 255, 0, 255, 255];
 
     let mut region = SnapshotRegion::new(NormalizedRegion::new(BASE_ADDR, 65_536), vec![]);
-    region.current_values = buf;
+    region.current_values = scan_bytes;
     let filter = SnapshotRegionFilter::new(BASE_ADDR, 65_536);
 
     let data_value = DataValue::new(DataTypeRef::new("u8"), pattern);
@@ -109,21 +111,25 @@ fn bench_byte_array(
     let scanner_masked = ScannerScalarByteArrayBooyerMooreMasked {};
 
     let mut matches: u64 = 0;
-    let mut ck: u64 = FNV_OFFSET;
-    let t0 = Instant::now();
+    let mut checksum: u64 = FNV_OFFSET;
+    let scan_started = Instant::now();
     for _ in 0..passes {
         let hits = if has_mask {
             scanner_masked.scan_region(&region, &filter, &plan)
         } else {
             scanner_unmasked.scan_region(&region, &filter, &plan)
         };
-        for r in hits {
+        for matching_region in hits {
             matches = matches.wrapping_add(1);
-            ck = mix_hit(ck, r.get_base_address(), r.get_region_size());
+            checksum = mix_hit(
+                checksum,
+                matching_region.get_base_address(),
+                matching_region.get_region_size(),
+            );
         }
     }
-    let dt = t0.elapsed().as_nanos() as u64;
-    ((passes as u64) * 65_536, dt, matches, ck)
+    let elapsed_ns = scan_started.elapsed().as_nanos() as u64;
+    ((passes as u64) * 65_536, elapsed_ns, matches, checksum)
 }
 
 fn bench_element_u32(
@@ -131,20 +137,20 @@ fn bench_element_u32(
     use_vector: bool,
     passes: usize,
 ) -> (u64, u64, u64, u64) {
-    let mut vals = vec![0u32; 65_536];
-    for i in 0..65_536usize {
-        vals[i] = ((i as u64 * 2_654_435_761) & 2_147_483_647) as u32;
+    let mut elements = vec![0u32; 65_536];
+    for element_index in 0..65_536usize {
+        elements[element_index] = ((element_index as u64 * 2_654_435_761) & 2_147_483_647) as u32;
     }
-    for k in 0..256usize {
-        vals[k * 256 + 13] = 3_405_691_582u32;
+    for hit_index in 0..256usize {
+        elements[hit_index * 256 + 13] = 3_405_691_582u32;
     }
-    let mut buf = Vec::with_capacity(65_536 * 4);
-    for v in vals {
-        buf.extend_from_slice(&v.to_le_bytes());
+    let mut scan_bytes = Vec::with_capacity(65_536 * 4);
+    for element in elements {
+        scan_bytes.extend_from_slice(&element.to_le_bytes());
     }
 
     let mut region = SnapshotRegion::new(NormalizedRegion::new(BASE_ADDR, 262_144), vec![]);
-    region.current_values = buf;
+    region.current_values = scan_bytes;
     let filter = SnapshotRegionFilter::new(BASE_ADDR, 262_144);
 
     let data_value = DataValue::new(
@@ -167,73 +173,117 @@ fn bench_element_u32(
     let scanner_vector = ScannerVectorAligned::<32> {};
 
     let mut matches: u64 = 0;
-    let mut ck: u64 = FNV_OFFSET;
-    let t0 = Instant::now();
+    let mut checksum: u64 = FNV_OFFSET;
+    let scan_started = Instant::now();
     for _ in 0..passes {
         let hits = if use_vector {
             scanner_vector.scan_region(&region, &filter, &plan)
         } else {
             scanner_scalar.scan_region(&region, &filter, &plan)
         };
-        for r in hits {
+        for matching_region in hits {
             matches = matches.wrapping_add(1);
-            ck = mix_hit(ck, r.get_base_address(), r.get_region_size());
+            checksum = mix_hit(
+                checksum,
+                matching_region.get_base_address(),
+                matching_region.get_region_size(),
+            );
         }
     }
-    let dt = t0.elapsed().as_nanos() as u64;
-    ((passes as u64) * 262_144, dt, matches, ck)
+    let elapsed_ns = scan_started.elapsed().as_nanos() as u64;
+    ((passes as u64) * 262_144, elapsed_ns, matches, checksum)
 }
 
-fn write_u64_le(buf: &mut [u8], off: usize, v: u64) {
-    buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+fn write_u64_le(scan_bytes: &mut [u8], byte_offset: usize, pointer_value: u64) {
+    scan_bytes[byte_offset..byte_offset + 8].copy_from_slice(&pointer_value.to_le_bytes());
 }
 
 fn bench_pointer_binary() -> (u64, u64, u64, u64) {
-    let targets: Vec<u64> = (0..128u64).map(|i| 536_870_912 + i * 65_536).collect();
-    let mut mem = vec![0u8; 65_536];
-    for i in 0..8192u64 {
-        write_u64_le(&mut mem, (i * 8) as usize, 4096 + i * 8);
+    let targets: Vec<u64> = (0..128u64)
+        .map(|target_index| 536_870_912 + target_index * 65_536)
+        .collect();
+    let mut pointer_bytes = vec![0u8; 65_536];
+    for pointer_index in 0..8192u64 {
+        write_u64_le(
+            &mut pointer_bytes,
+            (pointer_index * 8) as usize,
+            4096 + pointer_index * 8,
+        );
     }
-    for k in 0..16u64 {
-        let idx = k * 512 + 7;
-        let r_idx = (k * 7) % 128;
-        let target = 536_870_912 + r_idx * 65_536;
-        let val = target - ((k * 64) % 4096);
-        write_u64_le(&mut mem, (idx * 8) as usize, val);
+    for hit_index in 0..16u64 {
+        let pointer_index = hit_index * 512 + 7;
+        let target_index = (hit_index * 7) % 128;
+        let target = 536_870_912 + target_index * 65_536;
+        let pointer_value = target - ((hit_index * 64) % 4096);
+        write_u64_le(
+            &mut pointer_bytes,
+            (pointer_index * 8) as usize,
+            pointer_value,
+        );
     }
-    let slices: [&[u8]; 1] = [&mem];
-    let (dt, matches, ck) =
+    let slices: [&[u8]; 1] = [&pointer_bytes];
+    let (elapsed_ns, matches, checksum) =
         bench_pointer::scan_with_kernel(&targets, 4096, BASE_ADDR, &slices, 2048, true);
-    (2048 * 65_536, dt, matches, ck)
+    (2048 * 65_536, elapsed_ns, matches, checksum)
 }
 
 fn bench_pointer_linear() -> (u64, u64, u64, u64) {
     let targets: [u64; 4] = [536_870_912, 536_936_448, 537_001_984, 537_067_520];
-    let mut mem_hit = vec![0u8; 65_536];
-    let mut mem_miss = vec![0u8; 65_536];
-    for i in 0..8192u64 {
-        write_u64_le(&mut mem_hit, (i * 8) as usize, 4096 + i * 8);
-        write_u64_le(&mut mem_miss, (i * 8) as usize, 4096 + i * 8);
+    let mut bytes_with_hit = vec![0u8; 65_536];
+    let mut bytes_without_hit = vec![0u8; 65_536];
+    for pointer_index in 0..8192u64 {
+        write_u64_le(
+            &mut bytes_with_hit,
+            (pointer_index * 8) as usize,
+            4096 + pointer_index * 8,
+        );
+        write_u64_le(
+            &mut bytes_without_hit,
+            (pointer_index * 8) as usize,
+            4096 + pointer_index * 8,
+        );
     }
-    write_u64_le(&mut mem_hit, 4096 * 8, 536_936_448 - 128);
-    let slices: [&[u8]; 2] = [&mem_hit, &mem_miss];
-    let (dt, matches, ck) =
+    write_u64_le(&mut bytes_with_hit, 4096 * 8, 536_936_448 - 128);
+    let slices: [&[u8]; 2] = [&bytes_with_hit, &bytes_without_hit];
+    let (elapsed_ns, matches, checksum) =
         bench_pointer::scan_with_kernel(&targets, 4096, BASE_ADDR, &slices, 1024, false);
-    (2048 * 65_536, dt, matches, ck)
+    (2048 * 65_536, elapsed_ns, matches, checksum)
 }
 
 fn main() {
     let symbol_registry = SymbolRegistry::new();
-    let (b1, t1, m1, c1) = bench_byte_array(&symbol_registry, false, 1600);
-    println!("byte_array_boyer_moore\t{}\t{}\t{}\t{}", b1, t1, m1, c1);
-    let (b2, t2, m2, c2) = bench_byte_array(&symbol_registry, true, 480);
-    println!("byte_array_masked\t{}\t{}\t{}\t{}", b2, t2, m2, c2);
-    let (b3, t3, m3, c3) = bench_element_u32(&symbol_registry, false, 400);
-    println!("element_scan_u32_scalar\t{}\t{}\t{}\t{}", b3, t3, m3, c3);
-    let (b4, t4, m4, c4) = bench_element_u32(&symbol_registry, true, 400);
-    println!("element_scan_u32_vector\t{}\t{}\t{}\t{}", b4, t4, m4, c4);
-    let (b5, t5, m5, c5) = bench_pointer_binary();
-    println!("pointer_scan_binary\t{}\t{}\t{}\t{}", b5, t5, m5, c5);
-    let (b6, t6, m6, c6) = bench_pointer_linear();
-    println!("pointer_scan_linear\t{}\t{}\t{}\t{}", b6, t6, m6, c6);
+    let (total_bytes, elapsed_ns, match_count, checksum) =
+        bench_byte_array(&symbol_registry, false, 1600);
+    println!(
+        "byte_array_boyer_moore\t{}\t{}\t{}\t{}",
+        total_bytes, elapsed_ns, match_count, checksum
+    );
+    let (total_bytes, elapsed_ns, match_count, checksum) =
+        bench_byte_array(&symbol_registry, true, 480);
+    println!(
+        "byte_array_masked\t{}\t{}\t{}\t{}",
+        total_bytes, elapsed_ns, match_count, checksum
+    );
+    let (total_bytes, elapsed_ns, match_count, checksum) =
+        bench_element_u32(&symbol_registry, false, 400);
+    println!(
+        "element_scan_u32_scalar\t{}\t{}\t{}\t{}",
+        total_bytes, elapsed_ns, match_count, checksum
+    );
+    let (total_bytes, elapsed_ns, match_count, checksum) =
+        bench_element_u32(&symbol_registry, true, 400);
+    println!(
+        "element_scan_u32_vector\t{}\t{}\t{}\t{}",
+        total_bytes, elapsed_ns, match_count, checksum
+    );
+    let (total_bytes, elapsed_ns, match_count, checksum) = bench_pointer_binary();
+    println!(
+        "pointer_scan_binary\t{}\t{}\t{}\t{}",
+        total_bytes, elapsed_ns, match_count, checksum
+    );
+    let (total_bytes, elapsed_ns, match_count, checksum) = bench_pointer_linear();
+    println!(
+        "pointer_scan_linear\t{}\t{}\t{}\t{}",
+        total_bytes, elapsed_ns, match_count, checksum
+    );
 }

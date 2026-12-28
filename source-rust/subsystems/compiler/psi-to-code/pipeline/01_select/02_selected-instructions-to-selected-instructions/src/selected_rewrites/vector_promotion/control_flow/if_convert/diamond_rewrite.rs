@@ -78,7 +78,7 @@ pub(super) fn if_convert_diamonds_core(
     let jump_implicit_defs = jump_row.implicit_defs.as_slice();
     let jump_clobbers = jump_row.clobbers.as_slice();
 
-    let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
+    let entry_index = function.block_index(function.entry_block).unwrap_or(0);
     let block_count = function.blocks.len();
     let index_by_id = &mut scratch.index_by_id;
     index_by_id.clear();
@@ -97,12 +97,12 @@ pub(super) fn if_convert_diamonds_core(
         }
     }
 
-    let block_has_params = &mut scratch.block_has_params;
-    block_has_params.clear();
-    block_has_params.prepare_len(block_count);
+    let block_has_parameters = &mut scratch.block_has_params;
+    block_has_parameters.clear();
+    block_has_parameters.prepare_len(block_count);
     for register in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
-            block_has_params.insert(block);
+            block_has_parameters.insert(block);
         }
     }
 
@@ -131,11 +131,11 @@ pub(super) fn if_convert_diamonds_core(
         let Some((join_idx, then_ok)) = follow_arm_chain_endpoint(
             taken,
             header_idx,
-            entry_idx,
+            entry_index,
             &function.blocks,
             index_by_id,
             block_states,
-            block_has_params,
+            block_has_parameters,
             has_publication,
         ) else {
             return false;
@@ -146,11 +146,11 @@ pub(super) fn if_convert_diamonds_core(
         let Some((else_join_idx, else_ok)) = follow_arm_chain_endpoint(
             fallthrough,
             header_idx,
-            entry_idx,
+            entry_index,
             &function.blocks,
             index_by_id,
             block_states,
-            block_has_params,
+            block_has_parameters,
             has_publication,
         ) else {
             return false;
@@ -189,8 +189,8 @@ pub(super) fn if_convert_diamonds_core(
     let vreg_info = &mut scratch.vreg_info;
     vreg_info.clear();
     vreg_info.prepare_len(vreg_count);
-    let origin_vregs_by_inst = &mut scratch.origin_vregs_by_inst;
-    origin_vregs_by_inst.clear();
+    let origin_vregs_by_instruction = &mut scratch.origin_vregs_by_inst;
+    origin_vregs_by_instruction.clear();
     let spill_referenced_vregs = &mut scratch.spill_referenced_vregs;
     spill_referenced_vregs.clear();
     spill_referenced_vregs.prepare_len(vreg_count);
@@ -203,7 +203,7 @@ pub(super) fn if_convert_diamonds_core(
             (virtual_register.class, virtual_register.scalar_type),
         );
         if let Some(inst_id) = origin_instruction(virtual_register.origin) {
-            origin_vregs_by_inst
+            origin_vregs_by_instruction
                 .get_or_insert_with(inst_id, || InstOriginVregs::Single(virtual_register.id))
                 .record(virtual_register.id);
         }
@@ -315,8 +315,8 @@ pub(super) fn if_convert_diamonds_core(
         .saturating_add(1);
 
     compute_flags_live_on_entry(&function.blocks, index_by_id, nzcv_units, block_states);
-    let param_subst = &mut scratch.param_subst;
-    param_subst.clear();
+    let parameter_subst = &mut scratch.param_subst;
+    parameter_subst.clear();
     let live_before_branch = &mut scratch.live_before_branch;
     live_before_branch.clear();
     live_before_branch.prepare_len(vreg_count);
@@ -358,22 +358,22 @@ pub(super) fn if_convert_diamonds_core(
         let Some((join_idx, then_join_succ, then_blocks)) = follow_arm_chain(
             taken,
             header_idx,
-            entry_idx,
+            entry_index,
             &function.blocks,
             index_by_id,
             block_states,
-            block_has_params,
+            block_has_parameters,
         ) else {
             continue;
         };
         let Some((else_join_idx, else_join_succ, else_blocks)) = follow_arm_chain(
             fallthrough,
             header_idx,
-            entry_idx,
+            entry_index,
             &function.blocks,
             index_by_id,
             block_states,
-            block_has_params,
+            block_has_parameters,
         ) else {
             continue;
         };
@@ -381,8 +381,8 @@ pub(super) fn if_convert_diamonds_core(
             // Return-diamond if-conversion: both arms terminate in distinct
             // single-predecessor `Return` blocks with compatible GPR return
             // contracts (e.g., short-circuit boolean predicates `b == c1 || b == c2`).
-            if join_idx == entry_idx
-                || else_join_idx == entry_idx
+            if join_idx == entry_index
+                || else_join_idx == entry_index
                 || join_idx == header_idx
                 || else_join_idx == header_idx
                 || block_states[join_idx].is_removed()
@@ -398,8 +398,8 @@ pub(super) fn if_convert_diamonds_core(
                 || then_blocks
                     .iter()
                     .any(|block_index| else_blocks.contains(block_index))
-                || block_has_params.contains(&function.blocks[join_idx].id)
-                || block_has_params.contains(&function.blocks[else_join_idx].id)
+                || block_has_parameters.contains(&function.blocks[join_idx].id)
+                || block_has_parameters.contains(&function.blocks[else_join_idx].id)
                 || !bindings_all_unused(&then_join_succ.bindings)
                 || !bindings_all_unused(&else_join_succ.bindings)
             {
@@ -861,7 +861,7 @@ pub(super) fn if_convert_diamonds_core(
                     && compare.provenance.edges.is_empty()
                     && !compare.provenance.has_any_obligations()
                     && compare.provenance.work_settles_only_claimed_sites()
-                    && !origin_vregs_by_inst.contains_key(&compare.id)
+                    && !origin_vregs_by_instruction.contains_key(&compare.id)
                     && !mem_access_insts.contains(&compare.id)
                 {
                     merge_provenance_data(&mut ret_inst.provenance, compare.provenance.clone());
@@ -886,7 +886,7 @@ pub(super) fn if_convert_diamonds_core(
         if join_idx == header_idx
             || block_states[join_idx].is_removed()
             || block_states[join_idx].is_touched()
-            || join_idx == entry_idx
+            || join_idx == entry_index
             || then_blocks.contains(&join_idx)
             || else_blocks.contains(&join_idx)
             || then_blocks
@@ -1008,7 +1008,7 @@ pub(super) fn if_convert_diamonds_core(
             let (slot_t, off_t, width_t) = local_frame_store_target(st_t.kind)?;
             let (slot_e, off_e, width_e) = local_frame_store_target(st_e.kind)?;
             let scratch_ok = match (st_t.operands.len(), st_e.operands.len()) {
-                (1, 1) => !origin_vregs_by_inst.contains_key(&st_e.id),
+                (1, 1) => !origin_vregs_by_instruction.contains_key(&st_e.id),
                 (2, 2) => {
                     let s_t = &st_t.operands[1];
                     let s_e = &st_e.operands[1];
@@ -1021,7 +1021,7 @@ pub(super) fn if_convert_diamonds_core(
                         && s_t.early_clobber == s_e.early_clobber
                         && use_counts.get(s_t.virtual_register.0).copied().unwrap_or(0) == 0
                         && use_counts.get(s_e.virtual_register.0).copied().unwrap_or(0) == 0
-                        && origin_vregs_by_inst
+                        && origin_vregs_by_instruction
                             .get(&st_e.id)
                             .is_none_or(|regs| !regs.has_other_than(s_e.virtual_register))
                 }
@@ -1195,8 +1195,8 @@ pub(super) fn if_convert_diamonds_core(
                     }
                 }
             }
-            if entry_idx != header_idx {
-                for inst in &function.blocks[entry_idx].instructions {
+            if entry_index != header_idx {
+                for inst in &function.blocks[entry_index].instructions {
                     for operand in &inst.operands {
                         if operand.access == RegisterOperandAccess::Def {
                             live_before_branch.insert(operand.virtual_register);
@@ -1476,7 +1476,7 @@ pub(super) fn if_convert_diamonds_core(
             raw_then,
             &shared_mdefs,
             vreg_info,
-            origin_vregs_by_inst,
+            origin_vregs_by_instruction,
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
@@ -1487,7 +1487,7 @@ pub(super) fn if_convert_diamonds_core(
             raw_else,
             &shared_mdefs,
             vreg_info,
-            origin_vregs_by_inst,
+            origin_vregs_by_instruction,
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
@@ -1804,7 +1804,7 @@ pub(super) fn if_convert_diamonds_core(
                                     && !inst.provenance.has_any_obligations()
                                     && inst.provenance.edges.is_empty()
                                     && inst.provenance.work_settles_only_claimed_sites()
-                                    && !origin_vregs_by_inst
+                                    && !origin_vregs_by_instruction
                                         .get(&inst.id)
                                         .is_some_and(|regs| regs.has_other_than(remapped_vreg))
                             }) {
@@ -1925,7 +1925,7 @@ pub(super) fn if_convert_diamonds_core(
         // and forward any immediately-following matching local-slot load directly to
         // `stored_vreg` so downstream DCE / dead-store elimination removes the stack slot.
         let join_now_single_pred = block_states[join_idx].pred_count == 2;
-        if join_now_single_pred && join_idx != entry_idx {
+        if join_now_single_pred && join_idx != entry_index {
             let can_supply_edge_sv = |arg: VirtualRegisterId| -> bool {
                 function
                     .virtual_registers
@@ -1962,7 +1962,7 @@ pub(super) fn if_convert_diamonds_core(
                         parameter,
                     } = binding.transport
                     {
-                        param_subst.insert(parameter, argument);
+                        parameter_subst.insert(parameter, argument);
                         binding.transport = SelectedValueTransport::Unused;
                     }
                 }
@@ -2004,7 +2004,7 @@ pub(super) fn if_convert_diamonds_core(
                             && inst.provenance.edges.is_empty()
                         {
                             let destination = inst.operands[0].virtual_register;
-                            let other_origin = origin_vregs_by_inst
+                            let other_origin = origin_vregs_by_instruction
                                 .get(&inst.id)
                                 .is_some_and(|regs| regs.has_other_than(destination));
                             if destination != stored_vreg
@@ -2014,7 +2014,7 @@ pub(super) fn if_convert_diamonds_core(
                                 && !other_origin
                                 && vreg_info.get(&destination) == Some(&(gpr64_class, scalar_type))
                             {
-                                param_subst.insert(destination, stored_vreg);
+                                parameter_subst.insert(destination, stored_vreg);
                                 removed_mem_insts.insert(inst.id);
                                 has_removed_mem_insts = true;
                                 drop_indices.push(ji);
@@ -2147,12 +2147,12 @@ pub(super) fn if_convert_diamonds_core(
         return false;
     }
 
-    if !param_subst.is_empty() {
+    if !parameter_subst.is_empty() {
         let mut next_value_id = max_used_value_id(function).saturating_add(1);
-        replace_vreg_uses(function, param_subst, &mut next_value_id);
+        replace_vreg_uses(function, parameter_subst, &mut next_value_id);
         function
             .virtual_registers
-            .retain(|register| !param_subst.contains_key(&register.id));
+            .retain(|register| !parameter_subst.contains_key(&register.id));
     }
     if has_removed_scratch_vregs {
         function
@@ -2181,16 +2181,16 @@ pub(super) fn if_convert_diamonds_core(
 
 pub(super) fn resolve_subst_vreg(
     subst: &TrackedVregMap<VirtualRegisterId>,
-    mut vreg: VirtualRegisterId,
+    mut virtual_register: VirtualRegisterId,
 ) -> VirtualRegisterId {
     for _ in 0..subst.values.len() {
-        if let Some(&next) = subst.get(&vreg) {
-            vreg = next;
+        if let Some(&next) = subst.get(&virtual_register) {
+            virtual_register = next;
         } else {
             break;
         }
     }
-    vreg
+    virtual_register
 }
 
 pub(super) fn collect_resolved_subst_targets(

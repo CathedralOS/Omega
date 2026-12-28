@@ -84,17 +84,17 @@ public machine test_wired_all_parameters_entrypoints()
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
             stream.finished = true;
-            let empty_src: [u8; 0] = [];
+            let empty_source: [u8; 0] = [];
             let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
 
-            let rel: |callable|::Relevance = |entrypoints|::parameters_parse_relevance(@empty_src[..], @stream, cursor);
-            assert_true(rel in |callable|::Relevance::Parsed);
+            let relation: |callable|::Relevance = |entrypoints|::parameters_parse_relevance(@empty_source[..], @stream, cursor);
+            assert_true(relation in |callable|::Relevance::Parsed);
 
-            let prop_res: |props|::PropertyResult = |entrypoints|::parameters_parse_property_brackets(@empty_src[..], @stream, cursor);
-            assert_true(prop_res in |props|::PropertyResult::Parsed);
+            let property_result: |props|::PropertyResult = |entrypoints|::parameters_parse_property_brackets(@empty_source[..], @stream, cursor);
+            assert_true(property_result in |props|::PropertyResult::Parsed);
 
-            let req_res: |reqs|::Result = |entrypoints|::parameters_parse_machine_parameter_contracts(@empty_src[..], @stream, cursor, 1u32);
-            assert_true(req_res in |reqs|::Result::Absent);
+            let requirement_result: |reqs|::Result = |entrypoints|::parameters_parse_machine_parameter_contracts(@empty_source[..], @stream, cursor, 1u32);
+            assert_true(requirement_result in |reqs|::Result::Absent);
             |tokens|::compact_token_stream_release(move stream);
         }
     };

@@ -62,14 +62,14 @@ impl ElaborationTermTable {
         node_address: usize,
         current_depth: u32,
     ) -> Option<ElaboratedTermHit> {
-        let addr = node_address as u64;
-        if let Some(entry) = self.scoped.get((scope_id, addr)) {
+        let address = node_address as u64;
+        if let Some(entry) = self.scoped.get((scope_id, address)) {
             return Some(ElaboratedTermHit::Exact {
                 term: entry.term,
                 uses_local: entry.uses_local,
             });
         }
-        if let Some(entry) = self.ambient.get(addr) {
+        if let Some(entry) = self.ambient.get(address) {
             return (current_depth >= entry.depth).then(|| ElaboratedTermHit::AmbientShift {
                 term: entry.term,
                 shift_amount: current_depth - entry.depth,
@@ -103,15 +103,16 @@ impl ElaborationTermTable {
         if uses_local {
             return;
         }
-        let addr = node_address as u64;
+        let address = node_address as u64;
         // Keep the shallowest depth seen so later lookups at any deeper
         // scope can shift upward (`current_depth - entry.depth >= 0`).
-        if let Some(existing) = self.ambient.get(addr)
+        if let Some(existing) = self.ambient.get(address)
             && depth >= existing.depth
         {
             return;
         }
-        self.ambient.insert(addr, AmbientTermValue { depth, term });
+        self.ambient
+            .insert(address, AmbientTermValue { depth, term });
     }
 }
 
@@ -427,7 +428,7 @@ impl<'p> PartialNode<'p> {
 
     fn finish(
         self,
-        e: &mut Elaboration<'_>,
+        elaboration: &mut Elaboration<'_>,
         subjects: &[u32],
         budget: &mut Budget,
         skip_disjunction_ascribe: bool,
@@ -438,7 +439,7 @@ impl<'p> PartialNode<'p> {
             inline_len: self.inline_len,
             overflow: self.overflow_evidence.into_iter(),
         };
-        let term = e.finish_regular(
+        let term = elaboration.finish_regular(
             self.proof,
             &mut ops,
             subjects,
@@ -466,29 +467,41 @@ impl Scope {
             scope_id: elaboration.scope_id,
         }
     }
-    pub(super) fn restore(self, e: &mut Elaboration<'_>) {
-        e.depth = self.depth;
-        e.local_positions.truncate(self.positions);
-        e.local_roster.truncate(self.roster);
-        e.scope_id = self.scope_id;
+    pub(super) fn restore(self, elaboration: &mut Elaboration<'_>) {
+        elaboration.depth = self.depth;
+        elaboration.local_positions.truncate(self.positions);
+        elaboration.local_roster.truncate(self.roster);
+        elaboration.scope_id = self.scope_id;
     }
-    pub(super) fn close_hypothesis(self, e: &mut Elaboration<'_>) {
+    pub(super) fn close_hypothesis(self, elaboration: &mut Elaboration<'_>) {
         assert_eq!(
-            (e.depth, e.local_roster.len(), e.local_positions.len()),
+            (
+                elaboration.depth,
+                elaboration.local_roster.len(),
+                elaboration.local_positions.len()
+            ),
             (self.depth + 1, self.roster + 1, self.positions + 1)
         );
-        self.restore(e);
+        self.restore(elaboration);
     }
-    pub(super) fn close_intermediate(self, e: &mut Elaboration<'_>) {
+    pub(super) fn close_intermediate(self, elaboration: &mut Elaboration<'_>) {
         assert_eq!(
-            (e.depth, e.local_roster.len(), e.local_positions.len()),
+            (
+                elaboration.depth,
+                elaboration.local_roster.len(),
+                elaboration.local_positions.len()
+            ),
             (self.depth + 1, self.roster, self.positions)
         );
-        self.restore(e);
+        self.restore(elaboration);
     }
-    pub(super) fn assert_current(self, e: &Elaboration<'_>) {
+    pub(super) fn assert_current(self, elaboration: &Elaboration<'_>) {
         assert_eq!(
-            (e.depth, e.local_roster.len(), e.local_positions.len()),
+            (
+                elaboration.depth,
+                elaboration.local_roster.len(),
+                elaboration.local_positions.len()
+            ),
             (self.depth, self.roster, self.positions)
         );
     }
@@ -1210,7 +1223,7 @@ impl<'a> Elaboration<'a> {
                         .is_some_and(|integer| integer.bits().is_some() && !integer.is_address())
                 {
                     let denotation = &mut self.denotation;
-                    let ty = mathematical_kernel::quantify_declaration_parameters(
+                    let value_type = mathematical_kernel::quantify_declaration_parameters(
                         &mut denotation.arena,
                         &denotation.declarations,
                         subjects,
@@ -1222,7 +1235,7 @@ impl<'a> Elaboration<'a> {
                             "cannot bind a decided word relation to its theorem subjects",
                         )
                     })?;
-                    let mut evidence = denotation.decision(ty)?;
+                    let mut evidence = denotation.decision(value_type)?;
                     for &subject in subjects {
                         let actual = denotation.constant(subject);
                         evidence = denotation.app(evidence, actual);
@@ -1249,9 +1262,9 @@ impl<'a> Elaboration<'a> {
                 Self::same_denotation(&mut self.denotation, ax, &proof.conclusion)?;
                 self.rules.insert(AcceptedProofRule::SemanticAxiom);
                 self.semantic_axioms.record(*index, ax);
-                let decl_pos = u32::try_from(self.ambient + *index)
+                let declaration_position = u32::try_from(self.ambient + *index)
                     .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
-                Ok(self.variable(decl_pos))
+                Ok(self.variable(declaration_position))
             }
             ProofRule::ConjunctionIntroduction(cs) => {
                 let Proposition::Conjunction(exp) = &proof.conclusion else {
@@ -1338,14 +1351,14 @@ impl<'a> Elaboration<'a> {
                 // loses the tag-indexed family of a disjunction. Where the introduction is
                 // inferred, as inside an implication proof applied on the spot, that product
                 // differs from the denoted disjunction, so the pair is ascribed its type.
-                let ty = if self.scope_id == 0
+                let value_type = if self.scope_id == 0
                     && (proof as *const ProofNode as usize) == self.root_goal_proof_addr
                 {
                     self.expected
                 } else {
                     self.denotation.denote(&proof.conclusion)?
                 };
-                Ok(self.denotation.ascribe(ty, pair))
+                Ok(self.denotation.ascribe(value_type, pair))
             }
             ProofRule::ImplicationElimination {
                 implication,

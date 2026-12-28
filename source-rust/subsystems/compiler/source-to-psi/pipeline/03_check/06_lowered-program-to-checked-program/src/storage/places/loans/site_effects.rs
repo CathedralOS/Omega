@@ -460,12 +460,12 @@ impl PreparedSiteEffects {
         &mut self,
         storage: &super::super::Storage<'a>,
         references: &mut super::super::DescriptorAnalysis<'a>,
-        block_idx: usize,
+        block_index: usize,
         operation_position: u32,
     ) -> Checked<&PreparedOperationEffects> {
-        let slot = self.block_op_offsets[block_idx] as usize + operation_position as usize;
+        let slot = self.block_op_offsets[block_index] as usize + operation_position as usize;
         if self.op_effects[slot].is_none() {
-            let block = &storage.lowered.blocks[block_idx];
+            let block = &storage.lowered.blocks[block_index];
             let operation = &block.operations[operation_position as usize];
             let at = (block.id, operation_position);
             let concerns = Construct::Operation(operation.id);
@@ -508,11 +508,11 @@ impl PreparedSiteEffects {
         &mut self,
         storage: &super::super::Storage<'a>,
         references: &mut super::super::DescriptorAnalysis<'a>,
-        block_idx: usize,
+        block_index: usize,
         terminator_position: u32,
     ) -> Checked<&PreparedOperationEffects> {
-        if self.term_effects[block_idx].is_none() {
-            let block = &storage.lowered.blocks[block_idx];
+        if self.term_effects[block_index].is_none() {
+            let block = &storage.lowered.blocks[block_index];
             let at = (block.id, terminator_position);
             let concerns = match &block.terminator {
                 terminal_psi::Terminator::StructuralCase { .. } => Construct::Block(block.id),
@@ -552,9 +552,9 @@ impl PreparedSiteEffects {
                     concerns,
                 )?);
             }
-            self.term_effects[block_idx] = Some(PreparedOperationEffects { concerns, touches });
+            self.term_effects[block_index] = Some(PreparedOperationEffects { concerns, touches });
         }
-        Ok(self.term_effects[block_idx]
+        Ok(self.term_effects[block_index]
             .as_ref()
             .expect("just initialized"))
     }
@@ -563,24 +563,24 @@ impl PreparedSiteEffects {
         &mut self,
         storage: &super::super::Storage<'a>,
         references: &mut super::super::DescriptorAnalysis<'a>,
-        block_idx: usize,
+        block_index: usize,
         edge_pos: usize,
         edge: EdgeId,
         ordinal: u32,
-        action_idx: usize,
+        action_index: usize,
     ) -> Checked<&PreparedCleanupEffects> {
         let entry_index = if let Some(existing) = self.cleanup_effects.lookup_index(edge, ordinal) {
             existing
         } else {
             let concerns = Construct::Edge(edge);
-            let (_, actions) = storage.lowered.blocks[block_idx]
+            let (_, actions) = storage.lowered.blocks[block_index]
                 .terminator
                 .cleanup_rosters()
                 .nth(edge_pos)
                 .ok_or_else(|| {
                     storage.foreign(concerns, "cleanup cohort references missing roster")
                 })?;
-            let action = &actions[action_idx];
+            let action = &actions[action_index];
             let cleaned = storage.stored_at(action.place(), action.path(), concerns)?;
             let cleaned_region = LoanRegion::storage_only(
                 storage.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
@@ -680,18 +680,18 @@ mod site_effects_csr_tests {
 
     #[test]
     fn position_bucket_csr_deduplicates_and_groups_indices_per_position() {
-        let b1 = BlockId::new(1).expect("b1");
-        let b2 = BlockId::new(2).expect("b2");
+        let block_1 = BlockId::new(1).expect("b1");
+        let block_2 = BlockId::new(2).expect("b2");
         let csr = PositionBucketCsr::build(vec![
-            ((b2, 1), 4),
-            ((b1, 0), 2),
-            ((b2, 1), 1),
-            ((b2, 1), 4),
-            ((b1, 0), 0),
+            ((block_2, 1), 4),
+            ((block_1, 0), 2),
+            ((block_2, 1), 1),
+            ((block_2, 1), 4),
+            ((block_1, 0), 0),
         ]);
-        assert_eq!(csr.indices_at((b1, 0)), &[0, 2]);
-        assert_eq!(csr.indices_at((b2, 1)), &[1, 4]);
-        assert_eq!(csr.indices_at((b1, 3)), &[]);
+        assert_eq!(csr.indices_at((block_1, 0)), &[0, 2]);
+        assert_eq!(csr.indices_at((block_2, 1)), &[1, 4]);
+        assert_eq!(csr.indices_at((block_1, 3)), &[]);
     }
 
     #[test]
@@ -708,9 +708,9 @@ mod site_effects_csr_tests {
             assert_eq!(*table.get(entry_index), raw as usize * 10);
         }
         assert!(table.slots.len() >= 64);
-        let e5 = EdgeId::new(5).expect("e5");
-        let idx5 = table.lookup_index(e5, 2).expect("edge 5 present");
+        let edge_5 = EdgeId::new(5).expect("e5");
+        let idx5 = table.lookup_index(edge_5, 2).expect("edge 5 present");
         assert_eq!(*table.get(idx5), 50);
-        assert!(table.lookup_index(e5, 0).is_none());
+        assert!(table.lookup_index(edge_5, 0).is_none());
     }
 }

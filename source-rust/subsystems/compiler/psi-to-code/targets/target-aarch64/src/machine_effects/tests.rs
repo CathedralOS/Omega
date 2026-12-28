@@ -689,19 +689,19 @@ fn tail_call_instantiation_strips_link_register_and_sets_four_byte_branch() {
         "tail-call constraints must reject rows carrying a result Def operand"
     );
 
-    let base_decl = catalog
+    let base_declaration = catalog
         .declarations
         .iter()
         .find(|row| row.semantic == MachineSemanticKind::TailCall && row.constraint == unit_key)
         .expect("AArch64 catalog declares TailCall for every unit-call key");
-    let decl = selected_instructions::calls::tail_call::instantiate_declaration(
-        base_decl,
+    let declaration = selected_instructions::calls::tail_call::instantiate_declaration(
+        base_declaration,
         &tail_constraint,
         physical,
     )
     .expect("tail-call declaration instantiates cleanly");
-    assert_eq!(decl.barrier, MachineBarrier::Call);
-    let alt = &decl.alternatives[0];
+    assert_eq!(declaration.barrier, MachineBarrier::Call);
+    let alt = &declaration.alternatives[0];
     assert_eq!(
         alt.key.family,
         selected_instructions::MachineAlternativeFamily::TailCall

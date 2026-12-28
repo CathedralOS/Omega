@@ -362,12 +362,12 @@ impl CleanupCohorts {
         }
     }
 
-    fn sites_for_loan(&self, loan_idx: usize) -> &[CleanupLoanSite] {
+    fn sites_for_loan(&self, loan_index: usize) -> &[CleanupLoanSite] {
         if self.loan_offsets.is_empty() {
             return &[];
         }
-        let start = self.loan_offsets[loan_idx] as usize;
-        let end = self.loan_offsets[loan_idx + 1] as usize;
+        let start = self.loan_offsets[loan_index] as usize;
+        let end = self.loan_offsets[loan_index + 1] as usize;
         &self.loan_entries[start..end]
     }
 
@@ -1261,8 +1261,8 @@ impl<'a> super::Storage<'a> {
                 // lifetimes determine overlap across calls and block order;
                 // arena ordering is not lifetime ordering.
                 post_loans.concurrent_earlier(at, loan, &mut earlier_candidates);
-                for earlier_idx in earlier_candidates.iter_ones() {
-                    let earlier = &formed[earlier_idx];
+                for earlier_index in earlier_candidates.iter_ones() {
+                    let earlier = &formed[earlier_index];
                     // A retained region and the loans of the call that
                     // returned it: those loans end as the region begins.
                     let returned = |region: &Formed, call: &Formed| {
@@ -1320,7 +1320,7 @@ impl<'a> super::Storage<'a> {
                         }
                         if earlier.invocation.is_none()
                             && earlier.lifetime.is_some()
-                            && post_loans.holding_at(loan.at).contains(&earlier_idx)
+                            && post_loans.holding_at(loan.at).contains(&earlier_index)
                         {
                             earlier_loan = Some(earlier.obligation);
                         }

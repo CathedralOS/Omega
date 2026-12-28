@@ -3,7 +3,7 @@
 // handle page with the calls nested in their arguments.
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/callable.omg;
 use {psi_tokens}/compact.omg as tokens;
@@ -49,7 +49,7 @@ machine parameter(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Read
     crashes? Trap
 {
@@ -102,7 +102,7 @@ machine parameters(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     first: u32,
     fuel: u64
 ) -> Read
@@ -137,7 +137,7 @@ machine body(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     fuel: u64
 ) -> Read
     terminates by fuel
@@ -176,7 +176,7 @@ machine finish(
     boundary: bool8,
     declaration: |math|::Definition,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -232,7 +232,7 @@ machine signature(
     boundary: bool8,
     declaration: |math|::Definition,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -271,7 +271,7 @@ public machine parse_let_definition(
     visible: bool8,
     boundary: bool8,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {

@@ -108,11 +108,11 @@ public machine match_8byte_store_pair(
             match a_before_b || b_before_a {
                 false -> no_match,
                 _ -> {
-                    let low_off: u32 = match left.offset <= right.offset {
+                    let low_offset: u32 = match left.offset <= right.offset {
                         true -> left.offset,
                         _ -> right.offset
                     };
-                    match |mode|::offset_admitted(arch, low_off, 16u32, |mode|::OffsetUse::Packed) {
+                    match |mode|::offset_admitted(arch, low_offset, 16u32, |mode|::OffsetUse::Packed) {
                         false -> no_match,
                         _ -> {
                             let source: CoalescedVecSource = match left.source_kind == EXT_SRC_ZERO && right.source_kind == EXT_SRC_ZERO {
@@ -146,7 +146,7 @@ public machine match_8byte_store_pair(
                             };
                             match source.kind == COALESCED_NONE {
                                 true -> no_match,
-                                _ -> PairCoalesceMatch { matched: true, low_offset: low_off, vec_src: source }
+                                _ -> PairCoalesceMatch { matched: true, low_offset: low_offset, vec_src: source }
                             }
                         }
                     }
@@ -233,14 +233,14 @@ public machine match_4x4_store_group(
     outcome
 
     machine source_matches(
-        vec_src: CoalescedVecSource,
+        vec_source: CoalescedVecSource,
         mid: ExtStoreInfo,
         rel: u32
     ) -> bool8 {
-        transition vec_src.kind {
-            1u32 -> mid.source_kind == EXT_SRC_VEC_SLICE && mid.source_vreg == vec_src.vreg && mid.vec_off_or_lane_bytes == rel,
+        transition vec_source.kind {
+            1u32 -> mid.source_kind == EXT_SRC_VEC_SLICE && mid.source_vreg == vec_source.vreg && mid.vec_off_or_lane_bytes == rel,
             2u32 -> mid.source_kind == EXT_SRC_ZERO,
-            3u32 -> mid.source_kind == EXT_SRC_GPR_SPLAT && mid.source_vreg == vec_src.vreg && mid.vec_off_or_lane_bytes == vec_src.lane_bytes,
+            3u32 -> mid.source_kind == EXT_SRC_GPR_SPLAT && mid.source_vreg == vec_source.vreg && mid.vec_off_or_lane_bytes == vec_source.lane_bytes,
             _ -> false
         }
     }
@@ -249,10 +249,10 @@ public machine match_4x4_store_group(
         stores: @[ExtStoreInfo],
         count: u64,
         position: u64,
-        start_inst_idx: u64,
-        base_vreg: u32,
-        low_off: u32,
-        vec_src: CoalescedVecSource,
+        start_instruction_index: u64,
+        base_virtual_register: u32,
+        low_offset: u32,
+        vec_source: CoalescedVecSource,
         barrier_mask: u64,
         filled_mask: u32,
         s0: u64,
@@ -274,22 +274,22 @@ public machine match_4x4_store_group(
         let outcome: QuadCoalesceMatch = match position < count {
             true -> {
                 let mid: ExtStoreInfo = stores[position];
-                let in_window: bool8 = mid.inst_idx >= start_inst_idx && (mid.inst_idx - start_inst_idx) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
+                let in_window: bool8 = mid.inst_idx >= start_instruction_index && (mid.inst_idx - start_instruction_index) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
                 let blocked_here: bool8 = (barrier_mask & bit_u64(position)) != 0u64;
                 match !in_window || blocked_here {
                     true -> none,
                     _ -> {
-                        let is_cand: bool8 = mid.width == 4u32 && mid.base_vreg == base_vreg && !mid.has_obligations && mid.offset >= low_off;
-                        let matched_lane: bool8 = match is_cand {
+                        let is_candidate: bool8 = mid.width == 4u32 && mid.base_vreg == base_virtual_register && !mid.has_obligations && mid.offset >= low_offset;
+                        let matched_lane: bool8 = match is_candidate {
                             true -> {
-                                let rel: u32 = mid.offset - low_off;
+                                let rel: u32 = mid.offset - low_offset;
                                 (rel == 0u32 || rel == 4u32 || rel == 8u32 || rel == 12u32)
                             },
                             _ -> false
                         };
                         match matched_lane {
                             true -> {
-                                let rel: u32 = mid.offset - low_off;
+                                let rel: u32 = mid.offset - low_offset;
                                 let lane: u32 = match rel {
                                     0u32 -> 0u32,
                                     4u32 -> 1u32,
@@ -302,9 +302,9 @@ public machine match_4x4_store_group(
                                     8u32 -> 4u32,
                                     _ -> 8u32
                                 };
-                                let src_ok: bool8 = source_matches(vec_src, mid, rel);
+                                let source_ok: bool8 = source_matches(vec_source, mid, rel);
                                 let already: bool8 = (filled_mask & lane_bit) != 0u32;
-                                match !src_ok || already {
+                                match !source_ok || already {
                                     true -> none,
                                     _ -> {
                                         let next_mask: u32 = filled_mask | lane_bit;
@@ -332,17 +332,17 @@ public machine match_4x4_store_group(
                                                     slot1_idx: ns1,
                                                     slot2_idx: ns2,
                                                     slot3_idx: ns3,
-                                                    low_offset: low_off
+                                                    low_offset: low_offset
                                                 },
                                             _ ->
                                                 scan(
                                                     stores,
                                                     count,
                                                     position + 1u64,
-                                                    start_inst_idx,
-                                                    base_vreg,
-                                                    low_off,
-                                                    vec_src,
+                                                    start_instruction_index,
+                                                    base_virtual_register,
+                                                    low_offset,
+                                                    vec_source,
                                                     barrier_mask,
                                                     next_mask,
                                                     ns0,
@@ -354,7 +354,22 @@ public machine match_4x4_store_group(
                                     }
                                 }
                             },
-                            _ -> scan(stores, count, position + 1u64, start_inst_idx, base_vreg, low_off, vec_src, barrier_mask, filled_mask, s0, s1, s2, s3)
+                            _ ->
+                                scan(
+                                    stores,
+                                    count,
+                                    position + 1u64,
+                                    start_instruction_index,
+                                    base_virtual_register,
+                                    low_offset,
+                                    vec_source,
+                                    barrier_mask,
+                                    filled_mask,
+                                    s0,
+                                    s1,
+                                    s2,
+                                    s3
+                                )
                         }
                     }
                 }
@@ -448,19 +463,19 @@ public machine can_coalesce_copy_half_vreg(
     non_spill_use_count == 1u32 && !contains_u32(spill_ref_vregs, loaded_vreg, 0u64)
 
     machine contains_u32(
-        vregs: @[u32],
+        virtual_registers: @[u32],
         target: u32,
         index: u64
     ) -> bool8
-        requires index <= vregs.length
-        terminates by vregs.length - index
+        requires index <= virtual_registers.length
+        terminates by virtual_registers.length - index
     {
-        let outcome: bool8 = match index < vregs.length {
+        let outcome: bool8 = match index < virtual_registers.length {
             false -> false,
             true ->
-                match vregs[index] == target {
+                match virtual_registers[index] == target {
                     true -> true,
-                    false -> contains_u32(vregs, target, index + 1u64)
+                    false -> contains_u32(virtual_registers, target, index + 1u64)
                 }
         };
         outcome
@@ -602,12 +617,12 @@ machine u32_slice_contains(
 }
 
 machine vreg_is_multi_def_fail_closed(
-    is_multi_def: @[bool8],
-    vreg: u32
+    is_multi_definition: @[bool8],
+    virtual_register: u32
 ) -> bool8 {
-    let index: u64 = vreg as u64;
-    transition index < is_multi_def.length {
-        true -> is_multi_def[index],
+    let index: u64 = virtual_register as u64;
+    transition index < is_multi_definition.length {
+        true -> is_multi_definition[index],
         false -> true
     }
 }
@@ -633,19 +648,19 @@ public machine collect_slot_ptrs_in_block_into(
     }
 
     machine push_unique_ptr(
-        out_ptrs: @mutable [u32],
+        output_pointers: @mutable [u32],
         count: u64,
-        vreg: u32
+        virtual_register: u32
     ) -> SlotPtrAliasStep
-        requires count <= out_ptrs.length
-        ensures result.count <= out_ptrs.length
+        requires count <= output_pointers.length
+        ensures result.count <= output_pointers.length
     {
-        let outcome: SlotPtrAliasStep = match u32_slice_contains(@out_ptrs[..count], vreg, 0u64) {
+        let outcome: SlotPtrAliasStep = match u32_slice_contains(@output_pointers[..count], virtual_register, 0u64) {
             true -> SlotPtrAliasStep { ok: true, grew: false, count: count },
             false ->
-                match count < out_ptrs.length {
+                match count < output_pointers.length {
                     true -> {
-                        out_ptrs[count] = vreg;
+                        output_pointers[count] = virtual_register;
                         SlotPtrAliasStep { ok: true, grew: true, count: count + 1u64 }
                     },
                     false -> SlotPtrAliasStep { ok: false, grew: false, count: count }
@@ -655,31 +670,31 @@ public machine collect_slot_ptrs_in_block_into(
     }
 
     machine seed_frame_addrs(
-        insts: @[PackedSlotInst],
+        instructions: @[PackedSlotInst],
         slot: u32,
-        is_multi_def: @[bool8],
-        out_ptrs: @mutable [u32],
+        is_multi_definition: @[bool8],
+        output_pointers: @mutable [u32],
         position: u64,
         count: u64
     ) -> CollectSlotPtrsResult
-        requires position <= insts.length && count <= out_ptrs.length
-        ensures result.count <= out_ptrs.length
-        terminates by insts.length - position
+        requires position <= instructions.length && count <= output_pointers.length
+        ensures result.count <= output_pointers.length
+        terminates by instructions.length - position
     {
-        let outcome: CollectSlotPtrsResult = match position < insts.length {
+        let outcome: CollectSlotPtrsResult = match position < instructions.length {
             false -> CollectSlotPtrsResult { ok: true, count: count },
             true -> {
-                let ins: PackedSlotInst = insts[position];
-                match ins.kind == PACKED_INST_FRAME_ADDRESS && ins.has_local_slot && ins.local_slot == slot {
-                    false -> seed_frame_addrs(insts, slot, is_multi_def, out_ptrs, position + 1u64, count),
+                let instruction: PackedSlotInst = instructions[position];
+                match instruction.kind == PACKED_INST_FRAME_ADDRESS && instruction.has_local_slot && instruction.local_slot == slot {
+                    false -> seed_frame_addrs(instructions, slot, is_multi_definition, output_pointers, position + 1u64, count),
                     true ->
-                        match ins.op_count != 1u8 || vreg_is_multi_def_fail_closed(is_multi_def, ins.op0_vreg) {
+                        match instruction.op_count != 1u8 || vreg_is_multi_def_fail_closed(is_multi_definition, instruction.op0_vreg) {
                             true -> CollectSlotPtrsResult { ok: false, count: count },
                             false -> {
-                                let step: SlotPtrAliasStep = push_unique_ptr(out_ptrs, count, ins.op0_vreg);
+                                let step: SlotPtrAliasStep = push_unique_ptr(output_pointers, count, instruction.op0_vreg);
                                 match step.ok {
                                     false -> CollectSlotPtrsResult { ok: false, count: step.count },
-                                    true -> seed_frame_addrs(insts, slot, is_multi_def, out_ptrs, position + 1u64, step.count)
+                                    true -> seed_frame_addrs(instructions, slot, is_multi_definition, output_pointers, position + 1u64, step.count)
                                 }
                             }
                         }
@@ -690,49 +705,60 @@ public machine collect_slot_ptrs_in_block_into(
     }
 
     machine any_op_in_ptrs(
-        ins: PackedSlotInst,
-        ptrs: @[u32]
+        instruction: PackedSlotInst,
+        pointers: @[u32]
     ) -> bool8 {
-        (ins.op_count >= 1u8 && u32_slice_contains(ptrs, ins.op0_vreg, 0u64)) || (ins.op_count >= 2u8 && u32_slice_contains(ptrs, ins.op1_vreg, 0u64))
-            || (ins.op_count >= 3u8 && u32_slice_contains(ptrs, ins.op2_vreg, 0u64))
+        (instruction.op_count >= 1u8 && u32_slice_contains(pointers, instruction.op0_vreg, 0u64)) || (instruction.op_count >= 2u8 && u32_slice_contains(
+            pointers,
+            instruction.op1_vreg,
+            0u64
+        )) || (instruction.op_count >= 3u8 && u32_slice_contains(pointers, instruction.op2_vreg, 0u64))
     }
 
     machine propagate_round(
-        insts: @[PackedSlotInst],
-        is_multi_def: @[bool8],
-        out_ptrs: @mutable [u32],
+        instructions: @[PackedSlotInst],
+        is_multi_definition: @[bool8],
+        output_pointers: @mutable [u32],
         position: u64,
         count: u64,
         grew: bool8
     ) -> SlotPtrAliasStep
-        requires position <= insts.length && count <= out_ptrs.length
-        ensures result.count <= out_ptrs.length
-        terminates by insts.length - position
+        requires position <= instructions.length && count <= output_pointers.length
+        ensures result.count <= output_pointers.length
+        terminates by instructions.length - position
     {
-        let outcome: SlotPtrAliasStep = match position < insts.length {
+        let outcome: SlotPtrAliasStep = match position < instructions.length {
             false -> SlotPtrAliasStep { ok: true, grew: grew, count: count },
             true -> {
-                let ins: PackedSlotInst = insts[position];
-                match ins.kind == PACKED_INST_COPY_OR_ADDR_OFFSET {
-                    false -> propagate_round(insts, is_multi_def, out_ptrs, position + 1u64, count, grew),
+                let instruction: PackedSlotInst = instructions[position];
+                match instruction.kind == PACKED_INST_COPY_OR_ADDR_OFFSET {
+                    false -> propagate_round(instructions, is_multi_definition, output_pointers, position + 1u64, count, grew),
                     true ->
-                        match ins.op_count == 2u8 {
+                        match instruction.op_count == 2u8 {
                             false ->
-                                match any_op_in_ptrs(ins, @out_ptrs[..count]) {
+                                match any_op_in_ptrs(instruction, @output_pointers[..count]) {
                                     true -> SlotPtrAliasStep { ok: false, grew: grew, count: count },
-                                    false -> propagate_round(insts, is_multi_def, out_ptrs, position + 1u64, count, grew)
+                                    false -> propagate_round(instructions, is_multi_definition, output_pointers, position + 1u64, count, grew)
                                 },
                             true ->
-                                match u32_slice_contains(@out_ptrs[..count], ins.op0_vreg, 0u64) {
-                                    false -> propagate_round(insts, is_multi_def, out_ptrs, position + 1u64, count, grew),
+                                match u32_slice_contains(@output_pointers[..count], instruction.op0_vreg, 0u64) {
+                                    false -> propagate_round(instructions, is_multi_definition, output_pointers, position + 1u64, count, grew),
                                     true ->
-                                        match vreg_is_multi_def_fail_closed(is_multi_def, ins.op1_vreg) {
+                                        match vreg_is_multi_def_fail_closed(is_multi_definition, instruction.op1_vreg) {
                                             true -> SlotPtrAliasStep { ok: false, grew: grew, count: count },
                                             false -> {
-                                                let step: SlotPtrAliasStep = push_unique_ptr(out_ptrs, count, ins.op1_vreg);
+                                                let step: SlotPtrAliasStep = push_unique_ptr(output_pointers, count, instruction.op1_vreg);
                                                 match step.ok {
                                                     false -> SlotPtrAliasStep { ok: false, grew: grew, count: step.count },
-                                                    true -> propagate_round(insts, is_multi_def, out_ptrs, position + 1u64, step.count, grew || step.grew)
+                                                    true ->
+                                                        propagate_round(
+                                                            instructions,
+                                                            is_multi_definition,
+                                                            output_pointers,
+                                                            position + 1u64,
+                                                            step.count,
+                                                            grew || step.grew
+                                                        )
                                                 }
                                             }
                                         }
@@ -745,17 +771,17 @@ public machine collect_slot_ptrs_in_block_into(
     }
 
     machine fixpoint_aliases(
-        insts: @[PackedSlotInst],
-        is_multi_def: @[bool8],
-        out_ptrs: @mutable [u32],
+        instructions: @[PackedSlotInst],
+        is_multi_definition: @[bool8],
+        output_pointers: @mutable [u32],
         count: u64,
         budget: u64
     ) -> CollectSlotPtrsResult
-        requires count <= out_ptrs.length
-        ensures result.count <= out_ptrs.length
+        requires count <= output_pointers.length
+        ensures result.count <= output_pointers.length
         terminates by budget
     {
-        let step: SlotPtrAliasStep = propagate_round(insts, is_multi_def, out_ptrs, 0u64, count, false);
+        let step: SlotPtrAliasStep = propagate_round(instructions, is_multi_definition, output_pointers, 0u64, count, false);
         let outcome: CollectSlotPtrsResult = match !step.ok {
             true -> CollectSlotPtrsResult { ok: false, count: step.count },
             false -> {
@@ -764,7 +790,7 @@ public machine collect_slot_ptrs_in_block_into(
                     false -> {
                         match budget == 0u64 {
                             true -> CollectSlotPtrsResult { ok: false, count: step.count },
-                            false -> fixpoint_aliases(insts, is_multi_def, out_ptrs, step.count, budget - 1u64)
+                            false -> fixpoint_aliases(instructions, is_multi_definition, output_pointers, step.count, budget - 1u64)
                         }
                     }
                 }
@@ -776,20 +802,20 @@ public machine collect_slot_ptrs_in_block_into(
 
 machine op_reads_from_set(
     active: bool8,
-    vreg: u32,
+    virtual_register: u32,
     access: u8,
     set: @[u32]
 ) -> bool8 {
-    active && access != PACKED_OP_DEF && u32_slice_contains(set, vreg, 0u64)
+    active && access != PACKED_OP_DEF && u32_slice_contains(set, virtual_register, 0u64)
 }
 
 machine op_writes_vreg(
     active: bool8,
-    vreg: u32,
+    virtual_register: u32,
     access: u8,
     target: u32
 ) -> bool8 {
-    active && access != PACKED_OP_USE && vreg == target
+    active && access != PACKED_OP_USE && virtual_register == target
 }
 
 // Mirrors `external_coalescing.rs::inst_escapes_slot_ptr` (`#18932`):
@@ -799,13 +825,13 @@ public machine inst_escapes_slot_ptr(
     ins: PackedSlotInst,
     slot_ptrs: @[u32]
 ) -> bool8 {
-    let uses_ptr: bool8 = op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, slot_ptrs) || op_reads_from_set(
+    let uses_pointer: bool8 = op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, slot_ptrs) || op_reads_from_set(
         ins.op_count >= 2u8,
         ins.op1_vreg,
         ins.op1_access,
         slot_ptrs
     ) || op_reads_from_set(ins.op_count >= 3u8, ins.op2_vreg, ins.op2_access, slot_ptrs);
-    let outcome: bool8 = match !uses_ptr {
+    let outcome: bool8 = match !uses_pointer {
         true -> false,
         false ->
             match ins.kind == PACKED_INST_COPY_OR_ADDR_OFFSET || ins.kind == PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES {
@@ -870,7 +896,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         rows: @[PackedSlotInst],
         position: u64,
         limit: u64,
-        ptrs: @[u32]
+        pointers: @[u32]
     ) -> bool8
         requires position <= limit && limit <= rows.length
         terminates by limit - position
@@ -878,9 +904,9 @@ public machine packed_dest_slot_or_regs_live_outside(
         let outcome: bool8 = match position < limit {
             false -> false,
             true ->
-                match inst_escapes_slot_ptr(rows[position], ptrs) {
+                match inst_escapes_slot_ptr(rows[position], pointers) {
                     true -> true,
-                    false -> scan_earlier_escapes(rows, position + 1u64, limit, ptrs)
+                    false -> scan_earlier_escapes(rows, position + 1u64, limit, pointers)
                 }
         };
         outcome
@@ -891,7 +917,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         position: u64,
         limit: u64,
         slot_id: u32,
-        ptrs: @[u32],
+        pointers: @[u32],
         destination: u32
     ) -> bool8
         requires position <= limit && limit <= rows.length
@@ -900,22 +926,26 @@ public machine packed_dest_slot_or_regs_live_outside(
         let outcome: bool8 = match position < limit {
             false -> false,
             true -> {
-                let ins: PackedSlotInst = rows[position];
-                let bad: bool8 = (ins.has_local_slot && ins.local_slot == slot_id) || op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, ptrs)
-                    || op_reads_from_set(ins.op_count >= 2u8, ins.op1_vreg, ins.op1_access, ptrs) || op_reads_from_set(
-                    ins.op_count >= 3u8,
-                    ins.op2_vreg,
-                    ins.op2_access,
-                    ptrs
-                ) || op_writes_vreg(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, destination) || op_writes_vreg(
-                    ins.op_count >= 2u8,
-                    ins.op1_vreg,
-                    ins.op1_access,
+                let instruction: PackedSlotInst = rows[position];
+                let bad: bool8 = (instruction.has_local_slot && instruction.local_slot == slot_id) || op_reads_from_set(
+                    instruction.op_count >= 1u8,
+                    instruction.op0_vreg,
+                    instruction.op0_access,
+                    pointers
+                ) || op_reads_from_set(instruction.op_count >= 2u8, instruction.op1_vreg, instruction.op1_access, pointers) || op_reads_from_set(
+                    instruction.op_count >= 3u8,
+                    instruction.op2_vreg,
+                    instruction.op2_access,
+                    pointers
+                ) || op_writes_vreg(instruction.op_count >= 1u8, instruction.op0_vreg, instruction.op0_access, destination) || op_writes_vreg(
+                    instruction.op_count >= 2u8,
+                    instruction.op1_vreg,
+                    instruction.op1_access,
                     destination
-                ) || op_writes_vreg(ins.op_count >= 3u8, ins.op2_vreg, ins.op2_access, destination);
+                ) || op_writes_vreg(instruction.op_count >= 3u8, instruction.op2_vreg, instruction.op2_access, destination);
                 match bad {
                     true -> true,
-                    false -> scan_intervening(rows, position + 1u64, limit, slot_id, ptrs, destination)
+                    false -> scan_intervening(rows, position + 1u64, limit, slot_id, pointers, destination)
                 }
             }
         };
@@ -923,27 +953,27 @@ public machine packed_dest_slot_or_regs_live_outside(
     }
 
     machine inst_reads_forbidden(
-        ins: PackedSlotInst,
+        instruction: PackedSlotInst,
         slot_id: u32,
-        ptrs: @[u32],
-        dead_regs: @[u32]
+        pointers: @[u32],
+        dead_registers: @[u32]
     ) -> bool8 {
-        (ins.has_local_slot && ins.local_slot == slot_id) || op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, ptrs) || op_reads_from_set(
-            ins.op_count >= 2u8,
-            ins.op1_vreg,
-            ins.op1_access,
-            ptrs
-        ) || op_reads_from_set(ins.op_count >= 3u8, ins.op2_vreg, ins.op2_access, ptrs) || op_reads_from_set(
-            ins.op_count >= 1u8,
-            ins.op0_vreg,
-            ins.op0_access,
-            dead_regs
-        ) || op_reads_from_set(ins.op_count >= 2u8, ins.op1_vreg, ins.op1_access, dead_regs) || op_reads_from_set(
-            ins.op_count >= 3u8,
-            ins.op2_vreg,
-            ins.op2_access,
-            dead_regs
-        )
+        (instruction.has_local_slot && instruction.local_slot == slot_id) || op_reads_from_set(
+            instruction.op_count >= 1u8,
+            instruction.op0_vreg,
+            instruction.op0_access,
+            pointers
+        ) || op_reads_from_set(instruction.op_count >= 2u8, instruction.op1_vreg, instruction.op1_access, pointers) || op_reads_from_set(
+            instruction.op_count >= 3u8,
+            instruction.op2_vreg,
+            instruction.op2_access,
+            pointers
+        ) || op_reads_from_set(instruction.op_count >= 1u8, instruction.op0_vreg, instruction.op0_access, dead_registers) || op_reads_from_set(
+            instruction.op_count >= 2u8,
+            instruction.op1_vreg,
+            instruction.op1_access,
+            dead_registers
+        ) || op_reads_from_set(instruction.op_count >= 3u8, instruction.op2_vreg, instruction.op2_access, dead_registers)
     }
 
     machine scan_reads_or_slot(
@@ -951,8 +981,8 @@ public machine packed_dest_slot_or_regs_live_outside(
         position: u64,
         limit: u64,
         slot_id: u32,
-        ptrs: @[u32],
-        dead_regs: @[u32]
+        pointers: @[u32],
+        dead_registers: @[u32]
     ) -> bool8
         requires position <= limit && limit <= rows.length
         terminates by limit - position
@@ -960,38 +990,45 @@ public machine packed_dest_slot_or_regs_live_outside(
         let outcome: bool8 = match position < limit {
             false -> false,
             true ->
-                match inst_reads_forbidden(rows[position], slot_id, ptrs, dead_regs) {
+                match inst_reads_forbidden(rows[position], slot_id, pointers, dead_registers) {
                     true -> true,
-                    false -> scan_reads_or_slot(rows, position + 1u64, limit, slot_id, ptrs, dead_regs)
+                    false -> scan_reads_or_slot(rows, position + 1u64, limit, slot_id, pointers, dead_registers)
                 }
         };
         outcome
     }
 
     machine reg_in_either(
-        vreg: u32,
-        ptrs: @[u32],
-        dead_regs: @[u32]
+        virtual_register: u32,
+        pointers: @[u32],
+        dead_registers: @[u32]
     ) -> bool8 {
-        u32_slice_contains(ptrs, vreg, 0u64) || u32_slice_contains(dead_regs, vreg, 0u64)
+        u32_slice_contains(pointers, virtual_register, 0u64) || u32_slice_contains(dead_registers, virtual_register, 0u64)
     }
 
     machine term_mentions_forbidden(
-        ins: PackedSlotInst,
+        instruction: PackedSlotInst,
         slot_id: u32,
-        ptrs: @[u32],
-        dead_regs: @[u32]
+        pointers: @[u32],
+        dead_registers: @[u32]
     ) -> bool8 {
-        (ins.has_local_slot && ins.local_slot == slot_id) || (ins.op_count >= 1u8 && reg_in_either(ins.op0_vreg, ptrs, dead_regs)) || (ins.op_count >= 2u8
-            && reg_in_either(ins.op1_vreg, ptrs, dead_regs)) || (ins.op_count >= 3u8 && reg_in_either(ins.op2_vreg, ptrs, dead_regs))
+        (instruction.has_local_slot && instruction.local_slot == slot_id) || (instruction.op_count >= 1u8 && reg_in_either(
+            instruction.op0_vreg,
+            pointers,
+            dead_registers
+        )) || (instruction.op_count >= 2u8 && reg_in_either(instruction.op1_vreg, pointers, dead_registers)) || (instruction.op_count >= 3u8 && reg_in_either(
+            instruction.op2_vreg,
+            pointers,
+            dead_registers
+        ))
     }
 
     machine scan_succ_bindings(
         bindings: @[PackedSuccBinding],
         position: u64,
         slot_id: u32,
-        ptrs: @[u32],
-        dead_regs: @[u32]
+        pointers: @[u32],
+        dead_registers: @[u32]
     ) -> bool8
         requires position <= bindings.length
         terminates by bindings.length - position
@@ -1000,10 +1037,10 @@ public machine packed_dest_slot_or_regs_live_outside(
             false -> false,
             true -> {
                 let right: PackedSuccBinding = bindings[position];
-                let bad: bool8 = (right.has_local_slot && right.local_slot == slot_id) || (right.has_vreg && reg_in_either(right.vreg, ptrs, dead_regs));
+                let bad: bool8 = (right.has_local_slot && right.local_slot == slot_id) || (right.has_vreg && reg_in_either(right.vreg, pointers, dead_registers));
                 match bad {
                     true -> true,
-                    false -> scan_succ_bindings(bindings, position + 1u64, slot_id, ptrs, dead_regs)
+                    false -> scan_succ_bindings(bindings, position + 1u64, slot_id, pointers, dead_registers)
                 }
             }
         };

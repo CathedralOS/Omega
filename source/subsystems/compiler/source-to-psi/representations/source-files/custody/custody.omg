@@ -2,9 +2,9 @@
 // and toolchain source identity commitments.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/{source_files.rs,custody/src/lib.rs}` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {omega_source_text}/source_text.omg as st;
-use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {wire}/hashes/digest_encoder.omg;
+use {omega_source_text}/source_text.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg;
 
 // --- SourceOrigin -----------------------------------------------------------
 
@@ -91,11 +91,11 @@ public data DigestResult [copy] {
 }
 
 public data SourceFile [copy] {
-    source_id: |st|::SourceId;
+    source_id: |source_text|::SourceId;
     path: TextSpan;
     package_root: TextSpan;
     has_package_identity: bool8;
-    package_identity: |sp|::PackageKeyIdentity;
+    package_identity: |source_provenance|::PackageKeyIdentity;
     dependency_scope: u8;
     origin: u8;
     resolution_stratum: u8;
@@ -104,7 +104,7 @@ public data SourceFile [copy] {
 
 public data RetainedDeclaration [copy] {
     source: SourceFile;
-    span: |st|::Span;
+    span: |source_text|::Span;
     kind: u8;
 }
 
@@ -338,8 +338,8 @@ machine directory_namespace_from_relative(
 ) -> ComponentListResult
     requires out_starts.length == out_lens.length
 {
-    let trimmed_len: u64 = trim_trailing_seps(relative, relative.length);
-    let trimmed: @[u8] = @relative[0u64..trimmed_len];
+    let trimmed_length: u64 = trim_trailing_seps(relative, relative.length);
+    let trimmed: @[u8] = @relative[0u64..trimmed_length];
     let last_sep: u64 = find_last_sep(trimmed, 0u64, trimmed.length);
     transition {
         last_sep > 18446744073709551615u64 - base_offset -> ComponentListResult { status: CUSTODY_ERR_INVALID_SPAN, count: 0u64 },
@@ -477,7 +477,7 @@ public machine canonical_path_components(
             true -> {
                 let end: u64 = find_next_sep(rel, start);
                 let comp: @[u8] = @rel[start..end];
-                match |sp|::canonical_component_valid(comp) {
+                match |source_provenance|::canonical_component_valid(comp) {
                     true ->
                         match count < out_starts.length {
                             true -> {
@@ -509,7 +509,7 @@ public machine source_file_continues_capture_of(
     earlier_bytes: @[u8]
 ) -> bool8 {
     let pkg_ok: bool8 = match earlier.has_package_identity {
-        true -> later.has_package_identity && |sp|::package_key_eq(later.package_identity, earlier.package_identity),
+        true -> later.has_package_identity && |source_provenance|::package_key_eq(later.package_identity, earlier.package_identity),
         false -> true
     };
     later.origin == earlier.origin && later.resolution_stratum == earlier.resolution_stratum && later.dependency_scope == earlier.dependency_scope
@@ -523,9 +523,9 @@ public machine source_file_continues_capture_of(
 
 public machine source_file_source_span(
     file: SourceFile,
-    span: |st|::Span
-) -> |st|::SourceSpan {
-    |st|::source_span_new(file.source_id, span)
+    span: |source_text|::Span
+) -> |source_text|::SourceSpan {
+    |source_text|::source_span_new(file.source_id, span)
 }
 
 // Joins canonical components with `/` into `out_buf`.
@@ -546,16 +546,16 @@ public machine logical_filename(
                     let re: u64 = file.package_root.start + file.package_root.len;
                     let path: @[u8] = @bytes[file.path.start..pe];
                     let root: @[u8] = @bytes[file.package_root.start..re];
-                    let s1: StripResult = strip_path_prefix(path, root);
-                    match s1.ok && s1.offset <= path.length {
+                    let first_strip_result: StripResult = strip_path_prefix(path, root);
+                    match first_strip_result.ok && first_strip_result.offset <= path.length {
                         true -> {
-                            let rel1: @[u8] = @path[s1.offset..path.length];
+                            let rel1: @[u8] = @path[first_strip_result.offset..path.length];
                             match file.resolution_stratum == STRATUM_BASE {
                                 true -> join_canonical(rel1, out_buf, scratch_starts, scratch_lens),
                                 _ -> {
-                                    let s2: StripResult = strip_path_prefix(rel1, @GENERATED_SOURCE_DIRECTORY[..]);
-                                    match s2.ok && s2.offset <= rel1.length {
-                                        true -> join_canonical(@rel1[s2.offset..rel1.length], out_buf, scratch_starts, scratch_lens),
+                                    let second_strip_result: StripResult = strip_path_prefix(rel1, @GENERATED_SOURCE_DIRECTORY[..]);
+                                    match second_strip_result.ok && second_strip_result.offset <= rel1.length {
+                                        true -> join_canonical(@rel1[second_strip_result.offset..rel1.length], out_buf, scratch_starts, scratch_lens),
                                         _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
                                     }
                                 }
@@ -669,7 +669,7 @@ public machine logical_filename(
 
 public machine retained_declaration_from_source_occurrence(
     source: SourceFile,
-    span: |st|::Span,
+    span: |source_text|::Span,
     kind: u8
 ) -> RetainedDeclaration {
     RetainedDeclaration { source: source, span: span, kind: kind }
@@ -677,13 +677,13 @@ public machine retained_declaration_from_source_occurrence(
 
 public machine retained_declaration_from_retained_parts(
     source: SourceFile,
-    span: |st|::Span,
+    span: |source_text|::Span,
     kind: u8
 ) -> RetainedDeclarationResult {
     let outcome: RetainedDeclarationResult = match span.start < span.end && span.end <= source.source.len {
         true -> {
             let normalized: SourceFile = SourceFile {
-                source_id: |st|::source_id_new(0u64),
+                source_id: |source_text|::source_id_new(0u64),
                 path: source.path,
                 package_root: source.package_root,
                 has_package_identity: source.has_package_identity,
@@ -746,10 +746,10 @@ public machine is_build_prelude_path(
     machine check_relative(
         rel: @[u8]
     ) -> bool8 {
-        let trimmed_len: u64 = trim_trailing_seps(rel, rel.length);
-        transition trimmed_len == 0u64 {
+        let trimmed_length: u64 = trim_trailing_seps(rel, rel.length);
+        transition trimmed_length == 0u64 {
             true -> true,
-            _ -> check_trimmed(@rel[0u64..trimmed_len])
+            _ -> check_trimmed(@rel[0u64..trimmed_length])
         }
     }
 
@@ -776,10 +776,10 @@ public machine is_virtual_toolchain_path(
     let outcome: bool8 = match is_build_prelude_path(path) {
         true -> true,
         _ -> {
-            let trimmed_len: u64 = trim_trailing_seps(path, path.length);
-            match trimmed_len >= 2u64 {
+            let trimmed_length: u64 = trim_trailing_seps(path, path.length);
+            match trimmed_length >= 2u64 {
                 true -> {
-                    let trimmed: @[u8] = @path[0u64..trimmed_len];
+                    let trimmed: @[u8] = @path[0u64..trimmed_length];
                     let sep: u64 = find_next_sep(trimmed, 0u64);
                     sep == trimmed.length && trimmed[0u64] == 0x3cu8 && trimmed[trimmed.length - 1u64] == 0x3eu8
                 },
@@ -794,11 +794,11 @@ public machine is_virtual_toolchain_path(
 public machine path_file_name(
     slice: @[u8]
 ) -> TextSpan {
-    let trimmed_len: u64 = trim_trailing_seps(slice, slice.length);
-    let outcome: TextSpan = match trimmed_len == 0u64 {
+    let trimmed_length: u64 = trim_trailing_seps(slice, slice.length);
+    let outcome: TextSpan = match trimmed_length == 0u64 {
         true -> TextSpan { start: 0u64, len: 0u64 },
         _ -> {
-            let trimmed: @[u8] = @slice[0u64..trimmed_len];
+            let trimmed: @[u8] = @slice[0u64..trimmed_length];
             let last_sep: u64 = find_last_sep(trimmed, 0u64, trimmed.length);
             match last_sep == trimmed.length {
                 true ->
@@ -873,20 +873,20 @@ public machine canonical_source_entry_with_digest(
                         let s1: StripResult = strip_path_prefix(path, root);
                         match s1.ok && s1.offset <= path.length {
                             true -> {
-                                let rel: @[u8] = @path[s1.offset..path.length];
-                                let comps: ComponentListResult = canonical_path_components(rel, 0u64, scratch_starts, scratch_lens);
+                                let relation: @[u8] = @path[s1.offset..path.length];
+                                let comps: ComponentListResult = canonical_path_components(relation, 0u64, scratch_starts, scratch_lens);
                                 match comps.status == CUSTODY_OK && comps.count <= scratch_starts.length {
                                     true -> {
                                         let kind: u8 = match generated {
                                             true ->
-                                                match file.dependency_scope == |sp|::DEP_SCOPE_BUILD {
-                                                    true -> |sp|::UNIT_KIND_PACKAGE_GENERATED_BUILD,
-                                                    _ -> |sp|::UNIT_KIND_PACKAGE_GENERATED_PRODUCT
+                                                match file.dependency_scope == |source_provenance|::DEP_SCOPE_BUILD {
+                                                    true -> |source_provenance|::UNIT_KIND_PACKAGE_GENERATED_BUILD,
+                                                    _ -> |source_provenance|::UNIT_KIND_PACKAGE_GENERATED_PRODUCT
                                                 },
-                                            _ -> |sp|::UNIT_KIND_PACKAGE_AUTHORED
+                                            _ -> |source_provenance|::UNIT_KIND_PACKAGE_AUTHORED
                                         };
                                         let empty_ns: [u8; 0] = [];
-                                        let range_value: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                        let range_value: |source_provenance|::ConsumedUnitEncodeResult = |source_provenance|::append_canonical_consumed_unit(
                                             out_entry,
                                             0u64,
                                             kind,
@@ -894,13 +894,13 @@ public machine canonical_source_entry_with_digest(
                                             file.package_identity,
                                             false,
                                             @empty_ns[..],
-                                            rel,
+                                            relation,
                                             @scratch_starts[0u64..comps.count],
                                             @scratch_lens[0u64..comps.count],
                                             src_len,
                                             content_digest
                                         );
-                                        match range_value.status == |sp|::UNIT_OK {
+                                        match range_value.status == |source_provenance|::UNIT_OK {
                                             true -> EncodeEntryResult { status: CUSTODY_OK, written: range_value.written },
                                             _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
                                         }
@@ -925,12 +925,12 @@ public machine canonical_source_entry_with_digest(
                                         match comps.status == CUSTODY_OK && comps.count <= scratch_starts.length {
                                             true -> {
                                                 let empty_ns: [u8; 0] = [];
-                                                let right_value: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                                let right_value: |source_provenance|::ConsumedUnitEncodeResult = |source_provenance|::append_canonical_consumed_unit(
                                                     out_entry,
                                                     0u64,
-                                                    |sp|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
+                                                    |source_provenance|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
                                                     false,
-                                                    |sp|::package_key_zero(),
+                                                    |source_provenance|::package_key_zero(),
                                                     false,
                                                     @empty_ns[..],
                                                     path,
@@ -939,7 +939,7 @@ public machine canonical_source_entry_with_digest(
                                                     src_len,
                                                     content_digest
                                                 );
-                                                match right_value.status == |sp|::UNIT_OK {
+                                                match right_value.status == |source_provenance|::UNIT_OK {
                                                     true -> EncodeEntryResult { status: CUSTODY_OK, written: right_value.written },
                                                     _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
                                                 }
@@ -961,29 +961,29 @@ public machine canonical_source_entry_with_digest(
                                         let s1: StripResult = strip_path_prefix(path, root);
                                         match s1.ok && s1.offset <= path.length {
                                             true -> {
-                                                let rel: @[u8] = @path[s1.offset..path.length];
-                                                let comps: ComponentListResult = canonical_path_components(rel, 0u64, scratch_starts, scratch_lens);
+                                                let relation: @[u8] = @path[s1.offset..path.length];
+                                                let comps: ComponentListResult = canonical_path_components(relation, 0u64, scratch_starts, scratch_lens);
                                                 match comps.status == CUSTODY_OK && comps.count <= scratch_starts.length {
                                                     true -> {
                                                         let kind: u8 = match file.origin == SOURCE_ORIGIN_TOOLCHAIN_CONTRACT {
-                                                            true -> |sp|::UNIT_KIND_TOOLCHAIN_CONTRACT,
-                                                            _ -> |sp|::UNIT_KIND_TOOLCHAIN_OWNED
+                                                            true -> |source_provenance|::UNIT_KIND_TOOLCHAIN_CONTRACT,
+                                                            _ -> |source_provenance|::UNIT_KIND_TOOLCHAIN_OWNED
                                                         };
-                                                        let row: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                                        let row: |source_provenance|::ConsumedUnitEncodeResult = |source_provenance|::append_canonical_consumed_unit(
                                                             out_entry,
                                                             0u64,
                                                             kind,
                                                             false,
-                                                            |sp|::package_key_zero(),
+                                                            |source_provenance|::package_key_zero(),
                                                             true,
                                                             ns,
-                                                            rel,
+                                                            relation,
                                                             @scratch_starts[0u64..comps.count],
                                                             @scratch_lens[0u64..comps.count],
                                                             src_len,
                                                             content_digest
                                                         );
-                                                        match row.status == |sp|::UNIT_OK {
+                                                        match row.status == |source_provenance|::UNIT_OK {
                                                             true -> EncodeEntryResult { status: CUSTODY_OK, written: row.written },
                                                             _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
                                                         }
@@ -1006,7 +1006,7 @@ public machine canonical_source_entry_with_digest(
 
 // Encodes the canonical consumed-source-unit record for `file` into `out_entry`.
 public machine canonical_source_entry(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     file: SourceFile,
     bytes: @[u8],
     generated: bool8,
@@ -1019,7 +1019,7 @@ public machine canonical_source_entry(
     let outcome: EncodeEntryResult = match file.source.start <= bytes.length && file.source.len <= bytes.length - file.source.start {
         true -> {
             let se: u64 = file.source.start + file.source.len;
-            let content_digest: [u8; 32] = |sp|::source_content_digest(enc, @bytes[file.source.start..se]);
+            let content_digest: [u8; 32] = |source_provenance|::source_content_digest(enc, @bytes[file.source.start..se]);
             canonical_source_entry_with_digest(file, bytes, generated, content_digest, out_entry, scratch_starts, scratch_lens)
         },
         _ -> EncodeEntryResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
@@ -1030,7 +1030,7 @@ public machine canonical_source_entry(
 // Computes the toolchain source identity digest using a precomputed `content_digest`
 // without re-hashing source bytes (matching Rust `toolchain_source_identity_digest_with_digest`).
 public machine toolchain_source_identity_digest_with_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     file: SourceFile,
     bytes: @[u8],
     content_digest: [u8; 32],
@@ -1044,9 +1044,10 @@ public machine toolchain_source_identity_digest_with_digest(
         true -> {
             let entry: EncodeEntryResult = canonical_source_entry_with_digest(file, bytes, false, content_digest, scratch_entry, scratch_starts, scratch_lens);
             match entry.status == CUSTODY_OK && entry.written <= scratch_entry.length {
-                true -> DigestResult {
+                true ->
+                    DigestResult {
                         status: CUSTODY_OK,
-                        digest: |sp|::toolchain_source_revision_digest(enc, @scratch_entry[0u64..entry.written])
+                        digest: |source_provenance|::toolchain_source_revision_digest(enc, @scratch_entry[0u64..entry.written])
                     },
                 _ -> DigestResult { status: entry.status, digest: zero_digest() }
             }
@@ -1057,7 +1058,7 @@ public machine toolchain_source_identity_digest_with_digest(
 }
 
 public machine toolchain_source_identity_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     file: SourceFile,
     bytes: @[u8],
     scratch_entry: @mutable [u8],
@@ -1071,7 +1072,7 @@ public machine toolchain_source_identity_digest(
             match file.source.start <= bytes.length && file.source.len <= bytes.length - file.source.start {
                 true -> {
                     let se: u64 = file.source.start + file.source.len;
-                    let content_digest: [u8; 32] = |sp|::source_content_digest(enc, @bytes[file.source.start..se]);
+                    let content_digest: [u8; 32] = |source_provenance|::source_content_digest(enc, @bytes[file.source.start..se]);
                     toolchain_source_identity_digest_with_digest(enc, file, bytes, content_digest, scratch_entry, scratch_starts, scratch_lens)
                 },
                 _ -> DigestResult { status: CUSTODY_ERR_INVALID_SPAN, digest: zero_digest() }

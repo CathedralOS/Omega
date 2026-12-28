@@ -39,12 +39,12 @@ fn match_constant_header_branch(
     header: &SelectedBlock,
     const_defs: &StampMap<IntegerValue>,
 ) -> Option<HeaderBranchMatch> {
-    let (compare_inst, setup_insts) = header.instructions.split_last()?;
-    if compare_inst.provenance.has_any_obligations()
-        || !compare_inst.provenance.work.is_empty()
-        || !compare_inst.provenance.edges.is_empty()
-        || !compare_inst.implicit_uses.is_empty()
-        || compare_inst.operands.iter().any(|operand| {
+    let (compare_instruction, setup_insts) = header.instructions.split_last()?;
+    if compare_instruction.provenance.has_any_obligations()
+        || !compare_instruction.provenance.work.is_empty()
+        || !compare_instruction.provenance.edges.is_empty()
+        || !compare_instruction.implicit_uses.is_empty()
+        || compare_instruction.operands.iter().any(|operand| {
             operand.access != RegisterOperandAccess::Use
                 || operand.fixed_view.is_some()
                 || operand.tied_to.is_some()
@@ -138,48 +138,49 @@ fn match_constant_header_branch(
             | SelectedTerminator::TailCall { .. } => return None,
         };
 
-    let (induction_register, limit_value, header_mat_bound_reg) =
-        match (compare_inst.kind, compare_inst.operands.as_slice()) {
-            (SelectedInstructionKind::CompareI64Immediate { immediate }, [index_op])
-                if !reversed_operands && setup_insts.is_empty() =>
-            {
-                (index_op.virtual_register, immediate, None)
-            }
-            (SelectedInstructionKind::CompareI64, [left_op, right_op]) => {
-                let (index_op, bound_op) = if reversed_operands {
-                    (right_op, left_op)
-                } else {
-                    (left_op, right_op)
-                };
-                let bound_reg = bound_op.virtual_register;
-                let (bound_value, header_mat_reg) = match setup_insts {
-                    [] => (*const_defs.get(bound_reg.0)?, None),
-                    [mat_inst]
-                        if !mat_inst.provenance.has_any_obligations()
-                            && mat_inst.provenance.work.is_empty()
-                            && mat_inst.provenance.edges.is_empty()
-                            && mat_inst.implicit_uses.is_empty()
-                            && mat_inst.implicit_defs.is_empty()
-                            && mat_inst.clobbers.is_empty()
-                            && mat_inst.operands.len() == 1
-                            && mat_inst.operands[0].access == RegisterOperandAccess::Def
-                            && mat_inst.operands[0].virtual_register == bound_reg
-                            && mat_inst.operands[0].fixed_view.is_none()
-                            && mat_inst.operands[0].tied_to.is_none()
-                            && !mat_inst.operands[0].early_clobber =>
-                    {
-                        let SelectedInstructionKind::MaterializeI64 { value } = mat_inst.kind
-                        else {
-                            return None;
-                        };
-                        (value, Some(bound_reg))
-                    }
-                    _ => return None,
-                };
-                (index_op.virtual_register, bound_value, header_mat_reg)
-            }
-            _ => return None,
-        };
+    let (induction_register, limit_value, header_mat_bound_reg) = match (
+        compare_instruction.kind,
+        compare_instruction.operands.as_slice(),
+    ) {
+        (SelectedInstructionKind::CompareI64Immediate { immediate }, [index_op])
+            if !reversed_operands && setup_insts.is_empty() =>
+        {
+            (index_op.virtual_register, immediate, None)
+        }
+        (SelectedInstructionKind::CompareI64, [left_op, right_op]) => {
+            let (index_op, bound_op) = if reversed_operands {
+                (right_op, left_op)
+            } else {
+                (left_op, right_op)
+            };
+            let bound_register = bound_op.virtual_register;
+            let (bound_value, header_mat_register) = match setup_insts {
+                [] => (*const_defs.get(bound_register.0)?, None),
+                [mat_inst]
+                    if !mat_inst.provenance.has_any_obligations()
+                        && mat_inst.provenance.work.is_empty()
+                        && mat_inst.provenance.edges.is_empty()
+                        && mat_inst.implicit_uses.is_empty()
+                        && mat_inst.implicit_defs.is_empty()
+                        && mat_inst.clobbers.is_empty()
+                        && mat_inst.operands.len() == 1
+                        && mat_inst.operands[0].access == RegisterOperandAccess::Def
+                        && mat_inst.operands[0].virtual_register == bound_register
+                        && mat_inst.operands[0].fixed_view.is_none()
+                        && mat_inst.operands[0].tied_to.is_none()
+                        && !mat_inst.operands[0].early_clobber =>
+                {
+                    let SelectedInstructionKind::MaterializeI64 { value } = mat_inst.kind else {
+                        return None;
+                    };
+                    (value, Some(bound_register))
+                }
+                _ => return None,
+            };
+            (index_op.virtual_register, bound_value, header_mat_register)
+        }
+        _ => return None,
+    };
 
     Some(HeaderBranchMatch {
         induction_register,
@@ -308,15 +309,15 @@ fn find_step_increment(
     const_defs: &StampMap<IntegerValue>,
 ) -> Option<u64> {
     for &block_idx in body_blocks {
-        for inst in &blocks[block_idx].instructions {
-            let defs_next = inst.operands.iter().any(|operand| {
+        for instruction in &blocks[block_idx].instructions {
+            let defs_next = instruction.operands.iter().any(|operand| {
                 operand.access == RegisterOperandAccess::Def
                     && operand.virtual_register == next_induction_register
             });
             if !defs_next {
                 continue;
             }
-            match (inst.kind, inst.operands.as_slice()) {
+            match (instruction.kind, instruction.operands.as_slice()) {
                 (
                     SelectedInstructionKind::WrappingAddI64Immediate { offset },
                     [lhs, destination],
@@ -516,11 +517,11 @@ pub(super) fn unroll_tiny_constant_loops(
         }
 
         // Build predecessor lists for each block index.
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
-        for (pred_idx, block) in function.blocks.iter().enumerate() {
+        let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
+        for (pred_index, block) in function.blocks.iter().enumerate() {
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&succ_idx) = block_index_by_id.get(succ.block.0) {
-                    preds[succ_idx].push(pred_idx);
+                    predecessors[succ_idx].push(pred_index);
                 }
             }
         }
@@ -530,14 +531,14 @@ pub(super) fn unroll_tiny_constant_loops(
         // single-predecessor body chain looping back to it.
         let has_candidate_loop = (0..function.blocks.len()).any(|header_idx| {
             let header_id = function.blocks[header_idx].id;
-            if header_id == function.entry_block || preds[header_idx].len() != 2 {
+            if header_id == function.entry_block || predecessors[header_idx].len() != 2 {
                 return false;
             }
-            let succs = terminator_successors(&function.blocks[header_idx].terminator);
-            if succs.len() != 2 {
+            let successors = terminator_successors(&function.blocks[header_idx].terminator);
+            if successors.len() != 2 {
                 return false;
             }
-            succs.iter().any(|succ| {
+            successors.iter().any(|succ| {
                 let Some(&body_start) = block_index_by_id.get(succ.block.0) else {
                     return false;
                 };
@@ -547,7 +548,9 @@ pub(super) fn unroll_tiny_constant_loops(
                 let mut current_block = body_start;
                 let mut expected_pred = header_idx;
                 for _ in 0..MAX_UNROLL_BODY_BLOCKS {
-                    if preds[current_block].len() != 1 || preds[current_block][0] != expected_pred {
+                    if predecessors[current_block].len() != 1
+                        || predecessors[current_block][0] != expected_pred
+                    {
                         return false;
                     }
                     let SelectedTerminator::Jump { successor, .. } =
@@ -676,7 +679,7 @@ pub(super) fn unroll_tiny_constant_loops(
                 continue;
             }
             let header_id = function.blocks[header_idx].id;
-            if header_id == function.entry_block || preds[header_idx].len() != 2 {
+            if header_id == function.entry_block || predecessors[header_idx].len() != 2 {
                 continue;
             }
             if function
@@ -707,18 +710,18 @@ pub(super) fn unroll_tiny_constant_loops(
 
             // Walk the linear body chain `body_start -> ... -> latch -> header`.
             let mut body_indices: Vec<usize> = Vec::with_capacity(MAX_UNROLL_BODY_BLOCKS);
-            let mut cur_idx = body_start_idx;
+            let mut current_block_index = body_start_idx;
             let mut expected_pred = header_idx;
             loop {
                 if body_indices.len() >= MAX_UNROLL_BODY_BLOCKS
-                    || removed_blocks[cur_idx]
-                    || body_indices.contains(&cur_idx)
-                    || preds[cur_idx].len() != 1
-                    || preds[cur_idx][0] != expected_pred
+                    || removed_blocks[current_block_index]
+                    || body_indices.contains(&current_block_index)
+                    || predecessors[current_block_index].len() != 1
+                    || predecessors[current_block_index][0] != expected_pred
                 {
                     continue 'header_loop;
                 }
-                let cur_block = &function.blocks[cur_idx];
+                let cur_block = &function.blocks[current_block_index];
                 if function
                     .boundary_settlements
                     .iter()
@@ -739,7 +742,7 @@ pub(super) fn unroll_tiny_constant_loops(
                 {
                     continue 'header_loop;
                 }
-                body_indices.push(cur_idx);
+                body_indices.push(current_block_index);
                 if successor.block == header_id {
                     break;
                 }
@@ -758,18 +761,18 @@ pub(super) fn unroll_tiny_constant_loops(
                 let Some(&next_idx) = block_index_by_id.get(successor.block.0) else {
                     continue 'header_loop;
                 };
-                expected_pred = cur_idx;
-                cur_idx = next_idx;
+                expected_pred = current_block_index;
+                current_block_index = next_idx;
             }
-            let latch_idx = *body_indices.last().expect("non-empty body chain");
-            let preheader_idx = if preds[header_idx][0] == latch_idx {
-                preds[header_idx][1]
-            } else if preds[header_idx][1] == latch_idx {
-                preds[header_idx][0]
+            let latch_index = *body_indices.last().expect("non-empty body chain");
+            let preheader_index = if predecessors[header_idx][0] == latch_index {
+                predecessors[header_idx][1]
+            } else if predecessors[header_idx][1] == latch_index {
+                predecessors[header_idx][0]
             } else {
                 continue;
             };
-            if preheader_idx == header_idx || body_indices.contains(&preheader_idx) {
+            if preheader_index == header_idx || body_indices.contains(&preheader_index) {
                 continue;
             }
 
@@ -801,7 +804,7 @@ pub(super) fn unroll_tiny_constant_loops(
             }
             // Find the single edge from preheader to header.
             let preheader_edges: Vec<&SelectedSuccessor> =
-                terminator_successors(&function.blocks[preheader_idx].terminator)
+                terminator_successors(&function.blocks[preheader_index].terminator)
                     .into_iter()
                     .filter(|succ| succ.block == header_id)
                     .collect();
@@ -812,7 +815,7 @@ pub(super) fn unroll_tiny_constant_loops(
             let SelectedTerminator::Jump {
                 successor: back_edge_ref,
                 ..
-            } = &function.blocks[latch_idx].terminator
+            } = &function.blocks[latch_index].terminator
             else {
                 continue;
             };
@@ -1204,12 +1207,12 @@ pub(super) fn unroll_tiny_constant_loops(
                     ) else {
                         continue 'header_loop;
                     };
-                    let iter_iv_reg = VirtualRegisterId(next_vreg_id);
+                    let iter_iv_register = VirtualRegisterId(next_vreg_id);
                     next_vreg_id += 1;
                     let iter_iv_inst_id = SelectedInstructionId(next_inst_id);
                     next_inst_id += 1;
                     new_vregs.push(VirtualRegister {
-                        id: iter_iv_reg,
+                        id: iter_iv_register,
                         class: gpr64_class,
                         scalar_type: iv_scalar_type,
                         origin: VirtualRegisterOrigin::InstructionScratch {
@@ -1225,7 +1228,7 @@ pub(super) fn unroll_tiny_constant_loops(
                         constraint: keys.materialize_i64,
                         operands: (vec![SelectedOperand {
                             operand: 0,
-                            virtual_register: iter_iv_reg,
+                            virtual_register: iter_iv_register,
                             access: RegisterOperandAccess::Def,
                             class: gpr64_class,
                             fixed_view: None,
@@ -1238,15 +1241,15 @@ pub(super) fn unroll_tiny_constant_loops(
                         clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     });
-                    iter_remap.insert(branch_match.induction_register.0, iter_iv_reg);
+                    iter_remap.insert(branch_match.induction_register.0, iter_iv_register);
                 }
 
-                let mut inst_id_remap: StampMap<SelectedInstructionId> = StampMap::new();
+                let mut instruction_id_remap: StampMap<SelectedInstructionId> = StampMap::new();
                 for block_insts in &cloned_body_blocks {
                     for orig_inst in block_insts {
                         let new_inst_id = SelectedInstructionId(next_inst_id);
                         next_inst_id += 1;
-                        inst_id_remap.insert(orig_inst.id.0, new_inst_id);
+                        instruction_id_remap.insert(orig_inst.id.0, new_inst_id);
 
                         let mut cloned = orig_inst.clone();
                         cloned.id = new_inst_id;
@@ -1288,7 +1291,9 @@ pub(super) fn unroll_tiny_constant_loops(
                 }
 
                 for orig_access in &body_mem_accesses {
-                    if let Some(&mapped_inst_id) = inst_id_remap.get(orig_access.instruction.0) {
+                    if let Some(&mapped_inst_id) =
+                        instruction_id_remap.get(orig_access.instruction.0)
+                    {
                         let mut cloned_access = orig_access.clone();
                         cloned_access.instruction = mapped_inst_id;
                         new_mem_accesses.push(cloned_access);
@@ -1298,8 +1303,8 @@ pub(super) fn unroll_tiny_constant_loops(
                 // Advance loop-carried parameter values for the next iteration.
                 let mut next_param_values: StampMap<VirtualRegisterId> = StampMap::new();
                 for &(param, back_arg) in &back_bindings {
-                    let mapped_arg = remap_register(back_arg, &iter_remap);
-                    next_param_values.insert(param.0, mapped_arg);
+                    let mapped_argument = remap_register(back_arg, &iter_remap);
+                    next_param_values.insert(param.0, mapped_argument);
                 }
                 current_param_values = next_param_values;
             }
@@ -1365,12 +1370,12 @@ pub(super) fn unroll_tiny_constant_loops(
             }
 
             if iv_used_after_loop {
-                let final_iv_reg = VirtualRegisterId(next_vreg_id);
+                let final_iv_register = VirtualRegisterId(next_vreg_id);
                 next_vreg_id += 1;
                 let final_iv_inst_id = SelectedInstructionId(next_inst_id);
                 next_inst_id += 1;
                 new_vregs.push(VirtualRegister {
-                    id: final_iv_reg,
+                    id: final_iv_register,
                     class: gpr64_class,
                     scalar_type: iv_scalar_type,
                     origin: VirtualRegisterOrigin::InstructionScratch {
@@ -1388,7 +1393,7 @@ pub(super) fn unroll_tiny_constant_loops(
                     constraint: keys.materialize_i64,
                     operands: (vec![SelectedOperand {
                         operand: 0,
-                        virtual_register: final_iv_reg,
+                        virtual_register: final_iv_register,
                         access: RegisterOperandAccess::Def,
                         class: gpr64_class,
                         fixed_view: None,
@@ -1401,7 +1406,7 @@ pub(super) fn unroll_tiny_constant_loops(
                     clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 });
-                current_param_values.insert(branch_match.induction_register.0, final_iv_reg);
+                current_param_values.insert(branch_match.induction_register.0, final_iv_register);
             }
 
             // Only remap parameters whose final value differs from the parameter itself.
@@ -1481,8 +1486,8 @@ pub(super) fn unroll_tiny_constant_loops(
                         let expected_source_value = binding.semantic.argument;
                         let expected_scalar_type = binding.semantic.scalar_type;
                         if final_val.0 >= first_new_vreg_id {
-                            let new_idx = (final_val.0 - first_new_vreg_id) as usize;
-                            let Some(vreg) = new_vregs.get_mut(new_idx) else {
+                            let new_index = (final_val.0 - first_new_vreg_id) as usize;
+                            let Some(vreg) = new_vregs.get_mut(new_index) else {
                                 return false;
                             };
                             if vreg.scalar_type != expected_scalar_type || vreg.class != dest_class
@@ -1664,7 +1669,7 @@ mod tests {
         }
 
         fn vreg(&self, id: u32, origin: VirtualRegisterOrigin) -> VirtualRegister {
-            plain_vreg(VirtualRegisterId(id), self.gpr_class, self.u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), self.gpr_class, self.u64_ty, origin)
         }
 
         fn inst(
@@ -1675,7 +1680,7 @@ mod tests {
             ops: &[VirtualRegisterId],
         ) -> SelectedInstruction {
             let row: &RegisterInstructionConstraint = self.env.constraint(key).unwrap();
-            row_inst(
+            instruction_from_constraint_row(
                 SelectedInstructionId(id),
                 kind,
                 key,
@@ -1695,31 +1700,31 @@ mod tests {
             )
         }
 
-        fn binding(&self, arg: u32, param: u32) -> SelectedValueBinding {
+        fn binding(&self, argument: u32, parameter: u32) -> SelectedValueBinding {
             SelectedValueBinding {
                 semantic: ValueBinding {
-                    argument: ValueId::new(u64::from(arg) + 1).unwrap(),
-                    parameter: ValueId::new(u64::from(param) + 1).unwrap(),
+                    argument: ValueId::new(u64::from(argument) + 1).unwrap(),
+                    parameter: ValueId::new(u64::from(parameter) + 1).unwrap(),
                     scalar_type: self.u64_ty,
                 },
                 transport: SelectedValueTransport::Registers {
-                    argument: VirtualRegisterId(arg),
-                    parameter: VirtualRegisterId(param),
+                    argument: VirtualRegisterId(argument),
+                    parameter: VirtualRegisterId(parameter),
                 },
             }
         }
 
         fn succ(
             &self,
-            blk: u32,
-            src: u64,
+            block: u32,
+            source: u64,
             edge: u64,
             bindings: Vec<SelectedValueBinding>,
         ) -> SelectedSuccessor {
             SelectedSuccessor {
-                block: SelectedBlockId(blk),
+                block: SelectedBlockId(block),
                 role: SelectedSuccessorRole::Semantic,
-                source_target: BlockId::new(src).unwrap(),
+                source_target: BlockId::new(source).unwrap(),
                 psi_edge: Some(EdgeId::new(edge).unwrap()),
                 bindings,
                 structural_bindings: Vec::new(),
@@ -1733,7 +1738,7 @@ mod tests {
         fn build_loop_with_header_bound(&self, use_bound_in_exit: bool) -> SelectedFunction {
             // v0 = init_iv (0), v1 = init_acc (0), v2 = iv_param, v3 = acc_param,
             // v4 = header bound (4), v5 = acc_next, v6 = iv_next, v7 = exit_result.
-            let vregs = vec![
+            let virtual_registers = vec![
                 self.vreg(0, scratch_origin(1, 0)),
                 self.vreg(1, scratch_origin(2, 0)),
                 self.vreg(
@@ -1757,7 +1762,7 @@ mod tests {
                 self.vreg(6, scratch_origin(8, 1)),
                 self.vreg(7, scratch_origin(10, 2)),
             ];
-            let entry = blk(
+            let entry = block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -1783,7 +1788,7 @@ mod tests {
                     successor: self.succ(1, 2, 1, vec![self.binding(0, 2), self.binding(1, 3)]),
                 },
             );
-            let header = blk(
+            let header = block_from_raw_ids(
                 1,
                 2,
                 vec![
@@ -1813,7 +1818,7 @@ mod tests {
                     when_not_less: self.succ(3, 4, 3, Vec::new()),
                 },
             );
-            let body = blk(
+            let body = block_from_raw_ids(
                 2,
                 3,
                 vec![
@@ -1858,11 +1863,11 @@ mod tests {
             } else {
                 VirtualRegisterId(3)
             };
-            let exit = blk(
+            let exit = block_from_raw_ids(
                 3,
                 4,
                 exit_insts,
-                ret_term(
+                return_terminator(
                     self.inst(
                         11,
                         SelectedInstructionKind::ReturnScalar,
@@ -1878,7 +1883,7 @@ mod tests {
                         operations: std::sync::Arc::from([]),
                         edges: std::sync::Arc::from([]),
                     },
-                    ..empty_contracts(MachineId::new(1).unwrap(), vregs)
+                    ..empty_contracts(MachineId::new(1).unwrap(), virtual_registers)
                 }),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![entry, header, body, exit]),
@@ -1933,7 +1938,7 @@ mod tests {
             instruction: fixture.inst(9, SelectedInstructionKind::Jump, fixture.keys.jump, &[]),
             successor: fixture.succ(4, 5, 6, vec![fixture.binding(5, 8)]),
         };
-        let latch = blk(
+        let latch = block_from_raw_ids(
             4,
             5,
             vec![body2_step],
@@ -2205,9 +2210,9 @@ mod tests {
             contracts.virtual_registers[6].origin = result_origin(8, 7);
 
             if bind_exit_param {
-                let exit_param = VirtualRegisterId(8);
+                let exit_parameter = VirtualRegisterId(8);
                 contracts.virtual_registers.push(VirtualRegister {
-                    id: exit_param,
+                    id: exit_parameter,
                     class: fixture.gpr_class,
                     scalar_type: fixture.u64_ty,
                     origin: VirtualRegisterOrigin::BlockParameter {
@@ -2231,7 +2236,7 @@ mod tests {
                 if let SelectedTerminator::Return { instruction, .. } =
                     &mut func.blocks[3].terminator
                 {
-                    instruction.operands[0].virtual_register = exit_param;
+                    instruction.operands[0].virtual_register = exit_parameter;
                 }
             }
 
@@ -2241,11 +2246,11 @@ mod tests {
                 // `v3` (`ValueId(4)`) and `v9` (`ValueId(10)`) to exit block parameters `v8` and
                 // `v10`. One fresh unrolled vreg cannot simultaneously carry two distinct
                 // `source_value`s on the exit edge, so unrolling must refuse.
-                let extra_header_param = VirtualRegisterId(9);
-                let extra_exit_param = VirtualRegisterId(10);
+                let extra_header_parameter = VirtualRegisterId(9);
+                let extra_exit_parameter = VirtualRegisterId(10);
                 let contracts = Arc::make_mut(&mut func.contracts);
                 contracts.virtual_registers.push(VirtualRegister {
-                    id: extra_header_param,
+                    id: extra_header_parameter,
                     class: fixture.gpr_class,
                     scalar_type: fixture.u64_ty,
                     origin: VirtualRegisterOrigin::BlockParameter {
@@ -2262,7 +2267,7 @@ mod tests {
                     entry_fixed_view: None,
                 });
                 contracts.virtual_registers.push(VirtualRegister {
-                    id: extra_exit_param,
+                    id: extra_exit_parameter,
                     class: fixture.gpr_class,
                     scalar_type: fixture.u64_ty,
                     origin: VirtualRegisterOrigin::BlockParameter {

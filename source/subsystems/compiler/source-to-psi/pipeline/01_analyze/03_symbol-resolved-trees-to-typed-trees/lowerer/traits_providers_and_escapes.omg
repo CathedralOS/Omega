@@ -268,15 +268,15 @@ public machine finalize_provider_selections_in_place(
     {
         let outcome: ProviderFinalizeResult = match index < occurrences.length {
             true -> {
-                let occ: u64 = occurrences[index] as u64;
-                match occ >= selections.length {
+                let occurrence: u64 = occurrences[index] as u64;
+                match occurrence >= selections.length {
                     true -> ProviderFinalizeResult {
                             status: PROV_ERR_LOST_CUSTODY,
                             finalized_count: fin,
                             already_finalized_count: already
                         },
                     _ -> {
-                        let current: u8 = selections[occ];
+                        let current: u8 = selections[occurrence];
                         match current == SEL_TARGET_PROVIDER_INTRINSIC {
                             true -> {
                                 let na: u64 = match already < 4294967295u64 {
@@ -288,7 +288,7 @@ public machine finalize_provider_selections_in_place(
                             _ ->
                                 match current == SEL_TARGET_LATE_CALL {
                                     true -> {
-                                        selections[occ] = SEL_TARGET_PROVIDER_INTRINSIC;
+                                        selections[occurrence] = SEL_TARGET_PROVIDER_INTRINSIC;
                                         let nf: u64 = match fin < 4294967295u64 {
                                             true -> fin + 1u64,
                                             _ -> fin
@@ -512,35 +512,36 @@ public machine check_witness_escape_events(
     {
         let outcome: u8 = match index < events.length {
             true -> {
-                let ev: EscapeEventRow = events[index];
+                let escape_event_row: EscapeEventRow = events[index];
                 match {
-                    ev.op == STMT_OP_READ_BINDING -> {
-                        let hit: u64 = find_binding(bindings, byte_length, ev.target_symbol, 0u64);
+                    escape_event_row.op == STMT_OP_READ_BINDING -> {
+                        let hit: u64 = find_binding(bindings, byte_length, escape_event_row.target_symbol, 0u64);
                         match hit < byte_length && bindings[hit].stale {
                             true -> ESC_ERR_OPENING_INVALIDATED,
                             _ -> walk(events, index + 1u64, bindings, byte_length)
                         }
                     },
-                    ev.op == STMT_OP_RETURN && ev.source_carries -> ESC_ERR_WITNESS_ESCAPE,
-                    ev.op == STMT_OP_RETURN -> walk(events, index + 1u64, bindings, byte_length),
-                    ev.op == STMT_OP_LOCAL_INIT && !ev.source_carries -> walk(events, index + 1u64, bindings, byte_length),
-                    ev.op == STMT_OP_LOCAL_INIT && !ev.type_is_inferred && !ev.type_mentions_witness -> ESC_ERR_WITNESS_ESCAPE,
-                    ev.op == STMT_OP_LOCAL_INIT -> {
-                        let nlen: u64 = record_binding(bindings, byte_length, ev.target_symbol);
+                    escape_event_row.op == STMT_OP_RETURN && escape_event_row.source_carries -> ESC_ERR_WITNESS_ESCAPE,
+                    escape_event_row.op == STMT_OP_RETURN -> walk(events, index + 1u64, bindings, byte_length),
+                    escape_event_row.op == STMT_OP_LOCAL_INIT && !escape_event_row.source_carries -> walk(events, index + 1u64, bindings, byte_length),
+                    escape_event_row.op == STMT_OP_LOCAL_INIT && !escape_event_row.type_is_inferred && !escape_event_row.type_mentions_witness ->
+                        ESC_ERR_WITNESS_ESCAPE,
+                    escape_event_row.op == STMT_OP_LOCAL_INIT -> {
+                        let nlen: u64 = record_binding(bindings, byte_length, escape_event_row.target_symbol);
                         walk(events, index + 1u64, bindings, nlen)
                     },
                     _ -> {
                         // STMT_OP_ASSIGN
-                        let dest_eff: bool8 = (ev.source_carries || ev.dest_is_projected) && ev.dest_carries;
+                        let destination_effective: bool8 = (escape_event_row.source_carries || escape_event_row.dest_is_projected) && escape_event_row.dest_carries;
                         match {
-                            ev.source_carries && !dest_eff -> ESC_ERR_WITNESS_ESCAPE,
-                            dest_eff && ev.dest_is_projected && !ev.source_preserves -> ESC_ERR_DEPENDENT_MISMATCH,
+                            escape_event_row.source_carries && !destination_effective -> ESC_ERR_WITNESS_ESCAPE,
+                            destination_effective && escape_event_row.dest_is_projected && !escape_event_row.source_preserves -> ESC_ERR_DEPENDENT_MISMATCH,
                             _ -> {
-                                let nlen: u64 = match ev.source_carries {
-                                    true -> record_binding(bindings, byte_length, ev.target_symbol),
+                                let nlen: u64 = match escape_event_row.source_carries {
+                                    true -> record_binding(bindings, byte_length, escape_event_row.target_symbol),
                                     _ -> byte_length
                                 };
-                                let _inv: u64 = match ev.replaces_subject {
+                                let _inv: u64 = match escape_event_row.replaces_subject {
                                     true -> invalidate_all(bindings, nlen, 0u64),
                                     _ -> nlen
                                 };

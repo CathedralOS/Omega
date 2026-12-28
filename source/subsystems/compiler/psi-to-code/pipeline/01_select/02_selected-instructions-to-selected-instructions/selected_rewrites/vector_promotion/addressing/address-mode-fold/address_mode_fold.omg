@@ -218,16 +218,16 @@ public machine propagate_copy_addr_off(
         let outcome: bool8 = match index < count {
             true -> {
                 let edge: CopyEdge = copies[index];
-                let src_idx: u64 = edge.src as u64;
-                let dst_idx: u64 = edge.dst as u64;
-                let did_set: bool8 = match src_idx < table.length && dst_idx < table.length {
+                let source_index: u64 = edge.src as u64;
+                let destination_index: u64 = edge.dst as u64;
+                let did_set: bool8 = match source_index < table.length && destination_index < table.length {
                     true ->
-                        match !table[dst_idx].known && table[src_idx].known {
+                        match !table[destination_index].known && table[source_index].known {
                             true -> {
-                                let entry: AddrOffEntry = table[src_idx];
+                                let entry: AddrOffEntry = table[source_index];
                                 match entry.base != edge.dst {
                                     true -> {
-                                        table[dst_idx] = entry;
+                                        table[destination_index] = entry;
                                         true
                                     },
                                     _ -> false
@@ -369,22 +369,22 @@ public machine compute_live_implicit_after_masks(
 
     machine sweep_backward(
         instructions: @[ImplicitUnitEffects],
-        live_after_out: @mutable [u64],
+        live_after_output: @mutable [u64],
         remaining_count: u64,
         live_mask: u64
     )
-        requires remaining_count <= instructions.length && instructions.length == live_after_out.length
+        requires remaining_count <= instructions.length && instructions.length == live_after_output.length
         terminates by remaining_count
     {
         match remaining_count > 0u64 {
             false -> {},
             true -> {
-                let inst_index: u64 = remaining_count - 1u64;
-                live_after_out[inst_index] = live_mask;
-                let effects: ImplicitUnitEffects = instructions[inst_index];
+                let instruction_index: u64 = remaining_count - 1u64;
+                live_after_output[instruction_index] = live_mask;
+                let effects: ImplicitUnitEffects = instructions[instruction_index];
                 let cleared_mask: u64 = live_mask & (effects.implicit_defs_and_clobbers_mask ^ 18446744073709551615u64);
                 let next_live_mask: u64 = cleared_mask | effects.implicit_uses_mask;
-                sweep_backward(instructions, live_after_out, inst_index, next_live_mask)
+                sweep_backward(instructions, live_after_output, instruction_index, next_live_mask)
             }
         };
     }

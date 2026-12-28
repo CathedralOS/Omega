@@ -150,11 +150,11 @@ public machine settle_build_output_obligations(
                                                         match ob.post_mutation_count > 0u64 {
                                                             true -> SettleResult { status: 6u8, count: 0u64, offending_idx: index },
                                                             false -> {
-                                                                let st: u8 = lookup_staged_entry(staged, range_value.staged_path_id);
-                                                                match st == 0u8 {
+                                                                let lookup_staged_entry_status: u8 = lookup_staged_entry(staged, range_value.staged_path_id);
+                                                                match lookup_staged_entry_status == 0u8 {
                                                                     true -> SettleResult { status: 8u8, count: 0u64, offending_idx: index },
                                                                     false ->
-                                                                        match st != 2u8 {
+                                                                        match lookup_staged_entry_status != 2u8 {
                                                                             true -> SettleResult { status: 7u8, count: 0u64, offending_idx: index },
                                                                             false -> validate(output_root_id, obligations, receipts, staged, remaining - 1u64)
                                                                         }
@@ -216,7 +216,7 @@ public machine metadata_unchanged(
 public machine verify_file_metadata(
     classified: EntryMetadata,
     opened: EntryMetadata,
-    expected_len: u64,
+    expected_length: u64,
     expected_exec: bool8
 ) -> u8 {
     let outcome: u8 = match classified.is_symlink || !classified.is_file || classified.is_dir {
@@ -226,7 +226,7 @@ public machine verify_file_metadata(
                 true -> 2u8,
                 false -> {
                     let is_exec: bool8 = (opened.mode & 73u32) != 0u32;
-                    match opened.len != expected_len || is_exec != expected_exec {
+                    match opened.len != expected_length || is_exec != expected_exec {
                         true -> 3u8,
                         false ->
                             match opened.nlink != 1u64 {
@@ -306,15 +306,15 @@ public machine take_expected_entry(
     let outcome: ExpectedEntryTakeResult = match expected_entries_strictly_sorted(entries, count) {
         false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
         true -> {
-            let found_idx: u64 = lookup(entries, count, target_key);
-            match found_idx < count {
+            let found_index: u64 = lookup(entries, count, target_key);
+            match found_index < count {
                 false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
                 true -> {
-                    let slot: ExpectedEntrySlot = entries[found_idx];
+                    let slot: ExpectedEntrySlot = entries[found_index];
                     match slot.remaining && slot.path_key == target_key && slot.kind <= 2u8 {
                         false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
                         true -> {
-                            entries[found_idx] = ExpectedEntrySlot {
+                            entries[found_index] = ExpectedEntrySlot {
                                 path_key: slot.path_key,
                                 kind: slot.kind,
                                 expected_len: slot.expected_len,
@@ -350,19 +350,19 @@ public machine take_expected_entry(
                         match first_key > target {
                             true -> capacity,
                             false -> {
-                                let last_idx: u64 = capacity - 1u64;
-                                match last_idx == 0u64 {
+                                let last_index: u64 = capacity - 1u64;
+                                match last_index == 0u64 {
                                     true -> capacity,
                                     false -> {
-                                        let last_key: u64 = entries[last_idx].path_key;
+                                        let last_key: u64 = entries[last_index].path_key;
                                         match last_key == target {
-                                            true -> last_idx,
+                                            true -> last_index,
                                             false ->
                                                 match last_key < target {
                                                     true -> capacity,
                                                     false -> {
-                                                        match last_idx > 1u64 {
-                                                            true -> search(entries, capacity, 1u64, last_idx - 1u64, target),
+                                                        match last_index > 1u64 {
+                                                            true -> search(entries, capacity, 1u64, last_index - 1u64, target),
                                                             false -> capacity
                                                         }
                                                     }

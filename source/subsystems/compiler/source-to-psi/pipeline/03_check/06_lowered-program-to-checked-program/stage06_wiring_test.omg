@@ -11,7 +11,7 @@ use proofs/bounds/structural/projection_bounds.omg as projections;
 use results/result_fields.omg as s6_result_fields;
 use borrows/waiting_guarantees.omg as s6_waiting;
 use {checked_program}/checked_program_verdict.omg as cverdict;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg;
 use {stage06_calls_and_storage_check}/calls.omg as s6_calls;
 use {stage06_calls_and_storage_check}/generic_storage.omg as s6_calls_gen;
@@ -28,7 +28,7 @@ use {stage06_obligations}/obligations.omg as s6_obligations;
 use {stage06_proof_arithmetic}/arithmetic.omg as s6_arith_entry;
 use {stage06_proof_counterexample}/counterexample.omg as s6_ce_entry;
 use {stage06_proof_counterexample}/ranges.omg as s6_ce_rg;
-use {stage06_proof_equality}/declarations.omg as decl;
+use {stage06_proof_equality}/declarations.omg;
 use {stage06_proof_equality}/equality.omg as s6_eq_entry;
 use {stage06_proof_equality}/rearrangement.omg as s6_eq;
 use {stage06_proof_floats}/floats.omg as s6_floats_entry;
@@ -51,25 +51,25 @@ use {stage06_storage_reaching}/reaching.omg as s6_reach_entry;
 use {stage06_storage}/storage.omg as s6_storage;
 use {stage06_verdict_checks}/verdict_checks.omg as s6_vc_entry;
 use {stage06_verdict}/verdict.omg as s6_verdict;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine s06_test_make_program(
-) -> |lpir|::LoweredProgram
-    reaches |vm|::OsPageMemory
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
-        |lpir|::LoweredProgramCreateOutcome::Failed -> {
+    let outcome: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
-        |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program
     };
     outcome
 }
 
 machine s06_test_make_verdict(
 ) -> |cverdict|::CheckedProgramVerdict
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
@@ -84,7 +84,7 @@ machine s06_test_make_verdict(
 machine s06_test_make_waiting_n(
     capacity: u64
 ) -> |s6_waiting|::Waiting
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |s6_waiting|::Waiting = match |s6_waiting|::waiting_create() {
@@ -92,9 +92,9 @@ machine s06_test_make_waiting_n(
             crash Trap;
         },
         |s6_waiting|::WaitingCreateOutcome::Ok { waits } -> {
-            mutable w: |s6_waiting|::Waiting = move waits;
-            _ = |s6_waiting|::waiting_prepare(@mutable w, capacity);
-            move w
+            mutable waiting: |s6_waiting|::Waiting = move waits;
+            _ = |s6_waiting|::waiting_prepare(@mutable waiting, capacity);
+            move waiting
         }
     };
     outcome
@@ -102,7 +102,7 @@ machine s06_test_make_waiting_n(
 
 machine s06_test_make_waiting(
 ) -> |s6_waiting|::Waiting
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     s06_test_make_waiting_n(32u64)
@@ -111,7 +111,7 @@ machine s06_test_make_waiting(
 machine s06_test_make_call_graph(
     total: u64
 ) -> |s6_call_progress|::CallGraph
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |s6_call_progress|::CallGraph = match |s6_call_progress|::call_graph_create() {
@@ -119,9 +119,9 @@ machine s06_test_make_call_graph(
             crash Trap;
         },
         |s6_call_progress|::CallGraphCreateOutcome::Ok { graph } -> {
-            mutable g: |s6_call_progress|::CallGraph = move graph;
-            _ = |s6_call_progress|::call_graph_prepare(@mutable g, total, total, total *| 2u64, total);
-            move g
+            mutable call_graph: |s6_call_progress|::CallGraph = move graph;
+            _ = |s6_call_progress|::call_graph_prepare(@mutable call_graph, total, total, total *| 2u64, total);
+            move call_graph
         }
     };
     outcome
@@ -131,13 +131,13 @@ public data Trap {}
 
 public trait Stage06WiringTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public trait Stage06DynamicWaveTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -145,7 +145,7 @@ machine require_ok(
     cond: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition cond {
         true -> {},
@@ -158,7 +158,7 @@ machine require_ok(
 public machine test_stage06_subsystems()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // 1. calls
     require_ok(|s6_calls|::arrival_block_exists_in_dense_table(3u64, 2u64));
@@ -231,7 +231,7 @@ public machine test_stage06_subsystems()
 public machine test_stage06_calls_and_effects_check()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // 1. calls: generic_storage, machine_inputs, nominal_calls
     let types_ok: [|s6_calls_gen|::StructuralTypeRow; 1] = [|s6_calls_gen|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |s6_calls_gen|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
@@ -239,10 +239,10 @@ public machine test_stage06_calls_and_effects_check()
     let no_binders: [u32; 0] = [];
     require_ok(|s6_calls|::calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |s6_calls_gen|::GENERIC_OK);
 
-    let src_ranges: [|s6_calls_min|::SourceBranchRange; 1] = [|s6_calls_min|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 }];
+    let source_ranges: [|s6_calls_min|::SourceBranchRange; 1] = [|s6_calls_min|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 }];
     let no_u32: [u32; 0] = [];
     mutable out_in: [|s6_calls_min|::MachineInputRow; 1];
-    require_ok(|s6_calls|::calls_prepare_machine_inputs(1u64, 1u64, 0u64, 0u64, @src_ranges[..], @no_u32[..], @no_u32[..], @mutable out_in[..]) == 2u64);
+    require_ok(|s6_calls|::calls_prepare_machine_inputs(1u64, 1u64, 0u64, 0u64, @source_ranges[..], @no_u32[..], @no_u32[..], @mutable out_in[..]) == 2u64);
     let lu_ok: |s6_calls_min|::MachineInputLookup = |s6_calls|::calls_lookup_machine_input(1u32, 1u64, @out_in[..]);
     require_ok(lu_ok.status == |s6_calls_min|::INPUTS_OK && lu_ok.row.branches_count == 2u64);
     let lu_oob: |s6_calls_min|::MachineInputLookup = |s6_calls|::calls_lookup_machine_input(9u32, 1u64, @out_in[..]);
@@ -251,7 +251,7 @@ public machine test_stage06_calls_and_effects_check()
     let m_ok: [|s6_calls_nom|::MachineRosterRow; 1] = [|s6_calls_nom|::MachineRosterRow { machine_id: 1u32, total_parameter_count: 0u32, value_parameter_count: 0u32, structural_params_start: 0u64, structural_params_count: 0u64, has_structural_result: false, result_structural_type: 0u32, result_presentation_hash: 0u64, has_record_index_compat_obligation: false, call_sites_start: 0u64, call_sites_count: 0u64 }];
     let no_formals: [|s6_calls_nom|::StructuralFormalRow; 0] = [];
     let no_sites: [|s6_calls_nom|::EmittedCallSiteRow; 0] = [];
-    let no_args: [|s6_calls_nom|::ActualStructuralArgRow; 0] = [];
+    let no_arguments: [|s6_calls_nom|::ActualStructuralArgRow; 0] = [];
     let no_ntypes: [|s6_calls_nom|::NominalTypePair; 0] = [];
     let no_ncalls: [|s6_calls_nom|::NominalCallRow; 0] = [];
     let no_cargs: [|s6_calls_nom|::ConstArgBindingRow; 0] = [];
@@ -262,7 +262,7 @@ public machine test_stage06_calls_and_effects_check()
         @m_ok[..],
         @no_formals[..],
         @no_sites[..],
-        @no_args[..],
+        @no_arguments[..],
         @no_ntypes[..],
         @no_ncalls[..],
         @no_cargs[..]
@@ -270,21 +270,30 @@ public machine test_stage06_calls_and_effects_check()
     require_ok(nom_ok.status == |s6_calls_nom|::NOMINAL_OK);
 
     // 2. effects_check/ceilings_and_crashes + operational: service row well-formedness
-    let svc_decls: [|s6_eff_op|::ServiceDeclRow; 2] = [
+    let service_declarations: [|s6_eff_op|::ServiceDeclRow; 2] = [
         |s6_eff_op|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
         |s6_eff_op|::ServiceDeclRow { service_id: 20u64, parent_start: 0u32, parent_end: 0u32 }
     ];
     let no_parents: [u64; 0] = [];
     let row_ok: [u64; 2] = [10u64, 20u64];
     let row_unsorted: [u64; 2] = [20u64, 10u64];
-    require_ok(|s6_eff_op|::validate_service_row(@row_ok[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_OK);
-    require_ok(|s6_eff_op|::validate_service_row(@row_unsorted[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_ERR_NOT_INCREASING);
-    let cc_ok: |s6_eff_cc|::CeilingRefusal = |s6_eff_cc|::check_well_formed_reach(@row_ok[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], 1u64, 0u8, 0u64);
+    require_ok(|s6_eff_op|::validate_service_row(@row_ok[..], 2u64, @service_declarations[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_OK);
+    require_ok(|s6_eff_op|::validate_service_row(@row_unsorted[..], 2u64, @service_declarations[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_ERR_NOT_INCREASING);
+    let cc_ok: |s6_eff_cc|::CeilingRefusal = |s6_eff_cc|::check_well_formed_reach(
+        @row_ok[..],
+        2u64,
+        @service_declarations[..],
+        2u64,
+        @no_parents[..],
+        1u64,
+        0u8,
+        0u64
+    );
     require_ok(cc_ok.reason == |s6_eff_cc|::REFUSAL_OK);
     let cc_bad: |s6_eff_cc|::CeilingRefusal = |s6_eff_cc|::check_well_formed_reach(
         @row_unsorted[..],
         2u64,
-        @svc_decls[..],
+        @service_declarations[..],
         2u64,
         @no_parents[..],
         1u64,
@@ -294,13 +303,27 @@ public machine test_stage06_calls_and_effects_check()
     require_ok(cc_bad.reason != |s6_eff_cc|::REFUSAL_OK && cc_bad.detail_code == |s6_eff_cc|::DETAIL_SERVICE_ROW_NOT_INCREASING);
 
     // 3. effects_check/operational: reachable normal return positive & cycle negative twin
-    let op_ret_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 0u32 }];
-    let op_loop_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: false, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 1u32 }];
+    let operation_return_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 0u32 }];
+    let operation_loop_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: false, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 1u32 }];
     let loop_succs: [u32; 1] = [0u32];
-    mutable reach_buf: [bool8; 2];
+    mutable reach_buffer: [bool8; 2];
     mutable dfs_stack: [u32; 4];
-    require_ok(|s6_eff_op|::has_reachable_normal_return(1u64, 0u64, @op_ret_blks[..], @loop_succs[..], @mutable reach_buf[..], @mutable dfs_stack[..]));
-    require_ok(!|s6_eff_op|::has_reachable_normal_return(1u64, 0u64, @op_loop_blks[..], @loop_succs[..], @mutable reach_buf[..], @mutable dfs_stack[..]));
+    require_ok(|s6_eff_op|::has_reachable_normal_return(
+        1u64,
+        0u64,
+        @operation_return_blks[..],
+        @loop_succs[..],
+        @mutable reach_buffer[..],
+        @mutable dfs_stack[..]
+    ));
+    require_ok(!|s6_eff_op|::has_reachable_normal_return(
+        1u64,
+        0u64,
+        @operation_loop_blks[..],
+        @loop_succs[..],
+        @mutable reach_buffer[..],
+        @mutable dfs_stack[..]
+    ));
 
     // 4. effects_check/fx_control: canonical return ok vs arbitrary FXRSTOR return refused
     let fx_blks_ok: [|s6_eff_fx|::FxBlock; 1] = [|s6_eff_fx|::FxBlock { op_start: 0u32, op_end: 0u32, term_kind: |s6_eff_fx|::FX_TERM_RETURN, edge_id: 1u32, succ_start: 0u32, succ_end: 0u32 }];
@@ -362,15 +385,15 @@ public machine test_stage06_calls_and_effects_check()
 public machine test_bitsets_deadlocks_and_waiting()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let bm: |s6_bitmask|::InlineBitmaskSet = |s6_bitmask|::bitmask_empty();
+    let inline_bitmask_set: |s6_bitmask|::InlineBitmaskSet = |s6_bitmask|::bitmask_empty();
     let no_spill: [u64; 0] = [];
-    require_ok(|s6_bitmask|::bitmask_is_empty(@bm, @no_spill[..]));
+    require_ok(|s6_bitmask|::bitmask_is_empty(@inline_bitmask_set, @no_spill[..]));
 
-    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
-    |lpir|::init_lowered_program(@mutable program);
+    |lowered_program|::init_lowered_program(@mutable program);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     verdict.admitted = true;
 
@@ -378,28 +401,28 @@ public machine test_bitsets_deadlocks_and_waiting()
     require_ok(|s6_check_lowered|::is_admitted(@verdict));
     require_ok(|s6_crash_cond|::forwarded_callback(@program, 0u64) == 0u32);
 
-    mutable dg: |s6_deadlock|::DeadlockGraph;
-    dg.has_sync_ops = false;
-    |s6_deadlock|::reset_deadlock_graph(@mutable dg);
-    require_ok(!dg.has_sync_ops);
+    mutable deadlock_graph: |s6_deadlock|::DeadlockGraph;
+    deadlock_graph.has_sync_ops = false;
+    |s6_deadlock|::reset_deadlock_graph(@mutable deadlock_graph);
+    require_ok(!deadlock_graph.has_sync_ops);
 
     require_ok(!|s6_entry_guards|::payload_equal(@program, @program.types, @verdict, 0u32, 0u32));
     require_ok(|s6_field_rest|::unsigned_carrier(@program.types.pool, |lowered_types|::TYPE_U64));
 
-    mutable empty_inst: |lpir|::LoweredInst;
-    require_ok(|s6_result_fields|::embedded_argument(@program, 0u64, empty_inst, 0u64) == 0u32);
+    mutable empty_instruction: |lowered_program|::LoweredInst;
+    require_ok(|s6_result_fields|::embedded_argument(@program, 0u64, empty_instruction, 0u64) == 0u32);
 
     mutable waits: |s6_waiting|::Waiting = s06_test_make_waiting();
     require_ok(!|s6_waiting|::seed(@program, @program.types, 0u64, 0u64, @mutable waits, false));
     |s6_waiting|::waiting_release(move waits);
     |cverdict|::verdict_release(move verdict);
-    |lpir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 }
 
 public machine test_checker_proof_and_refusal_results()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // control_flow + joins
     require_ok(|s6_cf_entry|::joins_dom_dominates(1u64, 10u64, 2u64, 8u64));
@@ -438,8 +461,8 @@ public machine test_checker_proof_and_refusal_results()
 
     // proofs/equality
     require_ok(|s6_eq_entry|::equality_preorder_weight(0u64) >= 1u64);
-    require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(0) == |decl|::REFUSAL_REASON_UNSUPPORTED);
-    require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(|decl|::DECL_ERR_MODULE_NO_MACHINE) == |decl|::REFUSAL_REASON_FOREIGN_IDENTITY);
+    require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(0) == |declarations|::REFUSAL_REASON_UNSUPPORTED);
+    require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(|declarations|::DECL_ERR_MODULE_NO_MACHINE) == |declarations|::REFUSAL_REASON_FOREIGN_IDENTITY);
 
     // proofs/floats
     require_ok(|s6_floats_entry|::cmp_negated(|s6_floats|::CMP_NE) == |s6_floats|::CMP_EQ);
@@ -483,7 +506,7 @@ public machine test_checker_proof_and_refusal_results()
 public machine test_stage06_csr_beyond_64()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // 1. Deadlock CSR check over 70 locks (> 64): acyclic passes, closing cycle 69 -> 65 rejects.
     mutable offsets: [u64; 71];
@@ -582,7 +605,7 @@ public machine test_stage06_csr_beyond_64()
 public machine test_byte_writes_and_sum_vacancy_rules()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // AsciiOnly: 65 preserved, 255 opens window; ValidUtf8 requires sibling AsciiOnly & closed window.
     require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(2u64, 65u64, false, false) == 0u8);
@@ -602,10 +625,10 @@ public machine test_byte_writes_and_sum_vacancy_rules()
 public machine test_exclusive_call_preserves_only_separate_inputs()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
-    |lpir|::init_lowered_program(@mutable program);
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |lowered_program|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
     let reference: u32 = |fixture_types|::intern_type(
         @mutable program.types.pool,
@@ -614,54 +637,54 @@ public machine test_exclusive_call_preserves_only_separate_inputs()
         |lowered_types|::REF_ACCESS_MUTABLE,
         0
     );
-    _ = |lpir|::append_local(@mutable program, 1, reference, true, true);
-    let observed: u32 = |lpir|::append_local(@mutable program, 2, reference, true, true);
-    let separate: u32 = |lpir|::append_local(@mutable program, 3, reference, true, true);
-    _ = |lpir|::set_machines_at(@mutable program, 0, |lpir|::LoweredMachine { spec_id: 1, param_count: 1, local_count: 1,.. });
+    _ = |lowered_program|::append_local(@mutable program, 1, reference, true, true);
+    let observed: u32 = |lowered_program|::append_local(@mutable program, 2, reference, true, true);
+    let separate: u32 = |lowered_program|::append_local(@mutable program, 3, reference, true, true);
+    _ = |lowered_program|::set_machines_at(@mutable program, 0, |lowered_program|::LoweredMachine { spec_id: 1, param_count: 1, local_count: 1,.. });
     program.machine_count = 1;
-    let block: u32 = |lpir|::append_block(@mutable program);
-    let call: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: 1, imm_u64: 1, .. };
-    let other: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, reference, separate, 0, 0);
-    let same: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, reference, observed, 0, 0);
+    let block: u32 = |lowered_program|::append_block(@mutable program);
+    let call: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, arg_a: 1, imm_u64: 1, .. };
+    let other: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_LOAD_LOCAL, reference, separate, 0, 0);
+    let same: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_LOAD_LOCAL, reference, observed, 0, 0);
     program.arg_count = 1;
-    _ = |lpir|::set_args_at(@mutable program, 0, other);
+    _ = |lowered_program|::set_args_at(@mutable program, 0, other);
     require_ok(|projections|::call_preserves_parameter(@program, @program.types, call, observed));
     require_ok(!|projections|::call_only_non_exclusive_params(@program, @program.types, call));
-    _ = |lpir|::set_args_at(@mutable program, 0, same);
+    _ = |lowered_program|::set_args_at(@mutable program, 0, same);
     require_ok(!|projections|::call_preserves_parameter(@program, @program.types, call, observed));
-    _ = |lpir|::set_args_at(@mutable program, 0, other);
+    _ = |lowered_program|::set_args_at(@mutable program, 0, other);
     program.arg_count = 0;
     require_ok(!|projections|::call_preserves_parameter(@program, @program.types, call, observed));
-    |lpir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 }
 
 public machine test_boundary_termination_requires_caller_coverage()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
-    |lpir|::init_lowered_program(@mutable program);
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |lowered_program|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
     program.machine_count = 1;
     program.types.boundary_count = 1;
-    mutable mut_ba_11: |lowered_types|::BoundaryApplication = |lowered_types|::boundary_application_at(@program.types, (0) as u64);
-    mut_ba_11.symbol = 1;
-    _ = |lowered_types|::set_boundary_application_at(@mutable program.types, (0) as u64, mut_ba_11);
+    mutable mutable_ba_11: |lowered_types|::BoundaryApplication = |lowered_types|::boundary_application_at(@program.types, (0) as u64);
+    mutable_ba_11.symbol = 1;
+    _ = |lowered_types|::set_boundary_application_at(@mutable program.types, (0) as u64, mutable_ba_11);
     _ = |lowered_types|::set_callable_contract(@mutable program.types, 0u64, |lowered_types|::CallableContract { may_diverge: true,.. });
     require_ok(!|call_progress|::permits_requirement(@program, @program.types, 1, 1));
-    mutable mut_prog_487: |lpir|::MachineProgress = |lpir|::progress_at(@program, (0) as u64);
-    mut_prog_487.may_diverge = true;
-    _ = |lpir|::set_progress(@mutable program, (0) as u64, mut_prog_487);
+    mutable mutable_program_487: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, (0) as u64);
+    mutable_program_487.may_diverge = true;
+    _ = |lowered_program|::set_progress(@mutable program, (0) as u64, mutable_program_487);
     require_ok(|call_progress|::permits_requirement(@program, @program.types, 1, 1));
-    mutable mut_prog_488: |lpir|::MachineProgress = |lpir|::progress_at(@program, (0) as u64);
-    mut_prog_488.may_diverge = false;
-    _ = |lpir|::set_progress(@mutable program, (0) as u64, mut_prog_488);
+    mutable mutable_program_488: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, (0) as u64);
+    mutable_program_488.may_diverge = false;
+    _ = |lowered_program|::set_progress(@mutable program, (0) as u64, mutable_program_488);
     _ = |lowered_types|::set_callable_contract(@mutable program.types, 0u64, |lowered_types|::CallableContract { .. });
     require_ok(|call_progress|::permits_requirement(@program, @program.types, 1, 1));
     program.types.boundary_count = 0;
     require_ok(!|call_progress|::permits_requirement(@program, @program.types, 1, 1));
-    |lpir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 }
 
 // Verifies Tier 6A `ProofDagWaves` runs natively through demand-zeroed
@@ -670,10 +693,10 @@ public machine test_boundary_termination_requires_caller_coverage()
 // Negative twin: leaf 511 loses MUST_SUSPEND -> propagates across all 512 waves and refuses root 0.
 public machine test_waiting_guarantees_dynamic_512_dag()
     satisfies Stage06DynamicWaveTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
     mutable graph: |s6_call_progress|::CallGraph = s06_test_make_call_graph(512u64);
     mutable waits: |s6_waiting|::Waiting = s06_test_make_waiting_n(512u64);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -681,26 +704,26 @@ public machine test_waiting_guarantees_dynamic_512_dag()
     |cverdict|::verdict_release(move verdict);
     |s6_waiting|::waiting_release(move waits);
     |s6_call_progress|::call_graph_release(move graph);
-    |lpir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 
     machine seed_512_chain(
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         graph: @mutable |s6_call_progress|::CallGraph,
         waits: @mutable |s6_waiting|::Waiting,
         slot: u64,
         total: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires slot <= total && total <= 512u64
         terminates by total - slot
     {
         match slot < total {
             false -> {},
             true -> {
-                _ = |lpir|::set_machines_at(
+                _ = |lowered_program|::set_machines_at(
                     program,
                     slot,
-                    |lpir|::LoweredMachine {
+                    |lowered_program|::LoweredMachine {
                         sym_id: (slot + 1u64) as u32,
                         block_start: slot as u32,
                         block_count: 1u32,
@@ -708,7 +731,7 @@ public machine test_waiting_guarantees_dynamic_512_dag()
                         ..
                     }
                 );
-                _ = |lpir|::set_blocks_at(program, slot, |lpir|::LoweredBlock { terminator_kind: |lpir|::TERM_RETURN,.. });
+                _ = |lowered_program|::set_blocks_at(program, slot, |lowered_program|::LoweredBlock { terminator_kind: |lowered_program|::TERM_RETURN,.. });
                 |s6_waiting|::waiting_set_required(waits, slot, 0u8);
                 |s6_waiting|::waiting_set_summary(waits, slot, |s6_eff_op|::MUST_SUSPEND);
                 match slot + 1u64 < total {
@@ -721,12 +744,12 @@ public machine test_waiting_guarantees_dynamic_512_dag()
     }
 
     machine run_512_case(
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         graph: @mutable |s6_call_progress|::CallGraph,
         waits: @mutable |s6_waiting|::Waiting,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         let total: u64 = 512u64;
@@ -752,10 +775,10 @@ public machine test_waiting_guarantees_dynamic_512_dag()
 
 public machine test_waiting_guarantees_dynamic_512_with_scc()
     satisfies Stage06DynamicWaveTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
     mutable graph: |s6_call_progress|::CallGraph = s06_test_make_call_graph(512u64);
     mutable waits: |s6_waiting|::Waiting = s06_test_make_waiting_n(512u64);
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -772,26 +795,26 @@ public machine test_waiting_guarantees_dynamic_512_with_scc()
     |cverdict|::verdict_release(move verdict);
     |s6_waiting|::waiting_release(move waits);
     |s6_call_progress|::call_graph_release(move graph);
-    |lpir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 
     machine seed_scc_chain(
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         graph: @mutable |s6_call_progress|::CallGraph,
         waits: @mutable |s6_waiting|::Waiting,
         slot: u64,
         total: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires slot <= total && total <= 512u64
         terminates by total - slot
     {
         match slot < total {
             false -> {},
             true -> {
-                _ = |lpir|::set_machines_at(
+                _ = |lowered_program|::set_machines_at(
                     program,
                     slot,
-                    |lpir|::LoweredMachine {
+                    |lowered_program|::LoweredMachine {
                         sym_id: (slot + 1u64) as u32,
                         block_start: slot as u32,
                         block_count: 1u32,
@@ -799,7 +822,7 @@ public machine test_waiting_guarantees_dynamic_512_with_scc()
                         ..
                     }
                 );
-                _ = |lpir|::set_blocks_at(program, slot, |lpir|::LoweredBlock { terminator_kind: |lpir|::TERM_RETURN,.. });
+                _ = |lowered_program|::set_blocks_at(program, slot, |lowered_program|::LoweredBlock { terminator_kind: |lowered_program|::TERM_RETURN,.. });
                 |s6_waiting|::waiting_set_required(waits, slot, 0u8);
                 |s6_waiting|::waiting_set_summary(waits, slot, |s6_eff_op|::MUST_SUSPEND);
                 match slot + 1u64 < total {

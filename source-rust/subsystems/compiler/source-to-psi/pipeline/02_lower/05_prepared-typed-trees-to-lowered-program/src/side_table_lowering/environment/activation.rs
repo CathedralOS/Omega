@@ -98,8 +98,8 @@ fn storage(context: &SideTableContext<'_>, argument: u32) -> Option<Storage> {
 fn lease_mode_name(context: &SideTableContext<'_>, argument: u32) -> Option<&'static str> {
     use syntax_trees::item::Item;
     use typed_trees::side_table::{TypeId, TypeKind};
-    let ty = TypeId::new(argument)?;
-    let row = context.typed.type_pool.row(ty)?;
+    let value_type = TypeId::new(argument)?;
+    let row = context.typed.type_pool.row(value_type)?;
     if row.kind != TypeKind::Data {
         return None;
     }
@@ -174,11 +174,11 @@ fn identity_from_type_arg(
     context: &SideTableContext<'_>,
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
-    raw_arg: u32,
+    raw_argument: u32,
 ) -> Result<String, &'static str> {
     use semantic_vocabulary::ScalarType;
     use typed_trees::side_table::{TypeId, TypeKind};
-    let type_id = TypeId::new(raw_arg).ok_or("activation type argument missing TypeId")?;
+    let type_id = TypeId::new(raw_argument).ok_or("activation type argument missing TypeId")?;
     let row = context
         .typed
         .type_pool
@@ -559,7 +559,7 @@ fn set_boundary_specialization(
     };
     let template = nominal(name);
     let template_entry = nominal(&format!("{name}::entry"));
-    let param_ids: Vec<_> = parameters
+    let parameter_ids: Vec<_> = parameters
         .iter()
         .map(|parameter| identities.intern(parameter))
         .collect();
@@ -581,7 +581,7 @@ fn set_boundary_specialization(
     };
     checked.method_arguments = operands;
     checked.source.specialization = Some(specialization);
-    checked.source.parameter_types = param_ids;
+    checked.source.parameter_types = parameter_ids;
     checked.source.result_type = result_id;
     Ok(())
 }
@@ -601,11 +601,11 @@ fn extract_worker(
     context: &SideTableContext<'_>,
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
-    worker_arg: u32,
+    worker_argument: u32,
     arguments: &[u32],
 ) -> Result<WorkerSignature, &'static str> {
     let worker_id = context
-        .callback_machine(worker_arg, arguments)
+        .callback_machine(worker_argument, arguments)
         .ok_or("activation needs a selected worker")?;
     let (
         input_idx,
@@ -645,8 +645,8 @@ fn extract_worker(
                 return Ok((identity_index, raw, carrier));
             }
             let wrapped = named(&raw);
-            let new_idx = identities.intern(&wrapped);
-            Ok((new_idx, wrapped.clone(), wrapped))
+            let new_index = identities.intern(&wrapped);
+            Ok((new_index, wrapped.clone(), wrapped))
         };
     let (new_input_idx, declared_argument, argument_carrier) =
         canonicalize_worker_type(identities, input_idx)?;
@@ -689,14 +689,15 @@ fn rebind_worker(
     worker: &WorkerSignature,
     first_region: u32,
 ) -> Result<(String, String), &'static str> {
-    let (arg_rebound, arg_regions) = rebind_schema_regions(&worker.declared_argument, first_region)
-        .ok_or("malformed activation worker argument regions")?;
+    let (argument_rebound, argument_regions) =
+        rebind_schema_regions(&worker.declared_argument, first_region)
+            .ok_or("malformed activation worker argument regions")?;
     let first_out = first_region
-        .checked_add(arg_regions)
+        .checked_add(argument_regions)
         .ok_or("activation worker has too many regions")?;
     let (out_rebound, _) = rebind_schema_regions(&worker.declared_output, first_out)
         .ok_or("malformed activation worker result regions")?;
-    Ok((arg_rebound, out_rebound))
+    Ok((argument_rebound, out_rebound))
 }
 
 pub(super) fn publish(
@@ -755,7 +756,7 @@ pub(super) fn publish(
                     ActivationOperation::StepSplit | ActivationOperation::StepSplitProgress
                 );
                 let first_region = if is_split { 2 } else { 1 };
-                let (arg_rebound, out_rebound) = rebind_worker(&worker, first_region)?;
+                let (argument_rebound, out_rebound) = rebind_worker(&worker, first_region)?;
                 let value = plan.canonical_value().ok_or("missing activation plan")?;
                 let index = value
                     .index_identity()
@@ -797,7 +798,7 @@ pub(super) fn publish(
                         family,
                         &[
                             &schema_region(0),
-                            &arg_rebound,
+                            &argument_rebound,
                             &out_rebound,
                             &worker.entry,
                             &index,
@@ -835,12 +836,12 @@ pub(super) fn publish(
                         "ActivationPreparation",
                         &[
                             &schema_region(0),
-                            &arg_rebound,
+                            &argument_rebound,
                             &owner_type("ReadyActivation"),
                         ],
                     );
                     let parameters = vec![
-                        arg_rebound,
+                        argument_rebound,
                         compound(
                             TypeForm::MutableReference,
                             [
@@ -952,12 +953,12 @@ pub(super) fn publish(
                 }
             }
             ActivationOperation::Park => {
-                let request_param = boundary
+                let request_parameter = boundary
                     .structural_parameters
                     .first()
                     .ok_or("park missing request parameter")?;
-                let request_carrier_id = request_param.structural_type;
-                let request_domain_id = *request_param
+                let request_carrier_id = request_parameter.structural_type;
+                let request_domain_id = *request_parameter
                     .qualifications
                     .first()
                     .ok_or("park request missing issued domain")?;
@@ -995,7 +996,7 @@ pub(super) fn publish(
                     storage(context, *storage_arg).ok_or("resume needs a closed storage plan")?;
                 let worker =
                     extract_worker(context, module, &mut identities, *worker_arg, arguments)?;
-                let (arg_rebound, out_rebound) = rebind_worker(&worker, 2)?;
+                let (argument_rebound, out_rebound) = rebind_worker(&worker, 2)?;
                 let value = plan.canonical_value().ok_or("missing resume plan")?;
                 let index = value
                     .index_identity()
@@ -1005,12 +1006,12 @@ pub(super) fn publish(
                     .first()
                     .ok_or("resume missing suspended owner")?
                     .structural_type;
-                let permit_param = boundary
+                let permit_parameter = boundary
                     .structural_parameters
                     .get(1)
                     .ok_or("resume missing permit")?;
-                let permit_carrier_id = permit_param.structural_type;
-                let permit_domain_id = *permit_param
+                let permit_carrier_id = permit_parameter.structural_type;
+                let permit_domain_id = *permit_parameter
                     .qualifications
                     .first()
                     .ok_or("resume permit missing issued domain")?;
@@ -1094,7 +1095,7 @@ pub(super) fn publish(
                         family,
                         &[
                             &schema_region(0),
-                            &arg_rebound,
+                            &argument_rebound,
                             &out_rebound,
                             &worker.entry,
                             &index,
@@ -1154,12 +1155,12 @@ pub(super) fn publish(
                 } else {
                     ("park_shared", "SharedLease", TypeForm::Reference)
                 };
-                let [request_param, payload_param] = boundary.structural_parameters.as_slice()
+                let [request_parameter, payload_param] = boundary.structural_parameters.as_slice()
                 else {
                     return Err("lease park needs request and payload");
                 };
-                let request_carrier_id = request_param.structural_type;
-                let request_domain_id = *request_param
+                let request_carrier_id = request_parameter.structural_type;
+                let request_domain_id = *request_parameter
                     .qualifications
                     .first()
                     .ok_or("lease park request missing issued domain")?;
@@ -1216,18 +1217,18 @@ pub(super) fn publish(
                     .ok_or("open_lease needs a closed storage plan")?;
                 let worker =
                     extract_worker(context, module, &mut identities, *worker_arg, arguments)?;
-                let (arg_rebound, out_rebound) = rebind_worker(&worker, 2)?;
+                let (argument_rebound, out_rebound) = rebind_worker(&worker, 2)?;
                 let value = plan.canonical_value().ok_or("missing open_lease plan")?;
                 let index = value
                     .index_identity()
                     .ok_or("missing open_lease storage identity")?;
-                let [suspended_param, permit_param] = boundary.structural_parameters.as_slice()
+                let [suspended_param, permit_parameter] = boundary.structural_parameters.as_slice()
                 else {
                     return Err("open_lease needs suspended owner and permit");
                 };
                 let suspended_param_id = suspended_param.structural_type;
-                let permit_carrier_id = permit_param.structural_type;
-                let permit_domain_id = *permit_param
+                let permit_carrier_id = permit_parameter.structural_type;
+                let permit_domain_id = *permit_parameter
                     .qualifications
                     .first()
                     .ok_or("open_lease permit missing issued domain")?;
@@ -1310,7 +1311,7 @@ pub(super) fn publish(
                     "SuspendedActivation",
                     &[
                         &schema_region(0),
-                        &arg_rebound,
+                        &argument_rebound,
                         &out_rebound,
                         &worker.entry,
                         &index,
@@ -1321,7 +1322,7 @@ pub(super) fn publish(
                     &[
                         &schema_region(0),
                         &schema_region(1),
-                        &arg_rebound,
+                        &argument_rebound,
                         &out_rebound,
                         &mode_identity,
                         &payload,

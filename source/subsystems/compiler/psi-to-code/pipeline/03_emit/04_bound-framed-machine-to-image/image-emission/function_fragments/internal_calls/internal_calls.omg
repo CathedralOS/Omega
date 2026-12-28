@@ -84,16 +84,16 @@ machine partition_point_loop(
         true -> lo,
         false -> {
             let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            match entries[mid].instruction_id < instruction_id {
+            let midpoint: u64 = lo + half;
+            match entries[midpoint].instruction_id < instruction_id {
                 true ->
-                    match hi - (mid + 1u64) < hi - lo {
-                        true -> partition_point_loop(entries, instruction_id, mid + 1u64, hi),
+                    match hi - (midpoint + 1u64) < hi - lo {
+                        true -> partition_point_loop(entries, instruction_id, midpoint + 1u64, hi),
                         false -> lo
                     },
                 false ->
-                    match mid - lo < hi - lo {
-                        true -> partition_point_loop(entries, instruction_id, lo, mid),
+                    match midpoint - lo < hi - lo {
+                        true -> partition_point_loop(entries, instruction_id, lo, midpoint),
                         false -> lo
                     }
             }
@@ -156,9 +156,9 @@ public machine lookup_unique_instruction(
                                 byte_count: 0u64
                             },
                         false -> {
-                            let next_pos: u64 = position + 1u64;
-                            let is_dup: bool8 = match next_pos < sorted_entries.length {
-                                true -> sorted_entries[next_pos].instruction_id == instruction_id,
+                            let next_position: u64 = position + 1u64;
+                            let is_dup: bool8 = match next_position < sorted_entries.length {
+                                true -> sorted_entries[next_position].instruction_id == instruction_id,
                                 false -> false
                             };
                             match is_dup {
@@ -190,12 +190,12 @@ machine gather_extents_loop(
     extent_ids: @[u64],
     index: u64,
     seen_mask: u64,
-    prev_span: ByteSpan,
+    previous_span: ByteSpan,
     sorted: bool8,
-    out_spans: @mutable [ByteSpan]
+    output_spans: @mutable [ByteSpan]
 ) -> GatherStatus
     requires index <= extent_ids.length
-    requires extent_ids.length <= out_spans.length
+    requires extent_ids.length <= output_spans.length
     terminates by extent_ids.length - index
 {
     let outcome: GatherStatus = match index >= extent_ids.length {
@@ -213,9 +213,9 @@ machine gather_extents_loop(
                                 true -> GatherStatus { status: ERR_INVALID_COPY, sorted: false },
                                 false -> {
                                     let entry: ByteSpan = ByteSpan { offset: hit.code_offset, size: hit.byte_count };
-                                    let next_sorted: bool8 = sorted && (index == 0u64 || !byte_span_lt(entry, prev_span));
-                                    out_spans[index] = entry;
-                                    gather_extents_loop(sorted_entries, extent_ids, index + 1u64, seen_mask | bit, entry, next_sorted, out_spans)
+                                    let next_sorted: bool8 = sorted && (index == 0u64 || !byte_span_lt(entry, previous_span));
+                                    output_spans[index] = entry;
+                                    gather_extents_loop(sorted_entries, extent_ids, index + 1u64, seen_mask | bit, entry, next_sorted, output_spans)
                                 }
                             }
                         }
@@ -327,17 +327,17 @@ machine check_monotone_spans_loop(
     rows: @[ByteSpan],
     count: u64,
     index: u64,
-    cur_end: u64
+    current_end: u64
 ) -> BoundCheck
     requires count <= rows.length
     requires index <= count
     terminates by count - index
 {
     let outcome: BoundCheck = match index >= count {
-        true -> BoundCheck { status: STATUS_OK, end_offset: cur_end },
+        true -> BoundCheck { status: STATUS_OK, end_offset: current_end },
         false -> {
             let row: ByteSpan = rows[index];
-            match row.offset < cur_end {
+            match row.offset < current_end {
                 true -> BoundCheck { status: ERR_INVALID_COPY, end_offset: 0u64 },
                 false ->
                     match row.size > MAX_U64 - row.offset {
@@ -354,12 +354,12 @@ machine gather_transfers_loop(
     sorted_entries: @[InstructionSpanEntry],
     transfer_ids: @[u64],
     index: u64,
-    prev_row_index: u64,
+    previous_row_index: u64,
     sorted: bool8,
-    out_transfers: @mutable [TransferRow]
+    output_transfers: @mutable [TransferRow]
 ) -> GatherStatus
     requires index <= transfer_ids.length
-    requires transfer_ids.length <= out_transfers.length
+    requires transfer_ids.length <= output_transfers.length
     terminates by transfer_ids.length - index
 {
     let outcome: GatherStatus = match index >= transfer_ids.length {
@@ -369,13 +369,13 @@ machine gather_transfers_loop(
             match hit.status != STATUS_OK || hit.byte_count == 0u64 {
                 true -> GatherStatus { status: ERR_INVALID_COPY, sorted: false },
                 false -> {
-                    let next_sorted: bool8 = sorted && (index == 0u64 || hit.row_index >= prev_row_index);
-                    out_transfers[index] = TransferRow {
+                    let next_sorted: bool8 = sorted && (index == 0u64 || hit.row_index >= previous_row_index);
+                    output_transfers[index] = TransferRow {
                         row_index: hit.row_index,
                         offset: hit.code_offset,
                         size: hit.byte_count
                     };
-                    gather_transfers_loop(sorted_entries, transfer_ids, index + 1u64, hit.row_index, next_sorted, out_transfers)
+                    gather_transfers_loop(sorted_entries, transfer_ids, index + 1u64, hit.row_index, next_sorted, output_transfers)
                 }
             }
         }
@@ -477,8 +477,8 @@ machine check_transfers_loop(
     rows: @[TransferRow],
     count: u64,
     index: u64,
-    has_prev: bool8,
-    prev_row: u64,
+    has_previous: bool8,
+    previous_row: u64,
     first_offset: u64,
     transfer_end: u64
 ) -> TransferCheck
@@ -489,13 +489,13 @@ machine check_transfers_loop(
     let outcome: TransferCheck = match index >= count {
         true -> TransferCheck {
                 status: STATUS_OK,
-                has_first: has_prev,
+                has_first: has_previous,
                 first_offset: first_offset,
                 end_offset: transfer_end
             },
         false -> {
             let row: TransferRow = rows[index];
-            match (has_prev && prev_row == row.row_index) || (has_prev && row.offset < transfer_end) {
+            match (has_previous && previous_row == row.row_index) || (has_previous && row.offset < transfer_end) {
                 true -> TransferCheck {
                         status: ERR_INVALID_COPY,
                         has_first: false,
@@ -511,7 +511,7 @@ machine check_transfers_loop(
                                 end_offset: 0u64
                             },
                         false -> {
-                            let next_first: u64 = match has_prev {
+                            let next_first: u64 = match has_previous {
                                 true -> first_offset,
                                 false -> row.offset
                             };
@@ -655,15 +655,15 @@ machine data_reloc_eq(
 machine compare_data_relocs_loop(
     expected: @[DataRelocationRow],
     actual: @[DataRelocationRow],
-    exp_idx: u64,
-    act_idx: u64
+    exp_index: u64,
+    act_index: u64
 ) -> bool8
-    requires exp_idx <= expected.length
-    requires act_idx <= actual.length
-    terminates by expected.length - exp_idx
+    requires exp_index <= expected.length
+    requires act_index <= actual.length
+    terminates by expected.length - exp_index
 {
-    let next_exp: u64 = next_data_reloc_loop(expected, exp_idx);
-    let next_act: u64 = next_data_reloc_loop(actual, act_idx);
+    let next_exp: u64 = next_data_reloc_loop(expected, exp_index);
+    let next_act: u64 = next_data_reloc_loop(actual, act_index);
     let outcome: bool8 = match next_exp >= expected.length {
         true -> next_act >= actual.length,
         false ->
@@ -673,7 +673,7 @@ machine compare_data_relocs_loop(
                     match !data_reloc_eq(expected[next_exp], actual[next_act]) {
                         true -> false,
                         false ->
-                            match expected.length - (next_exp + 1u64) < expected.length - exp_idx {
+                            match expected.length - (next_exp + 1u64) < expected.length - exp_index {
                                 false -> false,
                                 true -> compare_data_relocs_loop(expected, actual, next_exp + 1u64, next_act + 1u64)
                             }
@@ -723,10 +723,10 @@ machine site_lower_bound(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match entries[mid].site_id < target_site {
+                    let midpoint: u64 = low_index + half_span;
+                    match entries[midpoint].site_id < target_site {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> site_lower_bound(entries, target_site, next_low, upper_bound, next_span),
@@ -762,10 +762,10 @@ machine site_upper_bound(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match entries[mid].site_id <= target_site {
+                    let midpoint: u64 = low_index + half_span;
+                    match entries[midpoint].site_id <= target_site {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> site_upper_bound(entries, target_site, next_low, upper_bound, next_span),
@@ -801,10 +801,10 @@ machine row_index_lower_bound(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match entries[mid].row_index < min_row_index {
+                    let midpoint: u64 = low_index + half_span;
+                    match entries[midpoint].row_index < min_row_index {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> row_index_lower_bound(entries, min_row_index, next_low, upper_bound, next_span),
@@ -865,12 +865,15 @@ public machine lookup_attribution_site_with_hint(
                                 false -> SiteLookupResult { found: false, row_index: 0u64 },
                                 true -> {
                                     let end: u64 = site_upper_bound(sorted_entries, target_site, start, sorted_entries.length, sorted_entries.length - start);
-                                    let match_pos: u64 = row_index_lower_bound(sorted_entries, row_hint, start, end, end - start);
-                                    let chosen_pos: u64 = match match_pos < end {
-                                        true -> match_pos,
+                                    let match_position: u64 = row_index_lower_bound(sorted_entries, row_hint, start, end, end - start);
+                                    let chosen_position: u64 = match match_position < end {
+                                        true -> match_position,
                                         false -> start
                                     };
-                                    SiteLookupResult { found: true, row_index: sorted_entries[chosen_pos].row_index }
+                                    SiteLookupResult {
+                                        found: true,
+                                        row_index: sorted_entries[chosen_position].row_index
+                                    }
                                 }
                             }
                         }

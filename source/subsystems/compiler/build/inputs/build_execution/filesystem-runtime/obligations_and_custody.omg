@@ -1,6 +1,6 @@
 // Build filesystem obligations own their row order. Names borrow the caller's pool.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const BUILD_SOURCE_ROOT_IDENTITY: u64 = 1u64;
 public const BUILD_OUTPUT_ROOT_IDENTITY: u64 = 2u64;
@@ -178,13 +178,13 @@ machine obligations_collide(
 // Mirrors `BuildFilesystemRuntime::require`.
 public machine require_output_obligation(
     pool: @[u8],
-    obligations: @mutable |dyn|::DynamicBuffer<OutputObligationRow>,
+    obligations: @mutable |dynamic_buffer|::DynamicBuffer<OutputObligationRow>,
     attempt_count: u64,
     candidate: TextSpan
 ) -> RequireObligationOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let rows: @[OutputObligationRow] = |dyn|::as_slice::<OutputObligationRow>(@($obligations));
+    let rows: @[OutputObligationRow] = |dynamic_buffer|::as_slice::<OutputObligationRow>(@($obligations));
     let count: u64 = rows.length;
     let outcome: RequireObligationOutcome = match !span_nonempty_in_bounds(pool, candidate) || obligations_collide(pool, rows, count, 0u64, candidate) {
         true -> RequireObligationOutcome {
@@ -200,7 +200,7 @@ public machine require_output_obligation(
                 state: OBL_STATE_PENDING,
                 ..
             };
-            match count < 18446744073709551615u64 && |dyn|::push_in_place::<OutputObligationRow>(obligations, row) {
+            match count < 18446744073709551615u64 && |dynamic_buffer|::push_in_place::<OutputObligationRow>(obligations, row) {
                 true -> RequireObligationOutcome {
                         status: RT_OK,
                         obligation_id: count,
@@ -274,9 +274,9 @@ public machine can_complete_obligation(
     requires obligation_count <= obligations.length
     requires sealed_count <= sealed.length
 {
-    let st: u8 = check_pending_obligation(obligations, obligation_count, obligation_id);
-    let outcome: CanCompleteOutcome = match st != RT_OK {
-        true -> CanCompleteOutcome { status: st, can_complete: false },
+    let check_pending_obligation_status: u8 = check_pending_obligation(obligations, obligation_count, obligation_id);
+    let outcome: CanCompleteOutcome = match check_pending_obligation_status != RT_OK {
+        true -> CanCompleteOutcome { status: check_pending_obligation_status, can_complete: false },
         false -> {
             match obligation_id < obligation_count && obligation_id < obligations.length && span_nonempty_in_bounds(pool, target) && spans_equal(
                     pool,
@@ -334,8 +334,8 @@ public machine complete_output_obligation(
                                 next_receipt_count: receipt_count
                             },
                         false -> {
-                            let s_idx: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
-                            match s_idx < sealed_count && s_idx < sealed.length {
+                            let sealed_index: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
+                            match sealed_index < sealed_count && sealed_index < sealed.length {
                                 false -> CompleteOutputOutcome {
                                         status: RT_ERR_NOT_SEALED,
                                         receipt_id: 0u64,
@@ -349,7 +349,7 @@ public machine complete_output_obligation(
                                                 next_receipt_count: receipt_count
                                             },
                                         false -> {
-                                            let sealed_at: u64 = sealed[s_idx].sealed_at;
+                                            let sealed_at: u64 = sealed[sealed_index].sealed_at;
                                             receipts[receipt_count] = OutputReceiptRow {
                                                 obligation: obligation_id,
                                                 root: BUILD_OUTPUT_ROOT_IDENTITY,

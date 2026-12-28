@@ -3,8 +3,8 @@
 // Validates scalar, boundary, structural, retained-lender, and primitive-scalar
 // argument bindings without heap allocation.
 
-use {psi_semantics_structural_projections}/static_path.omg as sp;
-use affine_frontier.omg as af;
+use {psi_semantics_structural_projections}/static_path.omg;
+use affine_frontier.omg;
 use qualification_binding.omg as membership;
 
 public const BIND_OK: u8 = 0u8;
@@ -55,14 +55,14 @@ public data StructuralParameterSpec [copy] {
 public data StructuralArgumentValue [copy] {
     opaque_identity: u64;
     structural_type: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     qualifications: |membership|::Qualifications;
 }
 
 public data StructuralArgumentSource [copy] {
     place_id: u64;
     access: u8;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     inline_storage_valid: bool8;
 }
 
@@ -72,7 +72,7 @@ public data StructuralArgumentProvenance [copy] {
     parameter_multiplicity: u8;
     has_reference_projection: bool8;
     reference_identity: u64;
-    reference_path: |sp|::PathSpan;
+    reference_path: |static_path|::PathSpan;
     suffix_has_non_view_segment: bool8;
     suffix_stays_inline: bool8;
 }
@@ -122,11 +122,11 @@ public machine empty_provenance(
 ) -> StructuralArgumentProvenance {
     StructuralArgumentProvenance {
         has_parameter: false,
-        parameter_access: |af|::ACCESS_OWNED,
-        parameter_multiplicity: |af|::MULT_UNRESTRICTED,
+        parameter_access: |affine_frontier|::ACCESS_OWNED,
+        parameter_multiplicity: |affine_frontier|::MULT_UNRESTRICTED,
         has_reference_projection: false,
         reference_identity: 0u64,
-        reference_path: |af|::empty_path(),
+        reference_path: |affine_frontier|::empty_path(),
         suffix_has_non_view_segment: false,
         suffix_stays_inline: false
     }
@@ -136,16 +136,16 @@ public machine access_covers(
     lender_access: u8,
     child_access: u8
 ) -> bool8 {
-    transition lender_access == |af|::ACCESS_OWNED || lender_access == |af|::ACCESS_MUTABLE_BORROW {
-        true -> child_access == |af|::ACCESS_SHARED_BORROW || child_access == |af|::ACCESS_MUTABLE_BORROW,
-        false -> lender_access == |af|::ACCESS_SHARED_BORROW && child_access == |af|::ACCESS_SHARED_BORROW
+    transition lender_access == |affine_frontier|::ACCESS_OWNED || lender_access == |affine_frontier|::ACCESS_MUTABLE_BORROW {
+        true -> child_access == |affine_frontier|::ACCESS_SHARED_BORROW || child_access == |affine_frontier|::ACCESS_MUTABLE_BORROW,
+        false -> lender_access == |affine_frontier|::ACCESS_SHARED_BORROW && child_access == |affine_frontier|::ACCESS_SHARED_BORROW
     }
 }
 
 public machine is_exclusive_access(
     access: u8
 ) -> bool8 {
-    access == |af|::ACCESS_OWNED || access == |af|::ACCESS_MUTABLE_BORROW
+    access == |affine_frontier|::ACCESS_OWNED || access == |affine_frontier|::ACCESS_MUTABLE_BORROW
 }
 
 public machine bind_scalar_arguments(
@@ -191,25 +191,25 @@ public machine bind_scalar_arguments(
     outcome
 
     machine validate_loop(
-        param_table: @[ScalarParameterDecl],
-        arg_table: @[ScalarArgumentInput],
+        parameter_table: @[ScalarParameterDecl],
+        argument_table: @[ScalarArgumentInput],
         argument_index: u64
     ) -> ScalarBindResult
-        requires param_table.length == arg_table.length
-        requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index
+        requires parameter_table.length == argument_table.length
+        requires argument_index <= parameter_table.length
+        terminates by parameter_table.length - argument_index
     {
-        let outcome: ScalarBindResult = match argument_index < param_table.length {
+        let outcome: ScalarBindResult = match argument_index < parameter_table.length {
             true -> {
-                let parameter: ScalarParameterDecl = param_table[argument_index];
-                let argument: ScalarArgumentInput = arg_table[argument_index];
+                let parameter: ScalarParameterDecl = parameter_table[argument_index];
+                let argument: ScalarArgumentInput = argument_table[argument_index];
                 match parameter.scalar_type != argument.scalar_type {
                     true ->
                         ScalarBindResult {
                             status: BIND_ERR_ARGUMENT_TYPE,
                             bound_count: argument_index,
-                            expected_count: param_table.length,
-                            actual_count: arg_table.length,
+                            expected_count: parameter_table.length,
+                            actual_count: argument_table.length,
                             offending_value_id: parameter.value_id,
                             expected_type: parameter.scalar_type,
                             actual_type: argument.scalar_type
@@ -220,22 +220,22 @@ public machine bind_scalar_arguments(
                                 ScalarBindResult {
                                     status: BIND_ERR_ARGUMENT_INTEGER_OUTSIDE_TYPE,
                                     bound_count: argument_index,
-                                    expected_count: param_table.length,
-                                    actual_count: arg_table.length,
+                                    expected_count: parameter_table.length,
+                                    actual_count: argument_table.length,
                                     offending_value_id: parameter.value_id,
                                     expected_type: parameter.scalar_type,
                                     actual_type: argument.scalar_type
                                 },
-                            false -> validate_loop(param_table, arg_table, argument_index + 1u64)
+                            false -> validate_loop(parameter_table, argument_table, argument_index + 1u64)
                         }
                 }
             },
             false ->
                 ScalarBindResult {
                     status: BIND_OK,
-                    bound_count: param_table.length,
-                    expected_count: param_table.length,
-                    actual_count: arg_table.length,
+                    bound_count: parameter_table.length,
+                    expected_count: parameter_table.length,
+                    actual_count: argument_table.length,
                     offending_value_id: 0u64,
                     expected_type: 0u32,
                     actual_type: 0u32
@@ -245,18 +245,18 @@ public machine bind_scalar_arguments(
     }
 
     machine write_loop(
-        param_table: @[ScalarParameterDecl],
+        parameter_table: @[ScalarParameterDecl],
         bound_ids: @mutable [u64],
         argument_index: u64
     )
-        requires param_table.length <= bound_ids.length
-        requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index
+        requires parameter_table.length <= bound_ids.length
+        requires argument_index <= parameter_table.length
+        terminates by parameter_table.length - argument_index
     {
-        match argument_index < param_table.length {
+        match argument_index < parameter_table.length {
             true -> {
-                bound_ids[argument_index] = param_table[argument_index].value_id;
-                write_loop(param_table, bound_ids, argument_index + 1u64)
+                bound_ids[argument_index] = parameter_table[argument_index].value_id;
+                write_loop(parameter_table, bound_ids, argument_index + 1u64)
             },
             false -> {}
         };
@@ -274,17 +274,18 @@ public machine bind_boundary_scalar_arguments(
 
     machine check_loop(
         expected_types: @[u32],
-        arg_table: @[ScalarArgumentInput],
+        argument_table: @[ScalarArgumentInput],
         argument_index: u64
     ) -> u8
-        requires expected_types.length == arg_table.length && argument_index <= expected_types.length
+        requires expected_types.length == argument_table.length && argument_index <= expected_types.length
         terminates by expected_types.length - argument_index
     {
         let outcome: u8 = match argument_index < expected_types.length {
             true ->
-                match expected_types[argument_index] != arg_table[argument_index].scalar_type || (arg_table[argument_index].is_integer && !arg_table[argument_index].integer_admitted) {
+                match expected_types[argument_index] != argument_table[argument_index].scalar_type || (argument_table[argument_index].is_integer
+                        && !argument_table[argument_index].integer_admitted) {
                     true -> BIND_ERR_MALFORMED,
-                    false -> check_loop(expected_types, arg_table, argument_index + 1u64)
+                    false -> check_loop(expected_types, argument_table, argument_index + 1u64)
                 },
             false -> BIND_OK
         };
@@ -298,54 +299,54 @@ machine forwards_lender_pair(
     lender_access: u8,
     child_access: u8
 ) -> bool8 {
-    lender.has_parameter && lender.parameter_access == lender_access && (lender_access != |af|::ACCESS_OWNED || lender.parameter_multiplicity == |af|::MULT_AFFINE)
-        && child.has_parameter && child.parameter_access != |af|::ACCESS_OWNED && child.parameter_multiplicity == |af|::MULT_UNRESTRICTED && access_covers(
-        child.parameter_access,
-        child_access
-    )
+    lender.has_parameter && lender.parameter_access == lender_access && (lender_access != |affine_frontier|::ACCESS_OWNED || lender.parameter_multiplicity == |affine_frontier|::MULT_AFFINE)
+        && child.has_parameter && child.parameter_access != |affine_frontier|::ACCESS_OWNED && child.parameter_multiplicity == |affine_frontier|::MULT_UNRESTRICTED
+        && access_covers(child.parameter_access, child_access)
 }
 
 machine retains_directed_lender(
-    path_steps: @[|sp|::PathSegment],
-    lender_param: @StructuralParameterSpec,
-    child_param: @StructuralParameterSpec,
-    lender_arg: @StructuralArgumentValue,
-    child_arg: @StructuralArgumentValue,
+    path_steps: @[|static_path|::PathSegment],
+    lender_parameter: @StructuralParameterSpec,
+    child_parameter: @StructuralParameterSpec,
+    lender_argument: @StructuralArgumentValue,
+    child_argument: @StructuralArgumentValue,
     lender_source: @StructuralArgumentSource,
     child_source: @StructuralArgumentSource,
-    lender_prov: @StructuralArgumentProvenance,
-    child_prov: @StructuralArgumentProvenance,
+    lender_provider: @StructuralArgumentProvenance,
+    child_provider: @StructuralArgumentProvenance,
     has_type_catalog: bool8
 ) -> bool8 {
-    let outcome: bool8 = match child_param.access == |af|::ACCESS_OWNED {
+    let outcome: bool8 = match child_parameter.access == |affine_frontier|::ACCESS_OWNED {
         true -> false,
         false -> {
-            let retained_mutable: bool8 = lender_param.access == |af|::ACCESS_MUTABLE_BORROW;
-            let mutable_lender_ok: bool8 = retained_mutable && lender_param.multiplicity == |af|::MULT_UNRESTRICTED && lender_source.access == |af|::ACCESS_MUTABLE_BORROW
-                && has_type_catalog && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_MUTABLE_BORROW && lender_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED
-                && child_arg.path.len > lender_arg.path.len && child_prov.suffix_has_non_view_segment && child_prov.suffix_stays_inline && lender_source.inline_storage_valid;
-            let owned_lender_ok: bool8 = lender_param.access == |af|::ACCESS_OWNED && lender_param.multiplicity == |af|::MULT_AFFINE && lender_source.access == |af|::ACCESS_OWNED;
-            let shared_from_mutable: bool8 = lender_param.access == |af|::ACCESS_SHARED_BORROW && lender_source.access == |af|::ACCESS_SHARED_BORROW
-                && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_MUTABLE_BORROW && lender_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED;
-            let shared_from_owned: bool8 = lender_param.access == |af|::ACCESS_SHARED_BORROW && lender_source.access == |af|::ACCESS_SHARED_BORROW
-                && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_OWNED && lender_prov.parameter_multiplicity == |af|::MULT_AFFINE;
+            let retained_mutable: bool8 = lender_parameter.access == |affine_frontier|::ACCESS_MUTABLE_BORROW;
+            let mutable_lender_ok: bool8 = retained_mutable && lender_parameter.multiplicity == |affine_frontier|::MULT_UNRESTRICTED && lender_source.access == |affine_frontier|::ACCESS_MUTABLE_BORROW
+                && has_type_catalog && lender_provider.has_parameter && lender_provider.parameter_access == |affine_frontier|::ACCESS_MUTABLE_BORROW
+                && lender_provider.parameter_multiplicity == |affine_frontier|::MULT_UNRESTRICTED && child_argument.path.len > lender_argument.path.len
+                && child_provider.suffix_has_non_view_segment && child_provider.suffix_stays_inline && lender_source.inline_storage_valid;
+            let owned_lender_ok: bool8 = lender_parameter.access == |affine_frontier|::ACCESS_OWNED && lender_parameter.multiplicity == |affine_frontier|::MULT_AFFINE
+                && lender_source.access == |affine_frontier|::ACCESS_OWNED;
+            let shared_from_mutable: bool8 = lender_parameter.access == |affine_frontier|::ACCESS_SHARED_BORROW && lender_source.access == |affine_frontier|::ACCESS_SHARED_BORROW
+                && lender_provider.has_parameter && lender_provider.parameter_access == |affine_frontier|::ACCESS_MUTABLE_BORROW && lender_provider.parameter_multiplicity == |affine_frontier|::MULT_UNRESTRICTED;
+            let shared_from_owned: bool8 = lender_parameter.access == |affine_frontier|::ACCESS_SHARED_BORROW && lender_source.access == |affine_frontier|::ACCESS_SHARED_BORROW
+                && lender_provider.has_parameter && lender_provider.parameter_access == |affine_frontier|::ACCESS_OWNED && lender_provider.parameter_multiplicity == |affine_frontier|::MULT_AFFINE;
             let lender_mode_valid: bool8 = mutable_lender_ok || owned_lender_ok || shared_from_mutable || shared_from_owned;
             match lender_mode_valid {
                 false -> false,
                 true -> {
                     let effective_lender_access: u8 = match mutable_lender_ok || shared_from_mutable {
-                        true -> |af|::ACCESS_MUTABLE_BORROW,
-                        false -> |af|::ACCESS_OWNED
+                        true -> |affine_frontier|::ACCESS_MUTABLE_BORROW,
+                        false -> |affine_frontier|::ACCESS_OWNED
                     };
-                    let shape_matches: bool8 = (retained_mutable || lender_source.path.len == 0u64) && |sp|::structural_path_starts_with(
+                    let shape_matches: bool8 = (retained_mutable || lender_source.path.len == 0u64) && |static_path|::structural_path_starts_with(
                         path_steps,
-                        child_arg.path,
-                        lender_arg.path
-                    ) && child_source.access == child_param.access && access_covers(effective_lender_access, child_param.access);
-                    shape_matches && (lender_source.place_id == child_source.place_id || (child_prov.has_reference_projection && child_prov.reference_identity == child_arg.opaque_identity
-                        && |af|::path_eq(path_steps, child_prov.reference_path, child_arg.path)) || forwards_lender_pair(
-                        lender_prov,
-                        child_prov,
+                        child_argument.path,
+                        lender_argument.path
+                    ) && child_source.access == child_parameter.access && access_covers(effective_lender_access, child_parameter.access);
+                    shape_matches && (lender_source.place_id == child_source.place_id || (child_provider.has_reference_projection && child_provider.reference_identity == child_argument.opaque_identity
+                        && |affine_frontier|::path_eq(path_steps, child_provider.reference_path, child_argument.path)) || forwards_lender_pair(
+                        lender_provider,
+                        child_provider,
                         effective_lender_access,
                         child_source.access
                     ))
@@ -357,7 +358,7 @@ machine retains_directed_lender(
 }
 
 public machine retains_source_lender_pair(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     parameters: @[StructuralParameterSpec],
     arguments: @[StructuralArgumentValue],
     sources: @[StructuralArgumentSource],
@@ -398,19 +399,19 @@ public machine retains_source_lender_pair(
 }
 
 machine param_place_seen_earlier(
-    params: @[StructuralParameterSpec],
+    parameters: @[StructuralParameterSpec],
     limit: u64,
     wanted_place: u64,
     slot_index: u64
 ) -> bool8
-    requires limit <= params.length && slot_index <= limit
+    requires limit <= parameters.length && slot_index <= limit
     terminates by limit - slot_index
 {
     let outcome: bool8 = match slot_index < limit {
         true ->
-            match params[slot_index].place_id == wanted_place {
+            match parameters[slot_index].place_id == wanted_place {
                 true -> true,
-                false -> param_place_seen_earlier(params, limit, wanted_place, slot_index + 1u64)
+                false -> param_place_seen_earlier(parameters, limit, wanted_place, slot_index + 1u64)
             },
         false -> false
     };
@@ -418,10 +419,10 @@ machine param_place_seen_earlier(
 }
 
 public machine bind_structural_arguments(
-    path_steps: @[|sp|::PathSegment],
-    types: @[|sp|::StructuralTypeRow],
-    fields: @[|sp|::StructuralFieldRow],
-    cases: @[|sp|::StructuralCaseRow],
+    path_steps: @[|static_path|::PathSegment],
+    types: @[|static_path|::StructuralTypeRow],
+    fields: @[|static_path|::StructuralFieldRow],
+    cases: @[|static_path|::StructuralCaseRow],
     stored: @[|membership|::StoredCase],
     qualifications: @[|membership|::Qualification],
     parameters: @[StructuralParameterSpec],
@@ -473,36 +474,46 @@ public machine bind_structural_arguments(
     outcome
 
     machine has_disallowed_aliasing(
-        path_steps: @[|sp|::PathSegment],
-        param_table: @[StructuralParameterSpec],
-        arg_table: @[StructuralArgumentValue],
+        path_steps: @[|static_path|::PathSegment],
+        parameter_table: @[StructuralParameterSpec],
+        argument_table: @[StructuralArgumentValue],
         source_table: @[StructuralArgumentSource],
-        prov_table: @[StructuralArgumentProvenance],
+        provider_table: @[StructuralArgumentProvenance],
         check_retained: bool8,
         argument_index: u64,
         previous_index: u64
     ) -> bool8
-        requires param_table.length == arg_table.length
-        requires argument_index < param_table.length
+        requires parameter_table.length == argument_table.length
+        requires argument_index < parameter_table.length
         requires previous_index <= argument_index
         terminates by argument_index - previous_index
     {
         let outcome: bool8 = match previous_index < argument_index {
             true -> {
-                let previous_param: @StructuralParameterSpec = @param_table[previous_index];
-                let previous_arg: @StructuralArgumentValue = @arg_table[previous_index];
-                let current_param: @StructuralParameterSpec = @param_table[argument_index];
-                let current_arg: @StructuralArgumentValue = @arg_table[argument_index];
-                let same_identity: bool8 = previous_arg.opaque_identity == current_arg.opaque_identity;
-                let exclusive_pair: bool8 = is_exclusive_access(previous_param.access) || is_exclusive_access(current_param.access);
-                let custody_active: bool8 = previous_param.multiplicity != |af|::MULT_UNRESTRICTED || current_param.multiplicity != |af|::MULT_UNRESTRICTED;
-                let conflict_without_retention: bool8 = same_identity && (custody_active || exclusive_pair) && |sp|::structural_paths_may_overlap(
+                let previous_parameter: @StructuralParameterSpec = @parameter_table[previous_index];
+                let previous_argument: @StructuralArgumentValue = @argument_table[previous_index];
+                let current_parameter: @StructuralParameterSpec = @parameter_table[argument_index];
+                let current_argument: @StructuralArgumentValue = @argument_table[argument_index];
+                let same_identity: bool8 = previous_argument.opaque_identity == current_argument.opaque_identity;
+                let exclusive_pair: bool8 = is_exclusive_access(previous_parameter.access) || is_exclusive_access(current_parameter.access);
+                let custody_active: bool8 = previous_parameter.multiplicity != |affine_frontier|::MULT_UNRESTRICTED || current_parameter.multiplicity != |affine_frontier|::MULT_UNRESTRICTED;
+                let conflict_without_retention: bool8 = same_identity && (custody_active || exclusive_pair) && |static_path|::structural_paths_may_overlap(
                     path_steps,
-                    previous_arg.path,
-                    current_arg.path
+                    previous_argument.path,
+                    current_argument.path
                 );
                 let excused_by_lender: bool8 = match conflict_without_retention && check_retained {
-                    true -> retains_source_lender_pair(path_steps, param_table, arg_table, source_table, prov_table, true, previous_index, argument_index),
+                    true ->
+                        retains_source_lender_pair(
+                            path_steps,
+                            parameter_table,
+                            argument_table,
+                            source_table,
+                            provider_table,
+                            true,
+                            previous_index,
+                            argument_index
+                        ),
                     false -> false
                 };
                 match conflict_without_retention && !excused_by_lender {
@@ -510,10 +521,10 @@ public machine bind_structural_arguments(
                     false ->
                         has_disallowed_aliasing(
                             path_steps,
-                            param_table,
-                            arg_table,
+                            parameter_table,
+                            argument_table,
                             source_table,
-                            prov_table,
+                            provider_table,
                             check_retained,
                             argument_index,
                             previous_index + 1u64
@@ -526,39 +537,39 @@ public machine bind_structural_arguments(
     }
 
     machine validate_structural_loop(
-        path_steps: @[|sp|::PathSegment],
-        types: @[|sp|::StructuralTypeRow],
-        fields: @[|sp|::StructuralFieldRow],
-        cases: @[|sp|::StructuralCaseRow],
+        path_steps: @[|static_path|::PathSegment],
+        types: @[|static_path|::StructuralTypeRow],
+        fields: @[|static_path|::StructuralFieldRow],
+        cases: @[|static_path|::StructuralCaseRow],
         stored: @[|membership|::StoredCase],
         qualifications: @[|membership|::Qualification],
-        param_table: @[StructuralParameterSpec],
-        arg_table: @[StructuralArgumentValue],
+        parameter_table: @[StructuralParameterSpec],
+        argument_table: @[StructuralArgumentValue],
         source_table: @[StructuralArgumentSource],
-        prov_table: @[StructuralArgumentProvenance],
+        provider_table: @[StructuralArgumentProvenance],
         check_retained: bool8,
         argument_index: u64,
         first: StructuralBindResult
     ) -> StructuralBindResult
-        requires param_table.length == arg_table.length
-        requires !check_retained || (source_table.length == param_table.length && prov_table.length == param_table.length)
-        requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index
+        requires parameter_table.length == argument_table.length
+        requires !check_retained || (source_table.length == parameter_table.length && provider_table.length == parameter_table.length)
+        requires argument_index <= parameter_table.length
+        terminates by parameter_table.length - argument_index
     {
         mutable next: StructuralBindResult = first;
         let outcome: StructuralBindResult = match {
-            argument_index == param_table.length -> {
+            argument_index == parameter_table.length -> {
                 match first.status == BIND_OK {
                     true -> {
-                        next.bound_count = param_table.length;
+                        next.bound_count = parameter_table.length;
                     },
                     false -> {}
                 };
                 next
             },
             _ -> {
-                let parameter: @StructuralParameterSpec = @param_table[argument_index];
-                let argument: @StructuralArgumentValue = @arg_table[argument_index];
+                let parameter: @StructuralParameterSpec = @parameter_table[argument_index];
+                let argument: @StructuralArgumentValue = @argument_table[argument_index];
                 // Rust resolves every required case before reporting the first
                 // ordinary binding error. Retain that error while visiting later cases.
                 let required: |membership|::RequirementCheck = |membership|::check_requirements(
@@ -577,17 +588,17 @@ public machine bind_structural_arguments(
                 let status: u8 = match {
                     !required.valid -> BIND_ERR_MALFORMED,
                     first.status != BIND_OK -> BIND_OK,
-                    parameter.access > |af|::ACCESS_MUTABLE_BORROW || parameter.multiplicity > |af|::MULT_LINEAR || !|sp|::valid_runtime_path(path_steps, argument.path, false) ->
+                    parameter.access > |affine_frontier|::ACCESS_MUTABLE_BORROW || parameter.multiplicity > |affine_frontier|::MULT_LINEAR || !|static_path|::valid_runtime_path(path_steps, argument.path, false) ->
                         BIND_ERR_MALFORMED,
-                    check_retained && (!|sp|::valid_runtime_path(path_steps, source_table[argument_index].path, false) || source_table[argument_index].access > |af|::ACCESS_MUTABLE_BORROW || !|sp|::valid_runtime_path(path_steps, prov_table[argument_index].reference_path, false)) ->
+                    check_retained && (!|static_path|::valid_runtime_path(path_steps, source_table[argument_index].path, false) || source_table[argument_index].access > |affine_frontier|::ACCESS_MUTABLE_BORROW || !|static_path|::valid_runtime_path(path_steps, provider_table[argument_index].reference_path, false)) ->
                         BIND_ERR_MALFORMED,
                     !|membership|::canonical(path_steps, qualifications, argument.qualifications) -> BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL,
                     parameter.structural_type != argument.structural_type -> BIND_ERR_STRUCTURAL_ARGUMENT_TYPE,
                     required.missing -> BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING,
-                    has_disallowed_aliasing(path_steps, param_table, arg_table, source_table, prov_table, check_retained, argument_index, 0) ->
+                    has_disallowed_aliasing(path_steps, parameter_table, argument_table, source_table, provider_table, check_retained, argument_index, 0) ->
                         BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING,
                     _ ->
-                        match param_place_seen_earlier(param_table, argument_index, parameter.place_id, 0) {
+                        match param_place_seen_earlier(parameter_table, argument_index, parameter.place_id, 0) {
                             true -> BIND_ERR_DUPLICATE_PLACE,
                             false -> BIND_OK
                         }
@@ -613,10 +624,10 @@ public machine bind_structural_arguments(
                             cases,
                             stored,
                             qualifications,
-                            param_table,
-                            arg_table,
+                            parameter_table,
+                            argument_table,
                             source_table,
-                            prov_table,
+                            provider_table,
                             check_retained,
                             argument_index + 1,
                             next
@@ -628,18 +639,18 @@ public machine bind_structural_arguments(
     }
 
     machine write_structural_places_loop(
-        param_table: @[StructuralParameterSpec],
+        parameter_table: @[StructuralParameterSpec],
         bound_places: @mutable [u64],
         argument_index: u64
     )
-        requires param_table.length <= bound_places.length
-        requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index
+        requires parameter_table.length <= bound_places.length
+        requires argument_index <= parameter_table.length
+        terminates by parameter_table.length - argument_index
     {
-        match argument_index < param_table.length {
+        match argument_index < parameter_table.length {
             true -> {
-                bound_places[argument_index] = param_table[argument_index].place_id;
-                write_structural_places_loop(param_table, bound_places, argument_index + 1u64)
+                bound_places[argument_index] = parameter_table[argument_index].place_id;
+                write_structural_places_loop(parameter_table, bound_places, argument_index + 1u64)
             },
             false -> {}
         };
@@ -680,24 +691,24 @@ public machine bind_structural_primitive_values(
     outcome
 
     machine inspect_primitive_params(
-        params: @[PrimitiveParameterEntry],
+        parameters: @[PrimitiveParameterEntry],
         entry_index: u64,
         expected_count: u64,
         dense: bool8,
         storage_valid: bool8
     ) -> PrimitiveParameterLayout
-        requires entry_index <= params.length && expected_count <= entry_index
-        terminates by params.length - entry_index
+        requires entry_index <= parameters.length && expected_count <= entry_index
+        terminates by parameters.length - entry_index
     {
-        let outcome: PrimitiveParameterLayout = match entry_index < params.length {
+        let outcome: PrimitiveParameterLayout = match entry_index < parameters.length {
             true -> {
-                let entry: PrimitiveParameterEntry = params[entry_index];
+                let entry: PrimitiveParameterEntry = parameters[entry_index];
                 let next_count: u64 = match entry.zero_initialized {
                     true -> expected_count,
                     false -> expected_count + 1u64
                 };
                 inspect_primitive_params(
-                    params,
+                    parameters,
                     entry_index + 1u64,
                     next_count,
                     dense && (entry.argument_index as u64) == entry_index,
@@ -714,38 +725,38 @@ public machine bind_structural_primitive_values(
     }
 
     machine find_primitive_param(
-        params: @[PrimitiveParameterEntry],
-        target_arg_index: u32,
+        parameters: @[PrimitiveParameterEntry],
+        target_argument_index: u32,
         entry_index: u64
     ) -> u64
-        requires entry_index <= params.length
-        terminates by params.length - entry_index
+        requires entry_index <= parameters.length
+        terminates by parameters.length - entry_index
     {
-        let outcome: u64 = match entry_index < params.length {
+        let outcome: u64 = match entry_index < parameters.length {
             true ->
-                match params[entry_index].argument_index == target_arg_index {
+                match parameters[entry_index].argument_index == target_argument_index {
                     true -> entry_index,
-                    false -> find_primitive_param(params, target_arg_index, entry_index + 1u64)
+                    false -> find_primitive_param(parameters, target_argument_index, entry_index + 1u64)
                 },
-            false -> params.length
+            false -> parameters.length
         };
         outcome
     }
 
     machine arg_index_seen_earlier(
-        arg_table: @[PrimitiveValueArgument],
+        argument_table: @[PrimitiveValueArgument],
         current_index: u64,
-        target_arg_index: u32,
+        target_argument_index: u32,
         scan_index: u64
     ) -> bool8
-        requires current_index <= arg_table.length && scan_index <= current_index
+        requires current_index <= argument_table.length && scan_index <= current_index
         terminates by current_index - scan_index
     {
         let outcome: bool8 = match scan_index < current_index {
             true ->
-                match arg_table[scan_index].argument_index == target_arg_index {
+                match argument_table[scan_index].argument_index == target_argument_index {
                     true -> true,
-                    false -> arg_index_seen_earlier(arg_table, current_index, target_arg_index, scan_index + 1u64)
+                    false -> arg_index_seen_earlier(argument_table, current_index, target_argument_index, scan_index + 1u64)
                 },
             false -> false
         };
@@ -753,45 +764,45 @@ public machine bind_structural_primitive_values(
     }
 
     machine validate_primitive_args(
-        params: @[PrimitiveParameterEntry],
-        arg_table: @[PrimitiveValueArgument],
+        parameters: @[PrimitiveParameterEntry],
+        argument_table: @[PrimitiveValueArgument],
         layout: PrimitiveParameterLayout,
-        arg_slot: u64,
+        argument_slot: u64,
         ordered_prefix: bool8
     ) -> PrimitiveBindResult
-        requires arg_slot <= arg_table.length
-        terminates by arg_table.length - arg_slot
+        requires argument_slot <= argument_table.length
+        terminates by argument_table.length - argument_slot
     {
-        let outcome: PrimitiveBindResult = match arg_slot < arg_table.length {
+        let outcome: PrimitiveBindResult = match argument_slot < argument_table.length {
             true -> {
-                let argument: PrimitiveValueArgument = arg_table[arg_slot];
+                let argument: PrimitiveValueArgument = argument_table[argument_slot];
                 // Only dense tables guarantee that the slot is the first matching declaration.
-                let param_slot: u64 = match layout.dense {
+                let parameter_slot: u64 = match layout.dense {
                     true -> argument.argument_index as u64,
-                    false -> find_primitive_param(params, argument.argument_index, 0u64)
+                    false -> find_primitive_param(parameters, argument.argument_index, 0u64)
                 };
-                match param_slot < params.length {
+                match parameter_slot < parameters.length {
                     false ->
                         PrimitiveBindResult {
                             status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID,
-                            bound_count: arg_slot,
+                            bound_count: argument_slot,
                             expected_count: layout.expected_count,
-                            actual_count: arg_table.length,
+                            actual_count: argument_table.length,
                             offending_argument_index: argument.argument_index,
                             expected_type: 0u32,
                             actual_type: argument.scalar_type
                         },
                     true -> {
-                        let parameter: PrimitiveParameterEntry = params[param_slot];
-                        let ordered: bool8 = ordered_prefix && (arg_slot == 0u64 || arg_table[arg_slot - 1u64].argument_index < argument.argument_index);
-                        let duplicate: bool8 = !ordered && arg_index_seen_earlier(arg_table, arg_slot, argument.argument_index, 0u64);
+                        let parameter: PrimitiveParameterEntry = parameters[parameter_slot];
+                        let ordered: bool8 = ordered_prefix && (argument_slot == 0u64 || argument_table[argument_slot - 1u64].argument_index < argument.argument_index);
+                        let duplicate: bool8 = !ordered && arg_index_seen_earlier(argument_table, argument_slot, argument.argument_index, 0u64);
                         match parameter.zero_initialized || parameter.has_existing_storage || duplicate {
                             true ->
                                 PrimitiveBindResult {
                                     status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID,
-                                    bound_count: arg_slot,
+                                    bound_count: argument_slot,
                                     expected_count: layout.expected_count,
-                                    actual_count: arg_table.length,
+                                    actual_count: argument_table.length,
                                     offending_argument_index: argument.argument_index,
                                     expected_type: parameter.expected_scalar_type,
                                     actual_type: argument.scalar_type
@@ -801,14 +812,14 @@ public machine bind_structural_primitive_values(
                                     true ->
                                         PrimitiveBindResult {
                                             status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_TYPE,
-                                            bound_count: arg_slot,
+                                            bound_count: argument_slot,
                                             expected_count: layout.expected_count,
-                                            actual_count: arg_table.length,
+                                            actual_count: argument_table.length,
                                             offending_argument_index: argument.argument_index,
                                             expected_type: parameter.expected_scalar_type,
                                             actual_type: argument.scalar_type
                                         },
-                                    false -> validate_primitive_args(params, arg_table, layout, arg_slot + 1u64, ordered)
+                                    false -> validate_primitive_args(parameters, argument_table, layout, argument_slot + 1u64, ordered)
                                 }
                         }
                     }
@@ -817,9 +828,9 @@ public machine bind_structural_primitive_values(
             false ->
                 PrimitiveBindResult {
                     status: BIND_OK,
-                    bound_count: arg_table.length,
+                    bound_count: argument_table.length,
                     expected_count: layout.expected_count,
-                    actual_count: arg_table.length,
+                    actual_count: argument_table.length,
                     offending_argument_index: 0u32,
                     expected_type: 0u32,
                     actual_type: 0u32

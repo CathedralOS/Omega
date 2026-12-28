@@ -106,11 +106,11 @@ public machine bytes_is_valid_utf8(
     {
         let outcome: bool8 = match byte_index < bytes.length {
             true -> {
-                let b0: u8 = bytes[byte_index];
-                match b0 < 128u8 {
+                let input_byte_0: u8 = bytes[byte_index];
+                match input_byte_0 < 128u8 {
                     true -> scan(bytes, byte_index + 1u64),
                     false ->
-                        match b0 >= 194u8 && b0 <= 223u8 {
+                        match input_byte_0 >= 194u8 && input_byte_0 <= 223u8 {
                             true -> {
                                 let next_index: u64 = byte_index + 1u64;
                                 match next_index < bytes.length {
@@ -123,7 +123,7 @@ public machine bytes_is_valid_utf8(
                                 }
                             },
                             false ->
-                                match b0 >= 224u8 && b0 <= 239u8 {
+                                match input_byte_0 >= 224u8 && input_byte_0 <= 239u8 {
                                     true -> {
                                         let second_index: u64 = byte_index + 1u64;
                                         match second_index < bytes.length {
@@ -135,10 +135,10 @@ public machine bytes_is_valid_utf8(
                                                     true -> {
                                                         let b1: u8 = bytes[second_index];
                                                         let b2: u8 = bytes[third_index];
-                                                        let b1_ok: bool8 = match b0 == 224u8 {
+                                                        let b1_ok: bool8 = match input_byte_0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             false ->
-                                                                match b0 == 237u8 {
+                                                                match input_byte_0 == 237u8 {
                                                                     true -> b1 >= 128u8 && b1 <= 159u8,
                                                                     false -> is_cont(b1)
                                                                 }
@@ -153,7 +153,7 @@ public machine bytes_is_valid_utf8(
                                         }
                                     },
                                     false ->
-                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                        match input_byte_0 >= 240u8 && input_byte_0 <= 244u8 {
                                             true -> {
                                                 let second_index: u64 = byte_index + 1u64;
                                                 match second_index < bytes.length {
@@ -169,16 +169,16 @@ public machine bytes_is_valid_utf8(
                                                                     true -> {
                                                                         let b1: u8 = bytes[second_index];
                                                                         let b2: u8 = bytes[third_index];
-                                                                        let b3: u8 = bytes[fourth_index];
-                                                                        let b1_ok: bool8 = match b0 == 240u8 {
+                                                                        let input_byte_3: u8 = bytes[fourth_index];
+                                                                        let b1_ok: bool8 = match input_byte_0 == 240u8 {
                                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                                             false ->
-                                                                                match b0 == 244u8 {
+                                                                                match input_byte_0 == 244u8 {
                                                                                     true -> b1 >= 128u8 && b1 <= 143u8,
                                                                                     false -> is_cont(b1)
                                                                                 }
                                                                         };
-                                                                        match b1_ok && is_cont(b2) && is_cont(b3) {
+                                                                        match b1_ok && is_cont(b2) && is_cont(input_byte_3) {
                                                                             true -> scan(bytes, fourth_index + 1u64),
                                                                             false -> false
                                                                         }

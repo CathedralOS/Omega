@@ -123,11 +123,11 @@ machine read_le_u32(
 ) -> u32
     requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= bytes.length
 {
-    let b0: u32 = bytes[offset] as u32;
-    let b1: u32 = bytes[offset + 1u64] as u32;
-    let b2: u32 = bytes[offset + 2u64] as u32;
-    let b3: u32 = bytes[offset + 3u64] as u32;
-    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+    let input_byte_0: u32 = bytes[offset] as u32;
+    let input_byte_1: u32 = bytes[offset + 1u64] as u32;
+    let input_byte_2: u32 = bytes[offset + 2u64] as u32;
+    let input_byte_3: u32 = bytes[offset + 3u64] as u32;
+    input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32)
 }
 
 // 1:1 port of ordinary::validate_image_address_fixup.
@@ -171,15 +171,15 @@ public machine validate_unresolved_field(
             match word != placeholder_word {
                 true -> OL_ERR_UNEXPECTED,
                 false -> {
-                    let row_len: u64 = bytes.length;
-                    match instruction_offset <= MAX_U64 - row_len {
+                    let row_length: u64 = bytes.length;
+                    match instruction_offset <= MAX_U64 - row_length {
                         true -> {
-                            let row_end: u64 = instruction_offset + row_len;
-                            let op_off: u64 = opcode_row_offset as u64;
-                            let ref_off: u64 = reference_row_offset as u64;
-                            match instruction_offset <= MAX_U64 - op_off && instruction_offset <= MAX_U64 - ref_off {
+                            let row_end: u64 = instruction_offset + row_length;
+                            let operation_offset: u64 = opcode_row_offset as u64;
+                            let reference_offset: u64 = reference_row_offset as u64;
+                            match instruction_offset <= MAX_U64 - operation_offset && instruction_offset <= MAX_U64 - reference_offset {
                                 true ->
-                                    match instruction_offset + op_off < row_end && instruction_offset + ref_off <= row_end {
+                                    match instruction_offset + operation_offset < row_end && instruction_offset + reference_offset <= row_end {
                                         true -> OL_OK,
                                         false -> OL_ERR_UNEXPECTED
                                     },
@@ -264,10 +264,10 @@ machine validate_callbacks_loop(
     let outcome: u8 = match index < callbacks.length {
         true -> {
             let cb: CallbackMaterializationRow = callbacks[index];
-            let code_off: u64 = cb.code_row_offset as u64;
-            let code_len: u64 = cb.code_byte_count as u64;
-            let mat_end: u64 = code_off + code_len;
-            match code_off != cursor || mat_end > bytes.length || mat_end > opcode_row_offset {
+            let code_offset: u64 = cb.code_row_offset as u64;
+            let code_length: u64 = cb.code_byte_count as u64;
+            let mat_end: u64 = code_offset + code_length;
+            match code_offset != cursor || mat_end > bytes.length || mat_end > opcode_row_offset {
                 true -> OL_ERR_UNEXPECTED,
                 false ->
                     match arch == ARCH_X86_64 && cb.encoding_kind == CB_ENC_X86_REL32 {
@@ -288,13 +288,13 @@ machine validate_callbacks_loop(
                                 true -> {
                                     let p_off: u64 = cb.patch_row_offset as u64;
                                     let pageoff: u64 = cb.page_offset_patch_row_offset as u64;
-                                    let valid_arm_dest: bool8 = cb.destination_kind == CB_DEST_REGISTER || cb.destination_kind == CB_DEST_RECORD_FIELD;
-                                    match valid_arm_dest && p_off == cursor && cursor <= MAX_U64 - 8u64 && pageoff == cursor + 4u64 && cursor + 8u64 <= mat_end
+                                    let valid_arm_destination: bool8 = cb.destination_kind == CB_DEST_REGISTER || cb.destination_kind == CB_DEST_RECORD_FIELD;
+                                    match valid_arm_destination && p_off == cursor && cursor <= MAX_U64 - 8u64 && pageoff == cursor + 4u64 && cursor + 8u64 <= mat_end
                                             && cursor + 8u64 <= bytes.length {
                                         true -> {
                                             let page_word: u32 = read_le_u32(bytes, cursor);
-                                            let off_word: u32 = read_le_u32(bytes, cursor + 4u64);
-                                            match (page_word & AARCH64_ADRP_IMM_MASK) == 0u32 && (off_word & AARCH64_ADD_IMM12_MASK) == 0u32 {
+                                            let offset_word: u32 = read_le_u32(bytes, cursor + 4u64);
+                                            match (page_word & AARCH64_ADRP_IMM_MASK) == 0u32 && (offset_word & AARCH64_ADD_IMM12_MASK) == 0u32 {
                                                 true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, index + 1u64, mat_end),
                                                 false -> OL_ERR_UNEXPECTED
                                             }
@@ -385,27 +385,28 @@ machine preflight_elide_blocks_loop(
                         true -> ElideResult { error: OL_ERR_BUDGET_EVALS, usage: u1, needs_reflow: false },
                         false -> {
                             let next_id: u32 = blocks[index].block_id;
-                            let prev: FallthroughBlock = blocks[index - 1u64];
-                            match !prev.has_last_jump || prev.jump_bytes_len == 0u64 || prev.jump_target_block != next_id {
+                            let previous: FallthroughBlock = blocks[index - 1u64];
+                            match !previous.has_last_jump || previous.jump_bytes_len == 0u64 || previous.jump_target_block != next_id {
                                 true -> preflight_elide_blocks_loop(blocks, index + 1u64, budget, u1, needs_reflow),
                                 false -> {
                                     match u1.candidates < MAX_U64 {
                                         true -> {
-                                            let next_cand: u64 = u1.candidates + 1u64;
+                                            let next_candidate: u64 = u1.candidates + 1u64;
                                             let u2: WorkUsage = WorkUsage {
                                                 iterations: u1.iterations,
                                                 rule_evaluations: u1.rule_evaluations,
-                                                candidates: next_cand,
+                                                candidates: next_candidate,
                                                 commits: u1.commits
                                             };
-                                            match next_cand > budget.candidates {
+                                            match next_candidate > budget.candidates {
                                                 true -> ElideResult {
                                                         error: OL_ERR_BUDGET_CANDIDATES,
                                                         usage: u2,
                                                         needs_reflow: false
                                                     },
                                                 false ->
-                                                    match !prev.form_matches || prev.jump_displacement != 0i64 || !prev.effects_match || !prev.read_target_matches {
+                                                    match !previous.form_matches || previous.jump_displacement != 0i64 || !previous.effects_match
+                                                            || !previous.read_target_matches {
                                                         true -> ElideResult {
                                                                 error: OL_ERR_MALFORMED_BRANCH,
                                                                 usage: u2,
@@ -467,19 +468,19 @@ machine commit_elide_blocks_loop(
     match index < blocks.length {
         true -> {
             let next_id: u32 = blocks[index].block_id;
-            let prev: FallthroughBlock = blocks[index - 1u64];
-            match !prev.has_last_jump || prev.jump_bytes_len == 0u64 || prev.jump_target_block != next_id {
+            let previous: FallthroughBlock = blocks[index - 1u64];
+            match !previous.has_last_jump || previous.jump_bytes_len == 0u64 || previous.jump_target_block != next_id {
                 true -> {},
                 false -> {
                     blocks[index - 1u64] = FallthroughBlock {
-                        block_id: prev.block_id,
-                        has_last_jump: prev.has_last_jump,
+                        block_id: previous.block_id,
+                        has_last_jump: previous.has_last_jump,
                         jump_bytes_len: 0u64,
-                        jump_target_block: prev.jump_target_block,
-                        jump_displacement: prev.jump_displacement,
-                        form_matches: prev.form_matches,
-                        effects_match: prev.effects_match,
-                        read_target_matches: prev.read_target_matches
+                        jump_target_block: previous.jump_target_block,
+                        jump_displacement: previous.jump_displacement,
+                        form_matches: previous.form_matches,
+                        effects_match: previous.effects_match,
+                        read_target_matches: previous.read_target_matches
                     };
                 }
             };
@@ -530,7 +531,7 @@ public machine classify_ordinary_block_ids(
         index: u64,
         is_dense: bool8,
         is_strictly_sorted: bool8,
-        prev_id: u32
+        previous_id: u32
     ) -> u8
         requires index <= ids.length
         terminates by ids.length - index
@@ -550,7 +551,7 @@ public machine classify_ordinary_block_ids(
                 let next_dense: bool8 = is_dense && (curr as u64 == index);
                 let next_sorted: bool8 = match index == 0u64 {
                     true -> is_strictly_sorted,
-                    false -> is_strictly_sorted && prev_id < curr
+                    false -> is_strictly_sorted && previous_id < curr
                 };
                 scan_order(ids, index + 1u64, next_dense, next_sorted, curr)
             }
@@ -598,24 +599,24 @@ public machine find_ordinary_block_position(
     machine lower_bound_block(
         ids: @[u32],
         target: u32,
-        lo: u64,
+        lower_bound: u64,
         byte_length: u64
     ) -> u64
-        requires lo <= ids.length && byte_length <= ids.length - lo
+        requires lower_bound <= ids.length && byte_length <= ids.length - lower_bound
         ensures result <= ids.length
         terminates by byte_length
     {
         let outcome: u64 = match byte_length == 0u64 {
-            true -> lo,
+            true -> lower_bound,
             false -> {
                 let half: u64 = byte_length / 2u64;
-                match half < byte_length && half < ids.length - lo {
-                    false -> lo,
+                match half < byte_length && half < ids.length - lower_bound {
+                    false -> lower_bound,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match ids[mid] < target {
-                            true -> lower_bound_block(ids, target, mid + 1u64, byte_length - half - 1u64),
-                            false -> lower_bound_block(ids, target, lo, half)
+                        let midpoint: u64 = lower_bound + half;
+                        match ids[midpoint] < target {
+                            true -> lower_bound_block(ids, target, midpoint + 1u64, byte_length - half - 1u64),
+                            false -> lower_bound_block(ids, target, lower_bound, half)
                         }
                     }
                 }

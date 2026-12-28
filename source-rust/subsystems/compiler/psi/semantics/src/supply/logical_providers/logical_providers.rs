@@ -330,7 +330,7 @@ fn selected_logical_providers(
                 });
                 continue;
             }
-            let (first_idx, first) = match selected.iter().enumerate().find(|(_, candidate)| {
+            let (first_index, first) = match selected.iter().enumerate().find(|(_, candidate)| {
                 boundary_belongs_to_schema(module, schema, candidate.row.boundary)
             }) {
                 Some(found) => found,
@@ -372,8 +372,8 @@ fn selected_logical_providers(
                     });
                 }
             };
-            if first_idx + 1 < selected.len()
-                && selected[first_idx + 1..].iter().any(|row| {
+            if first_index + 1 < selected.len()
+                && selected[first_index + 1..].iter().any(|row| {
                     (row.source_callable != first.source_callable
                         || row.row.source_candidate_package_identity
                             != first.row.source_candidate_package_identity)

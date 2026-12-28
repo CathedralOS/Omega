@@ -1,9 +1,9 @@
-use {backend_target}/target_profile.omg as tp;
-use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
-use constraints/constraints_model.omg as sci;
-use ranges/caller_ranges.omg as cr;
-use ranges/caller_ranges_forwarding.omg as fwd;
-use constraints/scalar_graph_builder.omg as sgb;
+use {backend_target}/target_profile.omg;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg;
+use constraints/constraints_model.omg;
+use ranges/caller_ranges.omg;
+use ranges/caller_ranges_forwarding.omg;
+use constraints/scalar_graph_builder.omg;
 use selection_constraints_and_inputs.omg as scie;
 
 public trait SelectionConstraintsAndInputsTests {
@@ -20,11 +20,11 @@ public machine run_selection_constraints_and_inputs_test<const Test: SelectionCo
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -39,31 +39,31 @@ public machine test_constraint_rows_store_regs_and_receipt()
     let req_keys: [u64; 3] = [1u64, 2u64, 3u64];
     let ok_cat: [u64; 4] = [3u64, 1u64, 9u64, 2u64];
     let bad_cat: [u64; 2] = [1u64, 3u64];
-    assert_true(|sci|::require_key_rows(@req_keys[..], @ok_cat[..]));
-    assert_true(!|sci|::require_key_rows(@req_keys[..], @bad_cat[..]));
+    assert_true(|constraints_model|::require_key_rows(@req_keys[..], @ok_cat[..]));
+    assert_true(!|constraints_model|::require_key_rows(@req_keys[..], @bad_cat[..]));
 
     // Build instruction operands.
-    let specs: [|sci|::ConstraintOperandSpec; 2] = [
-        |sci|::ConstraintOperandSpec {
+    let specs: [|constraints_model|::ConstraintOperandSpec; 2] = [
+        |constraints_model|::ConstraintOperandSpec {
             operand: 0u64,
-            access: |sci|::ACCESS_USE,
+            access: |constraints_model|::ACCESS_USE,
             class_id: 1u64,
-            fixed_view: |sci|::NO_VIEW,
+            fixed_view: |constraints_model|::NO_VIEW,
             has_tied: false,
             early_clobber: false
         },
-        |sci|::ConstraintOperandSpec {
+        |constraints_model|::ConstraintOperandSpec {
             operand: 1u64,
-            access: |sci|::ACCESS_DEF,
+            access: |constraints_model|::ACCESS_DEF,
             class_id: 1u64,
-            fixed_view: |sci|::NO_VIEW,
+            fixed_view: |constraints_model|::NO_VIEW,
             has_tied: false,
             early_clobber: true
         }
     ];
     let regs2: [u64; 2] = [10u64, 11u64];
     let regs1: [u64; 1] = [10u64];
-    let zb: |sci|::BoundOperandRow = |sci|::BoundOperandRow {
+    let zb: |constraints_model|::BoundOperandRow = |constraints_model|::BoundOperandRow {
         operand: 0u64,
         vreg: 0u64,
         access: 0u64,
@@ -72,34 +72,34 @@ public machine test_constraint_rows_store_regs_and_receipt()
         has_tied: false,
         early_clobber: false
     };
-    mutable out_ops: [|sci|::BoundOperandRow; 2] = [zb, zb];
-    assert_true(|sci|::build_instruction_operands(@specs[..], @regs2[..], @mutable out_ops[..]));
-    assert_true(out_ops[0u64].vreg == 10u64 && out_ops[1u64].vreg == 11u64 && out_ops[1u64].early_clobber);
-    assert_true(!|sci|::build_instruction_operands(@specs[..], @regs1[..], @mutable out_ops[..]));
+    mutable output_operands: [|constraints_model|::BoundOperandRow; 2] = [zb, zb];
+    assert_true(|constraints_model|::build_instruction_operands(@specs[..], @regs2[..], @mutable output_operands[..]));
+    assert_true(output_operands[0u64].vreg == 10u64 && output_operands[1u64].vreg == 11u64 && output_operands[1u64].early_clobber);
+    assert_true(!|constraints_model|::build_instruction_operands(@specs[..], @regs1[..], @mutable output_operands[..]));
 
     // Store registers: 2-operand row allocates early-clobber scratch vreg up to u32::MAX - 1.
-    let st_ok: |sci|::StoreRegResult = |sci|::build_store_registers(@regs1[..], @specs[..], 50u64);
+    let st_ok: |constraints_model|::StoreRegResult = |constraints_model|::build_store_registers(@regs1[..], @specs[..], 50u64);
     assert_true(st_ok.ok && st_ok.count == 2u64 && st_ok.reg0 == 10u64 && st_ok.reg1 == 50u64 && st_ok.next_vreg == 51u64);
-    let st_high: |sci|::StoreRegResult = |sci|::build_store_registers(@regs1[..], @specs[..], 1000000000u64);
+    let st_high: |constraints_model|::StoreRegResult = |constraints_model|::build_store_registers(@regs1[..], @specs[..], 1000000000u64);
     assert_true(st_high.ok && st_high.reg1 == 1000000000u64 && st_high.next_vreg == 1000000001u64);
-    assert_true(!|sci|::build_store_registers(@regs1[..], @specs[..], 4294967295u64).ok);
+    assert_true(!|constraints_model|::build_store_registers(@regs1[..], @specs[..], 4294967295u64).ok);
 
     // Non-early-clobber scratch is rejected.
-    let bad_specs: [|sci|::ConstraintOperandSpec; 2] = [
+    let bad_specs: [|constraints_model|::ConstraintOperandSpec; 2] = [
         specs[0u64],
-        |sci|::ConstraintOperandSpec {
+        |constraints_model|::ConstraintOperandSpec {
             operand: 1u64,
-            access: |sci|::ACCESS_DEF,
+            access: |constraints_model|::ACCESS_DEF,
             class_id: 1u64,
-            fixed_view: |sci|::NO_VIEW,
+            fixed_view: |constraints_model|::NO_VIEW,
             has_tied: false,
             early_clobber: false
         }
     ];
-    assert_true(!|sci|::build_store_registers(@regs1[..], @bad_specs[..], 50u64).ok);
+    assert_true(!|constraints_model|::build_store_registers(@regs1[..], @bad_specs[..], 50u64).ok);
 
     // Identity receipt projection.
-    let rcpt: |sci|::ValidationReceipt = |sci|::build_validation_receipt(77u64, 88u64);
+    let rcpt: |constraints_model|::ValidationReceipt = |constraints_model|::build_validation_receipt(77u64, 88u64);
     assert_true(rcpt.optimization_unit == 77u64 && rcpt.work_schedule == 88u64);
 }
 
@@ -107,67 +107,67 @@ public machine test_caller_ranges_join_distinct_sites_and_completeness()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap
 {
-    let byte_range: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(255u64)
+    let byte_range: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(255u64)
     };
-    let literal: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+    let literal: |caller_ranges|::JoinSiteInput = |caller_ranges|::JoinSiteInput {
         has: true,
-        site: |cr|::CallSite { machine_id: 1u64, operation_id: 1u64 },
-        range: |cr|::CallerRange {
-            min_v: |cr|::s128_from_u64(7u64),
-            max_v: |cr|::s128_from_u64(7u64)
+        site: |caller_ranges|::CallSite { machine_id: 1u64, operation_id: 1u64 },
+        range: |caller_ranges|::CallerRange {
+            min_v: |caller_ranges|::s128_from_u64(7u64),
+            max_v: |caller_ranges|::s128_from_u64(7u64)
         }
     };
-    let returned: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+    let returned: |caller_ranges|::JoinSiteInput = |caller_ranges|::JoinSiteInput {
         has: true,
-        site: |cr|::CallSite { machine_id: 1u64, operation_id: 2u64 },
+        site: |caller_ranges|::CallSite { machine_id: 1u64, operation_id: 2u64 },
         range: byte_range
     };
-    let wider: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+    let wider: |caller_ranges|::JoinSiteInput = |caller_ranges|::JoinSiteInput {
         has: true,
-        site: |cr|::CallSite { machine_id: 2u64, operation_id: 1u64 },
-        range: |cr|::CallerRange {
-            min_v: |cr|::s128_from_u64(256u64),
-            max_v: |cr|::s128_from_u64(256u64)
+        site: |caller_ranges|::CallSite { machine_id: 2u64, operation_id: 1u64 },
+        range: |caller_ranges|::CallerRange {
+            min_v: |caller_ranges|::s128_from_u64(256u64),
+            max_v: |caller_ranges|::s128_from_u64(256u64)
         }
     };
-    let missing: |cr|::JoinSiteInput = |cr|::JoinSiteInput {
+    let missing: |caller_ranges|::JoinSiteInput = |caller_ranges|::JoinSiteInput {
         has: false,
-        site: |cr|::CallSite { machine_id: 0u64, operation_id: 0u64 },
-        range: |cr|::caller_range_zero()
+        site: |caller_ranges|::CallSite { machine_id: 0u64, operation_id: 0u64 },
+        range: |caller_ranges|::caller_range_zero()
     };
 
     // Two distinct sites: [7, 7] U [0, 255] == [0, 255].
-    let pair: [|cr|::JoinSiteInput; 2] = [literal, returned];
-    let r_pair: |cr|::OptCallerRange = |cr|::join_caller_inputs(2u64, @pair[..]);
-    assert_true(r_pair.has && |cr|::caller_range_eq(r_pair.range, byte_range));
+    let pair: [|caller_ranges|::JoinSiteInput; 2] = [literal, returned];
+    let r_pair: |caller_ranges|::OptCallerRange = |caller_ranges|::join_caller_inputs(2u64, @pair[..]);
+    assert_true(r_pair.has && |caller_ranges|::caller_range_eq(r_pair.range, byte_range));
 
     // Three distinct sites including 256: [0, 256].
-    let triple: [|cr|::JoinSiteInput; 3] = [literal, returned, wider];
-    let r_triple: |cr|::OptCallerRange = |cr|::join_caller_inputs(3u64, @triple[..]);
-    let expected_256: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(256u64)
+    let triple: [|caller_ranges|::JoinSiteInput; 3] = [literal, returned, wider];
+    let r_triple: |caller_ranges|::OptCallerRange = |caller_ranges|::join_caller_inputs(3u64, @triple[..]);
+    let expected_256: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(256u64)
     };
-    assert_true(r_triple.has && |cr|::caller_range_eq(r_triple.range, expected_256));
+    assert_true(r_triple.has && |caller_ranges|::caller_range_eq(r_triple.range, expected_256));
 
     // Zero sites fails closed.
-    assert_true(!|cr|::join_caller_inputs(0u64, @pair[0u64..0u64]).has);
+    assert_true(!|caller_ranges|::join_caller_inputs(0u64, @pair[0u64..0u64]).has);
 
     // Count mismatch (missing or extra site) fails closed.
-    assert_true(!|cr|::join_caller_inputs(3u64, @pair[..]).has);
-    assert_true(!|cr|::join_caller_inputs(2u64, @triple[..]).has);
+    assert_true(!|caller_ranges|::join_caller_inputs(3u64, @pair[..]).has);
+    assert_true(!|caller_ranges|::join_caller_inputs(2u64, @triple[..]).has);
 
     // Duplicate site fails closed.
-    let dup: [|cr|::JoinSiteInput; 3] = [literal, returned, returned];
-    assert_true(!|cr|::join_caller_inputs(3u64, @dup[..]).has);
+    let dup: [|caller_ranges|::JoinSiteInput; 3] = [literal, returned, returned];
+    assert_true(!|caller_ranges|::join_caller_inputs(3u64, @dup[..]).has);
 
     // Missing proof in middle or first position vetoes the join.
-    let mid_missing: [|cr|::JoinSiteInput; 3] = [literal, missing, wider];
-    assert_true(!|cr|::join_caller_inputs(3u64, @mid_missing[..]).has);
-    let first_missing: [|cr|::JoinSiteInput; 2] = [missing, returned];
-    assert_true(!|cr|::join_caller_inputs(2u64, @first_missing[..]).has);
+    let mid_missing: [|caller_ranges|::JoinSiteInput; 3] = [literal, missing, wider];
+    assert_true(!|caller_ranges|::join_caller_inputs(3u64, @mid_missing[..]).has);
+    let first_missing: [|caller_ranges|::JoinSiteInput; 2] = [missing, returned];
+    assert_true(!|caller_ranges|::join_caller_inputs(2u64, @first_missing[..]).has);
 }
 
 public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guards()
@@ -175,27 +175,27 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
     crashes? Trap
 {
     let u64_max: u64 = 18446744073709551615u64;
-    let full_u64: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(u64_max)
+    let full_u64: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(u64_max)
     };
-    let lit_7: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(7u64),
-        max_v: |cr|::s128_from_u64(7u64)
+    let lit_7: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(7u64),
+        max_v: |caller_ranges|::s128_from_u64(7u64)
     };
-    let byte_range: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(255u64)
+    let byte_range: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(255u64)
     };
 
     // Private helper machine 2 called by machine 1 at ops 10 ([7, 7]) and 11 ([0, 255]).
     // Put call_insts in reverse order (op 11 before op 10) to exercise sorting.
-    let reg_env: [|sci|::RegViewBinding; 1] = [|sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 }];
-    let vregs: [|cr|::VirtualRegisterRow; 3] = [
-        |cr|::VirtualRegisterRow {
+    let register_env: [|constraints_model|::RegViewBinding; 1] = [|constraints_model|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 }];
+    let virtual_registers: [|caller_ranges|::VirtualRegisterRow; 3] = [
+        |caller_ranges|::VirtualRegisterRow {
             machine_id: 1u64,
             vreg_id: 10u64,
-            origin_kind: |cr|::VREG_ORIGIN_INST_RESULT,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_INST_RESULT,
             parameter_index: 0u64,
             source_value: 100u64,
             scalar_type: 1u64,
@@ -203,10 +203,10 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             has_entry_fixed_view: false,
             entry_fixed_view: 0u64
         },
-        |cr|::VirtualRegisterRow {
+        |caller_ranges|::VirtualRegisterRow {
             machine_id: 1u64,
             vreg_id: 11u64,
-            origin_kind: |cr|::VREG_ORIGIN_BLOCK_PARAM,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_BLOCK_PARAM,
             parameter_index: 0u64,
             source_value: 101u64,
             scalar_type: 1u64,
@@ -214,10 +214,10 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             has_entry_fixed_view: false,
             entry_fixed_view: 0u64
         },
-        |cr|::VirtualRegisterRow {
+        |caller_ranges|::VirtualRegisterRow {
             machine_id: 2u64,
             vreg_id: 0u64,
-            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_ENTRY_PARAM,
             parameter_index: 0u64,
             source_value: 200u64,
             scalar_type: 1u64,
@@ -226,8 +226,8 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             entry_fixed_view: 10u64
         }
     ];
-    let call_args: [|cr|::LegalizedScalarArgRow; 2] = [
-        |cr|::LegalizedScalarArgRow {
+    let call_arguments: [|caller_ranges|::LegalizedScalarArgRow; 2] = [
+        |caller_ranges|::LegalizedScalarArgRow {
             is_scalar: true,
             source_value: 100u64,
             source_scalar_type: 1u64,
@@ -238,7 +238,7 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             shape_byte_size: 8u64,
             register_id: 1u64
         },
-        |cr|::LegalizedScalarArgRow {
+        |caller_ranges|::LegalizedScalarArgRow {
             is_scalar: true,
             source_value: 101u64,
             source_scalar_type: 1u64,
@@ -251,31 +251,31 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
         }
     ];
     let reached_scalars: [u64; 2] = [100u64, 101u64];
-    let operands: [|cr|::SelectedOperandRow; 2] = [
-        |cr|::SelectedOperandRow {
-            access: |cr|::OP_ACCESS_USE,
+    let operands: [|caller_ranges|::SelectedOperandRow; 2] = [
+        |caller_ranges|::SelectedOperandRow {
+            access: |caller_ranges|::OP_ACCESS_USE,
             vreg_id: 10u64,
             class_id: 0u64,
             has_fixed_view: true,
             fixed_view: 10u64
         },
-        |cr|::SelectedOperandRow {
-            access: |cr|::OP_ACCESS_USE,
+        |caller_ranges|::SelectedOperandRow {
+            access: |caller_ranges|::OP_ACCESS_USE,
             vreg_id: 11u64,
             class_id: 0u64,
             has_fixed_view: true,
             fixed_view: 10u64
         }
     ];
-    let call_insts: [|cr|::SelectedCallInstRow; 2] = [
-        |cr|::SelectedCallInstRow {
+    let call_instructions: [|caller_ranges|::SelectedCallInstRow; 2] = [
+        |caller_ranges|::SelectedCallInstRow {
             caller_machine: 1u64,
             instruction_id: 21u64,
             callee_machine: 2u64,
             operands_start: 1u64,
             operands_len: 1u64
         },
-        |cr|::SelectedCallInstRow {
+        |caller_ranges|::SelectedCallInstRow {
             caller_machine: 1u64,
             instruction_id: 20u64,
             callee_machine: 2u64,
@@ -283,8 +283,8 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             operands_len: 1u64
         }
     ];
-    mutable call_contracts: [|cr|::SelectedCallContractRow; 2] = [
-        |cr|::SelectedCallContractRow {
+    mutable call_contracts: [|caller_ranges|::SelectedCallContractRow; 2] = [
+        |caller_ranges|::SelectedCallContractRow {
             caller_machine: 1u64,
             instruction_id: 20u64,
             owner_is_operation: true,
@@ -296,7 +296,7 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             args_start: 0u64,
             args_len: 1u64
         },
-        |cr|::SelectedCallContractRow {
+        |caller_ranges|::SelectedCallContractRow {
             caller_machine: 1u64,
             instruction_id: 21u64,
             owner_is_operation: true,
@@ -309,8 +309,8 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             args_len: 1u64
         }
     ];
-    mutable reached: [|cr|::ReachedInvocationRow; 2] = [
-        |cr|::ReachedInvocationRow {
+    mutable reached: [|caller_ranges|::ReachedInvocationRow; 2] = [
+        |caller_ranges|::ReachedInvocationRow {
             caller_machine: 1u64,
             operation_id: 10u64,
             targets_resolved: true,
@@ -323,7 +323,7 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             scalar_args_start: 0u64,
             scalar_args_len: 1u64
         },
-        |cr|::ReachedInvocationRow {
+        |caller_ranges|::ReachedInvocationRow {
             caller_machine: 1u64,
             operation_id: 11u64,
             targets_resolved: true,
@@ -337,88 +337,88 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             scalar_args_len: 1u64
         }
     ];
-    mutable callee_contracts: [|cr|::CalleeContractRow; 2] = [
-        |cr|::CalleeContractRow { machine_id: 1u64, requires_entry_integer_normalization: true },
-        |cr|::CalleeContractRow {
+    mutable callee_contracts: [|caller_ranges|::CalleeContractRow; 2] = [
+        |caller_ranges|::CalleeContractRow { machine_id: 1u64, requires_entry_integer_normalization: true },
+        |caller_ranges|::CalleeContractRow {
             machine_id: 2u64,
             requires_entry_integer_normalization: false
         }
     ];
-    mutable reg_ranges: [|cr|::RegisterRangeEntry; 3] = [
-        |cr|::RegisterRangeEntry {
+    mutable register_ranges: [|caller_ranges|::RegisterRangeEntry; 3] = [
+        |caller_ranges|::RegisterRangeEntry {
             machine_id: 1u64,
             vreg_id: 10u64,
             has_range: true,
             range: lit_7
         },
-        |cr|::RegisterRangeEntry {
+        |caller_ranges|::RegisterRangeEntry {
             machine_id: 1u64,
             vreg_id: 11u64,
             has_range: true,
             range: byte_range
         },
-        |cr|::RegisterRangeEntry {
+        |caller_ranges|::RegisterRangeEntry {
             machine_id: 2u64,
             vreg_id: 0u64,
             has_range: true,
             range: full_u64
         }
     ];
-    mutable site_scratch: [|cr|::JoinSiteInput; 4];
-    mutable updates_scratch: [|cr|::RangeUpdate; 4];
+    mutable site_scratch: [|caller_ranges|::JoinSiteInput; 4];
+    mutable updates_scratch: [|caller_ranges|::RangeUpdate; 4];
 
     // 1. Positive: private helper narrows from [0, u64::MAX] to [0, 255].
-    let res_ok: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
-        @mutable reg_ranges[..],
+    let res_ok: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
+        @mutable register_ranges[..],
         @callee_contracts[..],
-        @call_insts[..],
+        @call_instructions[..],
         @call_contracts[..],
-        @call_args[..],
+        @call_arguments[..],
         @reached[..],
         @reached_scalars[..],
         @operands[..],
-        @reg_env[..],
-        @vregs[..],
+        @register_env[..],
+        @virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
     assert_true(res_ok.ok && res_ok.updates_applied == 1u64);
-    assert_true(|cr|::caller_range_eq(reg_ranges[2u64].range, byte_range));
+    assert_true(|caller_ranges|::caller_range_eq(register_ranges[2u64].range, byte_range));
 
     // 2. External entry (requires_entry_integer_normalization == true) must NOT narrow.
-    reg_ranges[2u64].range = full_u64;
+    register_ranges[2u64].range = full_u64;
     callee_contracts[1u64].requires_entry_integer_normalization = true;
-    let res_ext: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
-        @mutable reg_ranges[..],
+    let res_ext: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
+        @mutable register_ranges[..],
         @callee_contracts[..],
-        @call_insts[..],
+        @call_instructions[..],
         @call_contracts[..],
-        @call_args[..],
+        @call_arguments[..],
         @reached[..],
         @reached_scalars[..],
         @operands[..],
-        @reg_env[..],
-        @vregs[..],
+        @register_env[..],
+        @virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
     assert_true(res_ext.ok && res_ext.updates_applied == 0u64);
-    assert_true(|cr|::caller_range_eq(reg_ranges[2u64].range, full_u64));
+    assert_true(|caller_ranges|::caller_range_eq(register_ranges[2u64].range, full_u64));
     callee_contracts[1u64].requires_entry_integer_normalization = false;
 
     // 3. Unresolved target anywhere in reached invocations fails closed.
     reached[0u64].targets_resolved = false;
-    let res_unres: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
-        @mutable reg_ranges[..],
+    let res_unres: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
+        @mutable register_ranges[..],
         @callee_contracts[..],
-        @call_insts[..],
+        @call_instructions[..],
         @call_contracts[..],
-        @call_args[..],
+        @call_arguments[..],
         @reached[..],
         @reached_scalars[..],
         @operands[..],
-        @reg_env[..],
-        @vregs[..],
+        @register_env[..],
+        @virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
@@ -426,17 +426,17 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
     reached[0u64].targets_resolved = true;
 
     // 4. Deleted/missing call site (only 1 of 2 reached sites selected) fails closed.
-    let res_missing: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
-        @mutable reg_ranges[..],
+    let res_missing: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
+        @mutable register_ranges[..],
         @callee_contracts[..],
-        @call_insts[0u64..1u64],
+        @call_instructions[0u64..1u64],
         @call_contracts[..],
-        @call_args[..],
+        @call_arguments[..],
         @reached[..],
         @reached_scalars[..],
         @operands[..],
-        @reg_env[..],
-        @vregs[..],
+        @register_env[..],
+        @virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
@@ -444,17 +444,17 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
 
     // 5. Non-empty inline_path or non-authored call fails closed.
     call_contracts[1u64].inline_path_len = 1u64;
-    let res_inlined: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
-        @mutable reg_ranges[..],
+    let res_inlined: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
+        @mutable register_ranges[..],
         @callee_contracts[..],
-        @call_insts[..],
+        @call_instructions[..],
         @call_contracts[..],
-        @call_args[..],
+        @call_arguments[..],
         @reached[..],
         @reached_scalars[..],
         @operands[..],
-        @reg_env[..],
-        @vregs[..],
+        @register_env[..],
+        @virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
@@ -466,38 +466,38 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
     //    Inspecting original tables: M1 narrows to [0, 50], while M2 sees M1's
     //    ORIGINAL [0, 200] and stays [0, 150] (updates_applied == 1). An eager update
     //    would erroneously propagate [0, 50] into M2 on the same pass.
-    let range_100: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(100u64)
+    let range_100: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(100u64)
     };
-    let range_50: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(50u64)
+    let range_50: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(50u64)
     };
-    let range_150: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(150u64)
+    let range_150: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(150u64)
     };
-    let range_200: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(200u64)
+    let range_200: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(200u64)
     };
-    let chain_contracts: [|cr|::CalleeContractRow; 3] = [
-        |cr|::CalleeContractRow {
+    let chain_contracts: [|caller_ranges|::CalleeContractRow; 3] = [
+        |caller_ranges|::CalleeContractRow {
             machine_id: 1u64,
             requires_entry_integer_normalization: false
         },
-        |cr|::CalleeContractRow {
+        |caller_ranges|::CalleeContractRow {
             machine_id: 2u64,
             requires_entry_integer_normalization: false
         },
-        |cr|::CalleeContractRow { machine_id: 3u64, requires_entry_integer_normalization: true }
+        |caller_ranges|::CalleeContractRow { machine_id: 3u64, requires_entry_integer_normalization: true }
     ];
-    let chain_vregs: [|cr|::VirtualRegisterRow; 3] = [
-        |cr|::VirtualRegisterRow {
+    let chain_virtual_registers: [|caller_ranges|::VirtualRegisterRow; 3] = [
+        |caller_ranges|::VirtualRegisterRow {
             machine_id: 1u64,
             vreg_id: 0u64,
-            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_ENTRY_PARAM,
             parameter_index: 0u64,
             source_value: 10u64,
             scalar_type: 1u64,
@@ -505,10 +505,10 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             has_entry_fixed_view: true,
             entry_fixed_view: 10u64
         },
-        |cr|::VirtualRegisterRow {
+        |caller_ranges|::VirtualRegisterRow {
             machine_id: 2u64,
             vreg_id: 0u64,
-            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_ENTRY_PARAM,
             parameter_index: 0u64,
             source_value: 20u64,
             scalar_type: 1u64,
@@ -516,10 +516,10 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             has_entry_fixed_view: true,
             entry_fixed_view: 10u64
         },
-        |cr|::VirtualRegisterRow {
+        |caller_ranges|::VirtualRegisterRow {
             machine_id: 3u64,
             vreg_id: 0u64,
-            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_ENTRY_PARAM,
             parameter_index: 0u64,
             source_value: 30u64,
             scalar_type: 1u64,
@@ -528,8 +528,8 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             entry_fixed_view: 10u64
         }
     ];
-    let chain_args: [|cr|::LegalizedScalarArgRow; 2] = [
-        |cr|::LegalizedScalarArgRow {
+    let chain_arguments: [|caller_ranges|::LegalizedScalarArgRow; 2] = [
+        |caller_ranges|::LegalizedScalarArgRow {
             is_scalar: true,
             source_value: 30u64,
             source_scalar_type: 1u64,
@@ -540,7 +540,7 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             shape_byte_size: 8u64,
             register_id: 1u64
         },
-        |cr|::LegalizedScalarArgRow {
+        |caller_ranges|::LegalizedScalarArgRow {
             is_scalar: true,
             source_value: 10u64,
             source_scalar_type: 1u64,
@@ -553,31 +553,31 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
         }
     ];
     let chain_scalars: [u64; 2] = [30u64, 10u64];
-    let chain_ops: [|cr|::SelectedOperandRow; 2] = [
-        |cr|::SelectedOperandRow {
-            access: |cr|::OP_ACCESS_USE,
+    let chain_operands: [|caller_ranges|::SelectedOperandRow; 2] = [
+        |caller_ranges|::SelectedOperandRow {
+            access: |caller_ranges|::OP_ACCESS_USE,
             vreg_id: 0u64,
             class_id: 0u64,
             has_fixed_view: true,
             fixed_view: 10u64
         },
-        |cr|::SelectedOperandRow {
-            access: |cr|::OP_ACCESS_USE,
+        |caller_ranges|::SelectedOperandRow {
+            access: |caller_ranges|::OP_ACCESS_USE,
             vreg_id: 0u64,
             class_id: 0u64,
             has_fixed_view: true,
             fixed_view: 10u64
         }
     ];
-    let chain_insts: [|cr|::SelectedCallInstRow; 2] = [
-        |cr|::SelectedCallInstRow {
+    let chain_instructions: [|caller_ranges|::SelectedCallInstRow; 2] = [
+        |caller_ranges|::SelectedCallInstRow {
             caller_machine: 3u64,
             instruction_id: 1u64,
             callee_machine: 1u64,
             operands_start: 0u64,
             operands_len: 1u64
         },
-        |cr|::SelectedCallInstRow {
+        |caller_ranges|::SelectedCallInstRow {
             caller_machine: 1u64,
             instruction_id: 1u64,
             callee_machine: 2u64,
@@ -585,8 +585,8 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             operands_len: 1u64
         }
     ];
-    let chain_call_contracts: [|cr|::SelectedCallContractRow; 2] = [
-        |cr|::SelectedCallContractRow {
+    let chain_call_contracts: [|caller_ranges|::SelectedCallContractRow; 2] = [
+        |caller_ranges|::SelectedCallContractRow {
             caller_machine: 3u64,
             instruction_id: 1u64,
             owner_is_operation: true,
@@ -598,7 +598,7 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             args_start: 0u64,
             args_len: 1u64
         },
-        |cr|::SelectedCallContractRow {
+        |caller_ranges|::SelectedCallContractRow {
             caller_machine: 1u64,
             instruction_id: 1u64,
             owner_is_operation: true,
@@ -611,8 +611,8 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             args_len: 1u64
         }
     ];
-    let chain_reached: [|cr|::ReachedInvocationRow; 2] = [
-        |cr|::ReachedInvocationRow {
+    let chain_reached: [|caller_ranges|::ReachedInvocationRow; 2] = [
+        |caller_ranges|::ReachedInvocationRow {
             caller_machine: 3u64,
             operation_id: 1u64,
             targets_resolved: true,
@@ -625,7 +625,7 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             scalar_args_start: 0u64,
             scalar_args_len: 1u64
         },
-        |cr|::ReachedInvocationRow {
+        |caller_ranges|::ReachedInvocationRow {
             caller_machine: 1u64,
             operation_id: 1u64,
             targets_resolved: true,
@@ -639,101 +639,104 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
             scalar_args_len: 1u64
         }
     ];
-    mutable chain_ranges: [|cr|::RegisterRangeEntry; 3] = [
-        |cr|::RegisterRangeEntry {
+    mutable chain_ranges: [|caller_ranges|::RegisterRangeEntry; 3] = [
+        |caller_ranges|::RegisterRangeEntry {
             machine_id: 1u64,
             vreg_id: 0u64,
             has_range: true,
             range: range_200
         },
-        |cr|::RegisterRangeEntry {
+        |caller_ranges|::RegisterRangeEntry {
             machine_id: 2u64,
             vreg_id: 0u64,
             has_range: true,
             range: range_150
         },
-        |cr|::RegisterRangeEntry {
+        |caller_ranges|::RegisterRangeEntry {
             machine_id: 3u64,
             vreg_id: 0u64,
             has_range: true,
             range: range_50
         }
     ];
-    let res_chain: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+    let res_chain: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
         @mutable chain_ranges[..],
         @chain_contracts[..],
-        @chain_insts[..],
+        @chain_instructions[..],
         @chain_call_contracts[..],
-        @chain_args[..],
+        @chain_arguments[..],
         @chain_reached[..],
         @chain_scalars[..],
-        @chain_ops[..],
-        @reg_env[..],
-        @chain_vregs[..],
+        @chain_operands[..],
+        @register_env[..],
+        @chain_virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
     assert_true(res_chain.ok && res_chain.updates_applied == 1u64);
-    assert_true(|cr|::caller_range_eq(chain_ranges[0u64].range, range_50));
-    assert_true(|cr|::caller_range_eq(chain_ranges[1u64].range, range_150));
+    assert_true(|caller_ranges|::caller_range_eq(chain_ranges[0u64].range, range_50));
+    assert_true(|caller_ranges|::caller_range_eq(chain_ranges[1u64].range, range_150));
 
     // Verify signed negative bounds in s128_from_i64 and intersection.
-    let neg_to_100: |cr|::OptCallerRange = |cr|::caller_range_new(|cr|::s128_from_i64(-5i64), |cr|::s128_from_u64(100u64));
+    let neg_to_100: |caller_ranges|::OptCallerRange = |caller_ranges|::caller_range_new(
+        |caller_ranges|::s128_from_i64(-5i64),
+        |caller_ranges|::s128_from_u64(100u64)
+    );
     assert_true(neg_to_100.has);
-    let inter_0_100: |cr|::OptCallerRange = |cr|::caller_range_intersect(neg_to_100.range, range_100);
-    assert_true(inter_0_100.has && |cr|::caller_range_eq(inter_0_100.range, range_100));
+    let inter_0_100: |caller_ranges|::OptCallerRange = |caller_ranges|::caller_range_intersect(neg_to_100.range, range_100);
+    assert_true(inter_0_100.has && |caller_ranges|::caller_range_eq(inter_0_100.range, range_100));
 }
 
 machine u64_range(
-    lo: u64,
-    hi: u64
-) -> |cr|::CallerRange {
-    |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(lo),
-        max_v: |cr|::s128_from_u64(hi)
+    lower_bound: u64,
+    upper_bound: u64
+) -> |caller_ranges|::CallerRange {
+    |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(lower_bound),
+        max_v: |caller_ranges|::s128_from_u64(upper_bound)
     }
 }
 
 machine fwd_input_lit(
-    site_op: u64,
-    range_value: |cr|::CallerRange
-) -> |fwd|::ForwardingInput {
-    |fwd|::ForwardingInput {
+    site_operation: u64,
+    range_value: |caller_ranges|::CallerRange
+) -> |caller_ranges_forwarding|::ForwardingInput {
+    |caller_ranges_forwarding|::ForwardingInput {
         valid: true,
-        site: |cr|::CallSite { machine_id: 1u64, operation_id: site_op },
-        arg: |fwd|::ForwardingArgument {
+        site: |caller_ranges|::CallSite { machine_id: 1u64, operation_id: site_operation },
+        arg: |caller_ranges_forwarding|::ForwardingArgument {
             range: range_value,
             has_parameter: false,
-            parameter: |fwd|::empty_parameter()
+            parameter: |caller_ranges_forwarding|::empty_parameter()
         }
     }
 }
 
 machine fwd_input_param(
-    site_op: u64,
-    param_entry: |fwd|::ForwardingParameter,
-    range_value: |cr|::CallerRange
-) -> |fwd|::ForwardingInput {
-    |fwd|::ForwardingInput {
+    site_operation: u64,
+    parameter_entry: |caller_ranges_forwarding|::ForwardingParameter,
+    range_value: |caller_ranges|::CallerRange
+) -> |caller_ranges_forwarding|::ForwardingInput {
+    |caller_ranges_forwarding|::ForwardingInput {
         valid: true,
-        site: |cr|::CallSite { machine_id: 1u64, operation_id: site_op },
-        arg: |fwd|::ForwardingArgument {
+        site: |caller_ranges|::CallSite { machine_id: 1u64, operation_id: site_operation },
+        arg: |caller_ranges_forwarding|::ForwardingArgument {
             range: range_value,
             has_parameter: true,
-            parameter: param_entry
+            parameter: parameter_entry
         }
     }
 }
 
 machine fwd_input_missing(
-) -> |fwd|::ForwardingInput {
-    |fwd|::ForwardingInput {
+) -> |caller_ranges_forwarding|::ForwardingInput {
+    |caller_ranges_forwarding|::ForwardingInput {
         valid: false,
-        site: |cr|::CallSite { machine_id: 0u64, operation_id: 0u64 },
-        arg: |fwd|::ForwardingArgument {
-            range: |cr|::caller_range_zero(),
+        site: |caller_ranges|::CallSite { machine_id: 0u64, operation_id: 0u64 },
+        arg: |caller_ranges_forwarding|::ForwardingArgument {
+            range: |caller_ranges|::caller_range_zero(),
             has_parameter: false,
-            parameter: |fwd|::empty_parameter()
+            parameter: |caller_ranges_forwarding|::empty_parameter()
         }
     }
 }
@@ -747,46 +750,82 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap
 {
-    let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
-    let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
-    let wide: |cr|::CallerRange = u64_range(256u64, 256u64);
-    let byte_plus_one: |cr|::CallerRange = u64_range(0u64, 256u64);
+    let word: |caller_ranges|::CallerRange = u64_range(0u64, 18446744073709551615u64);
+    let byte: |caller_ranges|::CallerRange = u64_range(0u64, 255u64);
+    let wide: |caller_ranges|::CallerRange = u64_range(256u64, 256u64);
+    let byte_plus_one: |caller_ranges|::CallerRange = u64_range(0u64, 256u64);
 
-    let pa: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 0u64, 1u64, 64u64);
-    let pb: |fwd|::ForwardingParameter = |fwd|::make_function_param(2u64, 0u64, 1u64, 64u64);
-    let pc: |fwd|::ForwardingParameter = |fwd|::make_function_param(3u64, 0u64, 1u64, 64u64);
-    let pd: |fwd|::ForwardingParameter = |fwd|::make_function_param(4u64, 0u64, 1u64, 64u64);
+    let pa: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(1u64, 0u64, 1u64, 64u64);
+    let pb: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(2u64, 0u64, 1u64, 64u64);
+    let pc: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(3u64, 0u64, 1u64, 64u64);
+    let pd: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(4u64, 0u64, 1u64, 64u64);
 
-    mutable entries: [|fwd|::ForwardingEntry; 16];
-    mutable edges: [|fwd|::ForwardingEdge; 32];
-    mutable join_scratch: [|cr|::JoinSiteInput; 8];
+    mutable entries: [|caller_ranges_forwarding|::ForwardingEntry; 16];
+    mutable edges: [|caller_ranges_forwarding|::ForwardingEdge; 32];
+    mutable join_scratch: [|caller_ranges|::JoinSiteInput; 8];
     mutable ready: [u64; 16];
     mutable seen: [bool8; 16];
     mutable order: [u64; 16];
-    mutable dfs_stack: [|fwd|::DfsFrame; 64];
+    mutable dfs_stack: [|caller_ranges_forwarding|::DfsFrame; 64];
     mutable owner: [u64; 16];
     mutable group: [u64; 16];
     mutable in_parent: [u64; 32];
     mutable in_child: [u64; 32];
-    mutable changes: [|fwd|::ForwardingChange; 16];
+    mutable changes: [|caller_ranges_forwarding|::ForwardingChange; 16];
 
     // 1. Reverse-order diamond: d(c, 256), c(a, b), b(a), a(0..=255) -> a,b,c = 0..=255, d = 0..=256.
-    mutable st: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
-    let in_d: [|fwd|::ForwardingInput; 2] = [fwd_input_param(1u64, pc, word), fwd_input_lit(2u64, wide)];
-    let in_c: [|fwd|::ForwardingInput; 2] = [
+    mutable forwarding_state: |caller_ranges_forwarding|::ForwardingState = |caller_ranges_forwarding|::forwarding_state_empty();
+    let in_d: [|caller_ranges_forwarding|::ForwardingInput; 2] = [fwd_input_param(1u64, pc, word), fwd_input_lit(2u64, wide)];
+    let in_c: [|caller_ranges_forwarding|::ForwardingInput; 2] = [
         fwd_input_param(1u64, pa, word),
         fwd_input_param(2u64, pb, word)
     ];
-    let in_b: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, pa, word)];
-    let in_a: [|fwd|::ForwardingInput; 1] = [fwd_input_lit(1u64, byte)];
-    assert_true(|fwd|::forwarding_record(pd, word, 2u64, @in_d[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(pc, word, 2u64, @in_c[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @in_b[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    let n_changes: u64 = |fwd|::forwarding_resolve(
+    let in_b: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, pa, word)];
+    let in_a: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_lit(1u64, byte)];
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pd,
+        word,
+        2u64,
+        @in_d[..],
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pc,
+        word,
+        2u64,
+        @in_c[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pb,
+        word,
+        1u64,
+        @in_b[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pa,
+        word,
+        1u64,
+        @in_a[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    let n_changes: u64 = |caller_ranges_forwarding|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -798,55 +837,64 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
         @mutable changes[..]
     );
     assert_true(n_changes == 4u64);
-    assert_true(|fwd|::param_eq(changes[0u64].parameter, pa) && |cr|::caller_range_eq(changes[0u64].range, byte));
-    assert_true(|fwd|::param_eq(changes[1u64].parameter, pb) && |cr|::caller_range_eq(changes[1u64].range, byte));
-    assert_true(|fwd|::param_eq(changes[2u64].parameter, pc) && |cr|::caller_range_eq(changes[2u64].range, byte));
-    assert_true(|fwd|::param_eq(changes[3u64].parameter, pd) && |cr|::caller_range_eq(changes[3u64].range, byte_plus_one));
+    assert_true(|caller_ranges_forwarding|::param_eq(changes[0u64].parameter, pa) && |caller_ranges|::caller_range_eq(changes[0u64].range, byte));
+    assert_true(|caller_ranges_forwarding|::param_eq(changes[1u64].parameter, pb) && |caller_ranges|::caller_range_eq(changes[1u64].range, byte));
+    assert_true(|caller_ranges_forwarding|::param_eq(changes[2u64].parameter, pc) && |caller_ranges|::caller_range_eq(changes[2u64].range, byte));
+    assert_true(|caller_ranges_forwarding|::param_eq(changes[3u64].parameter, pd) && |caller_ranges|::caller_range_eq(changes[3u64].range, byte_plus_one));
 
     // 2. Block inputs via `record_block_inputs`: Semantic entry edge + EdgeTransferContinuation back edge -> 0..=256.
-    st = |fwd|::forwarding_state_empty();
-    let blk2_param: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 0u64, 10u64, 64u64);
-    let dest_in: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, blk2_param, word)];
-    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @dest_in[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    mutable callers_out: [u64; 4];
-    match st.edges_len <= 32u64 {
+    forwarding_state = |caller_ranges_forwarding|::forwarding_state_empty();
+    let blk2_parameter: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_block_param(1u64, 2u64, 0u64, 10u64, 64u64);
+    let destination_in: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, blk2_parameter, word)];
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pb,
+        word,
+        1u64,
+        @destination_in[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    mutable callers_output: [u64; 4];
+    match forwarding_state.edges_len <= 32u64 {
         true -> {
-            let n_callers: u64 = |fwd|::forwarding_block_callers(@edges[..], st.edges_len, @mutable callers_out[..]);
-            assert_true(n_callers == 1u64 && callers_out[0u64] == 1u64);
+            let n_callers: u64 = |caller_ranges_forwarding|::forwarding_block_callers(@edges[..], forwarding_state.edges_len, @mutable callers_output[..]);
+            assert_true(n_callers == 1u64 && callers_output[0u64] == 1u64);
         },
         false -> {
             crash Trap;
         }
     };
 
-    let blocks: [|fwd|::BlockDescriptor; 3] = [
-        |fwd|::BlockDescriptor {
+    let blocks: [|caller_ranges_forwarding|::BlockDescriptor; 3] = [
+        |caller_ranges_forwarding|::BlockDescriptor {
             block_id: 1u64,
-            origin_kind: |fwd|::BLOCK_ORIGIN_SOURCE,
+            origin_kind: |caller_ranges_forwarding|::BLOCK_ORIGIN_SOURCE,
             origin_edge: 0u64,
             origin_target: 1u64
         },
-        |fwd|::BlockDescriptor {
+        |caller_ranges_forwarding|::BlockDescriptor {
             block_id: 2u64,
-            origin_kind: |fwd|::BLOCK_ORIGIN_SOURCE,
+            origin_kind: |caller_ranges_forwarding|::BLOCK_ORIGIN_SOURCE,
             origin_edge: 0u64,
             origin_target: 2u64
         },
-        |fwd|::BlockDescriptor {
+        |caller_ranges_forwarding|::BlockDescriptor {
             block_id: 3u64,
-            origin_kind: |fwd|::BLOCK_ORIGIN_EDGE_TRANSFER,
+            origin_kind: |caller_ranges_forwarding|::BLOCK_ORIGIN_EDGE_TRANSFER,
             origin_edge: 2u64,
             origin_target: 2u64
         }
     ];
-    let vregs: [|fwd|::BlockRegisterInfo; 3] = [
-        |fwd|::BlockRegisterInfo {
+    let virtual_registers: [|caller_ranges_forwarding|::BlockRegisterInfo; 3] = [
+        |caller_ranges_forwarding|::BlockRegisterInfo {
             vreg_id: 0u64,
-            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_ENTRY_PARAM,
             origin_block: 1u64,
             origin_param_index: 0u64,
             origin_source_value: 1u64,
-            def_kind: |fwd|::DEF_SITE_FUNCTION_PARAM,
+            def_kind: |caller_ranges_forwarding|::DEF_SITE_FUNCTION_PARAM,
             def_block: 0u64,
             def_slot: 0u64,
             scalar_type: 64u64,
@@ -854,13 +902,13 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
             has_range: true,
             range: word
         },
-        |fwd|::BlockRegisterInfo {
+        |caller_ranges_forwarding|::BlockRegisterInfo {
             vreg_id: 1u64,
-            origin_kind: |cr|::VREG_ORIGIN_BLOCK_PARAM,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_BLOCK_PARAM,
             origin_block: 2u64,
             origin_param_index: 0u64,
             origin_source_value: 10u64,
-            def_kind: |fwd|::DEF_SITE_BLOCK_PARAM,
+            def_kind: |caller_ranges_forwarding|::DEF_SITE_BLOCK_PARAM,
             def_block: 2u64,
             def_slot: 0u64,
             scalar_type: 64u64,
@@ -868,13 +916,13 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
             has_range: true,
             range: word
         },
-        |fwd|::BlockRegisterInfo {
+        |caller_ranges_forwarding|::BlockRegisterInfo {
             vreg_id: 2u64,
-            origin_kind: |cr|::VREG_ORIGIN_INST_RESULT,
+            origin_kind: |caller_ranges|::VREG_ORIGIN_INST_RESULT,
             origin_block: 3u64,
             origin_param_index: 0u64,
             origin_source_value: 20u64,
-            def_kind: |fwd|::DEF_SITE_NONE,
+            def_kind: |caller_ranges_forwarding|::DEF_SITE_NONE,
             def_block: 0u64,
             def_slot: 0u64,
             scalar_type: 64u64,
@@ -883,32 +931,32 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
             range: wide
         }
     ];
-    let inc_edges: [|fwd|::BlockIncomingEdge; 2] = [
-        |fwd|::BlockIncomingEdge {
+    let inc_edges: [|caller_ranges_forwarding|::BlockIncomingEdge; 2] = [
+        |caller_ranges_forwarding|::BlockIncomingEdge {
             pred_block_id: 1u64,
             target_block_id: 2u64,
             has_psi_edge: true,
             psi_edge: 1u64,
-            role: |fwd|::SUCC_ROLE_SEMANTIC,
+            role: |caller_ranges_forwarding|::SUCC_ROLE_SEMANTIC,
             source_target: 2u64,
             has_structural_case: false,
             bindings_start: 0u64,
             bindings_len: 1u64
         },
-        |fwd|::BlockIncomingEdge {
+        |caller_ranges_forwarding|::BlockIncomingEdge {
             pred_block_id: 3u64,
             target_block_id: 2u64,
             has_psi_edge: true,
             psi_edge: 2u64,
-            role: |fwd|::SUCC_ROLE_EDGE_TRANSFER_CONT,
+            role: |caller_ranges_forwarding|::SUCC_ROLE_EDGE_TRANSFER_CONT,
             source_target: 2u64,
             has_structural_case: false,
             bindings_start: 1u64,
             bindings_len: 1u64
         }
     ];
-    let bnds: [|fwd|::EdgeTransferBinding; 2] = [
-        |fwd|::EdgeTransferBinding {
+    let bnds: [|caller_ranges_forwarding|::EdgeTransferBinding; 2] = [
+        |caller_ranges_forwarding|::EdgeTransferBinding {
             is_registers: true,
             arg_vreg: 0u64,
             param_vreg: 1u64,
@@ -918,7 +966,7 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
             has_arg_range_at_pred: true,
             arg_range_at_pred: word
         },
-        |fwd|::EdgeTransferBinding {
+        |caller_ranges_forwarding|::EdgeTransferBinding {
             is_registers: true,
             arg_vreg: 2u64,
             param_vreg: 1u64,
@@ -929,25 +977,34 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
             arg_range_at_pred: wide
         }
     ];
-    mutable input_scratch: [|fwd|::ForwardingInput; 8];
-    assert_true(|fwd|::record_block_inputs(
+    mutable input_scratch: [|caller_ranges_forwarding|::ForwardingInput; 8];
+    assert_true(|caller_ranges_forwarding|::record_block_inputs(
         1u64,
         1u64,
         @blocks[..],
-        @vregs[..],
+        @virtual_registers[..],
         @inc_edges[..],
         @bnds[..],
         @mutable entries[..],
         @mutable edges[..],
         @mutable input_scratch[..],
         @mutable join_scratch[..],
-        @mutable st
-    ) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    let n_blk: u64 = |fwd|::forwarding_resolve(
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pa,
+        word,
+        1u64,
+        @in_a[..],
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    let n_blk: u64 = |caller_ranges_forwarding|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -959,30 +1016,48 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
         @mutable changes[..]
     );
     assert_true(n_blk == 3u64);
-    assert_true(|fwd|::param_eq(changes[2u64].parameter, pb) && |cr|::caller_range_eq(changes[2u64].range, byte_plus_one));
+    assert_true(|caller_ranges_forwarding|::param_eq(changes[2u64].parameter, pb) && |caller_ranges|::caller_range_eq(changes[2u64].range, byte_plus_one));
 
     // 3. Duplicate edge site or missing back edge invalidates block forwarding (fail-closed).
-    st = |fwd|::forwarding_state_empty();
-    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @dest_in[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    let dup_blk_in: [|fwd|::ForwardingInput; 2] = [
-        fwd_input_param(1u64, pa, word),
-        fwd_input_param(1u64, pa, word)
-    ];
-    assert_true(|fwd|::forwarding_record(
-        blk2_param,
+    forwarding_state = |caller_ranges_forwarding|::forwarding_state_empty();
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pb,
         word,
-        2u64,
-        @dup_blk_in[..],
+        1u64,
+        @destination_in[..],
         @mutable entries[..],
         @mutable edges[..],
         @mutable join_scratch[..],
-        @mutable st
-    ) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    let n_dup: u64 = |fwd|::forwarding_resolve(
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    let dup_block_in: [|caller_ranges_forwarding|::ForwardingInput; 2] = [
+        fwd_input_param(1u64, pa, word),
+        fwd_input_param(1u64, pa, word)
+    ];
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        blk2_parameter,
+        word,
+        2u64,
+        @dup_block_in[..],
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pa,
+        word,
+        1u64,
+        @in_a[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    let n_dup: u64 = |caller_ranges_forwarding|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -993,21 +1068,48 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
         @mutable in_child[..],
         @mutable changes[..]
     );
-    assert_true(n_dup == 1u64 && |fwd|::param_eq(changes[0u64].parameter, pa));
+    assert_true(n_dup == 1u64 && |caller_ranges_forwarding|::param_eq(changes[0u64].parameter, pa));
 
     // 4. Different slot or value cannot borrow a bound (`a_different_slot_or_value_cannot_borrow_a_bound`).
-    st = |fwd|::forwarding_state_empty();
-    let other_slot: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 1u64, 1u64, 64u64);
-    let other_val: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 0u64, 2u64, 64u64);
-    let in_b_slot: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, other_slot, word)];
-    let in_c_val: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, other_val, word)];
-    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @in_b_slot[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(pc, word, 1u64, @in_c_val[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    let n_iso: u64 = |fwd|::forwarding_resolve(
+    forwarding_state = |caller_ranges_forwarding|::forwarding_state_empty();
+    let other_slot: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(1u64, 1u64, 1u64, 64u64);
+    let other_value: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(1u64, 0u64, 2u64, 64u64);
+    let in_b_slot: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, other_slot, word)];
+    let in_c_value: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, other_value, word)];
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pa,
+        word,
+        1u64,
+        @in_a[..],
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pb,
+        word,
+        1u64,
+        @in_b_slot[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        pc,
+        word,
+        1u64,
+        @in_c_value[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    let n_iso: u64 = |caller_ranges_forwarding|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -1018,7 +1120,10 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
         @mutable in_child[..],
         @mutable changes[..]
     );
-    assert_true(n_iso == 1u64 && |fwd|::param_eq(changes[0u64].parameter, pa) && |cr|::caller_range_eq(changes[0u64].range, byte));
+    assert_true(n_iso == 1u64 && |caller_ranges_forwarding|::param_eq(changes[0u64].parameter, pa) && |caller_ranges|::caller_range_eq(
+        changes[0u64].range,
+        byte
+    ));
 }
 
 // Mirrors `forwarding.rs::tests`:
@@ -1029,45 +1134,81 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap
 {
-    let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
-    let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
+    let word: |caller_ranges|::CallerRange = u64_range(0u64, 18446744073709551615u64);
+    let byte: |caller_ranges|::CallerRange = u64_range(0u64, 255u64);
 
-    let ba: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 0u64, 6u64, 64u64);
-    let bb: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 1u64, 7u64, 64u64);
-    let bc: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 2u64, 8u64, 64u64);
-    let callee: |fwd|::ForwardingParameter = |fwd|::make_function_param(2u64, 0u64, 1u64, 64u64);
+    let ba: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_block_param(1u64, 2u64, 0u64, 6u64, 64u64);
+    let bb: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_block_param(1u64, 2u64, 1u64, 7u64, 64u64);
+    let bc: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_block_param(1u64, 2u64, 2u64, 8u64, 64u64);
+    let callee: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(2u64, 0u64, 1u64, 64u64);
 
-    mutable entries: [|fwd|::ForwardingEntry; 8];
-    mutable edges: [|fwd|::ForwardingEdge; 16];
-    mutable join_scratch: [|cr|::JoinSiteInput; 8];
+    mutable entries: [|caller_ranges_forwarding|::ForwardingEntry; 8];
+    mutable edges: [|caller_ranges_forwarding|::ForwardingEdge; 16];
+    mutable join_scratch: [|caller_ranges|::JoinSiteInput; 8];
     mutable ready: [u64; 8];
     mutable seen: [bool8; 8];
     mutable order: [u64; 8];
-    mutable dfs_stack: [|fwd|::DfsFrame; 32];
+    mutable dfs_stack: [|caller_ranges_forwarding|::DfsFrame; 32];
     mutable owner: [u64; 8];
     mutable group: [u64; 8];
     mutable in_parent: [u64; 16];
     mutable in_child: [u64; 16];
-    mutable changes: [|fwd|::ForwardingChange; 8];
+    mutable changes: [|caller_ranges_forwarding|::ForwardingChange; 8];
 
     // 1. Missing base case in predecessor cycle blocks downstream seeded cycle.
-    mutable st: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
-    let cyc_a: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, bb, word)];
-    let cyc_b: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, ba, word)];
-    let cyc_c: [|fwd|::ForwardingInput; 3] = [
+    mutable forwarding_state: |caller_ranges_forwarding|::ForwardingState = |caller_ranges_forwarding|::forwarding_state_empty();
+    let cyc_a: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, bb, word)];
+    let cyc_b: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, ba, word)];
+    let cyc_c: [|caller_ranges_forwarding|::ForwardingInput; 3] = [
         fwd_input_param(1u64, bb, word),
         fwd_input_param(2u64, bc, word),
         fwd_input_lit(3u64, byte)
     ];
-    let cyc_callee: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, bc, word)];
-    assert_true(|fwd|::forwarding_record(ba, word, 1u64, @cyc_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(bb, word, 1u64, @cyc_b[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(bc, word, 3u64, @cyc_c[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(callee, word, 1u64, @cyc_callee[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_resolve(
+    let cyc_callee: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, bc, word)];
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        ba,
+        word,
+        1u64,
+        @cyc_a[..],
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        bb,
+        word,
+        1u64,
+        @cyc_b[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        bc,
+        word,
+        3u64,
+        @cyc_c[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        callee,
+        word,
+        1u64,
+        @cyc_callee[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -1080,15 +1221,33 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     ) == 0u64);
 
     // 2. Recursive call cycle (block param <-> function param) is blocked.
-    st = |fwd|::forwarding_state_empty();
-    let rec_a: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, callee, word)];
-    let rec_callee: [|fwd|::ForwardingInput; 2] = [fwd_input_lit(1u64, byte), fwd_input_param(2u64, ba, word)];
-    assert_true(|fwd|::forwarding_record(ba, word, 1u64, @rec_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(callee, word, 2u64, @rec_callee[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_resolve(
+    forwarding_state = |caller_ranges_forwarding|::forwarding_state_empty();
+    let rec_a: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, callee, word)];
+    let rec_callee: [|caller_ranges_forwarding|::ForwardingInput; 2] = [fwd_input_lit(1u64, byte), fwd_input_param(2u64, ba, word)];
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        ba,
+        word,
+        1u64,
+        @rec_a[..],
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        callee,
+        word,
+        2u64,
+        @rec_callee[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -1101,23 +1260,59 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     ) == 0u64);
 
     // 3. Circular function-parameter proofs or missing inputs cannot bound a word.
-    let fa: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 0u64, 1u64, 64u64);
-    let fb: |fwd|::ForwardingParameter = |fwd|::make_function_param(2u64, 0u64, 1u64, 64u64);
-    let fc: |fwd|::ForwardingParameter = |fwd|::make_function_param(3u64, 0u64, 1u64, 64u64);
-    let fd: |fwd|::ForwardingParameter = |fwd|::make_function_param(4u64, 0u64, 1u64, 64u64);
-    st = |fwd|::forwarding_state_empty();
-    let circ_a: [|fwd|::ForwardingInput; 2] = [fwd_input_param(1u64, fb, word), fwd_input_lit(2u64, byte)];
-    let circ_b: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, fa, word)];
-    let circ_c: [|fwd|::ForwardingInput; 2] = [fwd_input_param(1u64, fb, word), fwd_input_missing()];
-    let circ_d: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, fc, word)];
-    assert_true(|fwd|::forwarding_record(fa, word, 2u64, @circ_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(fb, word, 1u64, @circ_b[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(fc, word, 2u64, @circ_c[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_record(fd, word, 1u64, @circ_d[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
-    assert_true(|fwd|::forwarding_resolve(
+    let fa: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(1u64, 0u64, 1u64, 64u64);
+    let fb: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(2u64, 0u64, 1u64, 64u64);
+    let fc: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(3u64, 0u64, 1u64, 64u64);
+    let fd: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(4u64, 0u64, 1u64, 64u64);
+    forwarding_state = |caller_ranges_forwarding|::forwarding_state_empty();
+    let circ_a: [|caller_ranges_forwarding|::ForwardingInput; 2] = [fwd_input_param(1u64, fb, word), fwd_input_lit(2u64, byte)];
+    let circ_b: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, fa, word)];
+    let circ_c: [|caller_ranges_forwarding|::ForwardingInput; 2] = [fwd_input_param(1u64, fb, word), fwd_input_missing()];
+    let circ_d: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_param(1u64, fc, word)];
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        fa,
+        word,
+        2u64,
+        @circ_a[..],
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        fb,
+        word,
+        1u64,
+        @circ_b[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        fc,
+        word,
+        2u64,
+        @circ_c[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        fd,
+        word,
+        1u64,
+        @circ_d[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+    assert_true(|caller_ranges_forwarding|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -1297,11 +1492,11 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
 
     machine slot_param(
         index: u64,
-        first_param: |fwd|::ForwardingParameter,
-        second_param: |fwd|::ForwardingParameter,
-        p2: |fwd|::ForwardingParameter
-    ) -> |fwd|::ForwardingParameter {
-        let outcome: |fwd|::ForwardingParameter = match index == 0u64 {
+        first_param: |caller_ranges_forwarding|::ForwardingParameter,
+        second_param: |caller_ranges_forwarding|::ForwardingParameter,
+        p2: |caller_ranges_forwarding|::ForwardingParameter
+    ) -> |caller_ranges_forwarding|::ForwardingParameter {
+        let outcome: |caller_ranges_forwarding|::ForwardingParameter = match index == 0u64 {
             true -> first_param,
             false ->
                 match index == 1u64 {
@@ -1324,10 +1519,10 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     }
 
     machine has_change(
-        chgs: @[|fwd|::ForwardingChange],
+        chgs: @[|caller_ranges_forwarding|::ForwardingChange],
         count: u64,
-        target: |fwd|::ForwardingParameter,
-        expected: |cr|::CallerRange,
+        target: |caller_ranges_forwarding|::ForwardingParameter,
+        expected: |caller_ranges|::CallerRange,
         index: u64
     ) -> bool8
         requires count <= chgs.length && index <= count
@@ -1336,7 +1531,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         let outcome: bool8 = match index >= count {
             true -> false,
             false ->
-                match |fwd|::param_eq(chgs[index].parameter, target) && |cr|::caller_range_eq(chgs[index].range, expected) {
+                match |caller_ranges_forwarding|::param_eq(chgs[index].parameter, target) && |caller_ranges|::caller_range_eq(chgs[index].range, expected) {
                     true -> true,
                     false -> has_change(chgs, count, target, expected, index + 1u64)
                 }
@@ -1346,22 +1541,22 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
 
     machine sweep_copies(
         copies: u64,
-        word: |cr|::CallerRange,
-        first_param: |fwd|::ForwardingParameter,
-        second_param: |fwd|::ForwardingParameter,
-        p2: |fwd|::ForwardingParameter,
-        ents: @mutable [|fwd|::ForwardingEntry],
-        es: @mutable [|fwd|::ForwardingEdge],
-        js: @mutable [|cr|::JoinSiteInput],
+        word: |caller_ranges|::CallerRange,
+        first_param: |caller_ranges_forwarding|::ForwardingParameter,
+        second_param: |caller_ranges_forwarding|::ForwardingParameter,
+        p2: |caller_ranges_forwarding|::ForwardingParameter,
+        ents: @mutable [|caller_ranges_forwarding|::ForwardingEntry],
+        es: @mutable [|caller_ranges_forwarding|::ForwardingEdge],
+        js: @mutable [|caller_ranges|::JoinSiteInput],
         rdy: @mutable [u64],
         vis: @mutable [bool8],
         ord: @mutable [u64],
-        stk: @mutable [|fwd|::DfsFrame],
+        stk: @mutable [|caller_ranges_forwarding|::DfsFrame],
         own: @mutable [u64],
         grp: @mutable [u64],
         ip: @mutable [u64],
         ic: @mutable [u64],
-        chgs: @mutable [|fwd|::ForwardingChange]
+        chgs: @mutable [|caller_ranges_forwarding|::ForwardingChange]
     )
         requires copies <= 525u64
         terminates by 525u64 - copies
@@ -1379,22 +1574,22 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     machine sweep_initial(
         copies: u64,
         initial: u64,
-        word: |cr|::CallerRange,
-        first_param: |fwd|::ForwardingParameter,
-        second_param: |fwd|::ForwardingParameter,
-        p2: |fwd|::ForwardingParameter,
-        ents: @mutable [|fwd|::ForwardingEntry],
-        es: @mutable [|fwd|::ForwardingEdge],
-        js: @mutable [|cr|::JoinSiteInput],
+        word: |caller_ranges|::CallerRange,
+        first_param: |caller_ranges_forwarding|::ForwardingParameter,
+        second_param: |caller_ranges_forwarding|::ForwardingParameter,
+        p2: |caller_ranges_forwarding|::ForwardingParameter,
+        ents: @mutable [|caller_ranges_forwarding|::ForwardingEntry],
+        es: @mutable [|caller_ranges_forwarding|::ForwardingEdge],
+        js: @mutable [|caller_ranges|::JoinSiteInput],
         rdy: @mutable [u64],
         vis: @mutable [bool8],
         ord: @mutable [u64],
-        stk: @mutable [|fwd|::DfsFrame],
+        stk: @mutable [|caller_ranges_forwarding|::DfsFrame],
         own: @mutable [u64],
         grp: @mutable [u64],
         ip: @mutable [u64],
         ic: @mutable [u64],
-        chgs: @mutable [|fwd|::ForwardingChange]
+        chgs: @mutable [|caller_ranges_forwarding|::ForwardingChange]
     )
         requires initial <= 8u64
         terminates by 8u64 - initial
@@ -1428,11 +1623,11 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
 
                 match first_value != 0u64 && second_value != 0u64 && r2 != 0u64 {
                     true -> {
-                        mutable gst: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
+                        mutable gst: |caller_ranges_forwarding|::ForwardingState = |caller_ranges_forwarding|::forwarding_state_empty();
                         record_one_slot(copies, initial, 2u64, word, first_param, second_param, p2, ents, es, js, @mutable gst);
                         record_one_slot(copies, initial, 1u64, word, first_param, second_param, p2, ents, es, js, @mutable gst);
                         record_one_slot(copies, initial, 0u64, word, first_param, second_param, p2, ents, es, js, @mutable gst);
-                        let nc: u64 = |fwd|::forwarding_resolve(ents, es, @mutable gst, rdy, vis, ord, stk, own, grp, ip, ic, chgs);
+                        let nc: u64 = |caller_ranges_forwarding|::forwarding_resolve(ents, es, @mutable gst, rdy, vis, ord, stk, own, grp, ip, ic, chgs);
                         assert_true(nc <= chgs.length);
                         assert_true(has_change(chgs, nc, first_param, u64_range(min_val_of_mask(first_value), max_val_of_mask(first_value)), 0u64));
                         assert_true(has_change(chgs, nc, second_param, u64_range(min_val_of_mask(second_value), max_val_of_mask(second_value)), 0u64));
@@ -1487,19 +1682,19 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         copies: u64,
         initial: u64,
         to: u64,
-        word: |cr|::CallerRange,
-        first_param: |fwd|::ForwardingParameter,
-        second_param: |fwd|::ForwardingParameter,
-        p2: |fwd|::ForwardingParameter,
-        ents: @mutable [|fwd|::ForwardingEntry],
-        es: @mutable [|fwd|::ForwardingEdge],
-        js: @mutable [|cr|::JoinSiteInput],
-        gst: @mutable |fwd|::ForwardingState
+        word: |caller_ranges|::CallerRange,
+        first_param: |caller_ranges_forwarding|::ForwardingParameter,
+        second_param: |caller_ranges_forwarding|::ForwardingParameter,
+        p2: |caller_ranges_forwarding|::ForwardingParameter,
+        ents: @mutable [|caller_ranges_forwarding|::ForwardingEntry],
+        es: @mutable [|caller_ranges_forwarding|::ForwardingEdge],
+        js: @mutable [|caller_ranges|::JoinSiteInput],
+        gst: @mutable |caller_ranges_forwarding|::ForwardingState
     )
         requires to < 3u64
         crashes? Trap
     {
-        mutable buffer: [|fwd|::ForwardingInput; 4];
+        mutable buffer: [|caller_ranges_forwarding|::ForwardingInput; 4];
         mutable length: u64 = 0u64;
         let bit_mask: u64 = 1u64 << to;
         match (initial & bit_mask) != 0u64 {
@@ -1534,8 +1729,8 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         let count: u64 = length;
         match count <= 4u64 {
             true -> {
-                let target: |fwd|::ForwardingParameter = slot_param(to, first_param, second_param, p2);
-                assert_true(|fwd|::forwarding_record(target, word, count, @buffer[0u64..count], ents, es, js, gst) == |fwd|::FWD_OK);
+                let target: |caller_ranges_forwarding|::ForwardingParameter = slot_param(to, first_param, second_param, p2);
+                assert_true(|caller_ranges_forwarding|::forwarding_record(target, word, count, @buffer[0u64..count], ents, es, js, gst) == |caller_ranges_forwarding|::FWD_OK);
             },
             false -> {}
         };
@@ -1548,8 +1743,8 @@ machine sg_op_spec(
     cls: u64,
     fixed_view: u64,
     early_clobber: bool8
-) -> |sci|::ConstraintOperandSpec {
-    |sci|::ConstraintOperandSpec {
+) -> |constraints_model|::ConstraintOperandSpec {
+    |constraints_model|::ConstraintOperandSpec {
         operand: index,
         access: access,
         class_id: cls,
@@ -1561,9 +1756,9 @@ machine sg_op_spec(
 
 machine sg_row1(
     key: u64,
-    first_arg: |sci|::ConstraintOperandSpec
-) -> |sgb|::SgConstraintRow {
-    mutable row: |sgb|::SgConstraintRow;
+    first_arg: |constraints_model|::ConstraintOperandSpec
+) -> |scalar_graph_builder|::SgConstraintRow {
+    mutable row: |scalar_graph_builder|::SgConstraintRow;
     row.key = key;
     row.op_count = 1u64;
     row.ops[0u64] = first_arg;
@@ -1572,10 +1767,10 @@ machine sg_row1(
 
 machine sg_row2(
     key: u64,
-    first_arg: |sci|::ConstraintOperandSpec,
-    second_arg: |sci|::ConstraintOperandSpec
-) -> |sgb|::SgConstraintRow {
-    mutable row: |sgb|::SgConstraintRow;
+    first_arg: |constraints_model|::ConstraintOperandSpec,
+    second_arg: |constraints_model|::ConstraintOperandSpec
+) -> |scalar_graph_builder|::SgConstraintRow {
+    mutable row: |scalar_graph_builder|::SgConstraintRow;
     row.key = key;
     row.op_count = 2u64;
     row.ops[0u64] = first_arg;
@@ -1585,11 +1780,11 @@ machine sg_row2(
 
 machine sg_row3(
     key: u64,
-    first_arg: |sci|::ConstraintOperandSpec,
-    second_arg: |sci|::ConstraintOperandSpec,
-    a2: |sci|::ConstraintOperandSpec
-) -> |sgb|::SgConstraintRow {
-    mutable row: |sgb|::SgConstraintRow;
+    first_arg: |constraints_model|::ConstraintOperandSpec,
+    second_arg: |constraints_model|::ConstraintOperandSpec,
+    a2: |constraints_model|::ConstraintOperandSpec
+) -> |scalar_graph_builder|::SgConstraintRow {
+    mutable row: |scalar_graph_builder|::SgConstraintRow;
     row.key = key;
     row.op_count = 3u64;
     row.ops[0u64] = first_arg;
@@ -1599,8 +1794,8 @@ machine sg_row3(
 }
 
 machine default_sg_keys(
-) -> |sgb|::SgKeys {
-    |sgb|::SgKeys {
+) -> |scalar_graph_builder|::SgKeys {
+    |scalar_graph_builder|::SgKeys {
         copy_i64: 1u64,
         copy_float64: 2u64,
         has_copy_float64: true,
@@ -1627,11 +1822,11 @@ machine default_sg_keys(
 }
 
 machine default_sg_config(
-    target: |tp|::NativeTarget
-) -> |sgb|::SgBuilderConfig {
-    |sgb|::SgBuilderConfig {
+    target: |target_profile|::NativeTarget
+) -> |scalar_graph_builder|::SgBuilderConfig {
+    |scalar_graph_builder|::SgBuilderConfig {
         target: target,
-        entry: |sgb|::InstalledEntry::None,
+        entry: |scalar_graph_builder|::InstalledEntry::None,
         gpr_class: 0u64,
         float64_class: 1u64,
         vec128_class: 2u64,
@@ -1640,79 +1835,79 @@ machine default_sg_config(
         exec_owner_class: 0u64,
         exec_owner_callee_saved: true,
         allow_vector128_copy: true,
-        aarch64_neon_baseline: target.architecture == |tp|::ARCH_AARCH64,
+        aarch64_neon_baseline: target.architecture == |target_profile|::ARCH_AARCH64,
         normalize_entry_integers: true,
         keys: default_sg_keys()
     }
 }
 
 machine build_default_sg_catalog(
-    out: @mutable [|sgb|::SgConstraintRow]
+    output: @mutable [|scalar_graph_builder|::SgConstraintRow]
 )
-    requires out.length >= 22u64
+    requires output.length >= 22u64
 {
-    let unit_value: u64 = |sci|::ACCESS_USE;
-    let depth: u64 = |sci|::ACCESS_DEF;
-    let nv: u64 = |sci|::NO_VIEW;
-    out[0u64] = sg_row2(1u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
-    out[1u64] = sg_row2(2u64, sg_op_spec(0u64, unit_value, 1u64, nv, false), sg_op_spec(1u64, depth, 1u64, nv, false));
-    out[2u64] = sg_row2(3u64, sg_op_spec(0u64, unit_value, 1u64, nv, false), sg_op_spec(1u64, depth, 2u64, nv, false));
-    out[3u64] = sg_row2(4u64, sg_op_spec(0u64, unit_value, 1u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
-    out[4u64] = sg_row2(5u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
-    out[5u64] = sg_row2(6u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
-    out[6u64] = sg_row1(7u64, sg_op_spec(0u64, depth, 0u64, nv, false));
-    out[7u64] = sg_row2(8u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, unit_value, 0u64, nv, false));
-    out[8u64] = sg_row1(9u64, sg_op_spec(0u64, depth, 0u64, nv, false));
-    out[9u64] = sg_row3(
+    let unit_value: u64 = |constraints_model|::ACCESS_USE;
+    let depth: u64 = |constraints_model|::ACCESS_DEF;
+    let nv: u64 = |constraints_model|::NO_VIEW;
+    output[0u64] = sg_row2(1u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
+    output[1u64] = sg_row2(2u64, sg_op_spec(0u64, unit_value, 1u64, nv, false), sg_op_spec(1u64, depth, 1u64, nv, false));
+    output[2u64] = sg_row2(3u64, sg_op_spec(0u64, unit_value, 1u64, nv, false), sg_op_spec(1u64, depth, 2u64, nv, false));
+    output[3u64] = sg_row2(4u64, sg_op_spec(0u64, unit_value, 1u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
+    output[4u64] = sg_row2(5u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
+    output[5u64] = sg_row2(6u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
+    output[6u64] = sg_row1(7u64, sg_op_spec(0u64, depth, 0u64, nv, false));
+    output[7u64] = sg_row2(8u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, unit_value, 0u64, nv, false));
+    output[8u64] = sg_row1(9u64, sg_op_spec(0u64, depth, 0u64, nv, false));
+    output[9u64] = sg_row3(
         10u64,
         sg_op_spec(0u64, unit_value, 0u64, nv, false),
         sg_op_spec(1u64, unit_value, 0u64, nv, false),
         sg_op_spec(2u64, depth, 0u64, nv, false)
     );
-    out[10u64] = sg_row3(
+    output[10u64] = sg_row3(
         11u64,
         sg_op_spec(0u64, unit_value, 0u64, nv, false),
         sg_op_spec(1u64, unit_value, 0u64, nv, false),
         sg_op_spec(2u64, depth, 0u64, nv, false)
     );
-    out[11u64] = sg_row3(
+    output[11u64] = sg_row3(
         12u64,
         sg_op_spec(0u64, unit_value, 0u64, nv, false),
         sg_op_spec(1u64, unit_value, 0u64, nv, false),
         sg_op_spec(2u64, depth, 0u64, nv, false)
     );
     // shift_i64 has pinned shift count in operand 1 (like x86 RCX = fixed_view 55)!
-    out[12u64] = sg_row3(
+    output[12u64] = sg_row3(
         13u64,
         sg_op_spec(0u64, unit_value, 0u64, nv, false),
         sg_op_spec(1u64, unit_value, 0u64, 55u64, false),
         sg_op_spec(2u64, depth, 0u64, nv, false)
     );
-    out[13u64] = sg_row1(14u64, sg_op_spec(0u64, depth, 0u64, nv, false));
-    out[14u64] = sg_row2(15u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
-    out[15u64] = sg_row2(16u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
+    output[13u64] = sg_row1(14u64, sg_op_spec(0u64, depth, 0u64, nv, false));
+    output[14u64] = sg_row2(15u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
+    output[15u64] = sg_row2(16u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
     // store64 with early-clobber scratch!
-    out[16u64] = sg_row2(17u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, true));
-    out[17u64] = sg_row3(
+    output[16u64] = sg_row2(17u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, true));
+    output[17u64] = sg_row3(
         18u64,
         sg_op_spec(0u64, unit_value, 0u64, nv, false),
         sg_op_spec(1u64, unit_value, 0u64, nv, false),
         sg_op_spec(2u64, depth, 0u64, nv, false)
     );
-    out[18u64] = sg_row2(21u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
+    output[18u64] = sg_row2(21u64, sg_op_spec(0u64, unit_value, 0u64, nv, false), sg_op_spec(1u64, depth, 0u64, nv, false));
     // AtomicFence (0 operands)
-    mutable fence_row: |sgb|::SgConstraintRow;
+    mutable fence_row: |scalar_graph_builder|::SgConstraintRow;
     fence_row.key = 22u64;
     fence_row.op_count = 0u64;
-    out[19u64] = fence_row;
-    out[20u64] = sg_row1(19u64, sg_op_spec(0u64, unit_value, 0u64, nv, false));
-    out[21u64] = sg_row1(20u64, sg_op_spec(0u64, unit_value, 0u64, nv, false));
+    output[19u64] = fence_row;
+    output[20u64] = sg_row1(19u64, sg_op_spec(0u64, unit_value, 0u64, nv, false));
+    output[21u64] = sg_row1(20u64, sg_op_spec(0u64, unit_value, 0u64, nv, false));
 }
 
 machine get_sg_reg(
-    registers: @[|sgb|::SgReg],
+    registers: @[|scalar_graph_builder|::SgReg],
     index: u64
-) -> |sgb|::SgReg
+) -> |scalar_graph_builder|::SgReg
     crashes? Trap
 {
     transition index < registers.length {
@@ -1724,13 +1919,13 @@ machine get_sg_reg(
 }
 
 machine get_sg_inst(
-    insts: @[|sgb|::SgInst],
+    instructions: @[|scalar_graph_builder|::SgInst],
     index: u64
-) -> |sgb|::SgInst
+) -> |scalar_graph_builder|::SgInst
     crashes? Trap
 {
-    transition index < insts.length {
-        true -> insts[index],
+    transition index < instructions.length {
+        true -> instructions[index],
         false -> {
             crash Trap;
         }
@@ -1741,62 +1936,66 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap
 {
-    mutable catalog: [|sgb|::SgConstraintRow; 24];
+    mutable catalog: [|scalar_graph_builder|::SgConstraintRow; 24];
     build_default_sg_catalog(@mutable catalog[..]);
 
-    mutable st: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
-    mutable registers: [|sgb|::SgReg; 64];
-    mutable insts: [|sgb|::SgInst; 64];
-    mutable calls: [|sgb|::SgCallRecord; 8];
-    mutable foreigns: [|sgb|::SgForeignRecord; 4];
-    mutable gpr_defs: [|sgb|::SgScalarDef; 16];
-    mutable f64_defs: [|sgb|::SgScalarDef; 16];
-    mutable wide_defs: [|sgb|::SgWideDef; 16];
-    mutable edge_works: [|sgb|::SgEdgeWork; 8];
+    mutable st: |scalar_graph_builder|::SgBuilderState = |scalar_graph_builder|::init_builder_state(default_sg_config(|target_profile|::target_linux_x64()));
+    mutable registers: [|scalar_graph_builder|::SgReg; 64];
+    mutable insts: [|scalar_graph_builder|::SgInst; 64];
+    mutable calls: [|scalar_graph_builder|::SgCallRecord; 8];
+    mutable foreigns: [|scalar_graph_builder|::SgForeignRecord; 4];
+    mutable gpr_defs: [|scalar_graph_builder|::SgScalarDef; 16];
+    mutable f64_defs: [|scalar_graph_builder|::SgScalarDef; 16];
+    mutable wide_defs: [|scalar_graph_builder|::SgWideDef; 16];
+    mutable edge_works: [|scalar_graph_builder|::SgEdgeWork; 8];
 
     // 1. ValueDefinitionTable: first-definition-wins!
-    assert_true(|sgb|::push_scalar_def(@mutable gpr_defs[..], 3u64, 10u64, 1u64, |sgb|::SCALAR_TYPE_U64));
-    assert_true(|sgb|::push_scalar_def(@mutable gpr_defs[..], 3u64, 99u64, 2u64, |sgb|::SCALAR_TYPE_U64));
-    let d3: |sgb|::SgScalarDef = |sgb|::get_scalar_def(@gpr_defs[..], 3u64);
+    assert_true(|scalar_graph_builder|::push_scalar_def(@mutable gpr_defs[..], 3u64, 10u64, 1u64, |scalar_graph_builder|::SCALAR_TYPE_U64));
+    assert_true(|scalar_graph_builder|::push_scalar_def(@mutable gpr_defs[..], 3u64, 99u64, 2u64, |scalar_graph_builder|::SCALAR_TYPE_U64));
+    let d3: |scalar_graph_builder|::SgScalarDef = |scalar_graph_builder|::get_scalar_def(@gpr_defs[..], 3u64);
     assert_true(d3.present && d3.reg_id == 10u64 && d3.def_site == 1u64);
-    assert_true(|sgb|::push_wide_def(@mutable wide_defs[..], 4u64, 7u64, 3u64, 128u64));
-    assert_true(|sgb|::push_wide_def(@mutable wide_defs[..], 4u64, 88u64, 4u64, 128u64));
-    assert_true(|sgb|::get_wide_def(@wide_defs[..], 4u64).slot_id == 7u64);
+    assert_true(|scalar_graph_builder|::push_wide_def(@mutable wide_defs[..], 4u64, 7u64, 3u64, 128u64));
+    assert_true(|scalar_graph_builder|::push_wide_def(@mutable wide_defs[..], 4u64, 88u64, 4u64, 128u64));
+    assert_true(|scalar_graph_builder|::get_wide_def(@wide_defs[..], 4u64).slot_id == 7u64);
 
     // 2. crash_form + max_add_shifted_left + edge_work_at.
-    let cf_norm: |sgb|::SgCrashForm = |sgb|::crash_form(st.cfg);
+    let cf_norm: |scalar_graph_builder|::SgCrashForm = |scalar_graph_builder|::crash_form(st.cfg);
     assert_true(cf_norm.ok && cf_norm.key == 19u64);
-    mutable priv_cfg: |sgb|::SgBuilderConfig = st.cfg;
-    priv_cfg.entry = |sgb|::InstalledEntry::Installed { target: st.cfg.target };
-    let cf_priv: |sgb|::SgCrashForm = |sgb|::crash_form(priv_cfg);
+    mutable priv_cfg: |scalar_graph_builder|::SgBuilderConfig = st.cfg;
+    priv_cfg.entry = |scalar_graph_builder|::InstalledEntry::Installed { target: st.cfg.target };
+    let cf_priv: |scalar_graph_builder|::SgCrashForm = |scalar_graph_builder|::crash_form(priv_cfg);
     assert_true(cf_priv.ok && cf_priv.key == 20u64);
-    mutable foreign_target: |tp|::NativeTarget = st.cfg.target;
+    mutable foreign_target: |target_profile|::NativeTarget = st.cfg.target;
     foreign_target.pointer_alignment = 4;
-    priv_cfg.entry = |sgb|::InstalledEntry::Installed { target: foreign_target };
-    assert_true(!|sgb|::crash_form(priv_cfg).ok);
-    assert_true(|sgb|::max_add_shifted_left(|tp|::target_linux_x64()) == 3u8 && |sgb|::max_add_shifted_left(|tp|::target_linux_arm64()) == 63u8
-        && |sgb|::max_add_shifted_left(|tp|::target_linux_riscv64()) == 0u8);
-    let ew0: u64 = |sgb|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
-    let ew0_again: u64 = |sgb|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
+    priv_cfg.entry = |scalar_graph_builder|::InstalledEntry::Installed { target: foreign_target };
+    assert_true(!|scalar_graph_builder|::crash_form(priv_cfg).ok);
+    assert_true(|scalar_graph_builder|::max_add_shifted_left(|target_profile|::target_linux_x64()) == 3u8 && |scalar_graph_builder|::max_add_shifted_left(|target_profile|::target_linux_arm64()) == 63u8
+        && |scalar_graph_builder|::max_add_shifted_left(|target_profile|::target_linux_riscv64()) == 0u8);
+    let ew0: u64 = |scalar_graph_builder|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
+    let ew0_again: u64 = |scalar_graph_builder|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
     assert_true(ew0 == 0u64 && ew0_again == 0u64 && st.edge_work_len == 1u64);
 
     // 3. BlockAddressTable CSE: hits within same block, clears on block switch and on AtomicFence!
     st.has_open_block = true;
     st.open_block_id = 1u64;
-    |sgb|::record_scaled_index(@mutable st, 0u64, 8u64, 5u64);
-    |sgb|::record_indexed_address(@mutable st, 1u64, 5u64, 6u64);
-    |sgb|::record_scaled_address(@mutable st, 1u64, 0u64, 8u64, 7u64);
-    |sgb|::record_offset_address(@mutable st, 1u64, 16u64, 8u64);
-    assert_true(|sgb|::lookup_scaled_index(@mutable st, 0u64, 8u64).found && |sgb|::lookup_scaled_index(@mutable st, 0u64, 8u64).reg_id == 5u64);
-    assert_true(|sgb|::lookup_indexed_address(@mutable st, 1u64, 5u64).reg_id == 6u64);
-    assert_true(|sgb|::lookup_scaled_address(@mutable st, 1u64, 0u64, 8u64).reg_id == 7u64);
-    assert_true(|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).reg_id == 8u64);
+    |scalar_graph_builder|::record_scaled_index(@mutable st, 0u64, 8u64, 5u64);
+    |scalar_graph_builder|::record_indexed_address(@mutable st, 1u64, 5u64, 6u64);
+    |scalar_graph_builder|::record_scaled_address(@mutable st, 1u64, 0u64, 8u64, 7u64);
+    |scalar_graph_builder|::record_offset_address(@mutable st, 1u64, 16u64, 8u64);
+    assert_true(|scalar_graph_builder|::lookup_scaled_index(@mutable st, 0u64, 8u64).found && |scalar_graph_builder|::lookup_scaled_index(
+        @mutable st,
+        0u64,
+        8u64
+    ).reg_id == 5u64);
+    assert_true(|scalar_graph_builder|::lookup_indexed_address(@mutable st, 1u64, 5u64).reg_id == 6u64);
+    assert_true(|scalar_graph_builder|::lookup_scaled_address(@mutable st, 1u64, 0u64, 8u64).reg_id == 7u64);
+    assert_true(|scalar_graph_builder|::lookup_offset_address(@mutable st, 1u64, 16u64).reg_id == 8u64);
     st.open_block_id = 2u64;
-    assert_true(!|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).found);
-    |sgb|::record_offset_address(@mutable st, 1u64, 16u64, 9u64);
-    assert_true(|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).reg_id == 9u64);
+    assert_true(!|scalar_graph_builder|::lookup_offset_address(@mutable st, 1u64, 16u64).found);
+    |scalar_graph_builder|::record_offset_address(@mutable st, 1u64, 16u64, 9u64);
+    assert_true(|scalar_graph_builder|::lookup_offset_address(@mutable st, 1u64, 16u64).reg_id == 9u64);
     let empty_ops: [u64; 0] = [];
-    assert_true(|sgb|::builder_emit(
+    assert_true(|scalar_graph_builder|::builder_emit(
         @mutable st,
         @mutable registers[..],
         @mutable insts[..],
@@ -1804,23 +2003,23 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         @calls[..],
         0u64,
         @foreigns[0u64..0u64],
-        |sgb|::SgInstKind::AtomicFence,
+        |scalar_graph_builder|::SgInstKind::AtomicFence,
         22u64,
         @empty_ops[..],
         0u64,
         0u64,
-        |sgb|::empty_provenance()
+        |scalar_graph_builder|::empty_provenance()
     ));
-    assert_true(!|sgb|::lookup_offset_address(@mutable st, 1u64, 16u64).found);
+    assert_true(!|scalar_graph_builder|::lookup_offset_address(@mutable st, 1u64, 16u64).found);
 
     // 4. ValueSequence: constant + word_unary (ShiftLeftI64Immediate -> extend_integer_word)
     //    + word_binary (WrappingShiftRightU64 -> shift_i64 with pinned op1 -> auto-copies InstructionResult input!)
     //    + compare (only first inst carries work settlement!).
-    mutable p_work: |sgb|::SgProvenance = |sgb|::value_provenance(10u64);
+    mutable p_work: |scalar_graph_builder|::SgProvenance = |scalar_graph_builder|::value_provenance(10u64);
     p_work.work_count = 1u64;
     p_work.works[0u64] = 999u64;
-    mutable seq: |sgb|::ValueSequence = |sgb|::ValueSequence { value_id: 10u64, def_site: 5u64, prov: p_work };
-    let r_c1: u64 = |sgb|::seq_constant(
+    mutable seq: |scalar_graph_builder|::ValueSequence = |scalar_graph_builder|::ValueSequence { value_id: 10u64, def_site: 5u64, prov: p_work };
+    let r_c1: u64 = |scalar_graph_builder|::seq_constant(
         @mutable seq,
         @mutable st,
         @mutable registers[..],
@@ -1831,7 +2030,7 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         @foreigns[0u64..0u64],
         42u64
     );
-    let r_sh: u64 = |sgb|::seq_word_unary(
+    let r_sh: u64 = |scalar_graph_builder|::seq_word_unary(
         @mutable seq,
         @mutable st,
         @mutable registers[..],
@@ -1840,7 +2039,7 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         @calls[..],
         0u64,
         @foreigns[0u64..0u64],
-        |sgb|::SgInstKind::ShiftLeftI64Immediate,
+        |scalar_graph_builder|::SgInstKind::ShiftLeftI64Immediate,
         r_c1,
         2u64
     );
@@ -1850,7 +2049,7 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
 
     // WrappingShiftRightU64 has fixed_view=55 on op1 -> emit_integer inserts CopyI64 for r_c1 before shift!
     let pre_shift_inst: u64 = st.inst_len;
-    let r_shr: u64 = |sgb|::seq_word_binary(
+    let r_shr: u64 = |scalar_graph_builder|::seq_word_binary(
         @mutable seq,
         @mutable st,
         @mutable registers[..],
@@ -1859,7 +2058,7 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         @calls[..],
         0u64,
         @foreigns[0u64..0u64],
-        |sgb|::SgInstKind::WrappingShiftRightU64,
+        |scalar_graph_builder|::SgInstKind::WrappingShiftRightU64,
         r_sh,
         r_c1
     );
@@ -1875,7 +2074,7 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         }
     };
 
-    let r_cmp: u64 = |sgb|::seq_compare(
+    let r_cmp: u64 = |scalar_graph_builder|::seq_compare(
         @mutable seq,
         @mutable st,
         @mutable registers[..],
@@ -1887,12 +2086,12 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         r_sh,
         r_shr
     );
-    assert_true(get_sg_reg(@registers[..], r_cmp).scalar_type == |sgb|::SCALAR_TYPE_BOOL);
+    assert_true(get_sg_reg(@registers[..], r_cmp).scalar_type == |scalar_graph_builder|::SCALAR_TYPE_BOOL);
 
     // 5. Store64 attaches early-clobber scratch via |sci|::build_store_registers.
     let s_ops: [u64; 1] = [r_c1];
     let s_id: u64 = st.inst_len;
-    assert_true(|sgb|::builder_emit(
+    assert_true(|scalar_graph_builder|::builder_emit(
         @mutable st,
         @mutable registers[..],
         @mutable insts[..],
@@ -1900,22 +2099,28 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         @calls[..],
         0u64,
         @foreigns[0u64..0u64],
-        |sgb|::SgInstKind::Store64,
+        |scalar_graph_builder|::SgInstKind::Store64,
         17u64,
         @s_ops[..],
         0u64,
         0u64,
-        |sgb|::empty_provenance()
+        |scalar_graph_builder|::empty_provenance()
     ));
-    let s_inst: |sgb|::SgInst = get_sg_inst(@insts[..], s_id);
+    let s_inst: |scalar_graph_builder|::SgInst = get_sg_inst(@insts[..], s_id);
     assert_true(s_inst.operand_count == 2u64 && s_inst.operands[1u64].early_clobber);
 
     // 6. Suspension-crossing DirectCall inserts ActivationOwner right after leading Use operands!
     let call_id: u64 = st.inst_len;
-    calls[0u64] = |sgb|::SgCallRecord { instruction_id: call_id, has_suspension_crossing: true };
-    let r_call_res: u64 = |sgb|::alloc_result_register(@mutable st, @mutable registers[..], 11u64, 6u64, |sgb|::SCALAR_TYPE_U64);
+    calls[0u64] = |scalar_graph_builder|::SgCallRecord { instruction_id: call_id, has_suspension_crossing: true };
+    let r_call_res: u64 = |scalar_graph_builder|::alloc_result_register(
+        @mutable st,
+        @mutable registers[..],
+        11u64,
+        6u64,
+        |scalar_graph_builder|::SCALAR_TYPE_U64
+    );
     let call_ops: [u64; 2] = [r_c1, r_call_res];
-    assert_true(|sgb|::builder_emit(
+    assert_true(|scalar_graph_builder|::builder_emit(
         @mutable st,
         @mutable registers[..],
         @mutable insts[..],
@@ -1923,22 +2128,22 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         @calls[..],
         1u64,
         @foreigns[0u64..0u64],
-        |sgb|::SgInstKind::DirectCall,
+        |scalar_graph_builder|::SgInstKind::DirectCall,
         21u64,
         @call_ops[..],
         0u64,
         0u64,
-        |sgb|::empty_provenance()
+        |scalar_graph_builder|::empty_provenance()
     ));
-    let c_inst: |sgb|::SgInst = get_sg_inst(@insts[..], call_id);
+    let c_inst: |scalar_graph_builder|::SgInst = get_sg_inst(@insts[..], call_id);
     assert_true(st.has_activation_owner && c_inst.operand_count == 3u64);
     assert_true(c_inst.operands[1u64].vreg == st.activation_owner_reg && c_inst.operands[1u64].fixed_view == 77u64);
     assert_true(c_inst.operands[2u64].vreg == r_call_res && get_sg_reg(@registers[..], r_call_res).origin_inst == call_id);
 
     // 7. emit_integer rejects ActivationOwner passed to a pinned fixed-view input (fail-closed!).
-    mutable bad_st: |sgb|::SgBuilderState = st;
+    mutable bad_st: |scalar_graph_builder|::SgBuilderState = st;
     let bad_shift_ops: [u64; 3] = [r_sh, st.activation_owner_reg, r_c1];
-    assert_true(!|sgb|::builder_emit_integer(
+    assert_true(!|scalar_graph_builder|::builder_emit_integer(
         @mutable bad_st,
         @mutable registers[..],
         @mutable insts[..],
@@ -1946,19 +2151,19 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
         @calls[..],
         0u64,
         @foreigns[0u64..0u64],
-        |sgb|::SgInstKind::WrappingShiftRightU64,
+        |scalar_graph_builder|::SgInstKind::WrappingShiftRightU64,
         13u64,
         @bad_shift_ops[..],
         0u64,
         0u64,
-        |sgb|::empty_provenance()
+        |scalar_graph_builder|::empty_provenance()
     ));
-    assert_true(bad_st.error_code == |sgb|::SG_ERR_CUSTODY);
+    assert_true(bad_st.error_code == |scalar_graph_builder|::SG_ERR_CUSTODY);
 
     // 8. resolve_or_materialize_gpr materializes Float64 def into GPR via IncomingFloatTransfer!
-    assert_true(|sgb|::push_scalar_def(@mutable f64_defs[..], 5u64, r_c1, 9u64, |sgb|::SCALAR_TYPE_F64));
+    assert_true(|scalar_graph_builder|::push_scalar_def(@mutable f64_defs[..], 5u64, r_c1, 9u64, |scalar_graph_builder|::SCALAR_TYPE_F64));
     let mat_id: u64 = st.inst_len;
-    let mat: |sgb|::SgScalarDef = |sgb|::resolve_or_materialize_gpr(
+    let mat: |scalar_graph_builder|::SgScalarDef = |scalar_graph_builder|::resolve_or_materialize_gpr(
         @mutable st,
         @mutable registers[..],
         @mutable insts[..],
@@ -1977,26 +2182,26 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap
 {
-    mutable catalog: [|sgb|::SgConstraintRow; 24];
+    mutable catalog: [|scalar_graph_builder|::SgConstraintRow; 24];
     build_default_sg_catalog(@mutable catalog[..]);
 
     // 1. collect_remainder_masks & block_containing_operation.
-    let src_ops: [|sgb|::SgSourceConstOp; 3] = [
-        |sgb|::SgSourceConstOp {
+    let src_ops: [|scalar_graph_builder|::SgSourceConstOp; 3] = [
+        |scalar_graph_builder|::SgSourceConstOp {
             block_id: 1u64,
             op_id: 100u64,
             is_unsigned_const: true,
             value_id: 1u64,
             divisor: 16u64
         },
-        |sgb|::SgSourceConstOp {
+        |scalar_graph_builder|::SgSourceConstOp {
             block_id: 1u64,
             op_id: 101u64,
             is_unsigned_const: true,
             value_id: 2u64,
             divisor: 12u64
         },
-        |sgb|::SgSourceConstOp {
+        |scalar_graph_builder|::SgSourceConstOp {
             block_id: 2u64,
             op_id: 102u64,
             is_unsigned_const: true,
@@ -2004,55 +2209,61 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             divisor: 64u64
         }
     ];
-    mutable masks: [|sgb|::RemainderMaskEntry; 4];
-    let n_masks: u64 = |sgb|::collect_remainder_masks(true, @src_ops[..], @mutable masks[..]);
+    mutable masks: [|scalar_graph_builder|::RemainderMaskEntry; 4];
+    let n_masks: u64 = |scalar_graph_builder|::collect_remainder_masks(true, @src_ops[..], @mutable masks[..]);
     assert_true(n_masks == 2u64 && masks[0u64].value_id == 1u64 && masks[0u64].mask == 15u64 && masks[1u64].mask == 63u64);
-    let blk_hit: |sgb|::SgLookupReg = |sgb|::block_containing_operation(@src_ops[..], 102u64);
+    let blk_hit: |scalar_graph_builder|::SgLookupReg = |scalar_graph_builder|::block_containing_operation(@src_ops[..], 102u64);
     assert_true(blk_hit.found && blk_hit.reg_id == 2u64);
 
     // 2. Hardware Syscall entry (rcx + r11 from target views, rsp via FrameAddress(ActivationBase)).
-    let views: [|sci|::RegViewBinding; 5] = [
-        |sci|::RegViewBinding { register_id: |sci|::REG_X86_RCX, fixed_view: 30u64 },
-        |sci|::RegViewBinding { register_id: |sci|::REG_X86_R11, fixed_view: 40u64 },
-        |sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 },
-        |sci|::RegViewBinding { register_id: 2u64, fixed_view: 20u64 },
-        |sci|::RegViewBinding { register_id: 3u64, fixed_view: 31u64 }
+    let views: [|constraints_model|::RegViewBinding; 5] = [
+        |constraints_model|::RegViewBinding {
+            register_id: |constraints_model|::REG_X86_RCX,
+            fixed_view: 30u64
+        },
+        |constraints_model|::RegViewBinding {
+            register_id: |constraints_model|::REG_X86_R11,
+            fixed_view: 40u64
+        },
+        |constraints_model|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 },
+        |constraints_model|::RegViewBinding { register_id: 2u64, fixed_view: 20u64 },
+        |constraints_model|::RegViewBinding { register_id: 3u64, fixed_view: 31u64 }
     ];
-    let ambiguous: [|sci|::RegViewBinding; 2] = [views[0], views[0]];
-    assert_true(|sci|::fixed_register_view(@ambiguous[..], |sci|::REG_X86_RCX) == |sci|::NO_VIEW);
-    let syscall_params: [|sgb|::SgEntryParamSpec; 3] = [
-        |sgb|::SgEntryParamSpec {
+    let ambiguous: [|constraints_model|::RegViewBinding; 2] = [views[0], views[0]];
+    assert_true(|constraints_model|::fixed_register_view(@ambiguous[..], |constraints_model|::REG_X86_RCX) == |constraints_model|::NO_VIEW);
+    let syscall_params: [|scalar_graph_builder|::SgEntryParamSpec; 3] = [
+        |scalar_graph_builder|::SgEntryParamSpec {
             value_id: 0u64,
             def_site: 1u64,
-            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_U64,
             is_required: true,
             is_wide: false,
             is_stack: false,
             is_single_reg_zero: true,
             shape_matches: true,
-            register_id: |sci|::REG_X86_RCX,
+            register_id: |constraints_model|::REG_X86_RCX,
             is_entry_vec_only: false,
             is_plan_float64: false,
             needs_carrier_norm: false
         },
-        |sgb|::SgEntryParamSpec {
+        |scalar_graph_builder|::SgEntryParamSpec {
             value_id: 1u64,
             def_site: 2u64,
-            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_U64,
             is_required: true,
             is_wide: false,
             is_stack: false,
             is_single_reg_zero: true,
             shape_matches: true,
-            register_id: |sci|::REG_X86_R11,
+            register_id: |constraints_model|::REG_X86_R11,
             is_entry_vec_only: false,
             is_plan_float64: false,
             needs_carrier_norm: false
         },
-        |sgb|::SgEntryParamSpec {
+        |scalar_graph_builder|::SgEntryParamSpec {
             value_id: 2u64,
             def_site: 3u64,
-            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_U64,
             is_required: true,
             is_wide: false,
             is_stack: false,
@@ -2064,19 +2275,19 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             needs_carrier_norm: false
         }
     ];
-    mutable st_sys: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
-    mutable registers: [|sgb|::SgReg; 32];
-    mutable insts: [|sgb|::SgInst; 32];
-    mutable calls: [|sgb|::SgCallRecord; 4];
-    mutable foreigns: [|sgb|::SgForeignRecord; 2];
-    mutable gpr_defs: [|sgb|::SgScalarDef; 16];
-    mutable f64_defs: [|sgb|::SgScalarDef; 16];
-    mutable wide_defs: [|sgb|::SgWideDef; 16];
-    mutable live_floats: [|sgb|::SgLiveFloatEntry; 8];
+    mutable st_sys: |scalar_graph_builder|::SgBuilderState = |scalar_graph_builder|::init_builder_state(default_sg_config(|target_profile|::target_linux_x64()));
+    mutable registers: [|scalar_graph_builder|::SgReg; 32];
+    mutable insts: [|scalar_graph_builder|::SgInst; 32];
+    mutable calls: [|scalar_graph_builder|::SgCallRecord; 4];
+    mutable foreigns: [|scalar_graph_builder|::SgForeignRecord; 2];
+    mutable gpr_defs: [|scalar_graph_builder|::SgScalarDef; 16];
+    mutable f64_defs: [|scalar_graph_builder|::SgScalarDef; 16];
+    mutable wide_defs: [|scalar_graph_builder|::SgWideDef; 16];
+    mutable live_floats: [|scalar_graph_builder|::SgLiveFloatEntry; 8];
 
-    assert_true(|sgb|::select_entry_parameters(
+    assert_true(|scalar_graph_builder|::select_entry_parameters(
         @mutable st_sys,
-        |sgb|::HW_KIND_SYSCALL,
+        |scalar_graph_builder|::HW_KIND_SYSCALL,
         @syscall_params[..],
         @views[..],
         @mutable registers[..],
@@ -2093,23 +2304,27 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     assert_true(registers[0].param_index == 0 && registers[1].param_index == 1);
     assert_true(st_sys.inst_len == 3u64 && insts[0u64].key == 1u64 && insts[1u64].key == 1u64 && insts[2u64].key == 14u64);
     match insts[2u64].kind {
-        |sgb|::SgInstKind::FrameAddress { slot } -> {
-            let selected: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_FRAME_ADDRESS, slot: slot, .. };
-            let access: |ii|::InstructionSlotRef = |ii|::slot_ref(selected);
-            assert_true(access.kind == |ii|::SLOT_REF_FRAME && access.frame_access.slot.kind == |ii|::FRAME_SLOT_ACTIVATION_BASE);
-            assert_true(|ii|::valid_frame_access(access.frame_access));
+        |scalar_graph_builder|::SgInstKind::FrameAddress { slot } -> {
+            let selected: |instruction_introspection|::SelectedInstructionKindDesc = |instruction_introspection|::SelectedInstructionKindDesc {
+                tag: |instruction_introspection|::SIK_FRAME_ADDRESS,
+                slot: slot,
+                ..
+            };
+            let access: |instruction_introspection|::InstructionSlotRef = |instruction_introspection|::slot_ref(selected);
+            assert_true(access.kind == |instruction_introspection|::SLOT_REF_FRAME && access.frame_access.slot.kind == |instruction_introspection|::FRAME_SLOT_ACTIVATION_BASE);
+            assert_true(|instruction_introspection|::valid_frame_access(access.frame_access));
         },
         _ -> {
             crash Trap;
         }
     };
-    assert_true(|sgb|::get_scalar_def(@gpr_defs[..], 0u64).present && |sgb|::get_scalar_def(@gpr_defs[..], 2u64).present);
+    assert_true(|scalar_graph_builder|::get_scalar_def(@gpr_defs[..], 0u64).present && |scalar_graph_builder|::get_scalar_def(@gpr_defs[..], 2u64).present);
 
     // Missing required views fail before any copy, even after a successful binding.
-    mutable missing: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
-    assert_true(!|sgb|::select_entry_parameters(
+    mutable missing: |scalar_graph_builder|::SgBuilderState = |scalar_graph_builder|::init_builder_state(default_sg_config(|target_profile|::target_linux_x64()));
+    assert_true(!|scalar_graph_builder|::select_entry_parameters(
         @mutable missing,
-        |sgb|::HW_KIND_SYSCALL,
+        |scalar_graph_builder|::HW_KIND_SYSCALL,
         @syscall_params[..],
         @views[..1],
         @mutable registers[..],
@@ -2124,8 +2339,8 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     ));
     assert_true(missing.inst_len == 0);
     // An unrecognized entry kind must never be treated as a syscall.
-    mutable unknown: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
-    assert_true(!|sgb|::select_entry_parameters(
+    mutable unknown: |scalar_graph_builder|::SgBuilderState = |scalar_graph_builder|::init_builder_state(default_sg_config(|target_profile|::target_linux_x64()));
+    assert_true(!|scalar_graph_builder|::select_entry_parameters(
         @mutable unknown,
         99,
         @syscall_params[..0],
@@ -2142,10 +2357,10 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     ));
 
     // Non-x86_64 hardware entry fails closed.
-    mutable st_arm_hw: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_arm64()));
-    assert_true(!|sgb|::select_entry_parameters(
+    mutable st_arm_hw: |scalar_graph_builder|::SgBuilderState = |scalar_graph_builder|::init_builder_state(default_sg_config(|target_profile|::target_linux_arm64()));
+    assert_true(!|scalar_graph_builder|::select_entry_parameters(
         @mutable st_arm_hw,
-        |sgb|::HW_KIND_SYSCALL,
+        |scalar_graph_builder|::HW_KIND_SYSCALL,
         @syscall_params[..],
         @views[..],
         @mutable registers[..],
@@ -2160,15 +2375,15 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     ));
 
     // 3. Normal ABI entry: Vec128 bridge + CopyFloat64 + IntegerCarrierTransfer, plus block params (wide/f64/gpr) & elision provenance.
-    mutable st_abi: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_arm64()));
-    mutable gpr_defs2: [|sgb|::SgScalarDef; 16];
-    mutable f64_defs2: [|sgb|::SgScalarDef; 16];
-    mutable wide_defs2: [|sgb|::SgWideDef; 16];
-    let abi_params: [|sgb|::SgEntryParamSpec; 3] = [
-        |sgb|::SgEntryParamSpec {
+    mutable st_abi: |scalar_graph_builder|::SgBuilderState = |scalar_graph_builder|::init_builder_state(default_sg_config(|target_profile|::target_linux_arm64()));
+    mutable gpr_defs2: [|scalar_graph_builder|::SgScalarDef; 16];
+    mutable f64_defs2: [|scalar_graph_builder|::SgScalarDef; 16];
+    mutable wide_defs2: [|scalar_graph_builder|::SgWideDef; 16];
+    let abi_params: [|scalar_graph_builder|::SgEntryParamSpec; 3] = [
+        |scalar_graph_builder|::SgEntryParamSpec {
             value_id: 0u64,
             def_site: 1u64,
-            scalar_type: |sgb|::SCALAR_TYPE_F64,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_F64,
             is_required: true,
             is_wide: false,
             is_stack: false,
@@ -2179,10 +2394,10 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             is_plan_float64: false,
             needs_carrier_norm: false
         },
-        |sgb|::SgEntryParamSpec {
+        |scalar_graph_builder|::SgEntryParamSpec {
             value_id: 1u64,
             def_site: 2u64,
-            scalar_type: |sgb|::SCALAR_TYPE_F64,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_F64,
             is_required: true,
             is_wide: false,
             is_stack: false,
@@ -2193,10 +2408,10 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             is_plan_float64: true,
             needs_carrier_norm: false
         },
-        |sgb|::SgEntryParamSpec {
+        |scalar_graph_builder|::SgEntryParamSpec {
             value_id: 2u64,
             def_site: 3u64,
-            scalar_type: |sgb|::SCALAR_TYPE_SUB_INT,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_SUB_INT,
             is_required: true,
             is_wide: false,
             is_stack: false,
@@ -2208,9 +2423,9 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             needs_carrier_norm: true
         }
     ];
-    assert_true(|sgb|::select_entry_parameters(
+    assert_true(|scalar_graph_builder|::select_entry_parameters(
         @mutable st_abi,
-        |sgb|::HW_KIND_NONE,
+        |scalar_graph_builder|::HW_KIND_NONE,
         @abi_params[..],
         @views[..],
         @mutable registers[..],
@@ -2225,45 +2440,45 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     ));
     assert_true(registers[0].entry_fixed_view == 10 && registers[1].entry_fixed_view == 20 && registers[2].entry_fixed_view == 31);
     assert_true(st_abi.live_float_len == 1u64 && insts[0u64].key == 3u64);
-    assert_true(|sgb|::get_scalar_def(@f64_defs2[..], 1u64).present && insts[1u64].key == 2u64);
-    assert_true(|sgb|::get_scalar_def(@gpr_defs2[..], 2u64).present && insts[2u64].key == 5u64);
+    assert_true(|scalar_graph_builder|::get_scalar_def(@f64_defs2[..], 1u64).present && insts[1u64].key == 2u64);
+    assert_true(|scalar_graph_builder|::get_scalar_def(@gpr_defs2[..], 2u64).present && insts[2u64].key == 5u64);
 
-    let blk_params: [|sgb|::SgBlockParamSpec; 3] = [
-        |sgb|::SgBlockParamSpec {
+    let blk_params: [|scalar_graph_builder|::SgBlockParamSpec; 3] = [
+        |scalar_graph_builder|::SgBlockParamSpec {
             block_id: 1u64,
             param_index: 0u64,
             value_id: 3u64,
             def_site: 10u64,
-            scalar_type: |sgb|::SCALAR_TYPE_WIDE,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_WIDE,
             wide_bit_width: 128u64,
             wide_slot_id: 4u64,
             is_required: true,
             is_plan_float64: false
         },
-        |sgb|::SgBlockParamSpec {
+        |scalar_graph_builder|::SgBlockParamSpec {
             block_id: 1u64,
             param_index: 1u64,
             value_id: 4u64,
             def_site: 11u64,
-            scalar_type: |sgb|::SCALAR_TYPE_F64,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_F64,
             wide_bit_width: 0u64,
             wide_slot_id: 0u64,
             is_required: true,
             is_plan_float64: true
         },
-        |sgb|::SgBlockParamSpec {
+        |scalar_graph_builder|::SgBlockParamSpec {
             block_id: 1u64,
             param_index: 2u64,
             value_id: 5u64,
             def_site: 12u64,
-            scalar_type: |sgb|::SCALAR_TYPE_U64,
+            scalar_type: |scalar_graph_builder|::SCALAR_TYPE_U64,
             wide_bit_width: 0u64,
             wide_slot_id: 0u64,
             is_required: true,
             is_plan_float64: false
         }
     ];
-    assert_true(|sgb|::register_block_parameters(
+    assert_true(|scalar_graph_builder|::register_block_parameters(
         @mutable st_abi,
         @blk_params[..],
         @mutable registers[..],
@@ -2271,15 +2486,21 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
         @mutable f64_defs2[..],
         @mutable wide_defs2[..]
     ));
-    assert_true(|sgb|::get_wide_def(@wide_defs2[..], 3u64).slot_id == 4u64);
-    assert_true(|sgb|::get_scalar_def(@f64_defs2[..], 4u64).present && |sgb|::get_scalar_def(@gpr_defs2[..], 5u64).present);
+    assert_true(|scalar_graph_builder|::get_wide_def(@wide_defs2[..], 3u64).slot_id == 4u64);
+    assert_true(|scalar_graph_builder|::get_scalar_def(@f64_defs2[..], 4u64).present && |scalar_graph_builder|::get_scalar_def(@gpr_defs2[..], 5u64).present);
 
     // Dead/absorbed op provenance merges into next emitted instruction and clears pending_prov.
-    |sgb|::forward_dead_or_absorbed_operation(@mutable st_abi, 555u64, true, 777u64, true, 888u64);
+    |scalar_graph_builder|::forward_dead_or_absorbed_operation(@mutable st_abi, 555u64, true, 777u64, true, 888u64);
     let next_id: u64 = st_abi.inst_len;
-    let r_next: u64 = |sgb|::alloc_result_register(@mutable st_abi, @mutable registers[..], 6u64, 13u64, |sgb|::SCALAR_TYPE_U64);
+    let r_next: u64 = |scalar_graph_builder|::alloc_result_register(
+        @mutable st_abi,
+        @mutable registers[..],
+        6u64,
+        13u64,
+        |scalar_graph_builder|::SCALAR_TYPE_U64
+    );
     let m_ops: [u64; 1] = [r_next];
-    assert_true(|sgb|::builder_emit(
+    assert_true(|scalar_graph_builder|::builder_emit(
         @mutable st_abi,
         @mutable registers[..],
         @mutable insts[..],
@@ -2287,41 +2508,43 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
         @calls[..],
         0u64,
         @foreigns[0u64..0u64],
-        |sgb|::SgInstKind::MaterializeI64,
+        |scalar_graph_builder|::SgInstKind::MaterializeI64,
         7u64,
         @m_ops[..],
         1u64,
         0u64,
-        |sgb|::value_provenance(6u64)
+        |scalar_graph_builder|::value_provenance(6u64)
     ));
-    let next_inst: |sgb|::SgInst = get_sg_inst(@insts[..], next_id);
+    let next_inst: |scalar_graph_builder|::SgInst = get_sg_inst(@insts[..], next_id);
     assert_true(next_inst.prov.op_count == 1u64 && next_inst.prov.ops[0u64] == 555u64 && next_inst.prov.ob_count == 1u64 && next_inst.prov.obs[0u64] == 777u64
         && st_abi.pending_prov.op_count == 0u64);
 
     // 4. verify_ids_are_positions, validate_structural_block_param_ids, and plan_post_selection_passes.
-    let good_blocks: [|sgb|::SgSelectedBlockSummary; 2] = [
-        |sgb|::SgSelectedBlockSummary { id: 0u64, inst_start: 0u64, inst_len: 2u64 },
-        |sgb|::SgSelectedBlockSummary { id: 1u64, inst_start: 2u64, inst_len: 2u64 }
+    let good_blocks: [|scalar_graph_builder|::SgSelectedBlockSummary; 2] = [
+        |scalar_graph_builder|::SgSelectedBlockSummary { id: 0u64, inst_start: 0u64, inst_len: 2u64 },
+        |scalar_graph_builder|::SgSelectedBlockSummary { id: 1u64, inst_start: 2u64, inst_len: 2u64 }
     ];
-    assert_true(|sgb|::verify_ids_are_positions(@good_blocks[..], @registers[..], st_abi.reg_len));
+    assert_true(|scalar_graph_builder|::verify_ids_are_positions(@good_blocks[..], @registers[..], st_abi.reg_len));
     let dup_ids: [u64; 2] = [2u64, 2u64];
     let ok_ids: [u64; 2] = [1u64, 3u64];
-    assert_true(|sgb|::validate_structural_block_param_ids(@ok_ids[..]) && !|sgb|::validate_structural_block_param_ids(@dup_ids[..]));
+    assert_true(|scalar_graph_builder|::validate_structural_block_param_ids(@ok_ids[..]) && !|scalar_graph_builder|::validate_structural_block_param_ids(@dup_ids[..]));
 
     mutable passes: [u64; 14];
-    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|tp|::target_linux_arm64()), @mutable passes[..]) == 13u64 && passes[11u64] == |sgb|::PASS_SLP_VECTORIZE);
-    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|tp|::target_linux_x64()), @mutable passes[..]) == 12u64 && passes[11u64] == |sgb|::PASS_AUTO_VECTORIZE);
+    assert_true(|scalar_graph_builder|::plan_post_selection_passes(default_sg_config(|target_profile|::target_linux_arm64()), @mutable passes[..]) == 13u64
+        && passes[11u64] == |scalar_graph_builder|::PASS_SLP_VECTORIZE);
+    assert_true(|scalar_graph_builder|::plan_post_selection_passes(default_sg_config(|target_profile|::target_linux_x64()), @mutable passes[..]) == 12u64
+        && passes[11u64] == |scalar_graph_builder|::PASS_AUTO_VECTORIZE);
     // Only the fourth row needs a register view. Keep its source ordinal.
-    let sparse: [|sgb|::SgEntryParamSpec; 4] = [
-        |sgb|::SgEntryParamSpec { is_wide: true, is_required: true, .. },
-        |sgb|::SgEntryParamSpec { is_stack: true, is_required: true, .. },
-        |sgb|::SgEntryParamSpec { is_required: false, .. },
+    let sparse: [|scalar_graph_builder|::SgEntryParamSpec; 4] = [
+        |scalar_graph_builder|::SgEntryParamSpec { is_wide: true, is_required: true, .. },
+        |scalar_graph_builder|::SgEntryParamSpec { is_stack: true, is_required: true, .. },
+        |scalar_graph_builder|::SgEntryParamSpec { is_required: false, .. },
         abi_params[2]
     ];
-    mutable sparse_state: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_arm64()));
-    assert_true(|sgb|::select_entry_parameters(
+    mutable sparse_state: |scalar_graph_builder|::SgBuilderState = |scalar_graph_builder|::init_builder_state(default_sg_config(|target_profile|::target_linux_arm64()));
+    assert_true(|scalar_graph_builder|::select_entry_parameters(
         @mutable sparse_state,
-        |sgb|::HW_KIND_NONE,
+        |scalar_graph_builder|::HW_KIND_NONE,
         @sparse[..],
         @views[4..],
         @mutable registers[..],
@@ -2342,20 +2565,20 @@ public machine test_wired_all_selection_constraints_and_inputs_entrypoints()
     crashes? Trap
 {
     // 1. selection_constraints_and_inputs.omg
-    let receipt: |sci|::ValidationReceipt = |scie|::sci_build_validation_receipt(7u64, 11u64);
+    let receipt: |constraints_model|::ValidationReceipt = |scie|::sci_build_validation_receipt(7u64, 11u64);
     assert_true(receipt.optimization_unit == 7u64 && receipt.work_schedule == 11u64);
 
     // 2. caller_ranges.omg
-    let left: |cr|::Signed128 = |scie|::sci_s128_from_u64(42u64);
-    let right: |cr|::Signed128 = |scie|::sci_s128_from_u64(42u64);
-    let count: |cr|::Signed128 = |scie|::sci_s128_from_u64(43u64);
+    let left: |caller_ranges|::Signed128 = |scie|::sci_s128_from_u64(42u64);
+    let right: |caller_ranges|::Signed128 = |scie|::sci_s128_from_u64(42u64);
+    let count: |caller_ranges|::Signed128 = |scie|::sci_s128_from_u64(43u64);
     assert_true(|scie|::sci_s128_eq(left, right));
     assert_true(!|scie|::sci_s128_eq(left, count));
 
     // 3. caller_ranges_forwarding.omg
-    let empty_fwd: |fwd|::ForwardingState = |scie|::sci_forwarding_state_empty();
+    let empty_fwd: |caller_ranges_forwarding|::ForwardingState = |scie|::sci_forwarding_state_empty();
     assert_true(empty_fwd.entries_len == 0u64 && empty_fwd.edges_len == 0u64);
-    let fp: |fwd|::ForwardingParameter = |scie|::sci_make_function_param(1u64, 2u64, 3u64, 4u64);
+    let fp: |caller_ranges_forwarding|::ForwardingParameter = |scie|::sci_make_function_param(1u64, 2u64, 3u64, 4u64);
     assert_true(fp.value_id == 3u64);
 
     // 4. scalar_graph_builder.omg (positive unique vs fail-closed duplicate block param ids)
@@ -2363,13 +2586,13 @@ public machine test_wired_all_selection_constraints_and_inputs_entrypoints()
     let dup_ids: [u64; 2] = [2u64, 2u64];
     assert_true(|scie|::sci_validate_structural_block_param_ids(@ok_ids[..]));
     assert_true(!|scie|::sci_validate_structural_block_param_ids(@dup_ids[..]));
-    let empty_prov: |sgb|::SgProvenance = |scie|::sci_empty_provenance();
+    let empty_prov: |scalar_graph_builder|::SgProvenance = |scie|::sci_empty_provenance();
     assert_true(empty_prov.op_count == 0u64 && empty_prov.val_count == 0u64);
 }
 
 machine fill_reverse_fwd_inputs(
-    inputs: @mutable [|fwd|::ForwardingInput],
-    range_val: |cr|::CallerRange,
+    inputs: @mutable [|caller_ranges_forwarding|::ForwardingInput],
+    range_value: |caller_ranges|::CallerRange,
     slot_index: u64
 )
     requires inputs.length <= 64u64 && slot_index <= inputs.length
@@ -2378,20 +2601,20 @@ machine fill_reverse_fwd_inputs(
     match slot_index < inputs.length {
         false -> {},
         true -> {
-            let reverse_op: u64 = inputs.length - slot_index;
-            inputs[slot_index] = fwd_input_lit(reverse_op, range_val);
-            fill_reverse_fwd_inputs(inputs, range_val, slot_index + 1u64)
+            let reverse_operation: u64 = inputs.length - slot_index;
+            inputs[slot_index] = fwd_input_lit(reverse_operation, range_value);
+            fill_reverse_fwd_inputs(inputs, range_value, slot_index + 1u64)
         }
     };
 }
 
 machine record_reverse_params_loop(
-    word: |cr|::CallerRange,
-    byte: |cr|::CallerRange,
-    entries: @mutable [|fwd|::ForwardingEntry],
-    edges: @mutable [|fwd|::ForwardingEdge],
-    join_scratch: @mutable [|cr|::JoinSiteInput],
-    state: @mutable |fwd|::ForwardingState,
+    word: |caller_ranges|::CallerRange,
+    byte: |caller_ranges|::CallerRange,
+    entries: @mutable [|caller_ranges_forwarding|::ForwardingEntry],
+    edges: @mutable [|caller_ranges_forwarding|::ForwardingEdge],
+    join_scratch: @mutable [|caller_ranges|::JoinSiteInput],
+    state: @mutable |caller_ranges_forwarding|::ForwardingState,
     slot_index: u64,
     total_count: u64
 ) -> bool8
@@ -2402,10 +2625,10 @@ machine record_reverse_params_loop(
         false -> true,
         true -> {
             let reverse_machine: u64 = (total_count - slot_index) + 10u64;
-            let param: |fwd|::ForwardingParameter = |fwd|::make_function_param(reverse_machine, 0u64, 1u64, 64u64);
-            let single_input: [|fwd|::ForwardingInput; 1] = [fwd_input_lit(1u64, byte)];
-            let status: u8 = |fwd|::forwarding_record(param, word, 1u64, @single_input[..], entries, edges, join_scratch, state);
-            match status == |fwd|::FWD_OK {
+            let parameter: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(reverse_machine, 0u64, 1u64, 64u64);
+            let single_input: [|caller_ranges_forwarding|::ForwardingInput; 1] = [fwd_input_lit(1u64, byte)];
+            let status: u8 = |caller_ranges_forwarding|::forwarding_record(parameter, word, 1u64, @single_input[..], entries, edges, join_scratch, state);
+            match status == |caller_ranges_forwarding|::FWD_OK {
                 false -> false,
                 true -> record_reverse_params_loop(word, byte, entries, edges, join_scratch, state, slot_index + 1u64, total_count)
             }
@@ -2415,8 +2638,8 @@ machine record_reverse_params_loop(
 }
 
 machine fill_reverse_block_caller_edges(
-    edges: @mutable [|fwd|::ForwardingEdge],
-    range_val: |cr|::CallerRange,
+    edges: @mutable [|caller_ranges_forwarding|::ForwardingEdge],
+    range_value: |caller_ranges|::CallerRange,
     slot_index: u64
 )
     requires edges.length <= 128u64 && slot_index <= edges.length
@@ -2427,19 +2650,19 @@ machine fill_reverse_block_caller_edges(
         true -> {
             let reverse_index: u64 = edges.length - 1u64 - slot_index;
             let machine_id: u64 = (reverse_index % 32u64) + 100u64;
-            edges[slot_index] = |fwd|::ForwardingEdge {
-                parent: |fwd|::ForwardingParameter {
+            edges[slot_index] = |caller_ranges_forwarding|::ForwardingEdge {
+                parent: |caller_ranges_forwarding|::ForwardingParameter {
                     machine_id: machine_id,
-                    def_kind: |fwd|::DEF_SITE_BLOCK_PARAM,
+                    def_kind: |caller_ranges_forwarding|::DEF_SITE_BLOCK_PARAM,
                     def_block: 1u64,
                     def_slot: 0u64,
                     value_id: 1u64,
                     scalar_type: 64u64
                 },
                 child: 0u64,
-                actual: range_val
+                actual: range_value
             };
-            fill_reverse_block_caller_edges(edges, range_val, slot_index + 1u64)
+            fill_reverse_block_caller_edges(edges, range_value, slot_index + 1u64)
         }
     };
 }
@@ -2448,37 +2671,55 @@ public machine test_caller_ranges_forwarding_heapsort_large_inputs()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap
 {
-    let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
-    let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
+    let word: |caller_ranges|::CallerRange = u64_range(0u64, 18446744073709551615u64);
+    let byte: |caller_ranges|::CallerRange = u64_range(0u64, 255u64);
 
     // 1. Exercise sort_join_inputs on 40 reverse-ordered call sites.
-    mutable entries: [|fwd|::ForwardingEntry; 48];
-    mutable edges: [|fwd|::ForwardingEdge; 64];
-    mutable join_scratch: [|cr|::JoinSiteInput; 48];
-    mutable rev_inputs: [|fwd|::ForwardingInput; 40];
+    mutable entries: [|caller_ranges_forwarding|::ForwardingEntry; 48];
+    mutable edges: [|caller_ranges_forwarding|::ForwardingEdge; 64];
+    mutable join_scratch: [|caller_ranges|::JoinSiteInput; 48];
+    mutable rev_inputs: [|caller_ranges_forwarding|::ForwardingInput; 40];
     fill_reverse_fwd_inputs(@mutable rev_inputs[..], byte, 0u64);
 
-    mutable st: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
-    let p_many: |fwd|::ForwardingParameter = |fwd|::make_function_param(99u64, 0u64, 1u64, 64u64);
-    assert_true(|fwd|::forwarding_record(p_many, word, 40u64, @rev_inputs[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    mutable forwarding_state: |caller_ranges_forwarding|::ForwardingState = |caller_ranges_forwarding|::forwarding_state_empty();
+    let p_many: |caller_ranges_forwarding|::ForwardingParameter = |caller_ranges_forwarding|::make_function_param(99u64, 0u64, 1u64, 64u64);
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        p_many,
+        word,
+        40u64,
+        @rev_inputs[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state
+    ) == |caller_ranges_forwarding|::FWD_OK);
 
     // 2. Exercise sort_changes on 36 reverse-ordered parameters (machines 46..11 -> sorted 11..46 + 99).
-    assert_true(record_reverse_params_loop(word, byte, @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st, 0u64, 36u64));
+    assert_true(record_reverse_params_loop(
+        word,
+        byte,
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable forwarding_state,
+        0u64,
+        36u64
+    ));
 
     mutable ready: [u64; 48];
     mutable seen: [bool8; 48];
     mutable order: [u64; 48];
-    mutable dfs_stack: [|fwd|::DfsFrame; 96];
+    mutable dfs_stack: [|caller_ranges_forwarding|::DfsFrame; 96];
     mutable owner: [u64; 48];
     mutable group: [u64; 48];
     mutable in_parent: [u64; 64];
     mutable in_child: [u64; 64];
-    mutable changes: [|fwd|::ForwardingChange; 48];
+    mutable changes: [|caller_ranges_forwarding|::ForwardingChange; 48];
 
-    let changed_count: u64 = |fwd|::forwarding_resolve(
+    let changed_count: u64 = |caller_ranges_forwarding|::forwarding_resolve(
         @mutable entries[..],
         @mutable edges[..],
-        @mutable st,
+        @mutable forwarding_state,
         @mutable ready[..],
         @mutable seen[..],
         @mutable order[..],
@@ -2495,35 +2736,35 @@ public machine test_caller_ranges_forwarding_heapsort_large_inputs()
     assert_true(changes[36u64].parameter.machine_id == 99u64);
 
     // 3. Exercise sort_u64 via forwarding_block_callers on 64 reverse-ordered duplicate edges (32 unique machines 100..131).
-    mutable caller_edges: [|fwd|::ForwardingEdge; 64];
-    mutable out_machines: [u64; 64];
+    mutable caller_edges: [|caller_ranges_forwarding|::ForwardingEdge; 64];
+    mutable output_machines: [u64; 64];
     fill_reverse_block_caller_edges(@mutable caller_edges[..], byte, 0u64);
-    let uniq_callers: u64 = |fwd|::forwarding_block_callers(@caller_edges[..], 64u64, @mutable out_machines[..]);
+    let uniq_callers: u64 = |caller_ranges_forwarding|::forwarding_block_callers(@caller_edges[..], 64u64, @mutable output_machines[..]);
     assert_true(uniq_callers == 32u64);
-    assert_true(out_machines[0u64] == 100u64 && out_machines[31u64] == 131u64);
+    assert_true(output_machines[0u64] == 100u64 && output_machines[31u64] == 131u64);
 }
 
 machine fill_large_caller_range_sites(
-    vregs: @mutable [|cr|::VirtualRegisterRow],
-    call_args: @mutable [|cr|::LegalizedScalarArgRow],
+    virtual_registers: @mutable [|caller_ranges|::VirtualRegisterRow],
+    call_arguments: @mutable [|caller_ranges|::LegalizedScalarArgRow],
     reached_scalars: @mutable [u64],
-    operands: @mutable [|cr|::SelectedOperandRow],
-    call_insts: @mutable [|cr|::SelectedCallInstRow],
-    call_contracts: @mutable [|cr|::SelectedCallContractRow],
-    reached: @mutable [|cr|::ReachedInvocationRow],
-    reg_ranges: @mutable [|cr|::RegisterRangeEntry],
+    operands: @mutable [|caller_ranges|::SelectedOperandRow],
+    call_instructions: @mutable [|caller_ranges|::SelectedCallInstRow],
+    call_contracts: @mutable [|caller_ranges|::SelectedCallContractRow],
+    reached: @mutable [|caller_ranges|::ReachedInvocationRow],
+    register_ranges: @mutable [|caller_ranges|::RegisterRangeEntry],
     count: u64,
     index: u64
 )
     requires count <= 64u64
-    requires count < vregs.length
-    requires count <= call_args.length
+    requires count < virtual_registers.length
+    requires count <= call_arguments.length
     requires count <= reached_scalars.length
     requires count <= operands.length
-    requires count <= call_insts.length
+    requires count <= call_instructions.length
     requires count <= call_contracts.length
     requires count <= reached.length
-    requires count < reg_ranges.length
+    requires count < register_ranges.length
     requires index <= count
     terminates by count - index
 {
@@ -2531,26 +2772,26 @@ machine fill_large_caller_range_sites(
         true -> {},
         false -> {
             let reverse_slot: u64 = (count - 1u64) - index;
-            let src_val: u64 = 1000u64 + index;
-            let vreg_id: u64 = 100u64 + index;
-            let op_id: u64 = 500u64 + index;
-            let inst_id: u64 = 700u64 + index;
-            let rev_inst_id: u64 = 700u64 + reverse_slot;
+            let source_value: u64 = 1000u64 + index;
+            let virtual_register_id: u64 = 100u64 + index;
+            let operation_id: u64 = 500u64 + index;
+            let instruction_id: u64 = 700u64 + index;
+            let rev_instruction_id: u64 = 700u64 + reverse_slot;
 
-            vregs[index] = |cr|::VirtualRegisterRow {
+            virtual_registers[index] = |caller_ranges|::VirtualRegisterRow {
                 machine_id: 1u64,
-                vreg_id: vreg_id,
-                origin_kind: |cr|::VREG_ORIGIN_INST_RESULT,
+                vreg_id: virtual_register_id,
+                origin_kind: |caller_ranges|::VREG_ORIGIN_INST_RESULT,
                 parameter_index: 0u64,
-                source_value: src_val,
+                source_value: source_value,
                 scalar_type: 1u64,
                 class_id: 0u64,
                 has_entry_fixed_view: false,
                 entry_fixed_view: 0u64
             };
-            call_args[index] = |cr|::LegalizedScalarArgRow {
+            call_arguments[index] = |caller_ranges|::LegalizedScalarArgRow {
                 is_scalar: true,
-                source_value: src_val,
+                source_value: source_value,
                 source_scalar_type: 1u64,
                 location_count: 1u64,
                 is_register_location: true,
@@ -2559,27 +2800,27 @@ machine fill_large_caller_range_sites(
                 shape_byte_size: 8u64,
                 register_id: 1u64
             };
-            reached_scalars[index] = src_val;
-            operands[index] = |cr|::SelectedOperandRow {
-                access: |cr|::OP_ACCESS_USE,
-                vreg_id: vreg_id,
+            reached_scalars[index] = source_value;
+            operands[index] = |caller_ranges|::SelectedOperandRow {
+                access: |caller_ranges|::OP_ACCESS_USE,
+                vreg_id: virtual_register_id,
                 class_id: 0u64,
                 has_fixed_view: true,
                 fixed_view: 10u64
             };
             // Reverse order in call_insts so sort_site_inputs exercises full heapsort.
-            call_insts[index] = |cr|::SelectedCallInstRow {
+            call_instructions[index] = |caller_ranges|::SelectedCallInstRow {
                 caller_machine: 1u64,
-                instruction_id: rev_inst_id,
+                instruction_id: rev_instruction_id,
                 callee_machine: 2u64,
                 operands_start: reverse_slot,
                 operands_len: 1u64
             };
-            call_contracts[index] = |cr|::SelectedCallContractRow {
+            call_contracts[index] = |caller_ranges|::SelectedCallContractRow {
                 caller_machine: 1u64,
-                instruction_id: inst_id,
+                instruction_id: instruction_id,
                 owner_is_operation: true,
-                operation_id: op_id,
+                operation_id: operation_id,
                 call_target_is_machine: true,
                 call_target_machine: 2u64,
                 call_origin_is_authored: true,
@@ -2587,9 +2828,9 @@ machine fill_large_caller_range_sites(
                 args_start: index,
                 args_len: 1u64
             };
-            reached[index] = |cr|::ReachedInvocationRow {
+            reached[index] = |caller_ranges|::ReachedInvocationRow {
                 caller_machine: 1u64,
-                operation_id: op_id,
+                operation_id: operation_id,
                 targets_resolved: true,
                 target_is_declaration: true,
                 target_machine: 2u64,
@@ -2600,16 +2841,27 @@ machine fill_large_caller_range_sites(
                 scalar_args_start: index,
                 scalar_args_len: 1u64
             };
-            reg_ranges[index] = |cr|::RegisterRangeEntry {
+            register_ranges[index] = |caller_ranges|::RegisterRangeEntry {
                 machine_id: 1u64,
-                vreg_id: vreg_id,
+                vreg_id: virtual_register_id,
                 has_range: true,
-                range: |cr|::CallerRange {
-                    min_v: |cr|::s128_from_u64(10u64 + index),
-                    max_v: |cr|::s128_from_u64(20u64 + index)
+                range: |caller_ranges|::CallerRange {
+                    min_v: |caller_ranges|::s128_from_u64(10u64 + index),
+                    max_v: |caller_ranges|::s128_from_u64(20u64 + index)
                 }
             };
-            fill_large_caller_range_sites(vregs, call_args, reached_scalars, operands, call_insts, call_contracts, reached, reg_ranges, count, index + 1u64)
+            fill_large_caller_range_sites(
+                virtual_registers,
+                call_arguments,
+                reached_scalars,
+                operands,
+                call_instructions,
+                call_contracts,
+                reached,
+                register_ranges,
+                count,
+                index + 1u64
+            )
         }
     };
 }
@@ -2618,48 +2870,48 @@ public machine test_caller_ranges_large_reverse_sites_heapsort()
     satisfies SelectionConstraintsAndInputsTests::run
     crashes? Trap
 {
-    let full_u64: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(0u64),
-        max_v: |cr|::s128_from_u64(18446744073709551615u64)
+    let full_u64: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(0u64),
+        max_v: |caller_ranges|::s128_from_u64(18446744073709551615u64)
     };
-    let expected_narrow: |cr|::CallerRange = |cr|::CallerRange {
-        min_v: |cr|::s128_from_u64(10u64),
-        max_v: |cr|::s128_from_u64(67u64)
+    let expected_narrow: |caller_ranges|::CallerRange = |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(10u64),
+        max_v: |caller_ranges|::s128_from_u64(67u64)
     };
-    let reg_env: [|sci|::RegViewBinding; 1] = [|sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 }];
-    let callee_contracts: [|cr|::CalleeContractRow; 2] = [
-        |cr|::CalleeContractRow { machine_id: 1u64, requires_entry_integer_normalization: true },
-        |cr|::CalleeContractRow {
+    let register_env: [|constraints_model|::RegViewBinding; 1] = [|constraints_model|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 }];
+    let callee_contracts: [|caller_ranges|::CalleeContractRow; 2] = [
+        |caller_ranges|::CalleeContractRow { machine_id: 1u64, requires_entry_integer_normalization: true },
+        |caller_ranges|::CalleeContractRow {
             machine_id: 2u64,
             requires_entry_integer_normalization: false
         }
     ];
 
-    mutable vregs: [|cr|::VirtualRegisterRow; 49];
-    mutable call_args: [|cr|::LegalizedScalarArgRow; 48];
+    mutable virtual_registers: [|caller_ranges|::VirtualRegisterRow; 49];
+    mutable call_arguments: [|caller_ranges|::LegalizedScalarArgRow; 48];
     mutable reached_scalars: [u64; 48];
-    mutable operands: [|cr|::SelectedOperandRow; 48];
-    mutable call_insts: [|cr|::SelectedCallInstRow; 48];
-    mutable call_contracts: [|cr|::SelectedCallContractRow; 48];
-    mutable reached: [|cr|::ReachedInvocationRow; 48];
-    mutable reg_ranges: [|cr|::RegisterRangeEntry; 49];
+    mutable operands: [|caller_ranges|::SelectedOperandRow; 48];
+    mutable call_instructions: [|caller_ranges|::SelectedCallInstRow; 48];
+    mutable call_contracts: [|caller_ranges|::SelectedCallContractRow; 48];
+    mutable reached: [|caller_ranges|::ReachedInvocationRow; 48];
+    mutable register_ranges: [|caller_ranges|::RegisterRangeEntry; 49];
 
     fill_large_caller_range_sites(
-        @mutable vregs[..],
-        @mutable call_args[..],
+        @mutable virtual_registers[..],
+        @mutable call_arguments[..],
         @mutable reached_scalars[..],
         @mutable operands[..],
-        @mutable call_insts[..],
+        @mutable call_instructions[..],
         @mutable call_contracts[..],
         @mutable reached[..],
-        @mutable reg_ranges[..],
+        @mutable register_ranges[..],
         48u64,
         0u64
     );
-    vregs[48u64] = |cr|::VirtualRegisterRow {
+    virtual_registers[48u64] = |caller_ranges|::VirtualRegisterRow {
         machine_id: 2u64,
         vreg_id: 0u64,
-        origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+        origin_kind: |caller_ranges|::VREG_ORIGIN_ENTRY_PARAM,
         parameter_index: 0u64,
         source_value: 9999u64,
         scalar_type: 1u64,
@@ -2667,51 +2919,51 @@ public machine test_caller_ranges_large_reverse_sites_heapsort()
         has_entry_fixed_view: true,
         entry_fixed_view: 10u64
     };
-    reg_ranges[48u64] = |cr|::RegisterRangeEntry {
+    register_ranges[48u64] = |caller_ranges|::RegisterRangeEntry {
         machine_id: 2u64,
         vreg_id: 0u64,
         has_range: true,
         range: full_u64
     };
 
-    mutable site_scratch: [|cr|::JoinSiteInput; 48];
-    mutable updates_scratch: [|cr|::RangeUpdate; 8];
+    mutable site_scratch: [|caller_ranges|::JoinSiteInput; 48];
+    mutable updates_scratch: [|caller_ranges|::RangeUpdate; 8];
 
     // Positive: 48 reverse-ordered incoming call sites narrow [0, u64::MAX] to [10, 67].
-    let ok_res: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
-        @mutable reg_ranges[..],
+    let success_result: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
+        @mutable register_ranges[..],
         @callee_contracts[..],
-        @call_insts[..],
+        @call_instructions[..],
         @call_contracts[..],
-        @call_args[..],
+        @call_arguments[..],
         @reached[..],
         @reached_scalars[..],
         @operands[..],
-        @reg_env[..],
-        @vregs[..],
+        @register_env[..],
+        @virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
-    assert_true(ok_res.ok && ok_res.updates_applied == 1u64);
-    assert_true(|cr|::caller_range_eq(reg_ranges[48u64].range, expected_narrow));
+    assert_true(success_result.ok && success_result.updates_applied == 1u64);
+    assert_true(|caller_ranges|::caller_range_eq(register_ranges[48u64].range, expected_narrow));
 
     // Negative twin: duplicate call site operation_id rejects refinement (no update applied).
-    reg_ranges[48u64].range = full_u64;
+    register_ranges[48u64].range = full_u64;
     call_contracts[47u64].operation_id = call_contracts[12u64].operation_id;
-    let dup_res: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
-        @mutable reg_ranges[..],
+    let dup_result: |caller_ranges|::RefineResult = |caller_ranges|::refine_private_caller_ranges(
+        @mutable register_ranges[..],
         @callee_contracts[..],
-        @call_insts[..],
+        @call_instructions[..],
         @call_contracts[..],
-        @call_args[..],
+        @call_arguments[..],
         @reached[..],
         @reached_scalars[..],
         @operands[..],
-        @reg_env[..],
-        @vregs[..],
+        @register_env[..],
+        @virtual_registers[..],
         @mutable site_scratch[..],
         @mutable updates_scratch[..]
     );
-    assert_true(dup_res.ok && dup_res.updates_applied == 0u64);
-    assert_true(|cr|::caller_range_eq(reg_ranges[48u64].range, full_u64));
+    assert_true(dup_result.ok && dup_result.updates_applied == 0u64);
+    assert_true(|caller_ranges|::caller_range_eq(register_ranges[48u64].range, full_u64));
 }

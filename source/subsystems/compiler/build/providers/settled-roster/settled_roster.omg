@@ -76,9 +76,9 @@ machine shift_u64_right(
 {
     match cursor > insert_at {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            table[cursor] = table[prev];
-            shift_u64_right(table, insert_at, prev)
+            let previous_index: u64 = cursor - 1u64;
+            table[cursor] = table[previous_index];
+            shift_u64_right(table, insert_at, previous_index)
         },
         false -> {}
     };
@@ -297,19 +297,19 @@ machine slices_equal_from(
 
 public machine settled_rosters_agree(
     recovered: @[u64],
-    recovered_len: u64,
+    recovered_length: u64,
     candidate: @[u64],
-    candidate_len: u64
+    candidate_length: u64
 ) -> bool8
-    requires recovered_len <= recovered.length
-    requires candidate_len <= candidate.length
+    requires recovered_length <= recovered.length
+    requires candidate_length <= candidate.length
 {
-    let outcome: bool8 = match recovered_len != candidate_len {
+    let outcome: bool8 = match recovered_length != candidate_length {
         true -> false,
         false ->
-            match is_strictly_ascending_nonzero_u64(recovered, recovered_len) && is_strictly_ascending_nonzero_u64(candidate, candidate_len) {
+            match is_strictly_ascending_nonzero_u64(recovered, recovered_length) && is_strictly_ascending_nonzero_u64(candidate, candidate_length) {
                 false -> false,
-                true -> slices_equal_from(@recovered[0u64..recovered_len], @candidate[0u64..candidate_len], 0u64)
+                true -> slices_equal_from(@recovered[0u64..recovered_length], @candidate[0u64..candidate_length], 0u64)
             }
     };
     outcome

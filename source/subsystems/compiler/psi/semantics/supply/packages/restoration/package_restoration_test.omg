@@ -1,6 +1,6 @@
 // Tests for `restoration.omg` and `fields.omg`.
 
-use fields.omg as fld;
+use fields.omg;
 use restoration.omg as rest;
 
 public trait PsiSemanticsPackageRestorationTests {
@@ -11,7 +11,8 @@ public trait PsiSemanticsPackageRestorationTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine restoration_field_homes_and_opened_calls_test()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sites: [|rest|::EstablishSiteRow; 2] = [
         |rest|::EstablishSiteRow {
             is_establish_record: true,
@@ -78,71 +80,74 @@ public machine restoration_field_homes_and_opened_calls_test()
 
 public machine restoration_call_write_origins_test()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap {
-    let direct_arg: [|rest|::CallWriteArgRow; 1] = [|rest|::CallWriteArgRow { arg_place: 5u64, arg_access: |rest|::ACCESS_MUTABLE_BORROW, direct_path_covers_package: true, is_mutable_elem_view: false, backing_place: 0u64, backing_path_covers_package: false }];
-    assert_true(|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @direct_arg[..], true, false));
+    crashes? Trap
+{
+    let direct_argument: [|rest|::CallWriteArgRow; 1] = [|rest|::CallWriteArgRow { arg_place: 5u64, arg_access: |rest|::ACCESS_MUTABLE_BORROW, direct_path_covers_package: true, is_mutable_elem_view: false, backing_place: 0u64, backing_path_covers_package: false }];
+    assert_true(|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @direct_argument[..], true, false));
     // Runtime index in recovered home rejects.
-    assert_true(!|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @direct_arg[..], true, true));
+    assert_true(!|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @direct_argument[..], true, true));
 
     // Mutable ElementView symbolic backing covering location_root also matches.
-    let view_arg: [|rest|::CallWriteArgRow; 1] = [|rest|::CallWriteArgRow { arg_place: 9u64, arg_access: |rest|::ACCESS_OWNED, direct_path_covers_package: false, is_mutable_elem_view: true, backing_place: 5u64, backing_path_covers_package: true }];
-    assert_true(|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @view_arg[..], true, false));
-    assert_true(!|rest|::local_call_write_origins_resolved(true, true, true, 5u64, @view_arg[..], true, false));
+    let view_argument: [|rest|::CallWriteArgRow; 1] = [|rest|::CallWriteArgRow { arg_place: 9u64, arg_access: |rest|::ACCESS_OWNED, direct_path_covers_package: false, is_mutable_elem_view: true, backing_place: 5u64, backing_path_covers_package: true }];
+    assert_true(|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @view_argument[..], true, false));
+    assert_true(!|rest|::local_call_write_origins_resolved(true, true, true, 5u64, @view_argument[..], true, false));
 }
 
 public machine package_fields_opening_and_access_test()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Copyable non-witness record needs no opening; linear non-reference needs opening;
     // reference needs opening only if it uses a witness.
-    let linear_non_ref: |fld|::FieldOpeningInput = |fld|::FieldOpeningInput {
+    let linear_non_ref: |fields|::FieldOpeningInput = |fields|::FieldOpeningInput {
         has_package_schema: true,
-        field_kind: |fld|::FIELD_STRUCTURAL,
+        field_kind: |fields|::FIELD_STRUCTURAL,
         callable_contract_present: false,
         structural_type_found: true,
         structural_is_copyable: false,
         structural_is_reference: false,
         uses_any_witness: false
     };
-    assert_true(|fld|::field_needs_opening(linear_non_ref));
+    assert_true(|fields|::field_needs_opening(linear_non_ref));
 
-    let plain_ref: |fld|::FieldOpeningInput = |fld|::FieldOpeningInput {
+    let plain_ref: |fields|::FieldOpeningInput = |fields|::FieldOpeningInput {
         has_package_schema: true,
-        field_kind: |fld|::FIELD_STRUCTURAL,
+        field_kind: |fields|::FIELD_STRUCTURAL,
         callable_contract_present: false,
         structural_type_found: true,
         structural_is_copyable: false,
         structural_is_reference: true,
         uses_any_witness: false
     };
-    assert_true(!|fld|::field_needs_opening(plain_ref));
+    assert_true(!|fields|::field_needs_opening(plain_ref));
 
-    assert_true(|fld|::enters_package_fast_skip(true, false, true));
-    assert_true(|fld|::enters_package_fast_skip(false, true, false));
-    assert_true(!|fld|::enters_package_fast_skip(false, true, true));
+    assert_true(|fields|::enters_package_fast_skip(true, false, true));
+    assert_true(|fields|::enters_package_fast_skip(false, true, false));
+    assert_true(!|fields|::enters_package_fast_skip(false, true, true));
 
     // Field access validation: Projection needs Project / checked Store / tested Invoke.
-    let uses_proj: [|fld|::StorageUseRow; 1] = [|fld|::StorageUseRow { kind: |fld|::USE_PROJECTION, enters_package: true, matches_tested_invoke_arg: false, canonical_enters_opening_field: false }];
-    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_PROJECT, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
-    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_STORE, true, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
-    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_NONE, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_ERR_UNOPENED_PROJECTION);
+    let uses_proj: [|fields|::StorageUseRow; 1] = [|fields|::StorageUseRow { kind: |fields|::USE_PROJECTION, enters_package: true, matches_tested_invoke_arg: false, canonical_enters_opening_field: false }];
+    assert_true(|fields|::check_field_accesses(false, false, |fields|::EVENT_PROJECT, false, @uses_proj[..]) == |fields|::ACCESS_CHECK_OK);
+    assert_true(|fields|::check_field_accesses(false, false, |fields|::EVENT_STORE, true, @uses_proj[..]) == |fields|::ACCESS_CHECK_OK);
+    assert_true(|fields|::check_field_accesses(false, false, |fields|::EVENT_NONE, false, @uses_proj[..]) == |fields|::ACCESS_CHECK_ERR_UNOPENED_PROJECTION);
     // ReleaseReference on hidden reference field or empty schemas passes immediately.
-    assert_true(|fld|::check_field_accesses(false, true, |fld|::EVENT_NONE, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
-    assert_true(|fld|::check_field_accesses(true, false, |fld|::EVENT_NONE, false, @uses_proj[..]) == |fld|::ACCESS_CHECK_OK);
+    assert_true(|fields|::check_field_accesses(false, true, |fields|::EVENT_NONE, false, @uses_proj[..]) == |fields|::ACCESS_CHECK_OK);
+    assert_true(|fields|::check_field_accesses(true, false, |fields|::EVENT_NONE, false, @uses_proj[..]) == |fields|::ACCESS_CHECK_OK);
 
-    let uses_elem: [|fld|::StorageUseRow; 1] = [|fld|::StorageUseRow { kind: |fld|::USE_ELEMENT, enters_package: true, matches_tested_invoke_arg: false, canonical_enters_opening_field: false }];
-    assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_PROJECT, false, @uses_elem[..]) == |fld|::ACCESS_CHECK_ERR_UNOPENED_ELEMENT);
+    let uses_elem: [|fields|::StorageUseRow; 1] = [|fields|::StorageUseRow { kind: |fields|::USE_ELEMENT, enters_package: true, matches_tested_invoke_arg: false, canonical_enters_opening_field: false }];
+    assert_true(|fields|::check_field_accesses(false, false, |fields|::EVENT_PROJECT, false, @uses_elem[..]) == |fields|::ACCESS_CHECK_ERR_UNOPENED_ELEMENT);
 }
 
 public machine test_wired_all_package_restoration_entrypoints()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap {
-    assert_true(|fld|::enters_package_fast_skip(true, false, false));
-    assert_true(!|fld|::enters_package_fast_skip(false, false, true));
+    crashes? Trap
+{
+    assert_true(|fields|::enters_package_fast_skip(true, false, false));
+    assert_true(!|fields|::enters_package_fast_skip(false, false, true));
 
-    let empty_uses: [|fld|::StorageUseRow; 0] = [];
-    assert_true(|fld|::check_field_accesses(true, false, |fld|::EVENT_NONE, false, @empty_uses[..]) == |fld|::ACCESS_CHECK_OK);
+    let empty_uses: [|fields|::StorageUseRow; 0] = [];
+    assert_true(|fields|::check_field_accesses(true, false, |fields|::EVENT_NONE, false, @empty_uses[..]) == |fields|::ACCESS_CHECK_OK);
 
-    let empty_args: [|rest|::OpenedCallArgRow; 0] = [];
-    assert_true(|rest|::count_opened_call_homes(false, @empty_args[..]) == 0u64);
+    let empty_arguments: [|rest|::OpenedCallArgRow; 0] = [];
+    assert_true(|rest|::count_opened_call_homes(false, @empty_arguments[..]) == 0u64);
 }

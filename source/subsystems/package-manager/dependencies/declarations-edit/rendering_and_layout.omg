@@ -6,7 +6,7 @@
 //   - `dependencies/edit/layout.rs`
 //   - `editable_build/dependency_import.rs`
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 // BuildDependencyEditPlan tags (`edit.rs`).
 public const PLAN_UNCHANGED: u8 = 0u8;
@@ -67,15 +67,15 @@ machine hex_nibble(
 }
 
 machine append_byte(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     byte: u8
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
-    let outcome: WriteResult = match position < out.length {
+    let outcome: WriteResult = match position < output_bytes.length {
         true -> {
-            out[position] = byte;
+            output_bytes[position] = byte;
             WriteResult { ok: true, len: position + 1u64 }
         },
         false -> WriteResult { ok: false, len: position }
@@ -84,13 +84,13 @@ machine append_byte(
 }
 
 machine copy_bytes_loop(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     base: u64,
     source: @[u8],
     index: u64
 ) -> u64
-    requires base <= out.length
-    requires source.length <= out.length - base
+    requires base <= output_bytes.length
+    requires source.length <= output_bytes.length - base
     requires index <= source.length
     terminates by source.length - index
 {
@@ -99,22 +99,25 @@ machine copy_bytes_loop(
             base + source.length
         },
         false -> {
-            out[base + index] = source[index];
-            copy_bytes_loop(out, base, source, index + 1u64)
+            output_bytes[base + index] = source[index];
+            copy_bytes_loop(output_bytes, base, source, index + 1u64)
         }
     };
     outcome
 }
 
 public machine append_bytes(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     source: @[u8]
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
-    let outcome: WriteResult = match source.length <= out.length - position {
-        true -> WriteResult { ok: true, len: copy_bytes_loop(out, position, source, 0u64) },
+    let outcome: WriteResult = match source.length <= output_bytes.length - position {
+        true -> WriteResult {
+                ok: true,
+                len: copy_bytes_loop(output_bytes, position, source, 0u64)
+            },
         false -> WriteResult { ok: false, len: position }
     };
     outcome
@@ -140,21 +143,21 @@ machine append_u32_digits_rev(
 }
 
 machine emit_rev_digits(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     digits: @[u8; 10],
     remaining: u64
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
     requires remaining <= 10u64
     terminates by remaining
 {
     let outcome: WriteResult = match remaining == 0u64 {
         true -> WriteResult { ok: true, len: position },
         false -> {
-            let range_value: WriteResult = append_byte(out, position, digits[remaining - 1u64]);
-            match range_value.ok && range_value.len <= out.length {
-                true -> emit_rev_digits(out, range_value.len, digits, remaining - 1u64),
+            let range_value: WriteResult = append_byte(output_bytes, position, digits[remaining - 1u64]);
+            match range_value.ok && range_value.len <= output_bytes.length {
+                true -> emit_rev_digits(output_bytes, range_value.len, digits, remaining - 1u64),
                 false -> WriteResult { ok: false, len: position }
             }
         }
@@ -181,19 +184,19 @@ machine u32_decimal_len(
 }
 
 public machine append_u32_decimal(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u32
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
     let outcome: WriteResult = match value == 0u32 {
-        true -> append_byte(out, position, 48u8),
+        true -> append_byte(output_bytes, position, 48u8),
         false -> {
             mutable digits: [u8; 10];
             let count: u64 = append_u32_digits_rev(value, @mutable digits, 0u64);
-            match count <= 10u64 && count <= out.length - position {
-                true -> emit_rev_digits(out, position, @digits, count),
+            match count <= 10u64 && count <= output_bytes.length - position {
+                true -> emit_rev_digits(output_bytes, position, @digits, count),
                 false -> WriteResult { ok: false, len: position }
             }
         }
@@ -245,19 +248,19 @@ machine display_literal_fits(
 }
 
 machine append_display_literal_byte(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     byte: u8
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
     let outcome: WriteResult = match {
-        byte >= 32u8 && byte <= 126u8 && byte != 92u8 && byte != 34u8 -> append_byte(out, position, byte),
-        byte == 92u8 -> append_bytes(out, position, @"\\\\" [..]),
-        byte == 34u8 -> append_bytes(out, position, @"\\\"" [..]),
-        byte == 10u8 -> append_bytes(out, position, @"\\n" [..]),
-        byte == 13u8 -> append_bytes(out, position, @"\\r" [..]),
-        byte == 9u8 -> append_bytes(out, position, @"\\t" [..]),
+        byte >= 32u8 && byte <= 126u8 && byte != 92u8 && byte != 34u8 -> append_byte(output_bytes, position, byte),
+        byte == 92u8 -> append_bytes(output_bytes, position, @"\\\\" [..]),
+        byte == 34u8 -> append_bytes(output_bytes, position, @"\\\"" [..]),
+        byte == 10u8 -> append_bytes(output_bytes, position, @"\\n" [..]),
+        byte == 13u8 -> append_bytes(output_bytes, position, @"\\r" [..]),
+        byte == 9u8 -> append_bytes(output_bytes, position, @"\\t" [..]),
         _ -> {
             let esc: [u8; 4] = [
                 92u8,
@@ -265,7 +268,7 @@ machine append_display_literal_byte(
                 hex_nibble((byte >> 4u8) & 15u8),
                 hex_nibble(byte & 15u8)
             ];
-            append_bytes(out, position, @esc[..])
+            append_bytes(output_bytes, position, @esc[..])
         }
     };
     outcome
@@ -275,19 +278,19 @@ machine append_display_literal_byte(
 machine display_literal_loop(
     raw: @[u8],
     index: u64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
 ) -> WriteResult
     requires index <= raw.length
-    requires position <= out.length
+    requires position <= output_bytes.length
     terminates by raw.length - index
 {
     let outcome: WriteResult = match index >= raw.length {
-        true -> append_byte(out, position, 34u8),
+        true -> append_byte(output_bytes, position, 34u8),
         false -> {
-            let next: WriteResult = append_display_literal_byte(out, position, raw[index]);
-            match next.ok && next.len <= out.length {
-                true -> display_literal_loop(raw, index + 1u64, out, next.len),
+            let next: WriteResult = append_display_literal_byte(output_bytes, position, raw[index]);
+            match next.ok && next.len <= output_bytes.length {
+                true -> display_literal_loop(raw, index + 1u64, output_bytes, next.len),
                 false -> WriteResult { ok: false, len: position }
             }
         }
@@ -296,20 +299,20 @@ machine display_literal_loop(
 }
 
 public machine append_display_literal_bytes(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     raw: @[u8]
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
-    let fit: FitResult = display_literal_fits(raw, out.length - position);
+    let fit: FitResult = display_literal_fits(raw, output_bytes.length - position);
     let selected_outcome: WriteResult = match !fit.ok {
         true -> WriteResult { ok: false, len: position },
         false -> {
-            let open: WriteResult = append_byte(out, position, 34u8);
-            match open.ok && open.len <= out.length {
+            let open: WriteResult = append_byte(output_bytes, position, 34u8);
+            match open.ok && open.len <= output_bytes.length {
                 true -> {
-                    let outcome: WriteResult = display_literal_loop(raw, 0u64, out, open.len);
+                    let outcome: WriteResult = display_literal_loop(raw, 0u64, output_bytes, open.len);
                     match outcome.ok {
                         true -> outcome,
                         false -> WriteResult { ok: false, len: position }
@@ -445,13 +448,13 @@ machine sanitize_segment_loop(
     slice: @[u8],
     index: u64,
     end: u64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
-    start_pos: u64,
+    start_position: u64,
     pending_sep: bool8
 ) -> WriteResult
     requires index <= end && end <= slice.length
-    requires start_pos <= position && position <= out.length
+    requires start_position <= position && position <= output_bytes.length
     terminates by end - index
 {
     let outcome: WriteResult = match index >= end {
@@ -461,22 +464,22 @@ machine sanitize_segment_loop(
             let is_alnum: bool8 = (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8);
             match is_alnum {
                 true -> {
-                    let sep_res: WriteResult = match position > start_pos && pending_sep {
-                        true -> append_byte(out, position, 95u8),
+                    let separator_result: WriteResult = match position > start_position && pending_sep {
+                        true -> append_byte(output_bytes, position, 95u8),
                         false -> WriteResult { ok: true, len: position }
                     };
-                    match sep_res.ok && sep_res.len <= out.length && sep_res.len >= start_pos {
+                    match separator_result.ok && separator_result.len <= output_bytes.length && separator_result.len >= start_position {
                         false -> WriteResult { ok: false, len: position },
                         true -> {
-                            let range_value: WriteResult = append_byte(out, sep_res.len, byte);
-                            match range_value.ok && range_value.len <= out.length && range_value.len >= start_pos {
-                                true -> sanitize_segment_loop(slice, index + 1u64, end, out, range_value.len, start_pos, false),
+                            let range_value: WriteResult = append_byte(output_bytes, separator_result.len, byte);
+                            match range_value.ok && range_value.len <= output_bytes.length && range_value.len >= start_position {
+                                true -> sanitize_segment_loop(slice, index + 1u64, end, output_bytes, range_value.len, start_position, false),
                                 false -> WriteResult { ok: false, len: position }
                             }
                         }
                     }
                 },
-                false -> sanitize_segment_loop(slice, index + 1u64, end, out, position, start_pos, position > start_pos)
+                false -> sanitize_segment_loop(slice, index + 1u64, end, output_bytes, position, start_position, position > start_position)
             }
         }
     };
@@ -485,19 +488,19 @@ machine sanitize_segment_loop(
 
 public machine local_base(
     location: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult {
     let trimmed_end: u64 = trim_trailing_slashes(location, location.length);
     let seg_start: u64 = find_last_slash_after(location, trimmed_end);
     let seg_end: u64 = trim_trailing_dot_git(location, seg_start, trimmed_end);
     let selected_outcome: WriteResult = match !sanitized_starts_with_lower(location, seg_start, seg_end) {
-        true -> append_bytes(out, 0u64, @"package" [..]),
+        true -> append_bytes(output_bytes, 0u64, @"package" [..]),
         false ->
-            match !sanitized_fits_loop(location, seg_start, seg_end, false, false, out.length) {
+            match !sanitized_fits_loop(location, seg_start, seg_end, false, false, output_bytes.length) {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let outcome: WriteResult = sanitize_segment_loop(location, seg_start, seg_end, out, 0u64, 0u64, false);
-                    match !outcome.ok || outcome.len > out.length {
+                    let outcome: WriteResult = sanitize_segment_loop(location, seg_start, seg_end, output_bytes, 0u64, 0u64, false);
+                    match !outcome.ok || outcome.len > output_bytes.length {
                         true -> WriteResult { ok: false, len: 0u64 },
                         false -> WriteResult { ok: true, len: outcome.len }
                     }
@@ -604,20 +607,20 @@ machine scan_fresh_local_word(
 ) -> SuffixScan
     requires position < word_end && word_end <= source.length
 {
-    let word_len: u64 = word_end - position;
-    let name_len: u64 = name.length;
+    let word_length: u64 = word_end - position;
+    let name_length: u64 = name.length;
     let outcome: SuffixScan = match {
-        word_len == name_len && name_len <= source.length - position ->
-            match bytes_eq_loop(source, position, name, 0u64, name_len) {
+        word_length == name_length && name_length <= source.length - position ->
+            match bytes_eq_loop(source, position, name, 0u64, name_length) {
                 true -> SuffixScan { base_taken: true, used_mask: accumulator.used_mask },
                 false -> accumulator
             },
-        name_len < word_len && word_len - name_len >= 2u64 && name_len <= source.length - position -> {
-            let sep_pos: u64 = position + name_len;
-            match sep_pos < word_end && bytes_eq_loop(source, position, name, 0u64, name_len) && source[sep_pos] == 95u8 {
+        name_length < word_length && word_length - name_length >= 2u64 && name_length <= source.length - position -> {
+            let separator_position: u64 = position + name_length;
+            match separator_position < word_end && bytes_eq_loop(source, position, name, 0u64, name_length) && source[separator_position] == 95u8 {
                 false -> accumulator,
                 true -> {
-                    let suffix_num: u64 = parse_canonical_suffix(source, sep_pos + 1u64, word_end);
+                    let suffix_num: u64 = parse_canonical_suffix(source, separator_position + 1u64, word_end);
                     match suffix_num >= 2u64 && suffix_num <= 65u64 {
                         true -> SuffixScan {
                                 base_taken: accumulator.base_taken,
@@ -652,8 +655,8 @@ machine scan_fresh_local_loop(
                     match word_end > position && word_end <= source.length {
                         false -> accumulator,
                         true -> {
-                            let next_acc: SuffixScan = scan_fresh_local_word(source, position, word_end, name, accumulator);
-                            scan_fresh_local_loop(source, word_end, name, next_acc)
+                            let next_accumulator: SuffixScan = scan_fresh_local_word(source, position, word_end, name, accumulator);
+                            scan_fresh_local_loop(source, word_end, name, next_accumulator)
                         }
                     }
                 }
@@ -664,17 +667,17 @@ machine scan_fresh_local_loop(
 
 machine first_free_suffix_loop(
     mask: u64,
-    bit_idx: u64
+    bit_index: u64
 ) -> u32
-    requires bit_idx <= 64u64
-    terminates by 64u64 - bit_idx
+    requires bit_index <= 64u64
+    terminates by 64u64 - bit_index
 {
-    let outcome: u32 = match bit_idx >= 64u64 {
+    let outcome: u32 = match bit_index >= 64u64 {
         true -> 66u32,
         false ->
-            match ((mask >> bit_idx) & 1u64) == 0u64 {
-                true -> (bit_idx + 2u64) as u32,
-                false -> first_free_suffix_loop(mask, bit_idx + 1u64)
+            match ((mask >> bit_index) & 1u64) == 0u64 {
+                true -> (bit_index + 2u64) as u32,
+                false -> first_free_suffix_loop(mask, bit_index + 1u64)
             }
     };
     outcome
@@ -683,14 +686,14 @@ machine first_free_suffix_loop(
 public machine fresh_local(
     source: @[u8],
     name: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult {
     let scan: SuffixScan = scan_fresh_local_loop(source, 0u64, name, SuffixScan { base_taken: false, used_mask: 0u64 });
     let outcome: WriteResult = match !scan.base_taken {
         true -> {
-            let first_value: WriteResult = append_bytes(out, 0u64, name);
-            match first_value.ok && first_value.len <= out.length {
-                true -> first_value,
+            let name_write_result: WriteResult = append_bytes(output_bytes, 0u64, name);
+            match name_write_result.ok && name_write_result.len <= output_bytes.length {
+                true -> name_write_result,
                 false -> WriteResult { ok: false, len: 0u64 }
             }
         },
@@ -700,20 +703,20 @@ public machine fresh_local(
                 false -> {
                     let next_num: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
                     let dlen: u64 = u32_decimal_len(next_num);
-                    match name.length <= out.length && 1u64 <= out.length - name.length && dlen <= out.length - name.length - 1u64 {
+                    match name.length <= output_bytes.length && 1u64 <= output_bytes.length - name.length && dlen <= output_bytes.length - name.length - 1u64 {
                         false -> WriteResult { ok: false, len: 0u64 },
                         true -> {
-                            let low_word: WriteResult = append_bytes(out, 0u64, name);
-                            match !low_word.ok || low_word.len > out.length {
+                            let low_word: WriteResult = append_bytes(output_bytes, 0u64, name);
+                            match !low_word.ok || low_word.len > output_bytes.length {
                                 true -> WriteResult { ok: false, len: 0u64 },
                                 false -> {
-                                    let second_value: WriteResult = append_byte(out, low_word.len, 95u8);
-                                    match !second_value.ok || second_value.len > out.length {
+                                    let byte_95_write_result: WriteResult = append_byte(output_bytes, low_word.len, 95u8);
+                                    match !byte_95_write_result.ok || byte_95_write_result.len > output_bytes.length {
                                         true -> WriteResult { ok: false, len: 0u64 },
                                         false -> {
-                                            let r2: WriteResult = append_u32_decimal(out, second_value.len, next_num);
-                                            match r2.ok {
-                                                true -> r2,
+                                            let next_number_write_result: WriteResult = append_u32_decimal(output_bytes, byte_95_write_result.len, next_num);
+                                            match next_number_write_result.ok {
+                                                true -> next_number_write_result,
                                                 false -> WriteResult { ok: false, len: 0u64 }
                                             }
                                         }
@@ -739,12 +742,12 @@ machine fit_fixed_bytes(
 }
 
 machine fit_chain(
-    prev: FitResult,
+    previous: FitResult,
     need: u64
 ) -> FitResult {
-    transition prev.ok {
-        true -> fit_fixed_bytes(prev.rem, need),
-        false -> prev
+    transition previous.ok {
+        true -> fit_fixed_bytes(previous.rem, need),
+        false -> previous
     }
 }
 
@@ -755,25 +758,25 @@ machine git_source_literal_fit_rem(
     sel_kind: u8,
     sel_package: @[u8]
 ) -> FitResult {
-    let f1: FitResult = fit_fixed_bytes(remaining, 26u64);
-    let f2: FitResult = match f1.ok {
-        true -> fit_chain(display_literal_fits(primary, f1.rem), 12u64),
-        false -> f1
+    let fit_result: FitResult = fit_fixed_bytes(remaining, 26u64);
+    let fit_result_2: FitResult = match fit_result.ok {
+        true -> fit_chain(display_literal_fits(primary, fit_result.rem), 12u64),
+        false -> fit_result
     };
-    let f3: FitResult = match f2.ok {
-        true -> display_literal_fits(revision, f2.rem),
-        false -> f2
+    let fit_result_3: FitResult = match fit_result_2.ok {
+        true -> display_literal_fits(revision, fit_result_2.rem),
+        false -> fit_result_2
     };
     let outcome: FitResult = match {
-        !f3.ok -> f3,
+        !fit_result_3.ok -> fit_result_3,
         sel_kind == SEL_NAMED -> {
-            let f4: FitResult = fit_fixed_bytes(f3.rem, 48u64);
-            match f4.ok {
-                true -> fit_chain(display_literal_fits(sel_package, f4.rem), 4u64),
-                false -> f4
+            let fit_result_4: FitResult = fit_fixed_bytes(fit_result_3.rem, 48u64);
+            match fit_result_4.ok {
+                true -> fit_chain(display_literal_fits(sel_package, fit_result_4.rem), 4u64),
+                false -> fit_result_4
             }
         },
-        sel_kind == SEL_ROOT -> fit_fixed_bytes(f3.rem, 2u64),
+        sel_kind == SEL_ROOT -> fit_fixed_bytes(fit_result_3.rem, 2u64),
         _ -> FitResult { ok: false, rem: 0u64 }
     };
     outcome
@@ -781,28 +784,28 @@ machine git_source_literal_fit_rem(
 
 machine source_literal_fit_rem(
     remaining: u64,
-    src_kind: u8,
+    source_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
 ) -> FitResult {
     let outcome: FitResult = match {
-        src_kind == SRC_BUNDLED -> {
+        source_kind == SRC_BUNDLED -> {
             let f1: FitResult = fit_fixed_bytes(remaining, 24u64);
             match f1.ok {
                 true -> fit_chain(display_literal_fits(primary, f1.rem), 2u64),
                 false -> f1
             }
         },
-        src_kind == SRC_PATH -> {
+        source_kind == SRC_PATH -> {
             let f1: FitResult = fit_fixed_bytes(remaining, 25u64);
             match f1.ok {
                 true -> fit_chain(display_literal_fits(primary, f1.rem), 2u64),
                 false -> f1
             }
         },
-        src_kind == SRC_GIT -> git_source_literal_fit_rem(remaining, primary, revision, sel_kind, sel_package),
+        source_kind == SRC_GIT -> git_source_literal_fit_rem(remaining, primary, revision, sel_kind, sel_package),
         _ -> FitResult { ok: false, rem: 0u64 }
     };
     outcome
@@ -810,69 +813,69 @@ machine source_literal_fit_rem(
 
 machine source_literal_fits(
     remaining: u64,
-    src_kind: u8,
+    source_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
 ) -> bool8 {
-    source_literal_fit_rem(remaining, src_kind, primary, revision, sel_kind, sel_package).ok
+    source_literal_fit_rem(remaining, source_kind, primary, revision, sel_kind, sel_package).ok
 }
 
 machine chain_append_bytes(
-    out: @mutable [u8],
-    prev: WriteResult,
+    output_bytes: @mutable [u8],
+    previous: WriteResult,
     text: @[u8]
 ) -> WriteResult {
-    transition prev.ok && prev.len <= out.length {
-        true -> append_bytes(out, prev.len, text),
+    transition previous.ok && previous.len <= output_bytes.length {
+        true -> append_bytes(output_bytes, previous.len, text),
         false -> WriteResult { ok: false, len: 0u64 }
     }
 }
 
 machine chain_append_display(
-    out: @mutable [u8],
-    prev: WriteResult,
+    output_bytes: @mutable [u8],
+    previous: WriteResult,
     raw: @[u8]
 ) -> WriteResult {
-    transition prev.ok && prev.len <= out.length {
-        true -> append_display_literal_bytes(out, prev.len, raw),
+    transition previous.ok && previous.len <= output_bytes.length {
+        true -> append_display_literal_bytes(output_bytes, previous.len, raw),
         false -> WriteResult { ok: false, len: 0u64 }
     }
 }
 
 machine finalize_write_or_reset(
     res: WriteResult,
-    reset_len: u64
+    reset_length: u64
 ) -> WriteResult {
     transition res.ok {
         true -> res,
-        false -> WriteResult { ok: false, len: reset_len }
+        false -> WriteResult { ok: false, len: reset_length }
     }
 }
 
 machine append_git_source_literal(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
-    let w1: WriteResult = append_bytes(out, position, @"Source::Git { repository: " [..]);
-    let w2: WriteResult = chain_append_display(out, w1, primary);
-    let w3: WriteResult = chain_append_bytes(out, w2, @", revision: " [..]);
-    let w4: WriteResult = chain_append_display(out, w3, revision);
+    let append_write_result: WriteResult = append_bytes(output_bytes, position, @"Source::Git { repository: " [..]);
+    let write_result: WriteResult = chain_append_display(output_bytes, append_write_result, primary);
+    let write_result_2: WriteResult = chain_append_bytes(output_bytes, write_result, @", revision: " [..]);
+    let write_result_3: WriteResult = chain_append_display(output_bytes, write_result_2, revision);
     let outcome: WriteResult = match {
-        !w4.ok -> WriteResult { ok: false, len: position },
+        !write_result_3.ok -> WriteResult { ok: false, len: position },
         sel_kind == SEL_NAMED -> {
-            let w5: WriteResult = chain_append_bytes(out, w4, @", selection: PackageSelection::Named { package: " [..]);
-            let w6: WriteResult = chain_append_display(out, w5, sel_package);
-            finalize_write_or_reset(chain_append_bytes(out, w6, @" } }" [..]), position)
+            let write_result_4: WriteResult = chain_append_bytes(output_bytes, write_result_3, @", selection: PackageSelection::Named { package: " [..]);
+            let write_result_5: WriteResult = chain_append_display(output_bytes, write_result_4, sel_package);
+            finalize_write_or_reset(chain_append_bytes(output_bytes, write_result_5, @" } }" [..]), position)
         },
-        sel_kind == SEL_ROOT -> finalize_write_or_reset(chain_append_bytes(out, w4, @" }" [..]), position),
+        sel_kind == SEL_ROOT -> finalize_write_or_reset(chain_append_bytes(output_bytes, write_result_3, @" }" [..]), position),
         _ -> WriteResult { ok: false, len: position }
     };
     outcome
@@ -880,29 +883,29 @@ machine append_git_source_literal(
 
 // Append `Source::Bundled` / `Source::Path` / `Source::Git` literal.
 public machine append_source_literal(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
-    src_kind: u8,
+    source_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
     let outcome: WriteResult = match {
-        !source_literal_fits(out.length - position, src_kind, primary, revision, sel_kind, sel_package) -> WriteResult { ok: false, len: position },
-        src_kind == SRC_BUNDLED -> {
-            let w1: WriteResult = append_bytes(out, position, @"Source::Bundled { name: " [..]);
-            let w2: WriteResult = chain_append_display(out, w1, primary);
-            finalize_write_or_reset(chain_append_bytes(out, w2, @" }" [..]), position)
+        !source_literal_fits(output_bytes.length - position, source_kind, primary, revision, sel_kind, sel_package) -> WriteResult { ok: false, len: position },
+        source_kind == SRC_BUNDLED -> {
+            let w1: WriteResult = append_bytes(output_bytes, position, @"Source::Bundled { name: " [..]);
+            let w2: WriteResult = chain_append_display(output_bytes, w1, primary);
+            finalize_write_or_reset(chain_append_bytes(output_bytes, w2, @" }" [..]), position)
         },
-        src_kind == SRC_PATH -> {
-            let w1: WriteResult = append_bytes(out, position, @"Source::Path { location: " [..]);
-            let w2: WriteResult = chain_append_display(out, w1, primary);
-            finalize_write_or_reset(chain_append_bytes(out, w2, @" }" [..]), position)
+        source_kind == SRC_PATH -> {
+            let w1: WriteResult = append_bytes(output_bytes, position, @"Source::Path { location: " [..]);
+            let w2: WriteResult = chain_append_display(output_bytes, w1, primary);
+            finalize_write_or_reset(chain_append_bytes(output_bytes, w2, @" }" [..]), position)
         },
-        src_kind == SRC_GIT -> append_git_source_literal(out, position, primary, revision, sel_kind, sel_package),
+        source_kind == SRC_GIT -> append_git_source_literal(output_bytes, position, primary, revision, sel_kind, sel_package),
         _ -> WriteResult { ok: false, len: position }
     };
     outcome
@@ -910,32 +913,32 @@ public machine append_source_literal(
 
 machine unaliased_statement_fits(
     remaining: u64,
-    reg_len: u64,
-    receiver_len: u64,
-    src_kind: u8,
+    registration_name_length: u64,
+    receiver_length: u64,
+    source_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
 ) -> bool8 {
-    let f0: FitResult = fit_fixed_bytes(remaining, 53u64); // "let "(4) + ": DependencyRegistration = Build::dependency("(45) + ", "(2) + ");"(2)
-    let f1: FitResult = fit_chain(f0, reg_len);
-    let f2: FitResult = fit_chain(f1, receiver_len);
-    let outcome: bool8 = match !f2.ok {
+    let fit_result: FitResult = fit_fixed_bytes(remaining, 53u64); // "let "(4) + ": DependencyRegistration = Build::dependency("(45) + ", "(2) + ");"(2)
+    let fit_result_2: FitResult = fit_chain(fit_result, registration_name_length);
+    let fit_result_3: FitResult = fit_chain(fit_result_2, receiver_length);
+    let outcome: bool8 = match !fit_result_3.ok {
         true -> false,
-        false -> source_literal_fit_rem(f2.rem, src_kind, primary, revision, sel_kind, sel_package).ok
+        false -> source_literal_fit_rem(fit_result_3.rem, source_kind, primary, revision, sel_kind, sel_package).ok
     };
     outcome
 }
 
 machine aliased_statement_fits(
     remaining: u64,
-    dep_len: u64,
-    reg_len: u64,
-    import_alias_len: u64,
-    receiver_len: u64,
+    dependency_length: u64,
+    registration_name_length: u64,
+    import_alias_length: u64,
+    receiver_length: u64,
     alias: @[u8],
-    src_kind: u8,
+    source_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
@@ -944,21 +947,21 @@ machine aliased_statement_fits(
     // Fixed bytes: "mutable "(8) + ": DependencyDescription = |"(27) + "|::from_source("(15) + ");\n|"(4)
     // + "|::with_alias(@mutable "(23) + ", "(2) + ");\nlet "(7) + ": DependencyRegistration = Build::dependency("(45)
     // + ", "(2) + ");"(2) = 135 bytes.
-    let f0: FitResult = fit_fixed_bytes(remaining, 135u64);
-    let f1: FitResult = fit_chain(f0, dep_len);
-    let f2: FitResult = fit_chain(f1, dep_len);
-    let f3: FitResult = fit_chain(f2, dep_len);
-    let f4: FitResult = fit_chain(f3, reg_len);
-    let f5: FitResult = fit_chain(f4, import_alias_len);
-    let f6: FitResult = fit_chain(f5, import_alias_len);
-    let f7: FitResult = fit_chain(f6, receiver_len);
-    let outcome: bool8 = match !f7.ok {
+    let fit_result: FitResult = fit_fixed_bytes(remaining, 135u64);
+    let fit_result_2: FitResult = fit_chain(fit_result, dependency_length);
+    let fit_result_3: FitResult = fit_chain(fit_result_2, dependency_length);
+    let fit_result_4: FitResult = fit_chain(fit_result_3, dependency_length);
+    let fit_result_5: FitResult = fit_chain(fit_result_4, registration_name_length);
+    let fit_result_6: FitResult = fit_chain(fit_result_5, import_alias_length);
+    let fit_result_7: FitResult = fit_chain(fit_result_6, import_alias_length);
+    let fit_result_8: FitResult = fit_chain(fit_result_7, receiver_length);
+    let outcome: bool8 = match !fit_result_8.ok {
         true -> false,
         false -> {
-            let f8: FitResult = source_literal_fit_rem(f7.rem, src_kind, primary, revision, sel_kind, sel_package);
-            match !f8.ok {
+            let fit_result_9: FitResult = source_literal_fit_rem(fit_result_8.rem, source_kind, primary, revision, sel_kind, sel_package);
+            match !fit_result_9.ok {
                 true -> false,
-                false -> display_literal_fits(alias, f8.rem).ok
+                false -> display_literal_fits(alias, fit_result_9.rem).ok
             }
         }
     };
@@ -966,36 +969,45 @@ machine aliased_statement_fits(
 }
 
 machine render_unaliased_dependency_statement(
-    src_kind: u8,
+    source_kind: u8,
     primary: @[u8],
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8],
     receiver: @[u8],
     reg_name: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult {
-    let outcome: WriteResult = match !unaliased_statement_fits(out.length, reg_name.length, receiver.length, src_kind, primary, revision, sel_kind, sel_package) {
+    let outcome: WriteResult = match !unaliased_statement_fits(
+            output_bytes.length,
+            reg_name.length,
+            receiver.length,
+            source_kind,
+            primary,
+            revision,
+            sel_kind,
+            sel_package
+        ) {
         true -> WriteResult { ok: false, len: 0u64 },
         false -> {
             // `let {registration}: DependencyRegistration = Build::dependency({receiver}, {source});`
-            let w1: WriteResult = append_bytes(out, 0u64, @"let " [..]);
-            let w2: WriteResult = chain_append_bytes(out, w1, reg_name);
-            let w3: WriteResult = chain_append_bytes(out, w2, @": DependencyRegistration = Build::dependency(" [..]);
-            let w4: WriteResult = chain_append_bytes(out, w3, receiver);
-            let w5: WriteResult = chain_append_bytes(out, w4, @", " [..]);
-            let w6: WriteResult = match w5.ok && w5.len <= out.length {
-                true -> append_source_literal(out, w5.len, src_kind, primary, revision, sel_kind, sel_package),
+            let append_write_result: WriteResult = append_bytes(output_bytes, 0u64, @"let " [..]);
+            let write_result: WriteResult = chain_append_bytes(output_bytes, append_write_result, reg_name);
+            let write_result_2: WriteResult = chain_append_bytes(output_bytes, write_result, @": DependencyRegistration = Build::dependency(" [..]);
+            let write_result_3: WriteResult = chain_append_bytes(output_bytes, write_result_2, receiver);
+            let write_result_4: WriteResult = chain_append_bytes(output_bytes, write_result_3, @", " [..]);
+            let sel_package_write_result: WriteResult = match write_result_4.ok && write_result_4.len <= output_bytes.length {
+                true -> append_source_literal(output_bytes, write_result_4.len, source_kind, primary, revision, sel_kind, sel_package),
                 false -> WriteResult { ok: false, len: 0u64 }
             };
-            finalize_write_or_reset(chain_append_bytes(out, w6, @");" [..]), 0u64)
+            finalize_write_or_reset(chain_append_bytes(output_bytes, sel_package_write_result, @");" [..]), 0u64)
         }
     };
     outcome
 }
 
 machine render_aliased_dependency_statement(
-    src_kind: u8,
+    source_kind: u8,
     alias: @[u8],
     primary: @[u8],
     revision: @[u8],
@@ -1005,16 +1017,16 @@ machine render_aliased_dependency_statement(
     receiver: @[u8],
     reg_name: @[u8],
     dep_name: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult {
     let outcome: WriteResult = match !aliased_statement_fits(
-            out.length,
+            output_bytes.length,
             dep_name.length,
             reg_name.length,
             import_alias.length,
             receiver.length,
             alias,
-            src_kind,
+            source_kind,
             primary,
             revision,
             sel_kind,
@@ -1022,35 +1034,35 @@ machine render_aliased_dependency_statement(
         ) {
         true -> WriteResult { ok: false, len: 0u64 },
         false -> {
-            let w1: WriteResult = append_bytes(out, 0u64, @"mutable " [..]);
-            let w2: WriteResult = chain_append_bytes(out, w1, dep_name);
-            let w3: WriteResult = chain_append_bytes(out, w2, @": DependencyDescription = |" [..]);
-            let w4: WriteResult = chain_append_bytes(out, w3, import_alias);
-            let w5: WriteResult = chain_append_bytes(out, w4, @"|::from_source(" [..]);
-            let w6: WriteResult = match w5.ok && w5.len <= out.length {
-                true -> append_source_literal(out, w5.len, src_kind, primary, revision, sel_kind, sel_package),
+            let append_write_result: WriteResult = append_bytes(output_bytes, 0u64, @"mutable " [..]);
+            let write_result: WriteResult = chain_append_bytes(output_bytes, append_write_result, dep_name);
+            let write_result_2: WriteResult = chain_append_bytes(output_bytes, write_result, @": DependencyDescription = |" [..]);
+            let write_result_3: WriteResult = chain_append_bytes(output_bytes, write_result_2, import_alias);
+            let write_result_4: WriteResult = chain_append_bytes(output_bytes, write_result_3, @"|::from_source(" [..]);
+            let sel_package_write_result: WriteResult = match write_result_4.ok && write_result_4.len <= output_bytes.length {
+                true -> append_source_literal(output_bytes, write_result_4.len, source_kind, primary, revision, sel_kind, sel_package),
                 false -> WriteResult { ok: false, len: 0u64 }
             };
-            let w7: WriteResult = chain_append_bytes(out, w6, @");\n|" [..]);
-            let w8: WriteResult = chain_append_bytes(out, w7, import_alias);
-            let w9: WriteResult = chain_append_bytes(out, w8, @"|::with_alias(@mutable " [..]);
-            let w10: WriteResult = chain_append_bytes(out, w9, dep_name);
-            let w11: WriteResult = chain_append_bytes(out, w10, @", " [..]);
-            let w12: WriteResult = chain_append_display(out, w11, alias);
-            let w13: WriteResult = chain_append_bytes(out, w12, @");\nlet " [..]);
-            let w14: WriteResult = chain_append_bytes(out, w13, reg_name);
-            let w15: WriteResult = chain_append_bytes(out, w14, @": DependencyRegistration = Build::dependency(" [..]);
-            let w16: WriteResult = chain_append_bytes(out, w15, receiver);
-            let w17: WriteResult = chain_append_bytes(out, w16, @", " [..]);
-            let w18: WriteResult = chain_append_bytes(out, w17, dep_name);
-            finalize_write_or_reset(chain_append_bytes(out, w18, @");" [..]), 0u64)
+            let write_result_5: WriteResult = chain_append_bytes(output_bytes, sel_package_write_result, @");\n|" [..]);
+            let write_result_6: WriteResult = chain_append_bytes(output_bytes, write_result_5, import_alias);
+            let write_result_7: WriteResult = chain_append_bytes(output_bytes, write_result_6, @"|::with_alias(@mutable " [..]);
+            let write_result_8: WriteResult = chain_append_bytes(output_bytes, write_result_7, dep_name);
+            let write_result_9: WriteResult = chain_append_bytes(output_bytes, write_result_8, @", " [..]);
+            let write_result_10: WriteResult = chain_append_display(output_bytes, write_result_9, alias);
+            let write_result_11: WriteResult = chain_append_bytes(output_bytes, write_result_10, @");\nlet " [..]);
+            let write_result_12: WriteResult = chain_append_bytes(output_bytes, write_result_11, reg_name);
+            let write_result_13: WriteResult = chain_append_bytes(output_bytes, write_result_12, @": DependencyRegistration = Build::dependency(" [..]);
+            let write_result_14: WriteResult = chain_append_bytes(output_bytes, write_result_13, receiver);
+            let write_result_15: WriteResult = chain_append_bytes(output_bytes, write_result_14, @", " [..]);
+            let write_result_16: WriteResult = chain_append_bytes(output_bytes, write_result_15, dep_name);
+            finalize_write_or_reset(chain_append_bytes(output_bytes, write_result_16, @");" [..]), 0u64)
         }
     };
     outcome
 }
 
 machine finish_aliased_dependency_statement(
-    src_kind: u8,
+    source_kind: u8,
     alias: @[u8],
     primary: @[u8],
     revision: @[u8],
@@ -1063,20 +1075,20 @@ machine finish_aliased_dependency_statement(
     reg_name: @[u8],
     scratch_base: @mutable [u8; 64],
     scratch_dep: @mutable [u8; 80],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult
     requires blen <= 64u64
 {
-    let db0: WriteResult = append_bytes(@mutable scratch_base[..], blen, @"_dependency" [..]);
-    let outcome: WriteResult = match !db0.ok || db0.len > 64u64 {
+    let append_write_result: WriteResult = append_bytes(@mutable scratch_base[..], blen, @"_dependency" [..]);
+    let outcome: WriteResult = match !append_write_result.ok || append_write_result.len > 64u64 {
         true -> WriteResult { ok: false, len: 0u64 },
         false -> {
-            let dep_res: WriteResult = fresh_local(build_source, @scratch_base[0u64..db0.len], @mutable scratch_dep[..]);
-            match !dep_res.ok || dep_res.len > 80u64 {
+            let dependency_result: WriteResult = fresh_local(build_source, @scratch_base[0u64..append_write_result.len], @mutable scratch_dep[..]);
+            match !dependency_result.ok || dependency_result.len > 80u64 {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false ->
                     render_aliased_dependency_statement(
-                        src_kind,
+                        source_kind,
                         alias,
                         primary,
                         revision,
@@ -1085,8 +1097,8 @@ machine finish_aliased_dependency_statement(
                         import_alias,
                         receiver,
                         reg_name,
-                        @scratch_dep[0u64..dep_res.len],
-                        out
+                        @scratch_dep[0u64..dependency_result.len],
+                        output_bytes
                     )
             }
         }
@@ -1096,7 +1108,7 @@ machine finish_aliased_dependency_statement(
 
 // 1:1 port of `rendering.rs::canonical_dependency_statement`, atomic on `out`.
 public machine canonical_dependency_statement(
-    src_kind: u8,
+    source_kind: u8,
     has_alias: bool8,
     alias: @[u8],
     primary: @[u8],
@@ -1109,39 +1121,43 @@ public machine canonical_dependency_statement(
     scratch_base: @mutable [u8; 64],
     scratch_reg: @mutable [u8; 80],
     scratch_dep: @mutable [u8; 80],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult {
-    let base_res: WriteResult = match has_alias {
+    let base_result: WriteResult = match has_alias {
         true -> append_bytes(@mutable scratch_base[..], 0u64, alias),
         false -> local_base(primary, @mutable scratch_base[..])
     };
-    let outcome: WriteResult = match !base_res.ok || base_res.len > 48u64 {
+    let outcome: WriteResult = match !base_result.ok || base_result.len > 48u64 {
         true -> WriteResult { ok: false, len: 0u64 },
         false -> {
-            let blen: u64 = base_res.len;
-            let rb0: WriteResult = append_bytes(@mutable scratch_base[..], blen, @"_registration" [..]);
-            match !rb0.ok || rb0.len > 64u64 {
+            let blen: u64 = base_result.len;
+            let append_write_result: WriteResult = append_bytes(@mutable scratch_base[..], blen, @"_registration" [..]);
+            match !append_write_result.ok || append_write_result.len > 64u64 {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let reg_res: WriteResult = fresh_local(build_source, @scratch_base[0u64..rb0.len], @mutable scratch_reg[..]);
-                    match !reg_res.ok || reg_res.len > 80u64 {
+                    let registration_name_result: WriteResult = fresh_local(
+                        build_source,
+                        @scratch_base[0u64..append_write_result.len],
+                        @mutable scratch_reg[..]
+                    );
+                    match !registration_name_result.ok || registration_name_result.len > 80u64 {
                         true -> WriteResult { ok: false, len: 0u64 },
                         false ->
                             match !has_alias {
                                 true ->
                                     render_unaliased_dependency_statement(
-                                        src_kind,
+                                        source_kind,
                                         primary,
                                         revision,
                                         sel_kind,
                                         sel_package,
                                         receiver,
-                                        @scratch_reg[0u64..reg_res.len],
-                                        out
+                                        @scratch_reg[0u64..registration_name_result.len],
+                                        output_bytes
                                     ),
                                 false ->
                                     finish_aliased_dependency_statement(
-                                        src_kind,
+                                        source_kind,
                                         alias,
                                         primary,
                                         revision,
@@ -1151,10 +1167,10 @@ public machine canonical_dependency_statement(
                                         import_alias,
                                         receiver,
                                         blen,
-                                        @scratch_reg[0u64..reg_res.len],
+                                        @scratch_reg[0u64..registration_name_result.len],
                                         scratch_base,
                                         scratch_dep,
-                                        out
+                                        output_bytes
                                     )
                             }
                     }
@@ -1229,59 +1245,59 @@ machine rfind_lf_after(
 }
 
 machine emit_newline(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     use_crlf: bool8
 ) -> WriteResult
-    requires position <= out.length
+    requires position <= output_bytes.length
 {
     transition use_crlf {
-        true -> append_bytes(out, position, @"\r\n" [..]),
-        false -> append_byte(out, position, 10u8)
+        true -> append_bytes(output_bytes, position, @"\r\n" [..]),
+        false -> append_byte(output_bytes, position, 10u8)
     }
 }
 
 machine emit_indented_statement_loop(
-    stmt: @[u8],
+    statement: @[u8],
     index: u64,
     prefix: @[u8],
     extra_indent: bool8,
     use_crlf: bool8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
 ) -> WriteResult
-    requires index <= stmt.length
-    requires position <= out.length
-    terminates by stmt.length - index
+    requires index <= statement.length
+    requires position <= output_bytes.length
+    terminates by statement.length - index
 {
-    let outcome: WriteResult = match index >= stmt.length {
+    let outcome: WriteResult = match index >= statement.length {
         true -> WriteResult { ok: true, len: position },
         false -> {
-            let byte: u8 = stmt[index];
+            let byte: u8 = statement[index];
             match byte == 10u8 {
                 true -> {
-                    let second_value: WriteResult = emit_newline(out, position, use_crlf);
-                    let r2: WriteResult = match second_value.ok && second_value.len <= out.length {
-                        true -> append_bytes(out, second_value.len, prefix),
+                    let use_crlf_write_result: WriteResult = emit_newline(output_bytes, position, use_crlf);
+                    let prefix_write_result: WriteResult = match use_crlf_write_result.ok && use_crlf_write_result.len <= output_bytes.length {
+                        true -> append_bytes(output_bytes, use_crlf_write_result.len, prefix),
                         false -> WriteResult { ok: false, len: position }
                     };
-                    let r3: WriteResult = match r2.ok && r2.len <= out.length {
+                    let append_write_result: WriteResult = match prefix_write_result.ok && prefix_write_result.len <= output_bytes.length {
                         true ->
                             match extra_indent {
-                                true -> append_bytes(out, r2.len, @"    " [..]),
-                                false -> r2
+                                true -> append_bytes(output_bytes, prefix_write_result.len, @"    " [..]),
+                                false -> prefix_write_result
                             },
                         false -> WriteResult { ok: false, len: position }
                     };
-                    match r3.ok && r3.len <= out.length {
-                        true -> emit_indented_statement_loop(stmt, index + 1u64, prefix, extra_indent, use_crlf, out, r3.len),
+                    match append_write_result.ok && append_write_result.len <= output_bytes.length {
+                        true -> emit_indented_statement_loop(statement, index + 1u64, prefix, extra_indent, use_crlf, output_bytes, append_write_result.len),
                         false -> WriteResult { ok: false, len: position }
                     }
                 },
                 false -> {
-                    let high_word: WriteResult = append_byte(out, position, byte);
-                    match high_word.ok && high_word.len <= out.length {
-                        true -> emit_indented_statement_loop(stmt, index + 1u64, prefix, extra_indent, use_crlf, out, high_word.len),
+                    let high_word: WriteResult = append_byte(output_bytes, position, byte);
+                    match high_word.ok && high_word.len <= output_bytes.length {
+                        true -> emit_indented_statement_loop(statement, index + 1u64, prefix, extra_indent, use_crlf, output_bytes, high_word.len),
                         false -> WriteResult { ok: false, len: position }
                     }
                 }
@@ -1292,27 +1308,27 @@ machine emit_indented_statement_loop(
 }
 
 machine indented_statement_fits_loop(
-    stmt: @[u8],
+    statement: @[u8],
     index: u64,
-    prefix_len: u64,
-    extra_len: u64,
+    prefix_length: u64,
+    extra_length: u64,
     nl_len: u64,
     fit: FitResult
 ) -> FitResult
-    requires index <= stmt.length
-    terminates by stmt.length - index
+    requires index <= statement.length
+    terminates by statement.length - index
 {
-    let outcome: FitResult = match index >= stmt.length || !fit.ok {
+    let outcome: FitResult = match index >= statement.length || !fit.ok {
         true -> fit,
         false ->
-            match stmt[index] == 10u8 {
+            match statement[index] == 10u8 {
                 true -> {
-                    let f1: FitResult = fit_chain(fit, nl_len);
-                    let f2: FitResult = fit_chain(f1, prefix_len);
-                    let f3: FitResult = fit_chain(f2, extra_len);
-                    indented_statement_fits_loop(stmt, index + 1u64, prefix_len, extra_len, nl_len, f3)
+                    let fit_result: FitResult = fit_chain(fit, nl_len);
+                    let fit_result_2: FitResult = fit_chain(fit_result, prefix_length);
+                    let fit_result_3: FitResult = fit_chain(fit_result_2, extra_length);
+                    indented_statement_fits_loop(statement, index + 1u64, prefix_length, extra_length, nl_len, fit_result_3)
                 },
-                false -> indented_statement_fits_loop(stmt, index + 1u64, prefix_len, extra_len, nl_len, fit_chain(fit, 1u64))
+                false -> indented_statement_fits_loop(statement, index + 1u64, prefix_length, extra_length, nl_len, fit_chain(fit, 1u64))
             }
     };
     outcome
@@ -1322,7 +1338,7 @@ public machine layout_insert_statement(
     layout: BuildLayout,
     source: @[u8],
     statement: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult {
     let outcome: WriteResult = match layout.body_open_end <= layout.entry_end_start && layout.entry_end_start <= layout.body_close_start && layout.body_close_start <= source.length
             && layout.indent_start <= source.length && layout.indent_len <= source.length - layout.indent_start {
@@ -1337,47 +1353,51 @@ public machine layout_insert_statement(
             let interior_empty: bool8 = all_ws_loop(source, layout.body_open_end, layout.body_close_start);
             match interior_empty {
                 true -> {
-                    let f0: FitResult = fit_fixed_bytes(out.length, layout.body_open_end);
+                    let f0: FitResult = fit_fixed_bytes(output_bytes.length, layout.body_open_end);
                     let f1: FitResult = fit_chain(f0, nl_len);
                     let f2: FitResult = fit_chain(f1, layout.indent_len);
                     let f3: FitResult = fit_chain(f2, 4u64);
                     let f4: FitResult = fit_chain(f3, statement.length);
                     let f5: FitResult = fit_chain(f4, nl_len);
-                    let f6: FitResult = fit_chain(f5, layout.indent_len);
-                    let f7: FitResult = fit_chain(f6, source.length - layout.body_close_start);
-                    match !f7.ok {
+                    let fit_result: FitResult = fit_chain(f5, layout.indent_len);
+                    let fit_result_2: FitResult = fit_chain(fit_result, source.length - layout.body_close_start);
+                    match !fit_result_2.ok {
                         true -> WriteResult { ok: false, len: 0u64 },
                         false -> {
-                            let second_param: WriteResult = append_bytes(out, 0u64, @source[0u64..layout.body_open_end]);
-                            let p2: WriteResult = match second_param.ok && second_param.len <= out.length {
-                                true -> emit_newline(out, second_param.len, use_crlf),
+                            let source_write_result: WriteResult = append_bytes(output_bytes, 0u64, @source[0u64..layout.body_open_end]);
+                            let p2: WriteResult = match source_write_result.ok && source_write_result.len <= output_bytes.length {
+                                true -> emit_newline(output_bytes, source_write_result.len, use_crlf),
                                 false -> WriteResult { ok: false, len: 0u64 }
                             };
-                            let p3: WriteResult = match p2.ok && p2.len <= out.length {
-                                true -> append_bytes(out, p2.len, machine_indent),
+                            let p3: WriteResult = match p2.ok && p2.len <= output_bytes.length {
+                                true -> append_bytes(output_bytes, p2.len, machine_indent),
                                 false -> WriteResult { ok: false, len: 0u64 }
                             };
-                            let p4: WriteResult = match p3.ok && p3.len <= out.length {
-                                true -> append_bytes(out, p3.len, @"    " [..]),
+                            let p4: WriteResult = match p3.ok && p3.len <= output_bytes.length {
+                                true -> append_bytes(output_bytes, p3.len, @"    " [..]),
                                 false -> WriteResult { ok: false, len: 0u64 }
                             };
-                            let p5: WriteResult = match p4.ok && p4.len <= out.length {
-                                true -> append_bytes(out, p4.len, statement),
+                            let p5: WriteResult = match p4.ok && p4.len <= output_bytes.length {
+                                true -> append_bytes(output_bytes, p4.len, statement),
                                 false -> WriteResult { ok: false, len: 0u64 }
                             };
-                            let p6: WriteResult = match p5.ok && p5.len <= out.length {
-                                true -> emit_newline(out, p5.len, use_crlf),
+                            let p6: WriteResult = match p5.ok && p5.len <= output_bytes.length {
+                                true -> emit_newline(output_bytes, p5.len, use_crlf),
                                 false -> WriteResult { ok: false, len: 0u64 }
                             };
-                            let p7: WriteResult = match p6.ok && p6.len <= out.length {
-                                true -> append_bytes(out, p6.len, machine_indent),
+                            let machine_indent_write_result: WriteResult = match p6.ok && p6.len <= output_bytes.length {
+                                true -> append_bytes(output_bytes, p6.len, machine_indent),
                                 false -> WriteResult { ok: false, len: 0u64 }
                             };
-                            match p7.ok && p7.len <= out.length {
+                            match machine_indent_write_result.ok && machine_indent_write_result.len <= output_bytes.length {
                                 true -> {
-                                    let p8: WriteResult = append_bytes(out, p7.len, @source[layout.body_close_start..source.length]);
-                                    match p8.ok {
-                                        true -> p8,
+                                    let source_write_result_2: WriteResult = append_bytes(
+                                        output_bytes,
+                                        machine_indent_write_result.len,
+                                        @source[layout.body_close_start..source.length]
+                                    );
+                                    match source_write_result_2.ok {
+                                        true -> source_write_result_2,
                                         false -> WriteResult { ok: false, len: 0u64 }
                                     }
                                 },
@@ -1393,43 +1413,43 @@ public machine layout_insert_statement(
                         false -> {
                             let prefix: @[u8] = @source[line_start..layout.entry_end_start];
                             let extra: bool8 = layout.entry_end_start == layout.body_close_start;
-                            let extra_len: u64 = match extra {
+                            let extra_length: u64 = match extra {
                                 true -> 4u64,
                                 false -> 0u64
                             };
-                            let f0: FitResult = fit_fixed_bytes(out.length, line_start);
+                            let f0: FitResult = fit_fixed_bytes(output_bytes.length, line_start);
                             let f1: FitResult = fit_chain(f0, prefix.length);
-                            let f2: FitResult = fit_chain(f1, extra_len);
-                            let f3: FitResult = indented_statement_fits_loop(statement, 0u64, prefix.length, extra_len, nl_len, f2);
+                            let f2: FitResult = fit_chain(f1, extra_length);
+                            let f3: FitResult = indented_statement_fits_loop(statement, 0u64, prefix.length, extra_length, nl_len, f2);
                             let f4: FitResult = fit_chain(f3, nl_len);
                             let f5: FitResult = fit_chain(f4, source.length - line_start);
                             match !f5.ok {
                                 true -> WriteResult { ok: false, len: 0u64 },
                                 false -> {
-                                    let second_point: WriteResult = append_bytes(out, 0u64, @source[0u64..line_start]);
-                                    let p2: WriteResult = match second_point.ok && second_point.len <= out.length {
-                                        true -> append_bytes(out, second_point.len, prefix),
+                                    let second_point: WriteResult = append_bytes(output_bytes, 0u64, @source[0u64..line_start]);
+                                    let p2: WriteResult = match second_point.ok && second_point.len <= output_bytes.length {
+                                        true -> append_bytes(output_bytes, second_point.len, prefix),
                                         false -> WriteResult { ok: false, len: 0u64 }
                                     };
-                                    let p3: WriteResult = match p2.ok && p2.len <= out.length {
+                                    let p3: WriteResult = match p2.ok && p2.len <= output_bytes.length {
                                         true ->
                                             match extra {
-                                                true -> append_bytes(out, p2.len, @"    " [..]),
+                                                true -> append_bytes(output_bytes, p2.len, @"    " [..]),
                                                 false -> p2
                                             },
                                         false -> WriteResult { ok: false, len: 0u64 }
                                     };
-                                    let p4: WriteResult = match p3.ok && p3.len <= out.length {
-                                        true -> emit_indented_statement_loop(statement, 0u64, prefix, extra, use_crlf, out, p3.len),
+                                    let p4: WriteResult = match p3.ok && p3.len <= output_bytes.length {
+                                        true -> emit_indented_statement_loop(statement, 0u64, prefix, extra, use_crlf, output_bytes, p3.len),
                                         false -> WriteResult { ok: false, len: 0u64 }
                                     };
-                                    let p5: WriteResult = match p4.ok && p4.len <= out.length {
-                                        true -> emit_newline(out, p4.len, use_crlf),
+                                    let p5: WriteResult = match p4.ok && p4.len <= output_bytes.length {
+                                        true -> emit_newline(output_bytes, p4.len, use_crlf),
                                         false -> WriteResult { ok: false, len: 0u64 }
                                     };
-                                    match p5.ok && p5.len <= out.length {
+                                    match p5.ok && p5.len <= output_bytes.length {
                                         true -> {
-                                            let p6: WriteResult = append_bytes(out, p5.len, @source[line_start..source.length]);
+                                            let p6: WriteResult = append_bytes(output_bytes, p5.len, @source[line_start..source.length]);
                                             match p6.ok {
                                                 true -> p6,
                                                 false -> WriteResult { ok: false, len: 0u64 }
@@ -1523,13 +1543,13 @@ machine write_dependency_suffix_alias(
             match 11u64 <= out_alias.length && dlen <= out_alias.length - 11u64 {
                 false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
                 true -> {
-                    let prefix_res: WriteResult = append_bytes(out_alias, 0u64, @"dependency_" [..]);
-                    match prefix_res.ok && prefix_res.len <= out_alias.length {
+                    let prefix_result: WriteResult = append_bytes(out_alias, 0u64, @"dependency_" [..]);
+                    match prefix_result.ok && prefix_result.len <= out_alias.length {
                         false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
                         true -> {
-                            let suffix_res: WriteResult = append_u32_decimal(out_alias, prefix_res.len, count);
-                            match suffix_res.ok {
-                                true -> DependencyImportChoice { ok: true, alias_len: suffix_res.len, insert: required },
+                            let suffix_result: WriteResult = append_u32_decimal(out_alias, prefix_result.len, count);
+                            match suffix_result.ok {
+                                true -> DependencyImportChoice { ok: true, alias_len: suffix_result.len, insert: required },
                                 false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
                             }
                         }
@@ -1589,8 +1609,8 @@ machine scan_imports_loop(
                                     }
                             },
                         false -> {
-                            let next_acc: ImportScan = scan_import_alias_candidate(pool, slice, left_bound, accumulator);
-                            scan_imports_loop(aliases, index + 1u64, pool, next_acc)
+                            let next_accumulator: ImportScan = scan_import_alias_candidate(pool, slice, left_bound, accumulator);
+                            scan_imports_loop(aliases, index + 1u64, pool, next_accumulator)
                         }
                     }
             }
@@ -1647,10 +1667,10 @@ public machine dependency_import_include_in(
     alias: @[u8],
     insert: bool8,
     source: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteResult {
     let outcome: WriteResult = match !insert {
-        true -> append_bytes(out, 0u64, source),
+        true -> append_bytes(output_bytes, 0u64, source),
         false -> {
             let use_crlf: bool8 = contains_crlf_loop(source, 0u64);
             let nl_len: u64 = match use_crlf {
@@ -1659,47 +1679,47 @@ public machine dependency_import_include_in(
             };
             let is_default: bool8 = alias.length == 10u64 && bytes_eq_loop(alias, 0u64, @"dependency" [..], 0u64, 10u64);
             // "use {omega}/build/dependency.omg"(32) + optional(" as "(4) + alias) + ";"(1) + 2*newline + source
-            let f0: FitResult = fit_fixed_bytes(out.length, 33u64 + nl_len + nl_len);
-            let f1: FitResult = match is_default {
-                true -> f0,
-                false -> fit_chain(fit_chain(f0, 4u64), alias.length)
+            let fit_result: FitResult = fit_fixed_bytes(output_bytes.length, 33u64 + nl_len + nl_len);
+            let fit_result_2: FitResult = match is_default {
+                true -> fit_result,
+                false -> fit_chain(fit_chain(fit_result, 4u64), alias.length)
             };
-            let f2: FitResult = fit_chain(f1, source.length);
-            match !f2.ok {
+            let fit_result_3: FitResult = fit_chain(fit_result_2, source.length);
+            match !fit_result_3.ok {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let second_param: WriteResult = append_bytes(out, 0u64, @"use {omega}/build/dependency.omg" [..]);
-                    let p2: WriteResult = match second_param.ok && second_param.len <= out.length {
+                    let append_write_result: WriteResult = append_bytes(output_bytes, 0u64, @"use {omega}/build/dependency.omg" [..]);
+                    let append_write_result_2: WriteResult = match append_write_result.ok && append_write_result.len <= output_bytes.length {
                         true ->
                             match is_default {
-                                true -> second_param,
+                                true -> append_write_result,
                                 false -> {
-                                    let pa: WriteResult = append_bytes(out, second_param.len, @" as " [..]);
-                                    match pa.ok && pa.len <= out.length {
-                                        true -> append_bytes(out, pa.len, alias),
+                                    let pa: WriteResult = append_bytes(output_bytes, append_write_result.len, @" as " [..]);
+                                    match pa.ok && pa.len <= output_bytes.length {
+                                        true -> append_bytes(output_bytes, pa.len, alias),
                                         false -> WriteResult { ok: false, len: 0u64 }
                                     }
                                 }
                             },
                         false -> WriteResult { ok: false, len: 0u64 }
                     };
-                    let p3: WriteResult = match p2.ok && p2.len <= out.length {
-                        true -> append_byte(out, p2.len, 59u8),
+                    let byte_59_write_result: WriteResult = match append_write_result_2.ok && append_write_result_2.len <= output_bytes.length {
+                        true -> append_byte(output_bytes, append_write_result_2.len, 59u8),
                         false -> WriteResult { ok: false, len: 0u64 }
                     };
-                    let p4: WriteResult = match p3.ok && p3.len <= out.length {
-                        true -> emit_newline(out, p3.len, use_crlf),
+                    let use_crlf_write_result: WriteResult = match byte_59_write_result.ok && byte_59_write_result.len <= output_bytes.length {
+                        true -> emit_newline(output_bytes, byte_59_write_result.len, use_crlf),
                         false -> WriteResult { ok: false, len: 0u64 }
                     };
-                    let p5: WriteResult = match p4.ok && p4.len <= out.length {
-                        true -> emit_newline(out, p4.len, use_crlf),
+                    let use_crlf_write_result_2: WriteResult = match use_crlf_write_result.ok && use_crlf_write_result.len <= output_bytes.length {
+                        true -> emit_newline(output_bytes, use_crlf_write_result.len, use_crlf),
                         false -> WriteResult { ok: false, len: 0u64 }
                     };
-                    match p5.ok && p5.len <= out.length {
+                    match use_crlf_write_result_2.ok && use_crlf_write_result_2.len <= output_bytes.length {
                         true -> {
-                            let p6: WriteResult = append_bytes(out, p5.len, source);
-                            match p6.ok {
-                                true -> p6,
+                            let source_write_result: WriteResult = append_bytes(output_bytes, use_crlf_write_result_2.len, source);
+                            match source_write_result.ok {
+                                true -> source_write_result,
                                 false -> WriteResult { ok: false, len: 0u64 }
                             }
                         },
@@ -1715,5 +1735,5 @@ public machine dependency_import_include_in(
 public machine source_digest(
     source: @[u8]
 ) -> [u8; 32] {
-    |dde|::content_identity(source)
+    |digest_encoder|::content_identity(source)
 }

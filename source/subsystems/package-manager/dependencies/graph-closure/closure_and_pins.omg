@@ -987,15 +987,15 @@ machine build_max_heap_u32(
 
 machine drain_max_heap_u32(
     values: @mutable [u32],
-    unsorted_len: u64
+    unsorted_length: u64
 )
-    requires unsorted_len <= values.length
-    terminates by unsorted_len
+    requires unsorted_length <= values.length
+    terminates by unsorted_length
 {
-    match unsorted_len <= 1u64 {
+    match unsorted_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = unsorted_len - 1u64;
+            let last: u64 = unsorted_length - 1u64;
             let saved: u32 = values[0u64];
             values[0u64] = values[last];
             values[last] = saved;
@@ -1329,10 +1329,10 @@ public machine resolve_git_exact_revision(
     update_count: u64,
     pin_acquisition: u8,
     offline: bool8,
-    req_lineage_id: u32,
-    req_locator_id: u32,
-    req_revision_id: u32,
-    req_revision_bytes: @[u8],
+    request_lineage_id: u32,
+    request_locator_id: u32,
+    request_revision_id: u32,
+    request_revision_bytes: @[u8],
     parsed_commit_id: u64
 ) -> GitExactRevisionResult
     requires pin_count <= pins.length
@@ -1356,7 +1356,7 @@ public machine resolve_git_exact_revision(
         false ->
             match has_pins {
                 true -> {
-                    let bypassed: bool8 = contains_u32_loop(update_lineages, 0u64, update_count, req_lineage_id);
+                    let bypassed: bool8 = contains_u32_loop(update_lineages, 0u64, update_count, request_lineage_id);
                     match bypassed {
                         true ->
                             match offline {
@@ -1375,8 +1375,8 @@ public machine resolve_git_exact_revision(
                                 pins,
                                 0u64,
                                 pin_count,
-                                req_locator_id,
-                                req_revision_id,
+                                request_locator_id,
+                                request_revision_id,
                                 PinScanState {
                                     found: false,
                                     error_status: 0u8,
@@ -1436,7 +1436,7 @@ public machine resolve_git_exact_revision(
                     }
                 },
                 false ->
-                    match is_full_git_commit_hex(req_revision_bytes) {
+                    match is_full_git_commit_hex(request_revision_bytes) {
                         true ->
                             GitExactRevisionResult {
                                 status: GIT_RES_EXACT,
@@ -1471,16 +1471,16 @@ public machine resolve_git_exact_revision(
 machine scan_activation_loop(
     packages: @[LockedPackageEntry],
     index: u64,
-    pkg_count: u64,
+    package_count: u64,
     origin_lineage: u32,
     origin_nav: u32,
-    origin_res: u64,
+    origin_resolution_hash: u64,
     saw_recorded: bool8
 ) -> u8
-    requires pkg_count <= packages.length && index <= pkg_count
-    terminates by pkg_count - index
+    requires package_count <= packages.length && index <= package_count
+    terminates by package_count - index
 {
-    let outcome: u8 = match index >= pkg_count {
+    let outcome: u8 = match index >= package_count {
         true ->
             match saw_recorded {
                 true -> ADMIT_ERR_SOURCE_CHANGED,
@@ -1490,11 +1490,11 @@ machine scan_activation_loop(
             let position: LockedPackageEntry = packages[index];
             match position.lineage_id == origin_lineage && position.navigation_id == origin_nav {
                 true ->
-                    match position.resolution_hash == origin_res {
+                    match position.resolution_hash == origin_resolution_hash {
                         true -> ADMIT_OK,
-                        false -> scan_activation_loop(packages, index + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, true)
+                        false -> scan_activation_loop(packages, index + 1u64, package_count, origin_lineage, origin_nav, origin_resolution_hash, true)
                     },
-                false -> scan_activation_loop(packages, index + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, saw_recorded)
+                false -> scan_activation_loop(packages, index + 1u64, package_count, origin_lineage, origin_nav, origin_resolution_hash, saw_recorded)
             }
         }
     };
@@ -1503,14 +1503,14 @@ machine scan_activation_loop(
 
 public machine admit_locked_build_activation(
     packages: @[LockedPackageEntry],
-    pkg_count: u64,
+    package_count: u64,
     origin_lineage: u32,
     origin_nav: u32,
-    origin_res: u64
+    origin_result: u64
 ) -> u8
-    requires pkg_count <= packages.length
+    requires package_count <= packages.length
 {
-    scan_activation_loop(packages, 0u64, pkg_count, origin_lineage, origin_nav, origin_res, false)
+    scan_activation_loop(packages, 0u64, package_count, origin_lineage, origin_nav, origin_result, false)
 }
 
 machine match_packages_loop(

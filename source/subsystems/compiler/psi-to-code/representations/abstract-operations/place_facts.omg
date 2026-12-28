@@ -5,9 +5,9 @@
 // classify as `PLACE_REG_CLASS_AGGREGATE`, nested vector wrappers preserve vector
 // class, and shared field borrows of scalar float wrappers fail closed as escaped.
 
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
-use {operation_operands}/place_facts.omg as opf;
+use {operation_operands}/place_facts.omg;
 
 // StructuralTypeShape tags for layout classification.
 public const PF_SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
@@ -52,7 +52,7 @@ public const PF_CLASSIFY_MAX_DEPTH: u32 = 16u32;
 public data PfRecordFieldRow [copy] {
     field_kind: u8;
     erased: bool8;
-    scalar: |sc|::ScalarTypeDesc;
+    scalar: |scalars|::ScalarTypeDesc;
     float_format: u8;
     inner_structural_type: u64;
 }
@@ -60,7 +60,7 @@ public data PfRecordFieldRow [copy] {
 public data PfStructuralTypeRow [copy] {
     type_id: u64;
     shape_kind: u8;
-    scalar: |sc|::ScalarTypeDesc;
+    scalar: |scalars|::ScalarTypeDesc;
     element_type_id: u64;
     has_literal_length: bool8;
     array_length: u64;
@@ -73,7 +73,7 @@ public data PfStructuralTypeRow [copy] {
 public data PfLayoutResult [copy] {
     byte_size: u32;
     alignment: u16;
-    reg_class: |opf|::PlaceRegisterClass;
+    reg_class: |place_facts|::PlaceRegisterClass;
 }
 
 public data PfStructuralParamRow [copy] {
@@ -169,11 +169,11 @@ machine pf_clamp_u32(
 }
 
 public machine pf_scalar_layout(
-    scalar: |sc|::ScalarTypeDesc
+    scalar: |scalars|::ScalarTypeDesc
 ) -> PfLayoutResult {
-    let outcome: PfLayoutResult = match scalar.kind == |sc|::SCALAR_TYPE_BOOLEAN || scalar.kind == |sc|::SCALAR_TYPE_INTEGER {
+    let outcome: PfLayoutResult = match scalar.kind == |scalars|::SCALAR_TYPE_BOOLEAN || scalar.kind == |scalars|::SCALAR_TYPE_INTEGER {
         true -> {
-            let bits: u16 = match scalar.kind == |sc|::SCALAR_TYPE_BOOLEAN {
+            let bits: u16 = match scalar.kind == |scalars|::SCALAR_TYPE_BOOLEAN {
                 true ->
                     match scalar.int_bits == 0u16 {
                         true -> 1u16,
@@ -190,20 +190,20 @@ public machine pf_scalar_layout(
             PfLayoutResult {
                 byte_size: bytes,
                 alignment: bytes as u16,
-                reg_class: |opf|::place_reg_class_scalar(scalar)
+                reg_class: |place_facts|::place_reg_class_scalar(scalar)
             }
         },
         false ->
-            match scalar.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT && scalar.float_format == |sc|::IEEE_FMT_BINARY32 {
+            match scalar.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT && scalar.float_format == |scalars|::IEEE_FMT_BINARY32 {
                 true -> PfLayoutResult {
                         byte_size: 4u32,
                         alignment: 4u16,
-                        reg_class: |opf|::place_reg_class_scalar(scalar)
+                        reg_class: |place_facts|::place_reg_class_scalar(scalar)
                     },
                 false -> PfLayoutResult {
                         byte_size: 8u32,
                         alignment: 8u16,
-                        reg_class: |opf|::place_reg_class_scalar(scalar)
+                        reg_class: |place_facts|::place_reg_class_scalar(scalar)
                     }
             }
     };
@@ -235,7 +235,7 @@ machine pf_aggregate_layout(
     PfLayoutResult {
         byte_size: 0u32,
         alignment: 1u16,
-        reg_class: |opf|::place_reg_class_aggregate()
+        reg_class: |place_facts|::place_reg_class_aggregate()
     }
 }
 
@@ -286,41 +286,43 @@ machine pf_max_u16(
 
 machine pf_vector_layout(
     total_size: u32,
-    elem_align: u16,
-    elem_class: |opf|::PlaceRegisterClass
+    element_align: u16,
+    element_class: |place_facts|::PlaceRegisterClass
 ) -> PfLayoutResult {
-    let outcome: PfLayoutResult = match elem_class.kind != |opf|::PLACE_REG_CLASS_SCALAR {
+    let outcome: PfLayoutResult = match element_class.kind != |place_facts|::PLACE_REG_CLASS_SCALAR {
         true -> PfLayoutResult {
                 byte_size: total_size,
-                alignment: elem_align,
-                reg_class: |opf|::place_reg_class_aggregate()
+                alignment: element_align,
+                reg_class: |place_facts|::place_reg_class_aggregate()
             },
         false ->
             match total_size == 16u32 {
                 true -> PfLayoutResult {
                         byte_size: 16u32,
-                        alignment: pf_max_u16(elem_align, 16u16),
-                        reg_class: |opf|::place_reg_class_vector_128()
+                        alignment: pf_max_u16(element_align, 16u16),
+                        reg_class: |place_facts|::place_reg_class_vector_128()
                     },
                 false ->
                     match total_size == 32u32 {
-                        true -> PfLayoutResult {
+                        true ->
+                            PfLayoutResult {
                                 byte_size: 32u32,
-                                alignment: pf_max_u16(elem_align, 32u16),
-                                reg_class: |opf|::place_reg_class_vector_256()
+                                alignment: pf_max_u16(element_align, 32u16),
+                                reg_class: |place_facts|::place_reg_class_vector_256()
                             },
                         false ->
                             match total_size == 64u32 {
                                 true ->
                                     PfLayoutResult {
                                         byte_size: 64u32,
-                                        alignment: pf_max_u16(elem_align, 64u16),
-                                        reg_class: |opf|::place_reg_class_vector_512()
+                                        alignment: pf_max_u16(element_align, 64u16),
+                                        reg_class: |place_facts|::place_reg_class_vector_512()
                                     },
-                                false -> PfLayoutResult {
+                                false ->
+                                    PfLayoutResult {
                                         byte_size: total_size,
-                                        alignment: elem_align,
-                                        reg_class: |opf|::place_reg_class_aggregate()
+                                        alignment: element_align,
+                                        reg_class: |place_facts|::place_reg_class_aggregate()
                                     }
                             }
                     }
@@ -343,19 +345,19 @@ machine pf_classify_depth(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
         current_type: u64,
-        frame_len: u64,
+        frame_length: u64,
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
-        requires stack.length == 16u64 && frame_len <= 16u64
-        terminates by 16u64 - frame_len
+        requires stack.length == 16u64 && frame_length <= 16u64
+        terminates by 16u64 - frame_length
     {
-        let outcome: PfLayoutResult = match frame_len >= 16u64 {
+        let outcome: PfLayoutResult = match frame_length >= 16u64 {
             true -> pf_aggregate_layout(),
             false -> {
-                let found_idx: u64 = pf_find_type(all_types, current_type, 0u64);
-                match found_idx >= all_types.length {
+                let found_index: u64 = pf_find_type(all_types, current_type, 0u64);
+                match found_index >= all_types.length {
                     true -> pf_aggregate_layout(),
-                    false -> descend_decl(all_types, all_fields, all_types[found_idx], frame_len, stack)
+                    false -> descend_decl(all_types, all_fields, all_types[found_index], frame_length, stack)
                 }
             }
         };
@@ -366,20 +368,20 @@ machine pf_classify_depth(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
         decl: PfStructuralTypeRow,
-        frame_len: u64,
+        frame_length: u64,
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
-        requires stack.length == 16u64 && frame_len < 16u64
+        requires stack.length == 16u64 && frame_length < 16u64
     {
         let outcome: PfLayoutResult = match decl.shape_kind == PF_SHAPE_PRIMITIVE_SCALAR {
-            true -> unwind(@stack[..], frame_len, pf_scalar_layout(decl.scalar)),
+            true -> unwind(@stack[..], frame_length, pf_scalar_layout(decl.scalar)),
             false ->
                 match decl.shape_kind == PF_SHAPE_FIXED_ARRAY {
-                    true -> descend_array(all_types, all_fields, decl, frame_len, stack),
+                    true -> descend_array(all_types, all_fields, decl, frame_length, stack),
                     false ->
                         match decl.shape_kind == PF_SHAPE_RECORD {
-                            true -> descend_record(all_types, all_fields, decl, frame_len, stack),
-                            false -> unwind(@stack[..], frame_len, pf_aggregate_layout())
+                            true -> descend_record(all_types, all_fields, decl, frame_length, stack),
+                            false -> unwind(@stack[..], frame_length, pf_aggregate_layout())
                         }
                 }
         };
@@ -390,16 +392,16 @@ machine pf_classify_depth(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
         decl: PfStructuralTypeRow,
-        frame_len: u64,
+        frame_length: u64,
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
-        requires stack.length == 16u64 && frame_len < 16u64
+        requires stack.length == 16u64 && frame_length < 16u64
     {
         let outcome: PfLayoutResult = match !decl.has_literal_length || decl.array_length > 4294967295u64 {
-            true -> unwind(@stack[..], frame_len, pf_aggregate_layout()),
+            true -> unwind(@stack[..], frame_length, pf_aggregate_layout()),
             false -> {
-                stack[frame_len] = PfClassifyFrame { is_array: true, array_length: decl.array_length };
-                descend(all_types, all_fields, decl.element_type_id, frame_len + 1u64, stack)
+                stack[frame_length] = PfClassifyFrame { is_array: true, array_length: decl.array_length };
+                descend(all_types, all_fields, decl.element_type_id, frame_length + 1u64, stack)
             }
         };
         outcome
@@ -409,19 +411,19 @@ machine pf_classify_depth(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
         decl: PfStructuralTypeRow,
-        frame_len: u64,
+        frame_length: u64,
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
-        requires stack.length == 16u64 && frame_len < 16u64
+        requires stack.length == 16u64 && frame_length < 16u64
     {
         let ok_range: bool8 = decl.fields_start <= all_fields.length && decl.fields_count <= all_fields.length - decl.fields_start;
         let outcome: PfLayoutResult = match !ok_range {
-            true -> unwind(@stack[..], frame_len, pf_aggregate_layout()),
+            true -> unwind(@stack[..], frame_length, pf_aggregate_layout()),
             false -> {
-                let only_idx: u64 = pf_find_only_runtime_field(all_fields, decl.fields_start, decl.fields_start + decl.fields_count, false, all_fields.length);
-                match only_idx >= all_fields.length {
-                    true -> unwind(@stack[..], frame_len, pf_aggregate_layout()),
-                    false -> descend_field(all_types, all_fields, all_fields[only_idx], frame_len, stack)
+                let only_index: u64 = pf_find_only_runtime_field(all_fields, decl.fields_start, decl.fields_start + decl.fields_count, false, all_fields.length);
+                match only_index >= all_fields.length {
+                    true -> unwind(@stack[..], frame_length, pf_aggregate_layout()),
+                    false -> descend_field(all_types, all_fields, all_fields[only_index], frame_length, stack)
                 }
             }
         };
@@ -432,10 +434,10 @@ machine pf_classify_depth(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
         field: PfRecordFieldRow,
-        frame_len: u64,
+        frame_length: u64,
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
-        requires stack.length == 16u64 && frame_len < 16u64
+        requires stack.length == 16u64 && frame_length < 16u64
     {
         // #28516 (`33a76efa`): single-field scalar/float wrappers stay Aggregate.
         let outcome: PfLayoutResult = match field.field_kind == PF_FIELD_SCALAR {
@@ -443,40 +445,40 @@ machine pf_classify_depth(
                 let laid: PfLayoutResult = pf_scalar_layout(field.scalar);
                 unwind(
                     @stack[..],
-                    frame_len,
+                    frame_length,
                     PfLayoutResult {
                         byte_size: laid.byte_size,
                         alignment: laid.alignment,
-                        reg_class: |opf|::place_reg_class_aggregate()
+                        reg_class: |place_facts|::place_reg_class_aggregate()
                     }
                 )
             },
             false ->
                 match field.field_kind == PF_FIELD_IEEE_FLOAT {
                     true -> {
-                        let float_desc: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
-                            kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+                        let float_descriptor: |scalars|::ScalarTypeDesc = |scalars|::ScalarTypeDesc {
+                            kind: |scalars|::SCALAR_TYPE_IEEE_FLOAT,
                             float_format: field.float_format,
                             ..
                         };
-                        let laid: PfLayoutResult = pf_scalar_layout(float_desc);
+                        let laid: PfLayoutResult = pf_scalar_layout(float_descriptor);
                         unwind(
                             @stack[..],
-                            frame_len,
+                            frame_length,
                             PfLayoutResult {
                                 byte_size: laid.byte_size,
                                 alignment: laid.alignment,
-                                reg_class: |opf|::place_reg_class_aggregate()
+                                reg_class: |place_facts|::place_reg_class_aggregate()
                             }
                         )
                     },
                     false ->
                         match field.field_kind == PF_FIELD_STRUCTURAL {
                             true -> {
-                                stack[frame_len] = PfClassifyFrame { is_array: false, array_length: 0u64 };
-                                descend(all_types, all_fields, field.inner_structural_type, frame_len + 1u64, stack)
+                                stack[frame_length] = PfClassifyFrame { is_array: false, array_length: 0u64 };
+                                descend(all_types, all_fields, field.inner_structural_type, frame_length + 1u64, stack)
                             },
-                            false -> unwind(@stack[..], frame_len, pf_aggregate_layout())
+                            false -> unwind(@stack[..], frame_length, pf_aggregate_layout())
                         }
                 }
         };
@@ -485,16 +487,16 @@ machine pf_classify_depth(
 
     machine unwind(
         stack: @[PfClassifyFrame],
-        frame_len: u64,
+        frame_length: u64,
         current: PfLayoutResult
     ) -> PfLayoutResult
-        requires stack.length == 16u64 && frame_len <= 16u64
-        terminates by frame_len
+        requires stack.length == 16u64 && frame_length <= 16u64
+        terminates by frame_length
     {
-        let outcome: PfLayoutResult = match frame_len == 0u64 {
+        let outcome: PfLayoutResult = match frame_length == 0u64 {
             true -> current,
             false -> {
-                let frame: PfClassifyFrame = stack[frame_len - 1u64];
+                let frame: PfClassifyFrame = stack[frame_length - 1u64];
                 let next_layout: PfLayoutResult = match frame.is_array {
                     true ->
                         match frame.array_length > 4294967295u64 {
@@ -508,9 +510,9 @@ machine pf_classify_depth(
                             }
                         },
                     false -> {
-                        let cls: |opf|::PlaceRegisterClass = match |opf|::place_reg_class_is_vector(current.reg_class) {
+                        let cls: |place_facts|::PlaceRegisterClass = match |place_facts|::place_reg_class_is_vector(current.reg_class) {
                             true -> current.reg_class,
-                            false -> |opf|::place_reg_class_aggregate()
+                            false -> |place_facts|::place_reg_class_aggregate()
                         };
                         PfLayoutResult {
                             byte_size: current.byte_size,
@@ -519,7 +521,7 @@ machine pf_classify_depth(
                         }
                     }
                 };
-                unwind(stack, frame_len - 1u64, next_layout)
+                unwind(stack, frame_length - 1u64, next_layout)
             }
         };
         outcome
@@ -535,7 +537,7 @@ public machine pf_classify_structural_type(
 }
 
 machine pf_find_fact(
-    facts: @mutable [|opf|::PlaceFact],
+    facts: @mutable [|place_facts|::PlaceFact],
     count: u64,
     place: u64,
     index: u64
@@ -558,27 +560,27 @@ machine pf_find_fact(
 machine pf_register_fact(
     types: @[PfStructuralTypeRow],
     fields: @[PfRecordFieldRow],
-    out_facts: @mutable [|opf|::PlaceFact],
+    output_facts: @mutable [|place_facts|::PlaceFact],
     fact_count: u64,
     place: u64,
     structural_type: u64,
     escapes_address: bool8
 ) -> PfComputeResult
-    requires fact_count <= out_facts.length
-    ensures result.fact_count <= out_facts.length
+    requires fact_count <= output_facts.length
+    ensures result.fact_count <= output_facts.length
 {
-    let existing: u64 = pf_find_fact(out_facts, fact_count, place, 0u64);
+    let existing: u64 = pf_find_fact(output_facts, fact_count, place, 0u64);
     let outcome: PfComputeResult = match existing < fact_count {
         true -> {
-            out_facts[existing].escapes_address = out_facts[existing].escapes_address || escapes_address;
+            output_facts[existing].escapes_address = output_facts[existing].escapes_address || escapes_address;
             PfComputeResult { ok: true, fact_count: fact_count }
         },
         false ->
-            match fact_count >= out_facts.length {
+            match fact_count >= output_facts.length {
                 true -> PfComputeResult { ok: false, fact_count: fact_count },
                 false -> {
                     let laid: PfLayoutResult = pf_classify_structural_type(types, fields, structural_type);
-                    out_facts[fact_count] = |opf|::PlaceFact {
+                    output_facts[fact_count] = |place_facts|::PlaceFact {
                         place: place,
                         structural_type: structural_type,
                         byte_size: laid.byte_size,
@@ -651,7 +653,7 @@ machine pf_contains_u64(
 }
 
 machine pf_sort_facts(
-    facts: @mutable [|opf|::PlaceFact],
+    facts: @mutable [|place_facts|::PlaceFact],
     count: u64
 )
     requires count <= facts.length
@@ -659,7 +661,7 @@ machine pf_sort_facts(
     outer(facts, count, 1u64);
 
     machine outer(
-        items: @mutable [|opf|::PlaceFact],
+        items: @mutable [|place_facts|::PlaceFact],
         limit: u64,
         current: u64
     )
@@ -669,7 +671,7 @@ machine pf_sort_facts(
         match current >= limit {
             true -> {},
             false -> {
-                let key: |opf|::PlaceFact = items[current];
+                let key: |place_facts|::PlaceFact = items[current];
                 shift(items, current, key);
                 outer(items, limit, current + 1u64)
             }
@@ -677,9 +679,9 @@ machine pf_sort_facts(
     }
 
     machine shift(
-        items: @mutable [|opf|::PlaceFact],
+        items: @mutable [|place_facts|::PlaceFact],
         slot: u64,
-        key: |opf|::PlaceFact
+        key: |place_facts|::PlaceFact
     )
         requires slot < items.length
         terminates by slot
@@ -689,10 +691,10 @@ machine pf_sort_facts(
                 items[0u64] = key;
             },
             false -> {
-                let prev: |opf|::PlaceFact = items[slot - 1u64];
-                match prev.place > key.place {
+                let previous: |place_facts|::PlaceFact = items[slot - 1u64];
+                match previous.place > key.place {
                     true -> {
-                        items[slot] = prev;
+                        items[slot] = previous;
                         shift(items, slot - 1u64, key)
                     },
                     false -> {
@@ -705,7 +707,7 @@ machine pf_sort_facts(
 }
 
 machine pf_bsearch_fact(
-    facts: @[|opf|::PlaceFact],
+    facts: @[|place_facts|::PlaceFact],
     count: u64,
     target_place: u64
 ) -> u64
@@ -715,7 +717,7 @@ machine pf_bsearch_fact(
     search(facts, 0u64, count, count, target_place)
 
     machine search(
-        items: @[|opf|::PlaceFact],
+        items: @[|place_facts|::PlaceFact],
         low: u64,
         high: u64,
         miss: u64,
@@ -728,14 +730,14 @@ machine pf_bsearch_fact(
         let outcome: u64 = match low >= high {
             true -> miss,
             false -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let place: u64 = items[mid].place;
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let place: u64 = items[midpoint].place;
                 match place == target {
-                    true -> mid,
+                    true -> midpoint,
                     false ->
                         match place < target {
-                            true -> search(items, mid + 1u64, high, miss, target),
-                            false -> search(items, low, mid, miss, target)
+                            true -> search(items, midpoint + 1u64, high, miss, target),
+                            false -> search(items, low, midpoint, miss, target)
                         }
                 }
             }
@@ -798,23 +800,23 @@ machine pf_acc_escape(
 machine pf_acc_register(
     types: @[PfStructuralTypeRow],
     fields: @[PfRecordFieldRow],
-    out_facts: @mutable [|opf|::PlaceFact],
+    output_facts: @mutable [|place_facts|::PlaceFact],
     acc: PfAccumulator,
     place: u64,
     structural_type: u64,
     escapes: bool8
 ) -> PfAccumulator
-    requires acc.fact_count <= out_facts.length
-    ensures result.fact_count <= out_facts.length
+    requires acc.fact_count <= output_facts.length
+    ensures result.fact_count <= output_facts.length
         && result.escaped_count == acc.escaped_count
         && result.owned_arg_count == acc.owned_arg_count
         && result.shared_ref_count == acc.shared_ref_count
         && result.field_shared_count == acc.field_shared_count
 {
-    let reg: PfComputeResult = pf_register_fact(types, fields, out_facts, acc.fact_count, place, structural_type, escapes);
+    let register_id: PfComputeResult = pf_register_fact(types, fields, output_facts, acc.fact_count, place, structural_type, escapes);
     PfAccumulator {
-        ok: acc.ok && reg.ok,
-        fact_count: reg.fact_count,
+        ok: acc.ok && register_id.ok,
+        fact_count: register_id.fact_count,
         escaped_count: acc.escaped_count,
         owned_arg_count: acc.owned_arg_count,
         shared_ref_count: acc.shared_ref_count,
@@ -825,19 +827,19 @@ machine pf_acc_register(
 machine pf_process_params(
     types: @[PfStructuralTypeRow],
     fields: @[PfRecordFieldRow],
-    params: @[PfStructuralParamRow],
-    out_facts: @mutable [|opf|::PlaceFact],
+    parameters: @[PfStructuralParamRow],
+    output_facts: @mutable [|place_facts|::PlaceFact],
     acc: PfAccumulator,
     index: u64
 ) -> PfAccumulator
-    requires index <= params.length && acc.fact_count <= out_facts.length
-    ensures result.fact_count <= out_facts.length
-    terminates by params.length - index
+    requires index <= parameters.length && acc.fact_count <= output_facts.length
+    ensures result.fact_count <= output_facts.length
+    terminates by parameters.length - index
 {
-    let res: PfComputeResult = loop_params(types, fields, params, out_facts, acc.ok, acc.fact_count, index);
+    let parameter_place_facts: PfComputeResult = loop_params(types, fields, parameters, output_facts, acc.ok, acc.fact_count, index);
     PfAccumulator {
-        ok: res.ok,
-        fact_count: res.fact_count,
+        ok: parameter_place_facts.ok,
+        fact_count: parameter_place_facts.fact_count,
         escaped_count: acc.escaped_count,
         owned_arg_count: acc.owned_arg_count,
         shared_ref_count: acc.shared_ref_count,
@@ -847,30 +849,30 @@ machine pf_process_params(
     machine loop_params(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
-        all_params: @[PfStructuralParamRow],
-        facts: @mutable [|opf|::PlaceFact],
+        all_parameters: @[PfStructuralParamRow],
+        facts: @mutable [|place_facts|::PlaceFact],
         is_ok: bool8,
         fact_count: u64,
         idx: u64
     ) -> PfComputeResult
-        requires idx <= all_params.length && fact_count <= facts.length
+        requires idx <= all_parameters.length && fact_count <= facts.length
         ensures result.fact_count <= facts.length
-        terminates by all_params.length - idx
+        terminates by all_parameters.length - idx
     {
-        let outcome: PfComputeResult = match !is_ok || idx >= all_params.length {
+        let outcome: PfComputeResult = match !is_ok || idx >= all_parameters.length {
             true -> PfComputeResult { ok: is_ok, fact_count: fact_count },
             false -> {
-                let param: PfStructuralParamRow = all_params[idx];
-                let reg: PfComputeResult = pf_register_fact(
+                let parameter: PfStructuralParamRow = all_parameters[idx];
+                let register_id: PfComputeResult = pf_register_fact(
                     all_types,
                     all_fields,
                     facts,
                     fact_count,
-                    param.place,
-                    param.structural_type,
-                    param.access != |osto|::ACCESS_OWNED
+                    parameter.place,
+                    parameter.structural_type,
+                    parameter.access != |osto|::ACCESS_OWNED
                 );
-                loop_params(all_types, all_fields, all_params, facts, is_ok && reg.ok, reg.fact_count, idx + 1u64)
+                loop_params(all_types, all_fields, all_parameters, facts, is_ok && register_id.ok, register_id.fact_count, idx + 1u64)
             }
         };
         outcome
@@ -881,11 +883,11 @@ machine pf_shared_borrow_referent_type(
     types: @[PfStructuralTypeRow],
     type_id: u64
 ) -> u64 {
-    let found_idx: u64 = pf_find_type(types, type_id, 0u64);
-    let outcome: u64 = match found_idx >= types.length {
+    let found_index: u64 = pf_find_type(types, type_id, 0u64);
+    let outcome: u64 = match found_index >= types.length {
         true -> 0u64,
         false -> {
-            let decl: PfStructuralTypeRow = types[found_idx];
+            let decl: PfStructuralTypeRow = types[found_index];
             match decl.shape_kind == PF_SHAPE_REFERENCE && decl.reference_access == |osto|::ACCESS_SHARED_BORROW {
                 true -> decl.referent_type_id,
                 false -> 0u64
@@ -902,22 +904,32 @@ data PfCallArgsAcc [copy] {
 }
 
 machine pf_process_call_args(
-    args: @[PfStructuralArgRow],
-    end_idx: u64,
+    arguments: @[PfStructuralArgRow],
+    end_index: u64,
     index: u64,
     allow_owned_vector: bool8,
-    owned_args: @mutable [u64],
+    owned_arguments: @mutable [u64],
     escaped_places: @mutable [u64],
     acc: PfAccumulator
 ) -> PfAccumulator
-    requires end_idx <= args.length && index <= end_idx && acc.owned_arg_count <= owned_args.length && acc.escaped_count <= escaped_places.length
-    ensures result.owned_arg_count <= owned_args.length
+    requires end_index <= arguments.length && index <= end_index && acc.owned_arg_count <= owned_arguments.length && acc.escaped_count <= escaped_places.length
+    ensures result.owned_arg_count <= owned_arguments.length
         && result.escaped_count <= escaped_places.length
         && result.fact_count == acc.fact_count
         && result.shared_ref_count == acc.shared_ref_count
         && result.field_shared_count == acc.field_shared_count
 {
-    let done: PfCallArgsAcc = loop_args(args, end_idx, index, allow_owned_vector, owned_args, escaped_places, acc.ok, acc.owned_arg_count, acc.escaped_count);
+    let done: PfCallArgsAcc = loop_args(
+        arguments,
+        end_index,
+        index,
+        allow_owned_vector,
+        owned_arguments,
+        escaped_places,
+        acc.ok,
+        acc.owned_arg_count,
+        acc.escaped_count
+    );
     PfAccumulator {
         ok: done.ok,
         fact_count: acc.fact_count,
@@ -928,7 +940,7 @@ machine pf_process_call_args(
     }
 
     machine loop_args(
-        all_args: @[PfStructuralArgRow],
+        all_arguments: @[PfStructuralArgRow],
         limit: u64,
         idx: u64,
         allow_owned: bool8,
@@ -938,7 +950,7 @@ machine pf_process_call_args(
         owned_count: u64,
         escaped_count: u64
     ) -> PfCallArgsAcc
-        requires limit <= all_args.length && idx <= limit && owned_count <= owned.length && escaped_count <= escaped.length
+        requires limit <= all_arguments.length && idx <= limit && owned_count <= owned.length && escaped_count <= escaped.length
         ensures result.owned_arg_count <= owned.length && result.escaped_count <= escaped.length
         terminates by limit - idx
     {
@@ -949,15 +961,15 @@ machine pf_process_call_args(
                     escaped_count: escaped_count
                 },
             false -> {
-                let arg: PfStructuralArgRow = all_args[idx];
-                match allow_owned && arg.access == |osto|::ACCESS_OWNED {
+                let argument: PfStructuralArgRow = all_arguments[idx];
+                match allow_owned && argument.access == |osto|::ACCESS_OWNED {
                     true -> {
-                        let pushed: PfComputeResult = pf_push_u64(owned, owned_count, arg.place);
-                        loop_args(all_args, limit, idx + 1u64, allow_owned, owned, escaped, is_ok && pushed.ok, pushed.fact_count, escaped_count)
+                        let pushed: PfComputeResult = pf_push_u64(owned, owned_count, argument.place);
+                        loop_args(all_arguments, limit, idx + 1u64, allow_owned, owned, escaped, is_ok && pushed.ok, pushed.fact_count, escaped_count)
                     },
                     false -> {
-                        let pushed: PfComputeResult = pf_push_u64(escaped, escaped_count, arg.place);
-                        loop_args(all_args, limit, idx + 1u64, allow_owned, owned, escaped, is_ok && pushed.ok, owned_count, pushed.fact_count)
+                        let pushed: PfComputeResult = pf_push_u64(escaped, escaped_count, argument.place);
+                        loop_args(all_arguments, limit, idx + 1u64, allow_owned, owned, escaped, is_ok && pushed.ok, owned_count, pushed.fact_count)
                     }
                 }
             }
@@ -969,34 +981,34 @@ machine pf_process_call_args(
 machine pf_process_establish_reference(
     types: @[PfStructuralTypeRow],
     fields: @[PfRecordFieldRow],
-    op: PfOpRow,
-    out_facts: @mutable [|opf|::PlaceFact],
+    operation: PfOpRow,
+    output_facts: @mutable [|place_facts|::PlaceFact],
     escaped_places: @mutable [u64],
-    shared_refs: @mutable [PfPlacePair],
-    field_shared_refs: @mutable [PfPlacePair],
+    shared_references: @mutable [PfPlacePair],
+    field_shared_references: @mutable [PfPlacePair],
     acc: PfAccumulator
 ) -> PfAccumulator
-    requires acc.fact_count <= out_facts.length
+    requires acc.fact_count <= output_facts.length
         && acc.escaped_count <= escaped_places.length
-        && acc.shared_ref_count <= shared_refs.length
-        && acc.field_shared_count <= field_shared_refs.length
-    ensures result.fact_count <= out_facts.length
+        && acc.shared_ref_count <= shared_references.length
+        && acc.field_shared_count <= field_shared_references.length
+    ensures result.fact_count <= output_facts.length
         && result.escaped_count <= escaped_places.length
-        && result.shared_ref_count <= shared_refs.length
-        && result.field_shared_count <= field_shared_refs.length
+        && result.shared_ref_count <= shared_references.length
+        && result.field_shared_count <= field_shared_references.length
         && result.owned_arg_count == acc.owned_arg_count
 {
-    let reg_acc: PfAccumulator = pf_acc_register(types, fields, out_facts, acc, op.result_place, op.result_type, false);
-    let outcome: PfAccumulator = match !reg_acc.ok {
-        true -> reg_acc,
+    let register_acc: PfAccumulator = pf_acc_register(types, fields, output_facts, acc, operation.result_place, operation.result_type, false);
+    let outcome: PfAccumulator = match !register_acc.ok {
+        true -> register_acc,
         false -> {
-            let referent_id: u64 = match !op.has_storage {
-                true -> pf_shared_borrow_referent_type(types, op.result_type),
+            let referent_id: u64 = match !operation.has_storage {
+                true -> pf_shared_borrow_referent_type(types, operation.result_type),
                 false -> 0u64
             };
             match referent_id == 0u64 {
-                true -> pf_acc_escape(reg_acc, escaped_places, op.source_place),
-                false -> pf_classify_shared_ref(types, fields, op, referent_id, escaped_places, shared_refs, field_shared_refs, reg_acc)
+                true -> pf_acc_escape(register_acc, escaped_places, operation.source_place),
+                false -> pf_classify_shared_ref(types, fields, operation, referent_id, escaped_places, shared_references, field_shared_references, register_acc)
             }
         }
     };
@@ -1032,9 +1044,9 @@ machine pf_process_establish_reference(
                 }
             },
             false -> {
-                let ref_layout: PfLayoutResult = pf_classify_structural_type(all_types, all_fields, referent_id);
+                let reference_layout: PfLayoutResult = pf_classify_structural_type(all_types, all_fields, referent_id);
                 // #28516 (`33a76efa`): shared field borrow of scalar float fails closed as escaped.
-                match row.source_all_field_segments && !|opf|::place_reg_class_is_float(ref_layout.reg_class) {
+                match row.source_all_field_segments && !|place_facts|::place_reg_class_is_float(reference_layout.reg_class) {
                     true -> {
                         let pushed: PfComputeResult = pf_push_pair(field_shared, current.field_shared_count, row.result_place, row.source_place);
                         PfAccumulator {
@@ -1057,32 +1069,41 @@ machine pf_process_establish_reference(
 machine pf_process_op_primary(
     types: @[PfStructuralTypeRow],
     fields: @[PfRecordFieldRow],
-    op: PfOpRow,
-    out_facts: @mutable [|opf|::PlaceFact],
+    operation: PfOpRow,
+    output_facts: @mutable [|place_facts|::PlaceFact],
     escaped_places: @mutable [u64],
-    shared_refs: @mutable [PfPlacePair],
+    shared_references: @mutable [PfPlacePair],
     acc: PfAccumulator
 ) -> PfAccumulator
-    requires acc.fact_count <= out_facts.length && acc.escaped_count <= escaped_places.length && acc.shared_ref_count <= shared_refs.length
-    ensures result.fact_count <= out_facts.length
+    requires acc.fact_count <= output_facts.length && acc.escaped_count <= escaped_places.length && acc.shared_ref_count <= shared_references.length
+    ensures result.fact_count <= output_facts.length
         && result.escaped_count <= escaped_places.length
-        && result.shared_ref_count <= shared_refs.length
+        && result.shared_ref_count <= shared_references.length
         && result.owned_arg_count == acc.owned_arg_count
         && result.field_shared_count == acc.field_shared_count
 {
-    let k: u8 = op.op_kind;
-    let outcome: PfAccumulator = match k == PF_OP_REGISTER_ONLY || k == PF_OP_BORROW_AT || k == PF_OP_REGISTER_TRIVIAL_LOCAL || k == PF_OP_RETURN_STRUCTURAL {
-        true -> pf_acc_register(types, fields, out_facts, acc, op.result_place, op.result_type, false),
+    let operation_kind: u8 = operation.op_kind;
+    let outcome: PfAccumulator = match operation_kind == PF_OP_REGISTER_ONLY || operation_kind == PF_OP_BORROW_AT || operation_kind == PF_OP_REGISTER_TRIVIAL_LOCAL
+            || operation_kind == PF_OP_RETURN_STRUCTURAL {
+        true -> pf_acc_register(types, fields, output_facts, acc, operation.result_place, operation.result_type, false),
         false ->
-            match k == PF_OP_ESTABLISH_ELEMENT_VIEW || k == PF_OP_VIEW_OR_BYTES_SUBSLICE {
-                true -> pf_process_view_op(types, fields, op, out_facts, escaped_places, shared_refs, acc),
+            match operation_kind == PF_OP_ESTABLISH_ELEMENT_VIEW || operation_kind == PF_OP_VIEW_OR_BYTES_SUBSLICE {
+                true -> pf_process_view_op(types, fields, operation, output_facts, escaped_places, shared_references, acc),
                 false ->
-                    match k == PF_OP_REGISTER_AND_SOURCE_ESCAPES {
+                    match operation_kind == PF_OP_REGISTER_AND_SOURCE_ESCAPES {
                         true -> {
-                            let reg_acc: PfAccumulator = pf_acc_register(types, fields, out_facts, acc, op.result_place, op.result_type, false);
-                            pf_acc_escape(reg_acc, escaped_places, op.source_place)
+                            let register_acc: PfAccumulator = pf_acc_register(
+                                types,
+                                fields,
+                                output_facts,
+                                acc,
+                                operation.result_place,
+                                operation.result_type,
+                                false
+                            );
+                            pf_acc_escape(register_acc, escaped_places, operation.source_place)
                         },
-                        false -> pf_process_source_escape_ops(op, escaped_places, acc)
+                        false -> pf_process_source_escape_ops(operation, escaped_places, acc)
                     }
             }
     };
@@ -1092,7 +1113,7 @@ machine pf_process_op_primary(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
         row: PfOpRow,
-        facts: @mutable [|opf|::PlaceFact],
+        facts: @mutable [|place_facts|::PlaceFact],
         escaped: @mutable [u64],
         shared: @mutable [PfPlacePair],
         current: PfAccumulator
@@ -1104,24 +1125,24 @@ machine pf_process_op_primary(
             && result.owned_arg_count == current.owned_arg_count
             && result.field_shared_count == current.field_shared_count
     {
-        let reg_acc: PfAccumulator = pf_acc_register(all_types, all_fields, facts, current, row.result_place, row.result_type, false);
+        let register_acc: PfAccumulator = pf_acc_register(all_types, all_fields, facts, current, row.result_place, row.result_type, false);
         let plain_shared: bool8 = match row.op_kind == PF_OP_ESTABLISH_ELEMENT_VIEW {
             true -> row.source_access == |osto|::ACCESS_SHARED_BORROW && row.source_whole_collection && row.source_all_field_segments,
             false -> row.source_access == |osto|::ACCESS_SHARED_BORROW && row.source_path_empty
         };
         let outcome: PfAccumulator = match plain_shared {
             true -> {
-                let pushed: PfComputeResult = pf_push_pair(shared, reg_acc.shared_ref_count, row.result_place, row.source_place);
+                let pushed: PfComputeResult = pf_push_pair(shared, register_acc.shared_ref_count, row.result_place, row.source_place);
                 PfAccumulator {
-                    ok: reg_acc.ok && pushed.ok,
-                    fact_count: reg_acc.fact_count,
-                    escaped_count: reg_acc.escaped_count,
-                    owned_arg_count: reg_acc.owned_arg_count,
+                    ok: register_acc.ok && pushed.ok,
+                    fact_count: register_acc.fact_count,
+                    escaped_count: register_acc.escaped_count,
+                    owned_arg_count: register_acc.owned_arg_count,
                     shared_ref_count: pushed.fact_count,
-                    field_shared_count: reg_acc.field_shared_count
+                    field_shared_count: register_acc.field_shared_count
                 }
             },
-            false -> pf_acc_escape(reg_acc, escaped, row.source_place)
+            false -> pf_acc_escape(register_acc, escaped, row.source_place)
         };
         outcome
     }
@@ -1166,46 +1187,46 @@ machine pf_process_op_primary(
 machine pf_process_op(
     types: @[PfStructuralTypeRow],
     fields: @[PfRecordFieldRow],
-    call_args: @[PfStructuralArgRow],
-    op: PfOpRow,
-    out_facts: @mutable [|opf|::PlaceFact],
+    call_arguments: @[PfStructuralArgRow],
+    operation: PfOpRow,
+    output_facts: @mutable [|place_facts|::PlaceFact],
     escaped_places: @mutable [u64],
-    owned_args: @mutable [u64],
-    shared_refs: @mutable [PfPlacePair],
-    field_shared_refs: @mutable [PfPlacePair],
+    owned_arguments: @mutable [u64],
+    shared_references: @mutable [PfPlacePair],
+    field_shared_references: @mutable [PfPlacePair],
     acc: PfAccumulator
 ) -> PfAccumulator
-    requires acc.fact_count <= out_facts.length
+    requires acc.fact_count <= output_facts.length
         && acc.escaped_count <= escaped_places.length
-        && acc.owned_arg_count <= owned_args.length
-        && acc.shared_ref_count <= shared_refs.length
-        && acc.field_shared_count <= field_shared_refs.length
-    ensures result.fact_count <= out_facts.length
+        && acc.owned_arg_count <= owned_arguments.length
+        && acc.shared_ref_count <= shared_references.length
+        && acc.field_shared_count <= field_shared_references.length
+    ensures result.fact_count <= output_facts.length
         && result.escaped_count <= escaped_places.length
-        && result.owned_arg_count <= owned_args.length
-        && result.shared_ref_count <= shared_refs.length
-        && result.field_shared_count <= field_shared_refs.length
+        && result.owned_arg_count <= owned_arguments.length
+        && result.shared_ref_count <= shared_references.length
+        && result.field_shared_count <= field_shared_references.length
 {
-    let k: u8 = op.op_kind;
-    let outcome: PfAccumulator = match k == PF_OP_NO_PLACE_EFFECT {
+    let operation_kind: u8 = operation.op_kind;
+    let outcome: PfAccumulator = match operation_kind == PF_OP_NO_PLACE_EFFECT {
         true -> acc,
         false ->
-            match k == PF_OP_ESTABLISH_REFERENCE {
-                true -> pf_process_establish_reference(types, fields, op, out_facts, escaped_places, shared_refs, field_shared_refs, acc),
+            match operation_kind == PF_OP_ESTABLISH_REFERENCE {
+                true -> pf_process_establish_reference(types, fields, operation, output_facts, escaped_places, shared_references, field_shared_references, acc),
                 false ->
-                    match k == PF_OP_CALL_STRUCTURAL || k == PF_OP_BOUNDARY_CALL || k == PF_OP_ARGS_ESCAPE_ONLY {
-                        true -> pf_process_calls(types, fields, call_args, op, out_facts, escaped_places, owned_args, acc),
+                    match operation_kind == PF_OP_CALL_STRUCTURAL || operation_kind == PF_OP_BOUNDARY_CALL || operation_kind == PF_OP_ARGS_ESCAPE_ONLY {
+                        true -> pf_process_calls(types, fields, call_arguments, operation, output_facts, escaped_places, owned_arguments, acc),
                         false ->
-                            match k == PF_OP_ATOMIC_EVENT {
-                                true -> pf_process_atomic(types, fields, op, out_facts, escaped_places, acc),
+                            match operation_kind == PF_OP_ATOMIC_EVENT {
+                                true -> pf_process_atomic(types, fields, operation, output_facts, escaped_places, acc),
                                 false ->
-                                    match k == PF_OP_PRIVILEGE_EXIT {
+                                    match operation_kind == PF_OP_PRIVILEGE_EXIT {
                                         true ->
-                                            match op.has_source {
-                                                true -> pf_acc_escape(acc, escaped_places, op.source_place),
+                                            match operation.has_source {
+                                                true -> pf_acc_escape(acc, escaped_places, operation.source_place),
                                                 false -> acc
                                             },
-                                        false -> pf_process_op_primary(types, fields, op, out_facts, escaped_places, shared_refs, acc)
+                                        false -> pf_process_op_primary(types, fields, operation, output_facts, escaped_places, shared_references, acc)
                                     }
                             }
                     }
@@ -1216,9 +1237,9 @@ machine pf_process_op(
     machine pf_process_calls(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
-        args: @[PfStructuralArgRow],
+        arguments: @[PfStructuralArgRow],
         row: PfOpRow,
-        facts: @mutable [|opf|::PlaceFact],
+        facts: @mutable [|place_facts|::PlaceFact],
         escaped: @mutable [u64],
         owned: @mutable [u64],
         current: PfAccumulator
@@ -1230,15 +1251,23 @@ machine pf_process_op(
             && result.shared_ref_count == current.shared_ref_count
             && result.field_shared_count == current.field_shared_count
     {
-        let outcome: PfAccumulator = match row.args_start > args.length || row.args_count > args.length - row.args_start {
+        let outcome: PfAccumulator = match row.args_start > arguments.length || row.args_count > arguments.length - row.args_start {
             true -> pf_fail_acc(current),
             false -> {
                 let is_boundary: bool8 = row.op_kind == PF_OP_BOUNDARY_CALL;
-                let reg_acc: PfAccumulator = match row.has_result && row.op_kind != PF_OP_ARGS_ESCAPE_ONLY {
+                let register_acc: PfAccumulator = match row.has_result && row.op_kind != PF_OP_ARGS_ESCAPE_ONLY {
                     true -> pf_acc_register(all_types, all_fields, facts, current, row.result_place, row.result_type, is_boundary),
                     false -> current
                 };
-                pf_process_call_args(args, row.args_start + row.args_count, row.args_start, row.op_kind == PF_OP_CALL_STRUCTURAL, owned, escaped, reg_acc)
+                pf_process_call_args(
+                    arguments,
+                    row.args_start + row.args_count,
+                    row.args_start,
+                    row.op_kind == PF_OP_CALL_STRUCTURAL,
+                    owned,
+                    escaped,
+                    register_acc
+                )
             }
         };
         outcome
@@ -1248,7 +1277,7 @@ machine pf_process_op(
         all_types: @[PfStructuralTypeRow],
         all_fields: @[PfRecordFieldRow],
         row: PfOpRow,
-        facts: @mutable [|opf|::PlaceFact],
+        facts: @mutable [|place_facts|::PlaceFact],
         escaped: @mutable [u64],
         current: PfAccumulator
     ) -> PfAccumulator
@@ -1259,13 +1288,13 @@ machine pf_process_op(
             && result.shared_ref_count == current.shared_ref_count
             && result.field_shared_count == current.field_shared_count
     {
-        let with_loc: PfAccumulator = match row.has_source {
+        let with_location: PfAccumulator = match row.has_source {
             true -> pf_acc_escape(current, escaped, row.source_place),
             false -> current
         };
         transition row.has_outcome {
-            true -> pf_acc_register(all_types, all_fields, facts, with_loc, row.outcome_place, row.outcome_type, true),
-            false -> with_loc
+            true -> pf_acc_register(all_types, all_fields, facts, with_location, row.outcome_place, row.outcome_type, true),
+            false -> with_location
         }
     }
 }
@@ -1273,76 +1302,88 @@ machine pf_process_op(
 machine pf_process_ops(
     types: @[PfStructuralTypeRow],
     fields: @[PfRecordFieldRow],
-    ops: @[PfOpRow],
-    call_args: @[PfStructuralArgRow],
-    out_facts: @mutable [|opf|::PlaceFact],
+    operations: @[PfOpRow],
+    call_arguments: @[PfStructuralArgRow],
+    output_facts: @mutable [|place_facts|::PlaceFact],
     escaped_places: @mutable [u64],
-    owned_args: @mutable [u64],
-    shared_refs: @mutable [PfPlacePair],
-    field_shared_refs: @mutable [PfPlacePair],
+    owned_arguments: @mutable [u64],
+    shared_references: @mutable [PfPlacePair],
+    field_shared_references: @mutable [PfPlacePair],
     acc: PfAccumulator,
     index: u64
 ) -> PfAccumulator
-    requires index <= ops.length
-        && acc.fact_count <= out_facts.length
+    requires index <= operations.length
+        && acc.fact_count <= output_facts.length
         && acc.escaped_count <= escaped_places.length
-        && acc.owned_arg_count <= owned_args.length
-        && acc.shared_ref_count <= shared_refs.length
-        && acc.field_shared_count <= field_shared_refs.length
-    ensures result.fact_count <= out_facts.length
+        && acc.owned_arg_count <= owned_arguments.length
+        && acc.shared_ref_count <= shared_references.length
+        && acc.field_shared_count <= field_shared_references.length
+    ensures result.fact_count <= output_facts.length
         && result.escaped_count <= escaped_places.length
-        && result.owned_arg_count <= owned_args.length
-        && result.shared_ref_count <= shared_refs.length
-        && result.field_shared_count <= field_shared_refs.length
-    terminates by ops.length - index
+        && result.owned_arg_count <= owned_arguments.length
+        && result.shared_ref_count <= shared_references.length
+        && result.field_shared_count <= field_shared_references.length
+    terminates by operations.length - index
 {
-    let outcome: PfAccumulator = match !acc.ok || index >= ops.length {
+    let outcome: PfAccumulator = match !acc.ok || index >= operations.length {
         true -> acc,
         false -> {
             let next_acc: PfAccumulator = pf_process_op(
                 types,
                 fields,
-                call_args,
-                ops[index],
-                out_facts,
+                call_arguments,
+                operations[index],
+                output_facts,
                 escaped_places,
-                owned_args,
-                shared_refs,
-                field_shared_refs,
+                owned_arguments,
+                shared_references,
+                field_shared_references,
                 acc
             );
-            pf_process_ops(types, fields, ops, call_args, out_facts, escaped_places, owned_args, shared_refs, field_shared_refs, next_acc, index + 1u64)
+            pf_process_ops(
+                types,
+                fields,
+                operations,
+                call_arguments,
+                output_facts,
+                escaped_places,
+                owned_arguments,
+                shared_references,
+                field_shared_references,
+                next_acc,
+                index + 1u64
+            )
         }
     };
     outcome
 }
 
 machine pf_apply_owned_args(
-    facts: @[|opf|::PlaceFact],
+    facts: @[|place_facts|::PlaceFact],
     fact_count: u64,
-    owned_args: @[u64],
+    owned_arguments: @[u64],
     owned_count: u64,
     escaped_places: @mutable [u64],
     escaped_count: u64,
     index: u64
 ) -> PfComputeResult
-    requires fact_count <= facts.length && owned_count <= owned_args.length && index <= owned_count && escaped_count <= escaped_places.length
+    requires fact_count <= facts.length && owned_count <= owned_arguments.length && index <= owned_count && escaped_count <= escaped_places.length
     ensures result.fact_count <= escaped_places.length
     terminates by owned_count - index
 {
     let outcome: PfComputeResult = match index >= owned_count {
         true -> PfComputeResult { ok: true, fact_count: escaped_count },
         false -> {
-            let place: u64 = owned_args[index];
+            let place: u64 = owned_arguments[index];
             let found: u64 = pf_bsearch_fact(facts, fact_count, place);
-            let is_vector: bool8 = found < fact_count && |opf|::place_reg_class_is_vector(facts[found].reg_class);
+            let is_vector: bool8 = found < fact_count && |place_facts|::place_reg_class_is_vector(facts[found].reg_class);
             match is_vector {
-                true -> pf_apply_owned_args(facts, fact_count, owned_args, owned_count, escaped_places, escaped_count, index + 1u64),
+                true -> pf_apply_owned_args(facts, fact_count, owned_arguments, owned_count, escaped_places, escaped_count, index + 1u64),
                 false -> {
                     let pushed: PfComputeResult = pf_push_u64(escaped_places, escaped_count, place);
                     match !pushed.ok {
                         true -> pushed,
-                        false -> pf_apply_owned_args(facts, fact_count, owned_args, owned_count, escaped_places, pushed.fact_count, index + 1u64)
+                        false -> pf_apply_owned_args(facts, fact_count, owned_arguments, owned_count, escaped_places, pushed.fact_count, index + 1u64)
                     }
                 }
             }
@@ -1352,11 +1393,11 @@ machine pf_apply_owned_args(
 }
 
 machine pf_apply_field_shared(
-    facts: @[|opf|::PlaceFact],
+    facts: @[|place_facts|::PlaceFact],
     fact_count: u64,
     field_shared: @[PfPlacePair],
     field_count: u64,
-    shared_refs: @mutable [PfPlacePair],
+    shared_references: @mutable [PfPlacePair],
     shared_count: u64,
     escaped_places: @mutable [u64],
     escaped_count: u64,
@@ -1365,9 +1406,9 @@ machine pf_apply_field_shared(
     requires fact_count <= facts.length
         && field_count <= field_shared.length
         && index <= field_count
-        && shared_count <= shared_refs.length
+        && shared_count <= shared_references.length
         && escaped_count <= escaped_places.length
-    ensures result.shared_ref_count <= shared_refs.length && result.escaped_count <= escaped_places.length
+    ensures result.shared_ref_count <= shared_references.length && result.escaped_count <= escaped_places.length
     terminates by field_count - index
 {
     let outcome: PfAccumulator = match index >= field_count {
@@ -1383,10 +1424,10 @@ machine pf_apply_field_shared(
         false -> {
             let pair: PfPlacePair = field_shared[index];
             let found: u64 = pf_bsearch_fact(facts, fact_count, pair.source_place);
-            let non_float: bool8 = found < fact_count && !|opf|::place_reg_class_is_float(facts[found].reg_class);
+            let non_float: bool8 = found < fact_count && !|place_facts|::place_reg_class_is_float(facts[found].reg_class);
             match non_float {
                 true -> {
-                    let pushed: PfComputeResult = pf_push_pair(shared_refs, shared_count, pair.reference_place, pair.source_place);
+                    let pushed: PfComputeResult = pf_push_pair(shared_references, shared_count, pair.reference_place, pair.source_place);
                     match !pushed.ok {
                         true ->
                             PfAccumulator {
@@ -1403,7 +1444,7 @@ machine pf_apply_field_shared(
                                 fact_count,
                                 field_shared,
                                 field_count,
-                                shared_refs,
+                                shared_references,
                                 pushed.fact_count,
                                 escaped_places,
                                 escaped_count,
@@ -1429,7 +1470,7 @@ machine pf_apply_field_shared(
                                 fact_count,
                                 field_shared,
                                 field_count,
-                                shared_refs,
+                                shared_references,
                                 shared_count,
                                 escaped_places,
                                 pushed.fact_count,
@@ -1444,23 +1485,23 @@ machine pf_apply_field_shared(
 }
 
 machine pf_propagate_shared_escapes(
-    shared_refs: @[PfPlacePair],
+    shared_references: @[PfPlacePair],
     shared_count: u64,
     escaped_places: @mutable [u64],
     escaped_count: u64,
     budget: u64
 ) -> PfComputeResult
-    requires shared_count <= shared_refs.length && escaped_count <= escaped_places.length
+    requires shared_count <= shared_references.length && escaped_count <= escaped_places.length
     ensures result.fact_count <= escaped_places.length
     terminates by budget
 {
     let outcome: PfComputeResult = match budget == 0u64 {
         true -> PfComputeResult { ok: true, fact_count: escaped_count },
         false -> {
-            let next_out: PfComputeResult = sweep(shared_refs, shared_count, escaped_places, escaped_count, 0u64);
-            match !next_out.ok || next_out.fact_count == escaped_count {
-                true -> next_out,
-                false -> pf_propagate_shared_escapes(shared_refs, shared_count, escaped_places, next_out.fact_count, budget - 1u64)
+            let next_output: PfComputeResult = sweep(shared_references, shared_count, escaped_places, escaped_count, 0u64);
+            match !next_output.ok || next_output.fact_count == escaped_count {
+                true -> next_output,
+                false -> pf_propagate_shared_escapes(shared_references, shared_count, escaped_places, next_output.fact_count, budget - 1u64)
             }
         }
     };
@@ -1481,9 +1522,9 @@ machine pf_propagate_shared_escapes(
             true -> PfComputeResult { ok: true, fact_count: esc_count },
             false -> {
                 let pair: PfPlacePair = pairs[index];
-                let ref_esc: bool8 = pf_contains_u64(@escaped[..], esc_count, pair.reference_place, 0u64);
-                let src_esc: bool8 = pf_contains_u64(@escaped[..], esc_count, pair.source_place, 0u64);
-                match ref_esc && !src_esc {
+                let reference_esc: bool8 = pf_contains_u64(@escaped[..], esc_count, pair.reference_place, 0u64);
+                let source_esc: bool8 = pf_contains_u64(@escaped[..], esc_count, pair.source_place, 0u64);
+                match reference_esc && !source_esc {
                     true -> {
                         let pushed: PfComputeResult = pf_push_u64(escaped, esc_count, pair.source_place);
                         match !pushed.ok {
@@ -1500,7 +1541,7 @@ machine pf_propagate_shared_escapes(
 }
 
 machine pf_mark_escaped(
-    facts: @mutable [|opf|::PlaceFact],
+    facts: @mutable [|place_facts|::PlaceFact],
     fact_count: u64,
     escaped_places: @[u64],
     escaped_count: u64,
@@ -1533,7 +1574,7 @@ public machine pf_compute_function_place_facts(
     result_type: u64,
     ops: @[PfOpRow],
     call_args: @[PfStructuralArgRow],
-    out_facts: @mutable [|opf|::PlaceFact],
+    out_facts: @mutable [|place_facts|::PlaceFact],
     escaped_scratch: @mutable [u64],
     owned_args_scratch: @mutable [u64],
     shared_refs_scratch: @mutable [PfPlacePair],
@@ -1549,20 +1590,20 @@ public machine pf_compute_function_place_facts(
         shared_ref_count: 0u64,
         field_shared_count: 0u64
     };
-    let with_params_raw: PfAccumulator = pf_process_params(types, fields, params, out_facts, init_acc, 0u64);
-    let with_params: PfAccumulator = PfAccumulator {
-        ok: with_params_raw.ok,
-        fact_count: with_params_raw.fact_count,
+    let with_parameters_raw: PfAccumulator = pf_process_params(types, fields, params, out_facts, init_acc, 0u64);
+    let with_parameters: PfAccumulator = PfAccumulator {
+        ok: with_parameters_raw.ok,
+        fact_count: with_parameters_raw.fact_count,
         escaped_count: 0u64,
         owned_arg_count: 0u64,
         shared_ref_count: 0u64,
         field_shared_count: 0u64
     };
-    let with_result: PfAccumulator = match with_params.ok && has_structural_result {
-        true -> pf_acc_register(types, fields, out_facts, with_params, result_place, result_type, false),
-        false -> with_params
+    let with_result: PfAccumulator = match with_parameters.ok && has_structural_result {
+        true -> pf_acc_register(types, fields, out_facts, with_parameters, result_place, result_type, false),
+        false -> with_parameters
     };
-    let with_ops: PfAccumulator = pf_process_ops(
+    let with_operations: PfAccumulator = pf_process_ops(
         types,
         fields,
         ops,
@@ -1575,13 +1616,13 @@ public machine pf_compute_function_place_facts(
         with_result,
         0u64
     );
-    transition !with_ops.ok {
-        true -> PfComputeResult { ok: false, fact_count: with_ops.fact_count },
-        false -> finalize_facts(out_facts, with_ops, escaped_scratch, owned_args_scratch, shared_refs_scratch, field_shared_scratch)
+    transition !with_operations.ok {
+        true -> PfComputeResult { ok: false, fact_count: with_operations.fact_count },
+        false -> finalize_facts(out_facts, with_operations, escaped_scratch, owned_args_scratch, shared_refs_scratch, field_shared_scratch)
     }
 
     machine finalize_facts(
-        facts: @mutable [|opf|::PlaceFact],
+        facts: @mutable [|place_facts|::PlaceFact],
         acc: PfAccumulator,
         escaped: @mutable [u64],
         owned: @[u64],
@@ -1596,8 +1637,8 @@ public machine pf_compute_function_place_facts(
         ensures result.fact_count <= facts.length
     {
         pf_sort_facts(facts, acc.fact_count);
-        let owned_res: PfComputeResult = pf_apply_owned_args(@facts[..], acc.fact_count, owned, acc.owned_arg_count, escaped, acc.escaped_count, 0u64);
-        let outcome: PfComputeResult = match !owned_res.ok {
+        let owned_result: PfComputeResult = pf_apply_owned_args(@facts[..], acc.fact_count, owned, acc.owned_arg_count, escaped, acc.escaped_count, 0u64);
+        let outcome: PfComputeResult = match !owned_result.ok {
             true -> PfComputeResult { ok: false, fact_count: acc.fact_count },
             false -> {
                 let field_res: PfAccumulator = pf_apply_field_shared(
@@ -1608,23 +1649,23 @@ public machine pf_compute_function_place_facts(
                     shared,
                     acc.shared_ref_count,
                     escaped,
-                    owned_res.fact_count,
+                    owned_result.fact_count,
                     0u64
                 );
                 match !field_res.ok {
                     true -> PfComputeResult { ok: false, fact_count: acc.fact_count },
                     false -> {
-                        let prop_res: PfComputeResult = pf_propagate_shared_escapes(
+                        let prop_result: PfComputeResult = pf_propagate_shared_escapes(
                             @shared[..],
                             field_res.shared_ref_count,
                             escaped,
                             field_res.escaped_count,
                             field_res.shared_ref_count +| 1u64
                         );
-                        match !prop_res.ok {
+                        match !prop_result.ok {
                             true -> PfComputeResult { ok: false, fact_count: acc.fact_count },
                             false -> {
-                                pf_mark_escaped(facts, acc.fact_count, @escaped[..], prop_res.fact_count, 0u64);
+                                pf_mark_escaped(facts, acc.fact_count, @escaped[..], prop_result.fact_count, 0u64);
                                 PfComputeResult { ok: true, fact_count: acc.fact_count }
                             }
                         }

@@ -362,8 +362,9 @@ impl Error {
             };
         }
         let edge = block.and_then(|block| terminator_edge(&block.terminator));
-        let operation = fallback_operation
-            .or_else(|| block.and_then(|block| block.operations.last().map(|op| op.id)));
+        let operation = fallback_operation.or_else(|| {
+            block.and_then(|block| block.operations.last().map(|operation| operation.id))
+        });
         Self {
             machine: machine.id,
             operation,

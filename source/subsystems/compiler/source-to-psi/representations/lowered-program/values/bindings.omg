@@ -159,11 +159,11 @@ machine place_probe_child_slot(
             match child_id > 0u64 {
                 false -> slot_index,
                 true -> {
-                    let row_idx: u64 = child_id - 1u64;
-                    let is_match: bool8 = match row_idx < byte_length {
+                    let row_index: u64 = child_id - 1u64;
+                    let is_match: bool8 = match row_index < byte_length {
                         false -> false,
                         true -> {
-                            let row: PlaceNode = nodes[row_idx];
+                            let row: PlaceNode = nodes[row_index];
                             row.origin_kind == PLACE_ORIGIN_PROJECTION && row.parent_exact_id == parent_id && segment_cmp(row.segment, segment) == 1u8
                         }
                     };
@@ -312,11 +312,11 @@ public machine place_child_slices(
         true -> 0u64,
         false -> {
             let start_slot: u64 = place_child_slot_start(parent_id, segment, slots.length);
-            let slot_idx: u64 = place_probe_child_slot(nodes, count, slots, parent_id, segment, start_slot, slots.length);
-            match slot_idx < slots.length {
+            let slot_index: u64 = place_probe_child_slot(nodes, count, slots, parent_id, segment, start_slot, slots.length);
+            match slot_index < slots.length {
                 false -> 0u64,
                 true -> {
-                    let cid: u64 = slots[slot_idx];
+                    let cid: u64 = slots[slot_index];
                     match cid > 0u64 && cid <= count {
                         true -> cid,
                         false -> 0u64
@@ -340,11 +340,11 @@ public machine intern_projection_slices(
         true -> 0u64,
         false -> {
             let start_slot: u64 = place_child_slot_start(parent_id, segment, slots.length);
-            let slot_idx: u64 = place_probe_child_slot(@nodes[..], count, @slots[..], parent_id, segment, start_slot, slots.length);
-            match slot_idx < slots.length {
+            let slot_index: u64 = place_probe_child_slot(@nodes[..], count, @slots[..], parent_id, segment, start_slot, slots.length);
+            match slot_index < slots.length {
                 false -> 0u64,
                 true -> {
-                    let existing: u64 = slots[slot_idx];
+                    let existing: u64 = slots[slot_index];
                     match existing > 0u64 {
                         true ->
                             match existing <= count {
@@ -366,7 +366,7 @@ public machine intern_projection_slices(
                                         last_child: 0u64,
                                         next_sibling: 0u64
                                     };
-                                    slots[slot_idx] = child_id;
+                                    slots[slot_index] = child_id;
                                     place_link_sorted_child(nodes, count, parent_id - 1u64, child_id, segment);
                                     meta.len = child_id;
                                     child_id

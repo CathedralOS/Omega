@@ -42,8 +42,8 @@ fn supplier_export_survives_without_a_static_provider_selection() {
             "build.omg",
         ],
     );
-    let (ok, diagnostic) = project::status(&output);
-    assert!(ok, "{diagnostic}");
+    let (command_succeeded, diagnostic) = project::status(&output);
+    assert!(command_succeeded, "{diagnostic}");
 
     let artifact = CanonicalTerminalArtifact::from_bytes(
         &fs::read(scratch.path().join("supplier.psi")).unwrap(),
@@ -87,8 +87,8 @@ fn supplier_artifact(project_root: &Path) -> CanonicalTerminalArtifact {
             "build.omg",
         ],
     );
-    let (ok, diagnostic) = project::status(&output);
-    assert!(ok, "{diagnostic}");
+    let (command_succeeded, diagnostic) = project::status(&output);
+    assert!(command_succeeded, "{diagnostic}");
     CanonicalTerminalArtifact::from_bytes(&fs::read(project_root.join("supplier.psi")).unwrap())
         .unwrap()
 }

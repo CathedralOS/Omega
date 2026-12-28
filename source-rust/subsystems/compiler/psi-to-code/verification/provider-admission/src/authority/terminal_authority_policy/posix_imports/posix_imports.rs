@@ -67,17 +67,17 @@ fn verify_calls(
                 .flat_map(|block| block.boundary_invocations())
                 .filter(|call| call.boundary == declaration.id);
             let selected = block.operations.iter().filter_map(|operation| {
-                let (site, args) = selected_call(operation, declaration.id)?;
-                Some((site, args, operation.invocation_arguments()))
+                let (site, arguments) = selected_call(operation, declaration.id)?;
+                Some((site, arguments, operation.invocation_arguments()))
             });
-            for (site, args, structures) in selected {
+            for (site, arguments, structures) in selected {
                 let call = original.next()?;
                 let scalars = scalars.get_or_insert_with(|| MachineScalarIndex::new(machine));
                 if site != call.site
                     || !structures.is_empty()
                     || !call.structural_arguments.is_empty()
                     || !contract.admits_arguments(
-                        args,
+                        arguments,
                         call.arguments,
                         &declaration.scalar_parameters,
                         |id| scalars.constant_value(id),

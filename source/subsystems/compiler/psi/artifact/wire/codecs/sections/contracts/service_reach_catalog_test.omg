@@ -1,5 +1,5 @@
-use foundation_validation/values/declaration_foundations/declaration_foundations.omg as df;
-use foundation_validation/foundation_validation.omg as fv;
+use foundation_validation/values/declaration_foundations/declaration_foundations.omg;
+use foundation_validation/foundation_validation.omg;
 use codecs/sections/contracts/service_reach_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -400,13 +400,18 @@ public machine test_services_valid_and_errors()
         && services[2].parents_count == 2u64);
     require_true(parents[0] == 2u64 && parents[1] == 2u64 && parents[2] == 5u64);
 
-    mutable visits: [|fv|::ServiceVisit; 3];
+    mutable visits: [|foundation_validation|::ServiceVisit; 3];
     let root: [u64; 1] = [9u64];
-    require_true(|df|::validate_root_services(@services[..], @parents[..], @mutable visits[..], @root[..]) == |df|::OK);
+    require_true(|declaration_foundations|::validate_root_services(@services[..], @parents[..], @mutable visits[..], @root[..]) == |declaration_foundations|::OK);
     // Wire ordering is intact, but 5 now names 9 as a parent and 9 names 5.
     buffer[37] = 9;
     let cycle: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..78], 1u64, @mutable services[..], @mutable parents[..]);
-    require_true(cycle.status == |codec|::CODEC_OK && |df|::validate_root_services(@services[..], @parents[..], @mutable visits[..], @root[..]) == |df|::ERR_SERVICE_CYCLE);
+    require_true(cycle.status == |codec|::CODEC_OK && |declaration_foundations|::validate_root_services(
+        @services[..],
+        @parents[..],
+        @mutable visits[..],
+        @root[..]
+    ) == |declaration_foundations|::ERR_SERVICE_CYCLE);
     buffer[37] = 2;
 
     let small_services: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..78], 1u64, @mutable services[0..2], @mutable parents[..]);
@@ -897,6 +902,6 @@ public machine test_encode_reach_dependency_roundtrip_and_refusals()
     require_true(zero_concrete == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == 56u64);
 
     // Negative twin 4: short buffer on encode_root_service_reach_with_deps fails with CODEC_ERR_UNEXPECTED_END and rolls back offset.
-    let short_hdr: u8 = |catalog|::encode_root_service_reach_with_deps(@mutable short_writer, @mutable short_buf[..], empty_ids, 1u64);
-    require_true(short_hdr == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
+    let short_header: u8 = |catalog|::encode_root_service_reach_with_deps(@mutable short_writer, @mutable short_buf[..], empty_ids, 1u64);
+    require_true(short_header == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
 }

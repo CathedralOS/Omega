@@ -281,22 +281,22 @@ pub(crate) mod entry {
         #[test]
         fn type_contents_requirements_tracks_known_requiring_and_subgraph_unions() {
             let mut requirements = TypeContentsRequirements::default();
-            let t1 = StructuralTypeId::new(1).unwrap();
-            let t2 = StructuralTypeId::new(2).unwrap();
+            let structural_type_1 = StructuralTypeId::new(1).unwrap();
+            let structural_type_2 = StructuralTypeId::new(2).unwrap();
             let t3 = StructuralTypeId::new(130).unwrap();
-            let t4 = StructuralTypeId::new(4).unwrap();
+            let structural_type_4 = StructuralTypeId::new(4).unwrap();
 
-            assert_eq!(requirements.lookup(t1), None);
-            requirements.record(t1, true);
-            assert_eq!(requirements.lookup(t1), Some(true));
+            assert_eq!(requirements.lookup(structural_type_1), None);
+            requirements.record(structural_type_1, true);
+            assert_eq!(requirements.lookup(structural_type_1), Some(true));
 
-            requirements.visited.insert(t2);
+            requirements.visited.insert(structural_type_2);
             requirements.visited.insert(t3);
             requirements.mark_non_requiring();
-            assert_eq!(requirements.lookup(t2), Some(false));
+            assert_eq!(requirements.lookup(structural_type_2), Some(false));
             assert_eq!(requirements.lookup(t3), Some(false));
-            assert_eq!(requirements.lookup(t1), Some(true));
-            assert_eq!(requirements.lookup(t4), None);
+            assert_eq!(requirements.lookup(structural_type_1), Some(true));
+            assert_eq!(requirements.lookup(structural_type_4), None);
         }
 
         #[test]

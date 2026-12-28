@@ -183,10 +183,10 @@ public machine proof_term_can_contain_value_ids(
 // Mirrors `ProofTermField::validate`: requires non-empty field identity before
 // validating the field's proof term node.
 public machine validate_proof_term_field(
-    field_identity_len: u64,
+    field_identity_length: u64,
     term_node: ProofTermNode
 ) -> u8 {
-    transition field_identity_len == 0u64 {
+    transition field_identity_length == 0u64 {
         true -> PROOF_ERR_EMPTY_FIELD_IDENTITY,
         false -> validate_proof_term_node(term_node)
     }

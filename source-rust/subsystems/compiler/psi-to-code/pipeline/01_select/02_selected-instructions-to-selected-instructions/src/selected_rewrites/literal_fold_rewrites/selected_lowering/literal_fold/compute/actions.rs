@@ -42,13 +42,14 @@ fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {
                 mark_disqualified(summaries, register);
             }
         };
-    for vreg in &function.virtual_registers {
-        if vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some() {
-            mark_disqualified(&mut summaries, vreg.id);
+    for virtual_register in &function.virtual_registers {
+        if virtual_register.origin.is_entry_defined() || virtual_register.entry_fixed_view.is_some()
+        {
+            mark_disqualified(&mut summaries, virtual_register.id);
         }
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = virtual_register.origin {
             mark_disqualified(&mut summaries, register);
-            mark_disqualified(&mut summaries, vreg.id);
+            mark_disqualified(&mut summaries, virtual_register.id);
         }
     }
     for slot in &function.local_storage_slots {
@@ -529,7 +530,7 @@ mod tests {
             early_clobber: false,
         };
 
-        let mut lit = mk_inst(
+        let mut literal = mk_inst(
             1,
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(5),
@@ -537,11 +538,12 @@ mod tests {
             vec![mk_op(0, 1, RegisterOperandAccess::Def)].into(),
             lit_prov.clone(),
         );
-        assert!(producer_record_admits(&lit));
-        lit.provenance
+        assert!(producer_record_admits(&literal));
+        literal
+            .provenance
             .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(1).unwrap());
         assert!(
-            !producer_record_admits(&lit),
+            !producer_record_admits(&literal),
             "MaterializeI64 carrying inlined_obligations must not be admitted for literal folding"
         );
 

@@ -145,9 +145,9 @@ machine shift_sub_right_step(
     let outcome: u64 = match cursor <= position {
         true -> position,
         false -> {
-            let prev: u64 = cursor - 1u64;
-            rows[cursor] = rows[prev];
-            shift_sub_right_step(rows, position, prev)
+            let previous: u64 = cursor - 1u64;
+            rows[cursor] = rows[previous];
+            shift_sub_right_step(rows, position, previous)
         }
     };
     outcome
@@ -524,18 +524,25 @@ machine closure_worklist_step(
                         overflowed: true
                     },
                 false -> {
-                    let top_idx: u64 = stack_len - 1u64;
-                    let trait_idx: u64 = stack[top_idx];
-                    match trait_idx < traits.length {
-                        false -> closure_worklist_step(traits, edges, stack, top_idx, visited, seen, seen_len, is_asc, overflowed, budget - 1u64),
+                    let top_index: u64 = stack_len - 1u64;
+                    let trait_index: u64 = stack[top_index];
+                    match trait_index < traits.length {
+                        false -> closure_worklist_step(traits, edges, stack, top_index, visited, seen, seen_len, is_asc, overflowed, budget - 1u64),
                         true -> {
-                            let node: TraitNode = traits[trait_idx];
-                            let app: AppendReqsOutcome = append_trait_reqs_step(node.trait_id, 0u64, node.req_count, seen, seen_len, is_asc);
+                            let node: TraitNode = traits[trait_index];
+                            let append_requirements_outcome: AppendReqsOutcome = append_trait_reqs_step(
+                                node.trait_id,
+                                0u64,
+                                node.req_count,
+                                seen,
+                                seen_len,
+                                is_asc
+                            );
                             let push_out: PushParentsOutcome = match node.parent_start <= edges.length {
-                                false -> PushParentsOutcome { stack_len: top_idx, overflowed: false },
+                                false -> PushParentsOutcome { stack_len: top_index, overflowed: false },
                                 true ->
                                     match node.parent_count <= edges.length - node.parent_start {
-                                        false -> PushParentsOutcome { stack_len: top_idx, overflowed: false },
+                                        false -> PushParentsOutcome { stack_len: top_index, overflowed: false },
                                         true ->
                                             push_parents_step(
                                                 traits,
@@ -544,7 +551,7 @@ machine closure_worklist_step(
                                                 node.parent_start + node.parent_count,
                                                 stack,
                                                 visited,
-                                                top_idx,
+                                                top_index,
                                                 false
                                             )
                                     }
@@ -556,9 +563,9 @@ machine closure_worklist_step(
                                 push_out.stack_len,
                                 visited,
                                 seen,
-                                app.seen_len,
-                                app.is_strictly_asc,
-                                overflowed || app.overflowed || push_out.overflowed,
+                                append_requirements_outcome.seen_len,
+                                append_requirements_outcome.is_strictly_asc,
+                                overflowed || append_requirements_outcome.overflowed || push_out.overflowed,
                                 budget - 1u64
                             )
                         }

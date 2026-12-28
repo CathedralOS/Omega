@@ -6,83 +6,83 @@
 // - `native_bindings.omg` reads provider records and validates receipts in `native_bindings/`
 // - `policy/`: `admission`, `behavior_exclusions`, `values`
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use accounting/accounting.omg as acc;
-use accounting/receipts.omg as rec;
-use accounting/work.omg as wk;
-use contracts.omg as c;
-use policy/admission.omg as adm;
-use policy/behavior_exclusions.omg as be;
+use {wire}/hashes/digest_encoder.omg;
+use accounting/accounting.omg;
+use accounting/receipts.omg;
+use accounting/work.omg;
+use contracts.omg;
+use policy/admission.omg;
+use policy/behavior_exclusions.omg;
 use policy/values.omg as val;
 
 public machine bm_sponsor_new(
     sponsor_id: u64,
-    limits: |c|::BuildEvaluationSponsorLimits,
-    measurement: |c|::EvaluationMeasurementIdentity,
-    out: @mutable |acc|::BuildEvaluationSponsor
+    limits: |contracts|::BuildEvaluationSponsorLimits,
+    measurement: |contracts|::EvaluationMeasurementIdentity,
+    output: @mutable |accounting|::BuildEvaluationSponsor
 ) -> u8 {
-    |acc|::sponsor_new(sponsor_id, limits, measurement, out)
+    |accounting|::sponsor_new(sponsor_id, limits, measurement, output)
 }
 
 public machine bm_require_admitted_invocation(
-    receipt: |adm|::AdmittedEvaluationReceipt,
+    receipt: |admission|::AdmittedEvaluationReceipt,
     artifact_id: u64,
     has_target: bool8,
     target_id: u64,
     declaration_id: u64
 ) -> u8 {
-    |adm|::require_admitted_invocation(receipt, artifact_id, has_target, target_id, declaration_id)
+    |admission|::require_admitted_invocation(receipt, artifact_id, has_target, target_id, declaration_id)
 }
 
 public machine bm_source_span_eq(
-    left: |be|::SourceSpanRecord,
-    right: |be|::SourceSpanRecord
+    left: |behavior_exclusions|::SourceSpanRecord,
+    right: |behavior_exclusions|::SourceSpanRecord
 ) -> bool8 {
-    |be|::source_span_eq(left, right)
+    |behavior_exclusions|::source_span_eq(left, right)
 }
 
 public machine bm_publish_behavior_exclusion_span(
     pool: @[u8],
-    authored: @|be|::AuthoredBehaviorExclusionSpan
-) -> |be|::PublishExclusionSpanResult {
-    |be|::publish_behavior_exclusion_span(pool, authored)
+    authored: @|behavior_exclusions|::AuthoredBehaviorExclusionSpan
+) -> |behavior_exclusions|::PublishExclusionSpanResult {
+    |behavior_exclusions|::publish_behavior_exclusion_span(pool, authored)
 }
 
 public machine bm_published_exclusion_span_eq(
     pool_a: @[u8],
-    left: @|be|::PublishedBehaviorExclusionSpan,
+    left: @|behavior_exclusions|::PublishedBehaviorExclusionSpan,
     pool_b: @[u8],
-    right: @|be|::PublishedBehaviorExclusionSpan
+    right: @|behavior_exclusions|::PublishedBehaviorExclusionSpan
 ) -> bool8 {
-    |be|::published_exclusion_span_eq(pool_a, left, pool_b, right)
+    |behavior_exclusions|::published_exclusion_span_eq(pool_a, left, pool_b, right)
 }
 
 public machine bm_publish_behavior_exclusions_span_batch(
     pool: @[u8],
-    authored: @[|be|::AuthoredBehaviorExclusionSpan],
-    out: @mutable [|be|::PublishedBehaviorExclusionSpan]
-) -> |be|::PublishBatchResult {
-    |be|::publish_behavior_exclusions_span_batch(pool, authored, out)
+    authored: @[|behavior_exclusions|::AuthoredBehaviorExclusionSpan],
+    output: @mutable [|behavior_exclusions|::PublishedBehaviorExclusionSpan]
+) -> |behavior_exclusions|::PublishBatchResult {
+    |behavior_exclusions|::publish_behavior_exclusions_span_batch(pool, authored, output)
 }
 
 public machine bm_measurement_current(
-) -> |c|::EvaluationMeasurementIdentity {
-    |c|::measurement_current()
+) -> |contracts|::EvaluationMeasurementIdentity {
+    |contracts|::measurement_current()
 }
 
 public machine bm_preparations_write_identity_slice(
-    items: @[|rec|::DependencyPreparation],
-    enc: @mutable |dde|::DomainDigestEncoder
+    items: @[|receipts|::DependencyPreparation],
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) {
-    |rec|::preparations_write_identity_slice(items, enc)
+    |receipts|::preparations_write_identity_slice(items, domain_digest_encoder)
 }
 
 public machine bm_native_build_evaluation_identity_digest_slice(
-    header: @|rec|::NativeBuildEvaluationHeader,
-    preparations: @[|rec|::DependencyPreparation],
-    enc: @mutable |dde|::DomainDigestEncoder
-) -> |rec|::NativeBuildEvaluationDigestResult {
-    |rec|::native_build_evaluation_identity_digest_slice(header, preparations, enc)
+    header: @|receipts|::NativeBuildEvaluationHeader,
+    preparations: @[|receipts|::DependencyPreparation],
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
+) -> |receipts|::NativeBuildEvaluationDigestResult {
+    |receipts|::native_build_evaluation_identity_digest_slice(header, preparations, domain_digest_encoder)
 }
 
 public machine bm_behavior_exclusion_publish(
@@ -103,33 +103,34 @@ public machine bm_value_retained_counts_slice(
 public machine bm_unsponsored_meter(
     has_quantum: bool8,
     quantum: u64
-) -> |wk|::EvaluationWorkMeter {
-    |wk|::unsponsored_meter(has_quantum, quantum)
+) -> |work|::EvaluationWorkMeter {
+    |work|::unsponsored_meter(has_quantum, quantum)
 }
 
 public machine bm_validate_behavior_exclusion_tag(
     kind: u8,
     tag: u8
 ) -> bool8 {
-    |be|::validate_behavior_exclusion_tag(kind, tag)
+    |behavior_exclusions|::validate_behavior_exclusion_tag(kind, tag)
 }
 
 public machine bm_merge_behavior_exclusions_union(
     pool: @[u8],
-    existing: @[|be|::PublishedBehaviorExclusionSpan],
+    existing: @[|behavior_exclusions|::PublishedBehaviorExclusionSpan],
     existing_count: u64,
-    incoming: @[|be|::PublishedBehaviorExclusionSpan],
-    out: @mutable [|be|::PublishedBehaviorExclusionSpan]
-) -> |be|::PublishBatchResult
-    requires existing_count <= existing.length {
-    |be|::merge_behavior_exclusions_union(pool, existing, existing_count, incoming, out)
+    incoming: @[|behavior_exclusions|::PublishedBehaviorExclusionSpan],
+    output: @mutable [|behavior_exclusions|::PublishedBehaviorExclusionSpan]
+) -> |behavior_exclusions|::PublishBatchResult
+    requires existing_count <= existing.length
+{
+    |behavior_exclusions|::merge_behavior_exclusions_union(pool, existing, existing_count, incoming, output)
 }
 
 public machine bm_evaluate_behavior_exclusions(
     pool: @[u8],
-    exclusions: @[|be|::PublishedBehaviorExclusionSpan],
-    evidence: @[|be|::ExecutableBehaviorEvidence],
+    exclusions: @[|behavior_exclusions|::PublishedBehaviorExclusionSpan],
+    evidence: @[|behavior_exclusions|::ExecutableBehaviorEvidence],
     evidence_complete: bool8
-) -> |be|::BehaviorExclusionCheckResult {
-    |be|::evaluate_behavior_exclusions(pool, exclusions, evidence, evidence_complete)
+) -> |behavior_exclusions|::BehaviorExclusionCheckResult {
+    |behavior_exclusions|::evaluate_behavior_exclusions(pool, exclusions, evidence, evidence_complete)
 }

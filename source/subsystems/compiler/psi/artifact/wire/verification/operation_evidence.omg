@@ -288,7 +288,7 @@ machine owns_record(
 machine read_seals(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
-    enc: @mutable |digest|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
     proof_scratch: @mutable |contracts|::ProofFramedScratch,
     slots: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
@@ -318,9 +318,9 @@ machine read_seals(
                 _ -> {
                     // The fingerprint binds the little-endian u64 length and the
                     // original parts, excluding the stored digest itself.
-                    |digest|::dde_init(enc, "psi-obligation-evidence-fingerprint\0");
-                    |digest|::dde_bytes(enc, @bytes[start..end]);
-                    let expected: [u8; 32] = |digest|::dde_finish(enc);
+                    |digest|::dde_init(domain_digest_encoder, "psi-obligation-evidence-fingerprint\0");
+                    |digest|::dde_bytes(domain_digest_encoder, @bytes[start..end]);
+                    let expected: [u8; 32] = |digest|::dde_finish(domain_digest_encoder);
                     match matches_digest(bytes, end, @expected[..]) {
                         false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                         true -> {
@@ -328,7 +328,7 @@ machine read_seals(
                             read_seals(
                                 bytes,
                                 reader,
-                                enc,
+                                domain_digest_encoder,
                                 proof_scratch,
                                 slots,
                                 goals,

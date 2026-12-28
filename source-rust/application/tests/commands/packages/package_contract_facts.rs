@@ -833,12 +833,12 @@ fn review_retains_generic_const_provider_package_without_build_leak() {
 
 #[test]
 fn review_retains_build_service_declarations_with_dependency_build_ops() {
-    let dep_build = r#"use api.omg as leaf;
+    let dependency_build = r#"use api.omg as leaf;
         machine build(plan: @mutable BuildPlan) {
             plan.product = BuildProduct::Package { name: "leaf_dep" };
             Build::select_provider::<|leaf|::LeafOp, |leaf|::LeafProvider>(plan, linux_x86_64);
         }"#;
-    let dep_api = r#"public boundary trait LeafOp {
+    let dependency_api = r#"public boundary trait LeafOp {
             machine ping() -> u64 reaches none;
         }
         public LeafProvider satisfies LeafOp {
@@ -863,8 +863,8 @@ fn review_retains_build_service_declarations_with_dependency_build_ops() {
         &[
             ("build.omg", root_build),
             ("api.omg", root_api),
-            ("dep/build.omg", dep_build),
-            ("dep/api.omg", dep_api),
+            ("dep/build.omg", dependency_build),
+            ("dep/api.omg", dependency_api),
         ],
         &[
             "packages",
@@ -893,8 +893,8 @@ fn review_retains_build_service_declarations_with_dependency_build_ops() {
         &[
             ("build.omg", root_build),
             ("api.omg", unprovided_root_api),
-            ("dep/build.omg", dep_build),
-            ("dep/api.omg", dep_api),
+            ("dep/build.omg", dependency_build),
+            ("dep/api.omg", dependency_api),
         ],
         &[
             "packages",

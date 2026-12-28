@@ -969,13 +969,13 @@ mod tests {
     fn param(
         position: u32,
         place: u64,
-        ty: u64,
+        value_type: u64,
         access: StructuralAccess,
     ) -> StructuralParameterDeclaration {
         StructuralParameterDeclaration {
             position,
             place: PlaceId::new(place).unwrap(),
-            structural_type: StructuralTypeId::new(ty).unwrap(),
+            structural_type: StructuralTypeId::new(value_type).unwrap(),
             access,
             multiplicity: StructuralMultiplicity::Unrestricted,
             qualifications: Vec::new(),
@@ -997,14 +997,14 @@ mod tests {
                 },
             ),
         ];
-        let shared_param = param(0, 1, 2, StructuralAccess::SharedBorrow);
-        let write_only_param = param(1, 2, 2, StructuralAccess::WriteOnlyBorrow);
-        let params = vec![shared_param, write_only_param];
+        let shared_parameter = param(0, 1, 2, StructuralAccess::SharedBorrow);
+        let write_only_parameter = param(1, 2, 2, StructuralAccess::WriteOnlyBorrow);
+        let parameters = vec![shared_parameter, write_only_parameter];
 
         // Valid Referent and Stored dependencies succeed.
         let valid = provider_lifetime_debts(
             &types,
-            &params,
+            &parameters,
             &[
                 BoundaryLifetimeDependency::Referent {
                     argument_index: 0,
@@ -1023,7 +1023,7 @@ mod tests {
         assert!(
             provider_lifetime_debts(
                 &types,
-                &params,
+                &parameters,
                 &[BoundaryLifetimeDependency::Referent {
                     argument_index: 5,
                     access: StructuralAccess::SharedBorrow,
@@ -1036,7 +1036,7 @@ mod tests {
         assert!(
             provider_lifetime_debts(
                 &types,
-                &params,
+                &parameters,
                 &[BoundaryLifetimeDependency::Referent {
                     argument_index: 0,
                     access: StructuralAccess::MutableBorrow,
@@ -1047,7 +1047,7 @@ mod tests {
         assert!(
             provider_lifetime_debts(
                 &types,
-                &params,
+                &parameters,
                 &[BoundaryLifetimeDependency::Referent {
                     argument_index: 0,
                     access: StructuralAccess::Owned,
@@ -1060,7 +1060,7 @@ mod tests {
         assert!(
             provider_lifetime_debts(
                 &types,
-                &params,
+                &parameters,
                 &[BoundaryLifetimeDependency::Stored {
                     argument_index: 1,
                     path: Vec::new(),
@@ -1074,7 +1074,7 @@ mod tests {
         assert!(
             provider_lifetime_debts(
                 &types,
-                &params,
+                &parameters,
                 &[BoundaryLifetimeDependency::Stored {
                     argument_index: 0,
                     path: Vec::new(),

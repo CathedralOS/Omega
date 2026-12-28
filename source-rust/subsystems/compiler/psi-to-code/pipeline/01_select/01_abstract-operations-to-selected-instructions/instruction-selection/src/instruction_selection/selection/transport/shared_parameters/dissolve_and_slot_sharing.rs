@@ -39,16 +39,16 @@ impl RegisterUsageStats {
         }
     }
 
-    pub(super) fn new(function: &SelectedFunction, entry_idx: usize) -> Self {
+    pub(super) fn new(function: &SelectedFunction, entry_index: usize) -> Self {
         let register_count = function.virtual_registers.len();
         let mut stats = Self {
             regs: vec![RegisterUsageStat::default(); register_count],
         };
 
         for (b_idx, block) in function.blocks.iter().enumerate() {
-            let in_entry = b_idx == entry_idx;
-            for inst in &block.instructions {
-                for operand in &inst.operands {
+            let in_entry = b_idx == entry_index;
+            for instruction in &block.instructions {
+                for operand in &instruction.operands {
                     stats.record_op(operand, in_entry);
                 }
             }
@@ -128,30 +128,34 @@ impl RegisterUsageStats {
         stats
     }
 
-    pub(super) fn def_count(&self, reg: VirtualRegisterId) -> u32 {
-        self.regs.get(reg.0 as usize).map_or(0, |slot| slot.defs)
-    }
-
-    pub(super) fn total_uses(&self, reg: VirtualRegisterId) -> u32 {
-        self.regs.get(reg.0 as usize).map_or(0, |slot| slot.uses)
-    }
-
-    pub(super) fn is_used_as_use_def(&self, reg: VirtualRegisterId) -> bool {
+    pub(super) fn def_count(&self, virtual_register_id: VirtualRegisterId) -> u32 {
         self.regs
-            .get(reg.0 as usize)
+            .get(virtual_register_id.0 as usize)
+            .map_or(0, |slot| slot.defs)
+    }
+
+    pub(super) fn total_uses(&self, virtual_register_id: VirtualRegisterId) -> u32 {
+        self.regs
+            .get(virtual_register_id.0 as usize)
+            .map_or(0, |slot| slot.uses)
+    }
+
+    pub(super) fn is_used_as_use_def(&self, virtual_register_id: VirtualRegisterId) -> bool {
+        self.regs
+            .get(virtual_register_id.0 as usize)
             .is_none_or(|slot| (slot.flags & REG_FLAG_USE_DEF) != 0)
     }
 
     pub(super) fn is_entry_invariant(
         &self,
         function: &SelectedFunction,
-        reg: VirtualRegisterId,
+        virtual_register_id: VirtualRegisterId,
     ) -> bool {
-        let reg_index = reg.0 as usize;
-        let Some(vreg) = function.virtual_registers.get(reg_index) else {
+        let register_index = virtual_register_id.0 as usize;
+        let Some(vreg) = function.virtual_registers.get(register_index) else {
             return false;
         };
-        let slot = self.regs[reg_index];
+        let slot = self.regs[register_index];
         if slot.defs == 0 {
             return matches!(
                 vreg.origin,
@@ -167,13 +171,13 @@ impl RegisterUsageStats {
 
 pub(super) fn same_register_class(
     function: &SelectedFunction,
-    first_reg: VirtualRegisterId,
-    second_reg: VirtualRegisterId,
+    first_register: VirtualRegisterId,
+    second_register: VirtualRegisterId,
 ) -> bool {
-    let Some(va) = function.virtual_registers.get(first_reg.0 as usize) else {
+    let Some(va) = function.virtual_registers.get(first_register.0 as usize) else {
         return false;
     };
-    let Some(vb) = function.virtual_registers.get(second_reg.0 as usize) else {
+    let Some(vb) = function.virtual_registers.get(second_register.0 as usize) else {
         return false;
     };
     va.class == vb.class
@@ -181,25 +185,25 @@ pub(super) fn same_register_class(
 
 pub(super) fn local_slots_written_outside_entry(
     function: &SelectedFunction,
-    entry_idx: usize,
+    entry_index: usize,
 ) -> Vec<LocalStorageSlotId> {
-    let max_entry_inst = function
+    let max_entry_instruction = function
         .blocks
-        .get(entry_idx)
+        .get(entry_index)
         .into_iter()
         .flat_map(|block| block.instructions.iter())
         .map(|inst| inst.id.0 as usize + 1)
         .max()
         .unwrap_or(0);
-    let mut entry_insts = vec![false; max_entry_inst];
-    if let Some(entry_block) = function.blocks.get(entry_idx) {
+    let mut entry_insts = vec![false; max_entry_instruction];
+    if let Some(entry_block) = function.blocks.get(entry_index) {
         for inst in &entry_block.instructions {
             entry_insts[inst.id.0 as usize] = true;
         }
     }
     let mut written: Vec<LocalStorageSlotId> = Vec::new();
     for (b_idx, block) in function.blocks.iter().enumerate() {
-        if b_idx == entry_idx {
+        if b_idx == entry_index {
             continue;
         }
         for inst in &block.instructions {
@@ -233,10 +237,10 @@ pub(super) fn local_slots_written_outside_entry(
 
 pub(super) fn is_whole_value_invariant_source(
     function: &SelectedFunction,
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
     access: StructuralAccess,
     addresses: &WholeSlotAddresses,
-    reg_stats: &RegisterUsageStats,
+    register_stats: &RegisterUsageStats,
     written_outside_entry: &[LocalStorageSlotId],
 ) -> bool {
     // Only borrowed views (whose descriptor bytes are immutable after establishment)
@@ -247,16 +251,19 @@ pub(super) fn is_whole_value_invariant_source(
     ) {
         return false;
     }
-    if !reg_stats.is_entry_invariant(function, reg) {
+    if !register_stats.is_entry_invariant(function, virtual_register_id) {
         return false;
     }
-    if let Some(local_slot) = addresses.of(function, reg) {
+    if let Some(local_slot) = addresses.of(function, virtual_register_id) {
         return !matches!(
             local_slot,
             LocalStorageSlotId::StructuralBlockParameter { .. }
         ) && written_outside_entry.binary_search(&local_slot).is_err();
     }
-    let Some(vreg) = function.virtual_registers.get(reg.0 as usize) else {
+    let Some(vreg) = function
+        .virtual_registers
+        .get(virtual_register_id.0 as usize)
+    else {
         return false;
     };
     matches!(
@@ -279,14 +286,14 @@ impl Dominators {
 
 pub(super) fn compute_dominators_from_csr(
     block_count: usize,
-    entry_idx: usize,
+    entry_index: usize,
     succ_offsets: &[u32],
     succ_targets: &[u32],
     pred_offsets: &[u32],
     pred_targets: &[u32],
 ) -> Dominators {
     const NONE_BLOCK: u32 = u32::MAX;
-    if block_count == 0 || entry_idx >= block_count || block_count >= NONE_BLOCK as usize {
+    if block_count == 0 || entry_index >= block_count || block_count >= NONE_BLOCK as usize {
         return Dominators {
             euler: vec![(0u32, 0u32); block_count],
         };
@@ -296,8 +303,8 @@ pub(super) fn compute_dominators_from_csr(
     let mut visited = vec![false; block_count];
     let mut postorder: Vec<u32> = Vec::with_capacity(block_count);
     let mut dfs_stack: Vec<(u32, u32)> = Vec::with_capacity(block_count.min(64));
-    visited[entry_idx] = true;
-    dfs_stack.push((entry_idx as u32, 0));
+    visited[entry_index] = true;
+    dfs_stack.push((entry_index as u32, 0));
     while let Some((node_u32, next_edge)) = dfs_stack.pop() {
         let node = node_u32 as usize;
         let succ_start = succ_offsets[node];
@@ -319,7 +326,7 @@ pub(super) fn compute_dominators_from_csr(
     let rpo = postorder;
     if rpo.len() <= 1 {
         let mut euler = vec![(0u32, 0u32); block_count];
-        euler[entry_idx] = (1, 1);
+        euler[entry_index] = (1, 1);
         return Dominators { euler };
     }
 
@@ -330,7 +337,7 @@ pub(super) fn compute_dominators_from_csr(
 
     // Cooper-Harvey-Kennedy iterative immediate dominators in O(B) space.
     let mut idom = vec![NONE_BLOCK; block_count];
-    idom[entry_idx] = entry_idx as u32;
+    idom[entry_index] = entry_index as u32;
     let intersect = |mut first_node: u32, mut second_node: u32, idom: &[u32]| -> u32 {
         while first_node != second_node {
             while rpo_num[first_node as usize] > rpo_num[second_node as usize] {
@@ -369,7 +376,7 @@ pub(super) fn compute_dominators_from_csr(
     // Build flat CSR dominator-tree children and compute Euler-tour intervals for O(1) queries.
     let mut child_counts = vec![0u32; block_count];
     for (block_index, &dom) in idom.iter().enumerate() {
-        if block_index != entry_idx && dom != NONE_BLOCK {
+        if block_index != entry_index && dom != NONE_BLOCK {
             child_counts[dom as usize] += 1;
         }
     }
@@ -380,18 +387,18 @@ pub(super) fn compute_dominators_from_csr(
     child_counts.copy_from_slice(&child_offsets[..block_count]);
     let mut child_targets = vec![0u32; child_offsets[block_count] as usize];
     for (block_index, &dom) in idom.iter().enumerate() {
-        if block_index != entry_idx && dom != NONE_BLOCK {
-            let dom_idx = dom as usize;
-            let write_pos = child_counts[dom_idx] as usize;
+        if block_index != entry_index && dom != NONE_BLOCK {
+            let dominator_index = dom as usize;
+            let write_pos = child_counts[dominator_index] as usize;
             child_targets[write_pos] = block_index as u32;
-            child_counts[dom_idx] += 1;
+            child_counts[dominator_index] += 1;
         }
     }
 
     let mut euler = vec![(0u32, 0u32); block_count];
     let mut timer = 0u32;
     dfs_stack.clear();
-    dfs_stack.push((entry_idx as u32, 0));
+    dfs_stack.push((entry_index as u32, 0));
     while let Some((node_u32, next_child)) = dfs_stack.pop() {
         let node = node_u32 as usize;
         if next_child == 0 {
@@ -424,15 +431,15 @@ pub(super) fn compute_dominators(function: &SelectedFunction) -> Dominators {
         .map(|block| block.id.0 as usize + 1)
         .max()
         .unwrap_or(0);
-    let mut id_to_idx: Vec<u32> = vec![NONE_BLOCK; max_id];
+    let mut id_to_index: Vec<u32> = vec![NONE_BLOCK; max_id];
     for (block_index, block) in function.blocks.iter().enumerate() {
-        id_to_idx[block.id.0 as usize] = block_index as u32;
+        id_to_index[block.id.0 as usize] = block_index as u32;
     }
-    let entry_idx_u32 = id_to_idx
+    let entry_idx_u32 = id_to_index
         .get(function.entry_block.0 as usize)
         .copied()
         .unwrap_or(NONE_BLOCK);
-    let entry_idx = if entry_idx_u32 == NONE_BLOCK {
+    let entry_index = if entry_idx_u32 == NONE_BLOCK {
         0
     } else {
         entry_idx_u32 as usize
@@ -448,7 +455,7 @@ pub(super) fn compute_dominators(function: &SelectedFunction) -> Dominators {
         };
         succ_offsets.push(offset);
         for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
-            let dst_u32 = id_to_idx
+            let dst_u32 = id_to_index
                 .get(succ.block.0 as usize)
                 .copied()
                 .unwrap_or(NONE_BLOCK);
@@ -485,7 +492,7 @@ pub(super) fn compute_dominators(function: &SelectedFunction) -> Dominators {
 
     compute_dominators_from_csr(
         block_count,
-        entry_idx,
+        entry_index,
         &succ_offsets,
         &succ_targets,
         &pred_offsets,
@@ -507,7 +514,7 @@ pub(super) fn pending_edge_instructions(
 pub(super) fn dissolve(
     function: &mut SelectedFunction,
     copies: &[OwnedCopy],
-    reg_stats: &RegisterUsageStats,
+    register_stats: &RegisterUsageStats,
     edge_work: &[EdgeWork],
 ) -> Dissolved {
     if copies.is_empty() {
@@ -561,7 +568,7 @@ pub(super) fn dissolve(
             || Some(byte_size) != local_slot_sizes.byte_size(copy.slot)
             || pending_slots.binary_search(&copy.slot).is_ok()
             || pending_slots.binary_search(&from).is_ok()
-            || !copying_only(function, copy, byte_size, &addresses, reg_stats)
+            || !copying_only(function, copy, byte_size, &addresses, register_stats)
             || !copy_unwritten(function, copy, &addresses)
             || !unwritten(
                 function,
@@ -589,7 +596,7 @@ pub(super) fn copying_only(
     copy: &OwnedCopy,
     byte_size: u32,
     addresses: &WholeSlotAddresses,
-    reg_stats: &RegisterUsageStats,
+    register_stats: &RegisterUsageStats,
 ) -> bool {
     let range = &copy.instructions;
     if range.is_empty() {
@@ -622,8 +629,8 @@ pub(super) fn copying_only(
             && definition.access == RegisterOperandAccess::Def
             && length.access == RegisterOperandAccess::Use
             && definition.virtual_register == length.virtual_register
-            && reg_stats.def_count(length.virtual_register) == 1
-            && reg_stats.total_uses(length.virtual_register) == 1
+            && register_stats.def_count(length.virtual_register) == 1
+            && register_stats.total_uses(length.virtual_register) == 1
             && source.virtual_register == copy.source
             && addresses.of(function, destination.virtual_register) == Some(copy.slot);
     }

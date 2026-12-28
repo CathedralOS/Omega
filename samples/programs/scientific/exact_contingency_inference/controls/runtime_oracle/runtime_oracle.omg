@@ -12,7 +12,8 @@ machine snapshot(
     model: @|tables|::Model,
     expected: @|tables|::Inference
 ) -> bool8
-    terminates? {
+    terminates?
+{
     let actual: |tables|::Inference = |inference|::analyze(model);
     actual.status == expected.status && actual.count == expected.count && actual.partition == expected.partition && actual.observed_weight == expected.observed_weight
         && actual.score == expected.score && actual.denominator == expected.denominator && actual.probability_tail == expected.probability_tail
@@ -22,15 +23,17 @@ machine snapshot(
 public machine frozen_numerical_control()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     invokes |console|::Console
-    terminates? {
+    terminates?
+{
     transition {
         _ -> case_0()
     }
 
     machine case_0()
-        terminates? {
-        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        terminates?
+    {
+        let wrapping_zero: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let wrapping_one: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model {
             rows: [
                 3 as + |numeric_policy|::Wrapping,
@@ -41,8 +44,24 @@ public machine frozen_numerical_control()
                 2 as + |numeric_policy|::Wrapping,
                 2 as + |numeric_policy|::Wrapping
             ],
-            observed: |tables|::Table { cells: [w1, w1, w1, w1, w1, w1] },
-            zeros: [w0, w0, w0, w0, w0, w0]
+            observed: |tables|::Table {
+                cells: [
+                    wrapping_one,
+                    wrapping_one,
+                    wrapping_one,
+                    wrapping_one,
+                    wrapping_one,
+                    wrapping_one
+                ]
+            },
+            zeros: [
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero
+            ]
         };
         let expected: |tables|::Inference = |tables|::Inference {
             status: 0,
@@ -62,10 +81,11 @@ public machine frozen_numerical_control()
     }
 
     machine case_1()
-        terminates? {
-        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
-        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
+        terminates?
+    {
+        let wrapping_zero: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let wrapping_one: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let wrapping_two: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model {
             rows: [
                 3 as + |numeric_policy|::Wrapping,
@@ -76,8 +96,24 @@ public machine frozen_numerical_control()
                 2 as + |numeric_policy|::Wrapping,
                 2 as + |numeric_policy|::Wrapping
             ],
-            observed: |tables|::Table { cells: [w2, w1, w0, w0, w1, w2] },
-            zeros: [w0, w0, w0, w0, w0, w0]
+            observed: |tables|::Table {
+                cells: [
+                    wrapping_two,
+                    wrapping_one,
+                    wrapping_zero,
+                    wrapping_zero,
+                    wrapping_one,
+                    wrapping_two
+                ]
+            },
+            zeros: [
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero
+            ]
         };
         let expected: |tables|::Inference = |tables|::Inference {
             status: 0,
@@ -97,11 +133,12 @@ public machine frozen_numerical_control()
     }
 
     machine case_2()
-        terminates? {
-        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
-        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
-        let w3: u64 in |numeric_policy|::Wrapping = 3 as + |numeric_policy|::Wrapping;
+        terminates?
+    {
+        let wrapping_zero: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let wrapping_one: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let wrapping_two: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
+        let wrapping_three: u64 in |numeric_policy|::Wrapping = 3 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model {
             rows: [
                 2 as + |numeric_policy|::Wrapping,
@@ -112,8 +149,24 @@ public machine frozen_numerical_control()
                 2 as + |numeric_policy|::Wrapping,
                 5 as + |numeric_policy|::Wrapping
             ],
-            observed: |tables|::Table { cells: [w0, w0, w2, w1, w2, w3] },
-            zeros: [w0, w0, w0, w0, w0, w0]
+            observed: |tables|::Table {
+                cells: [
+                    wrapping_zero,
+                    wrapping_zero,
+                    wrapping_two,
+                    wrapping_one,
+                    wrapping_two,
+                    wrapping_three
+                ]
+            },
+            zeros: [
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero
+            ]
         };
         let expected: |tables|::Inference = |tables|::Inference {
             status: 0,
@@ -133,11 +186,12 @@ public machine frozen_numerical_control()
     }
 
     machine case_3()
-        terminates? {
-        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
-        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
-        let w3: u64 in |numeric_policy|::Wrapping = 3 as + |numeric_policy|::Wrapping;
+        terminates?
+    {
+        let wrapping_zero: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let wrapping_one: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let wrapping_two: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
+        let wrapping_three: u64 in |numeric_policy|::Wrapping = 3 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model {
             rows: [
                 3 as + |numeric_policy|::Wrapping,
@@ -148,8 +202,24 @@ public machine frozen_numerical_control()
                 3 as + |numeric_policy|::Wrapping,
                 2 as + |numeric_policy|::Wrapping
             ],
-            observed: |tables|::Table { cells: [w2, w0, w1, w1, w3, w1] },
-            zeros: [w0, w0, w0, w0, w0, w0]
+            observed: |tables|::Table {
+                cells: [
+                    wrapping_two,
+                    wrapping_zero,
+                    wrapping_one,
+                    wrapping_one,
+                    wrapping_three,
+                    wrapping_one
+                ]
+            },
+            zeros: [
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero
+            ]
         };
         let expected: |tables|::Inference = |tables|::Inference {
             status: 0,
@@ -169,10 +239,11 @@ public machine frozen_numerical_control()
     }
 
     machine case_4()
-        terminates? {
-        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
-        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
+        terminates?
+    {
+        let wrapping_zero: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let wrapping_one: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let wrapping_two: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model {
             rows: [
                 3 as + |numeric_policy|::Wrapping,
@@ -183,8 +254,24 @@ public machine frozen_numerical_control()
                 2 as + |numeric_policy|::Wrapping,
                 2 as + |numeric_policy|::Wrapping
             ],
-            observed: |tables|::Table { cells: [w0, w1, w2, w2, w1, w0] },
-            zeros: [w1, w0, w0, w0, w0, w0]
+            observed: |tables|::Table {
+                cells: [
+                    wrapping_zero,
+                    wrapping_one,
+                    wrapping_two,
+                    wrapping_two,
+                    wrapping_one,
+                    wrapping_zero
+                ]
+            },
+            zeros: [
+                wrapping_one,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero
+            ]
         };
         let expected: |tables|::Inference = |tables|::Inference {
             status: 0,
@@ -204,9 +291,10 @@ public machine frozen_numerical_control()
     }
 
     machine case_5()
-        terminates? {
-        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        terminates?
+    {
+        let wrapping_zero: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let wrapping_one: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model {
             rows: [
                 1 as + |numeric_policy|::Wrapping,
@@ -217,8 +305,24 @@ public machine frozen_numerical_control()
                 1 as + |numeric_policy|::Wrapping,
                 1 as + |numeric_policy|::Wrapping
             ],
-            observed: |tables|::Table { cells: [w1, w0, w0, w0, w1, w1] },
-            zeros: [w0, w1, w1, w1, w0, w0]
+            observed: |tables|::Table {
+                cells: [
+                    wrapping_one,
+                    wrapping_zero,
+                    wrapping_zero,
+                    wrapping_zero,
+                    wrapping_one,
+                    wrapping_one
+                ]
+            },
+            zeros: [
+                wrapping_zero,
+                wrapping_one,
+                wrapping_one,
+                wrapping_one,
+                wrapping_zero,
+                wrapping_zero
+            ]
         };
         let expected: |tables|::Inference = |tables|::Inference {
             status: 0,
@@ -238,10 +342,11 @@ public machine frozen_numerical_control()
     }
 
     machine case_6()
-        terminates? {
-        let w0: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let w1: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
-        let w2: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
+        terminates?
+    {
+        let wrapping_zero: u64 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let wrapping_one: u64 in |numeric_policy|::Wrapping = 1 as + |numeric_policy|::Wrapping;
+        let wrapping_two: u64 in |numeric_policy|::Wrapping = 2 as + |numeric_policy|::Wrapping;
         let model: |tables|::Model = |tables|::Model {
             rows: [
                 3 as + |numeric_policy|::Wrapping,
@@ -252,8 +357,24 @@ public machine frozen_numerical_control()
                 2 as + |numeric_policy|::Wrapping,
                 2 as + |numeric_policy|::Wrapping
             ],
-            observed: |tables|::Table { cells: [w2, w1, w0, w0, w1, w2] },
-            zeros: [w0, w0, w0, w0, w0, w0]
+            observed: |tables|::Table {
+                cells: [
+                    wrapping_two,
+                    wrapping_one,
+                    wrapping_zero,
+                    wrapping_zero,
+                    wrapping_one,
+                    wrapping_two
+                ]
+            },
+            zeros: [
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero,
+                wrapping_zero
+            ]
         };
         let expected: |tables|::Inference = |tables|::Inference {
             status: 0,

@@ -15,11 +15,11 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_codec}/publication/closed_module.omg as cm;
 use {psi_artifact_codec}/envelope.omg as env;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait SelectedLayoutTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -27,7 +27,8 @@ machine check(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -42,22 +43,25 @@ machine symbol(
     owner: u32,
     text: @[u8]
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let name: u32 = |symbols|::intern_name(@mutable resolved.names, text);
     |symbols|::insert_symbol_raw(resolved, kind, owner, name, true, 0, 0, text.length)
 }
 
 public machine test_selected_layout_declaration()
     satisfies SelectedLayoutTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     declaration(false)
 }
 
 public machine test_packed_boolean_declaration()
     satisfies SelectedLayoutTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     declaration(true)
 }
 
@@ -65,7 +69,8 @@ machine choose_boolean(
     pool: @mutable |types|::TypePool,
     packed: bool8
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     transition packed {
         true -> |types|::intern_boolean(pool, 1),
         false -> |types|::TYPE_BOOL
@@ -161,8 +166,9 @@ machine seed_record_plans(
 machine declaration(
     packed: bool8
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
     mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
     mutable program: |ir|::LoweredProgram = |handoff|::make_program();
@@ -308,7 +314,8 @@ machine round_trip(
     input: @mutable |canon|::CanonicalPublishInput,
     packed: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // A minimal unit entry makes the declared types publishable without
     // building unrelated source machines or replacing the layout tables.
     input.entry = |prefix|::CallableEntry::Machine { id: 1 };
@@ -368,7 +375,8 @@ machine decode(
     input: @mutable |canon|::CanonicalPublishInput,
     valid: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: |canon|::CanonicalPublishScratch;
     mutable bytes: [u8; 16384];
     let result: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(input, @mutable scratch, @mutable bytes[..]);

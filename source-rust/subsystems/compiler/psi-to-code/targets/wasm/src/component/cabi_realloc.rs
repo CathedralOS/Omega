@@ -15,14 +15,14 @@ pub fn cabi_realloc_func_type() -> FuncType {
 /// Only valid on `wasm32` linear memory (`memory 0` with `i32` addresses and `GLOBAL_HEAP_CURSOR`).
 pub fn build_cabi_realloc_function(type_idx: u32) -> DefinedFunction {
     // Params: 0 = old_ptr, 1 = old_size, 2 = align, 3 = new_size
-    let old_ptr = 0u32;
+    let old_pointer = 0u32;
     let old_size = 1u32;
     let align = 2u32;
     let new_size = 3u32;
 
     // Locals:
     let eff_align = 4u32; // i32
-    let aligned_ptr = 5u32; // i32
+    let aligned_pointer = 5u32; // i32
     let copy_len = 6u32; // i32
     let aligned_64 = 7u32; // i64
     let end_64 = 8u32; // i64
@@ -52,7 +52,7 @@ pub fn build_cabi_realloc_function(type_idx: u32) -> DefinedFunction {
         Instruction::Return,
         Instruction::End,
         // If old_ptr != 0 && (new_size as u32) <= (old_size as u32): reuse old_ptr in place.
-        Instruction::LocalGet(old_ptr),
+        Instruction::LocalGet(old_pointer),
         Instruction::I32Const(0),
         Instruction::I32Ne,
         Instruction::LocalGet(new_size),
@@ -60,7 +60,7 @@ pub fn build_cabi_realloc_function(type_idx: u32) -> DefinedFunction {
         Instruction::I32LeU,
         Instruction::I32And,
         Instruction::If(BlockType::Empty),
-        Instruction::LocalGet(old_ptr),
+        Instruction::LocalGet(old_pointer),
         Instruction::Return,
         Instruction::End,
         // mask_64 = (eff_align as u64) - 1
@@ -123,9 +123,9 @@ pub fn build_cabi_realloc_function(type_idx: u32) -> DefinedFunction {
         // aligned_ptr = aligned_64 as i32
         Instruction::LocalGet(aligned_64),
         Instruction::I32WrapI64,
-        Instruction::LocalSet(aligned_ptr),
+        Instruction::LocalSet(aligned_pointer),
         // If old_ptr != 0 && old_size != 0: copy min(old_size, new_size) bytes.
-        Instruction::LocalGet(old_ptr),
+        Instruction::LocalGet(old_pointer),
         Instruction::I32Const(0),
         Instruction::I32Ne,
         Instruction::LocalGet(old_size),
@@ -142,15 +142,15 @@ pub fn build_cabi_realloc_function(type_idx: u32) -> DefinedFunction {
         Instruction::LocalGet(new_size),
         Instruction::End,
         Instruction::LocalSet(copy_len),
-        Instruction::LocalGet(aligned_ptr),
-        Instruction::LocalGet(old_ptr),
+        Instruction::LocalGet(aligned_pointer),
+        Instruction::LocalGet(old_pointer),
         Instruction::LocalGet(copy_len),
         Instruction::MemoryCopy {
             dst_mem: 0,
             src_mem: 0,
         },
         Instruction::End,
-        Instruction::LocalGet(aligned_ptr),
+        Instruction::LocalGet(aligned_pointer),
     ];
 
     DefinedFunction {

@@ -8,7 +8,7 @@ and Darwin mapped filesystem request-validation policies from:
 Zero `terminates?`.
 */
 
-use filesystem/mapped_host_filesystem.omg as mhf;
+use filesystem/mapped_host_filesystem.omg;
 
 public const LINUX_AT_FDCWD: i32 = -100i32;
 
@@ -88,7 +88,7 @@ machine translate_guest_descriptor(
     guest_slots: @[GuestSlotEntry],
     guest_descriptor: i64
 ) -> TranslatedDescriptorResult {
-    let outcome: TranslatedDescriptorResult = match guest_descriptor >= 0i64 && |mhf|::is_modeled_standard_descriptor(
+    let outcome: TranslatedDescriptorResult = match guest_descriptor >= 0i64 && |mapped_host_filesystem|::is_modeled_standard_descriptor(
             modeled_standard_mask,
             guest_descriptor as u64
         ) {
@@ -105,12 +105,12 @@ machine translate_guest_descriptor(
                 true -> {
                     let entry: GuestSlotEntry = guest_slots[guest_descriptor as u64];
                     match {
-                        entry.slot_state == |mhf|::MAPPED_SLOT_FREE ->
+                        entry.slot_state == |mapped_host_filesystem|::MAPPED_SLOT_FREE ->
                             TranslatedDescriptorResult {
                                 status: SyscallPackStatus::PackedOk,
                                 native_descriptor: -1i64
                             },
-                        (entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_ONLY || entry.slot_state == |mhf|::MAPPED_SLOT_OPEN_READ_WRITE) && entry.native_descriptor >= 0i32 ->
+                        (entry.slot_state == |mapped_host_filesystem|::MAPPED_SLOT_OPEN_READ_ONLY || entry.slot_state == |mapped_host_filesystem|::MAPPED_SLOT_OPEN_READ_WRITE) && entry.native_descriptor >= 0i32 ->
                             TranslatedDescriptorResult {
                                 status: SyscallPackStatus::PackedOk,
                                 native_descriptor: entry.native_descriptor as i64
@@ -128,8 +128,8 @@ machine translate_guest_descriptor(
 
 machine pack_syscall_operands_loop(
     modeled_standard_mask: u8,
-    has_root_fd: bool8,
-    root_native_fd: i32,
+    has_root_file_descriptor: bool8,
+    root_native_file_descriptor: i32,
     guest_slots: @[GuestSlotEntry],
     operands: @[LinuxOperandInput],
     operand_index: u64,
@@ -160,8 +160,8 @@ machine pack_syscall_operands_loop(
                             packed_arguments[packed_count + 1u64] = operand.secondary_length;
                             pack_syscall_operands_loop(
                                 modeled_standard_mask,
-                                has_root_fd,
-                                root_native_fd,
+                                has_root_file_descriptor,
+                                root_native_file_descriptor,
                                 guest_slots,
                                 operands,
                                 operand_index + 1u64,
@@ -180,15 +180,15 @@ machine pack_syscall_operands_loop(
                         true -> {
                             match operand.primary_value == (LINUX_AT_FDCWD as i64) {
                                 true -> {
-                                    let resolved_dir: i64 = match has_root_fd {
-                                        true -> root_native_fd as i64,
+                                    let resolved_directory: i64 = match has_root_file_descriptor {
+                                        true -> root_native_file_descriptor as i64,
                                         false -> LINUX_AT_FDCWD as i64
                                     };
-                                    packed_arguments[packed_count] = resolved_dir;
+                                    packed_arguments[packed_count] = resolved_directory;
                                     pack_syscall_operands_loop(
                                         modeled_standard_mask,
-                                        has_root_fd,
-                                        root_native_fd,
+                                        has_root_file_descriptor,
+                                        root_native_file_descriptor,
                                         guest_slots,
                                         operands,
                                         operand_index + 1u64,
@@ -208,8 +208,8 @@ machine pack_syscall_operands_loop(
                                             packed_arguments[packed_count] = looked_up.native_descriptor;
                                             pack_syscall_operands_loop(
                                                 modeled_standard_mask,
-                                                has_root_fd,
-                                                root_native_fd,
+                                                has_root_file_descriptor,
+                                                root_native_file_descriptor,
                                                 guest_slots,
                                                 operands,
                                                 operand_index + 1u64,
@@ -238,8 +238,8 @@ machine pack_syscall_operands_loop(
                                     packed_arguments[packed_count] = looked_up.native_descriptor;
                                     pack_syscall_operands_loop(
                                         modeled_standard_mask,
-                                        has_root_fd,
-                                        root_native_fd,
+                                        has_root_file_descriptor,
+                                        root_native_file_descriptor,
                                         guest_slots,
                                         operands,
                                         operand_index + 1u64,
@@ -262,8 +262,8 @@ machine pack_syscall_operands_loop(
                             packed_arguments[packed_count] = operand.primary_value;
                             pack_syscall_operands_loop(
                                 modeled_standard_mask,
-                                has_root_fd,
-                                root_native_fd,
+                                has_root_file_descriptor,
+                                root_native_file_descriptor,
                                 guest_slots,
                                 operands,
                                 operand_index + 1u64,
@@ -621,7 +621,7 @@ public machine darwin_models_standard(
     guest_fd: i32
 ) -> bool8 {
     transition guest_fd >= 0i32 && guest_fd <= 2i32 {
-        true -> |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, guest_fd as u64),
+        true -> |mapped_host_filesystem|::is_modeled_standard_descriptor(modeled_standard_mask, guest_fd as u64),
         false -> false
     }
 }
@@ -638,11 +638,11 @@ public machine lookup_darwin_guest_descriptor(
     let outcome: DarwinDescriptorLookupResult = match guest_fd < 0i32 {
         true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
         false -> {
-            let slot_idx: u64 = guest_fd as u64;
-            match slot_idx >= active_length {
+            let slot_index: u64 = guest_fd as u64;
+            match slot_index >= active_length {
                 true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
                 false -> {
-                    let entry: DarwinDescriptorSlot = slots[slot_idx];
+                    let entry: DarwinDescriptorSlot = slots[slot_index];
                     match entry.state != DARWIN_FD_SLOT_OPEN || entry.native_fd < 0i32 {
                         true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
                         false ->
@@ -676,7 +676,7 @@ machine find_free_darwin_fd_loop(
     let outcome: u64 = match index >= slots.length || index > 2147483647u64 {
         true -> slots.length,
         false -> {
-            let is_std: bool8 = index <= 2u64 && |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, index);
+            let is_std: bool8 = index <= 2u64 && |mapped_host_filesystem|::is_modeled_standard_descriptor(modeled_standard_mask, index);
             let slot_is_free: bool8 = match index < active_length {
                 true -> slots[index].state == DARWIN_FD_SLOT_FREE,
                 false -> true
@@ -693,13 +693,13 @@ machine find_free_darwin_fd_loop(
 machine init_darwin_free_gap_loop(
     slots: @mutable [DarwinDescriptorSlot],
     index: u64,
-    end_idx: u64
+    end_index: u64
 )
-    requires end_idx <= slots.length
-    requires index <= end_idx
-    terminates by end_idx - index
+    requires end_index <= slots.length
+    requires index <= end_index
+    terminates by end_index - index
 {
-    match index >= end_idx {
+    match index >= end_index {
         true -> {},
         false -> {
             slots[index] = DarwinDescriptorSlot {
@@ -707,7 +707,7 @@ machine init_darwin_free_gap_loop(
                 native_fd: -1i32,
                 is_read_write: false
             };
-            init_darwin_free_gap_loop(slots, index + 1u64, end_idx)
+            init_darwin_free_gap_loop(slots, index + 1u64, end_index)
         }
     };
 }
@@ -732,33 +732,38 @@ public machine issue_darwin_guest_descriptor(
                 table_state: table_state
             },
         false -> {
-            let free_idx: u64 = find_free_darwin_fd_loop(@slots[..], table_state.modeled_standard_mask, table_state.active_length, table_state.first_free_slot);
-            match free_idx >= slots.length || free_idx > 2147483647u64 {
+            let free_index: u64 = find_free_darwin_fd_loop(
+                @slots[..],
+                table_state.modeled_standard_mask,
+                table_state.active_length,
+                table_state.first_free_slot
+            );
+            match free_index >= slots.length || free_index > 2147483647u64 {
                 true -> DarwinDescriptorIssueResult {
                         errno: DARWIN_EMFILE,
                         guest_fd: -1i32,
                         table_state: table_state
                     },
                 false -> {
-                    let next_active: u64 = match free_idx >= table_state.active_length {
+                    let next_active: u64 = match free_index >= table_state.active_length {
                         true -> {
-                            init_darwin_free_gap_loop(slots, table_state.active_length, free_idx);
-                            free_idx + 1u64
+                            init_darwin_free_gap_loop(slots, table_state.active_length, free_index);
+                            free_index + 1u64
                         },
                         false -> table_state.active_length
                     };
-                    slots[free_idx] = DarwinDescriptorSlot {
+                    slots[free_index] = DarwinDescriptorSlot {
                         state: DARWIN_FD_SLOT_OPEN,
                         native_fd: native_fd,
                         is_read_write: is_read_write
                     };
                     DarwinDescriptorIssueResult {
                         errno: DARWIN_OK,
-                        guest_fd: free_idx as i32,
+                        guest_fd: free_index as i32,
                         table_state: DarwinDescriptorTableState {
                             modeled_standard_mask: table_state.modeled_standard_mask,
                             active_length: next_active,
-                            first_free_slot: free_idx + 1u64
+                            first_free_slot: free_index + 1u64
                         }
                     }
                 }
@@ -789,20 +794,20 @@ public machine close_darwin_guest_descriptor(
                 table_state: table_state
             },
         false -> {
-            let slot_idx: u64 = guest_fd as u64;
-            match slot_idx <= 2u64 && |mhf|::is_modeled_standard_descriptor(table_state.modeled_standard_mask, slot_idx) {
+            let slot_index: u64 = guest_fd as u64;
+            match slot_index <= 2u64 && |mapped_host_filesystem|::is_modeled_standard_descriptor(table_state.modeled_standard_mask, slot_index) {
                 true -> {
-                    let bit: u8 = match slot_idx == 0u64 {
+                    let bit: u8 = match slot_index == 0u64 {
                         true -> 1u8,
                         false ->
-                            match slot_idx == 1u64 {
+                            match slot_index == 1u64 {
                                 true -> 2u8,
                                 false -> 4u8
                             }
                     };
                     let next_mask: u8 = table_state.modeled_standard_mask & (255u8 - bit);
-                    let next_free: u64 = match slot_idx < table_state.first_free_slot {
-                        true -> slot_idx,
+                    let next_free: u64 = match slot_index < table_state.first_free_slot {
+                        true -> slot_index,
                         false -> table_state.first_free_slot
                     };
                     DarwinDescriptorCloseResult {
@@ -816,14 +821,14 @@ public machine close_darwin_guest_descriptor(
                     }
                 },
                 false ->
-                    match slot_idx >= table_state.active_length {
+                    match slot_index >= table_state.active_length {
                         true -> DarwinDescriptorCloseResult {
                                 errno: DARWIN_EBADF,
                                 closed_modeled_standard: false,
                                 table_state: table_state
                             },
                         false ->
-                            match slots[slot_idx].state != DARWIN_FD_SLOT_OPEN {
+                            match slots[slot_index].state != DARWIN_FD_SLOT_OPEN {
                                 true -> DarwinDescriptorCloseResult {
                                         errno: DARWIN_EBADF,
                                         closed_modeled_standard: false,
@@ -832,13 +837,13 @@ public machine close_darwin_guest_descriptor(
                                 false ->
                                     match os_close_succeeded {
                                         true -> {
-                                            slots[slot_idx] = DarwinDescriptorSlot {
+                                            slots[slot_index] = DarwinDescriptorSlot {
                                                 state: DARWIN_FD_SLOT_FREE,
                                                 native_fd: -1i32,
                                                 is_read_write: false
                                             };
-                                            let next_free: u64 = match slot_idx < table_state.first_free_slot {
-                                                true -> slot_idx,
+                                            let next_free: u64 = match slot_index < table_state.first_free_slot {
+                                                true -> slot_index,
                                                 false -> table_state.first_free_slot
                                             };
                                             DarwinDescriptorCloseResult {
@@ -852,7 +857,7 @@ public machine close_darwin_guest_descriptor(
                                             }
                                         },
                                         false -> {
-                                            slots[slot_idx] = DarwinDescriptorSlot {
+                                            slots[slot_index] = DarwinDescriptorSlot {
                                                 state: DARWIN_FD_SLOT_UNCERTAIN,
                                                 native_fd: -1i32,
                                                 is_read_write: false
@@ -898,22 +903,22 @@ public machine classify_darwin_entry_path(
 
 machine copy_bytes_at_loop(
     source: @[u8],
-    src_len: u64,
+    source_length: u64,
     destination: @mutable [u8],
-    dst_offset: u64,
+    destination_offset: u64,
     index: u64
 )
-    requires src_len <= source.length
-    requires destination.length >= dst_offset
-    requires src_len <= destination.length - dst_offset
-    requires index <= src_len
-    terminates by src_len - index
+    requires source_length <= source.length
+    requires destination.length >= destination_offset
+    requires source_length <= destination.length - destination_offset
+    requires index <= source_length
+    terminates by source_length - index
 {
-    match index >= src_len {
+    match index >= source_length {
         true -> {},
         false -> {
-            destination[dst_offset + index] = source[index];
-            copy_bytes_at_loop(source, src_len, destination, dst_offset, index + 1u64)
+            destination[destination_offset + index] = source[index];
+            copy_bytes_at_loop(source, source_length, destination, destination_offset, index + 1u64)
         }
     };
 }
@@ -967,22 +972,22 @@ public machine join_darwin_entry_beneath_path(
     let outcome: DarwinPathJoinResult = match child_name.length == 0u64 || is_dot || is_dotdot || bytes_contain_slash_loop(child_name, 0u64) {
         true -> DarwinPathJoinResult { errno: DARWIN_EOPNOTSUPP, output_length: 0u64 },
         false -> {
-            let base_len: u64 = match base_guest_path.length > 0u64 && base_guest_path[base_guest_path.length - 1u64] == 47u8 {
+            let base_length: u64 = match base_guest_path.length > 0u64 && base_guest_path[base_guest_path.length - 1u64] == 47u8 {
                 true -> base_guest_path.length - 1u64,
                 false -> base_guest_path.length
             };
-            match base_len >= 1023u64 || child_name.length >= 1023u64 {
+            match base_length >= 1023u64 || child_name.length >= 1023u64 {
                 true -> DarwinPathJoinResult { errno: DARWIN_ENAMETOOLONG, output_length: 0u64 },
                 false -> {
-                    let base_plus_one: u64 = base_len + 1u64;
-                    let total_len: u64 = base_plus_one + child_name.length;
-                    match total_len >= DARWIN_PATH_MAX || total_len > out_buf.length {
+                    let base_plus_one: u64 = base_length + 1u64;
+                    let total_length: u64 = base_plus_one + child_name.length;
+                    match total_length >= DARWIN_PATH_MAX || total_length > out_buf.length {
                         true -> DarwinPathJoinResult { errno: DARWIN_ENAMETOOLONG, output_length: 0u64 },
                         false -> {
-                            copy_bytes_at_loop(base_guest_path, base_len, out_buf, 0u64, 0u64);
-                            out_buf[base_len] = 47u8;
+                            copy_bytes_at_loop(base_guest_path, base_length, out_buf, 0u64, 0u64);
+                            out_buf[base_length] = 47u8;
                             copy_bytes_at_loop(child_name, child_name.length, out_buf, base_plus_one, 0u64);
-                            DarwinPathJoinResult { errno: DARWIN_OK, output_length: total_len }
+                            DarwinPathJoinResult { errno: DARWIN_OK, output_length: total_length }
                         }
                     }
                 }

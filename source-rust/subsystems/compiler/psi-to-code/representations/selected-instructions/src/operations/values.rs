@@ -276,7 +276,7 @@ mod tests {
     fn virtual_register_origin_predicates_and_identity_bytes_are_exact() {
         let value = ValueId::new(5).expect("value id");
         let place = PlaceId::new(7).expect("place id");
-        let inst = SelectedInstructionId(258);
+        let instruction = SelectedInstructionId(258);
         let block = SelectedBlockId(2);
 
         assert!(VirtualRegisterOrigin::ActivationOwner.is_entry_defined());
@@ -301,10 +301,10 @@ mod tests {
         assert_eq!((bytes[0], bytes[1], bytes[9], bytes[13]), (3, 1, 2, 3));
 
         let res = VirtualRegisterOrigin::InstructionResult {
-            instruction: inst,
+            instruction,
             source_value: value,
         };
-        assert_eq!(res.origin_instruction(), Some(inst));
+        assert_eq!(res.origin_instruction(), Some(instruction));
         assert_eq!(res.origin_block(), None);
         bytes.clear();
         res.encode_identity(&mut bytes);
@@ -322,25 +322,25 @@ mod tests {
                 parameter_index: 2,
             },
             VirtualRegisterOrigin::AbiTransport {
-                instruction: inst,
+                instruction,
                 place,
                 byte_offset: 8,
             },
             VirtualRegisterOrigin::SpillAddress {
-                instruction: inst,
+                instruction,
                 register: VirtualRegisterId(9),
             },
             VirtualRegisterOrigin::ScalarAbiAddress {
-                instruction: inst,
+                instruction,
                 source_value: value,
             },
             VirtualRegisterOrigin::StructuralObservation {
-                instruction: inst,
+                instruction,
                 place,
                 byte_offset: 16,
             },
             VirtualRegisterOrigin::InstructionScratch {
-                instruction: inst,
+                instruction,
                 operand: 3,
             },
             VirtualRegisterOrigin::ActivationOwner,

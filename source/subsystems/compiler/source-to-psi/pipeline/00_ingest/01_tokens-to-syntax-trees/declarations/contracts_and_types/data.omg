@@ -15,15 +15,15 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/types.omg as type_ir;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/callable_aliases.omg as aliases;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/domains.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/quotients.omg;
@@ -59,15 +59,15 @@ public machine parse_data_definition(
     generation: u32,
     is_public: bool8,
     boundary: bool8,
-    names: @mutable [|ids|::Identifier],
+    names: @mutable [|identifiers|::Identifier],
     used: @mutable u32,
     signatures: @mutable |declarations|::MachinePage,
     arguments: @mutable |declarations|::ParameterPage,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> DataResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: DataResult = match parse_header(source, stream, cursor, generation, is_public, boundary, storage, stack) {
@@ -140,7 +140,7 @@ machine parse_header(
     is_public: bool8,
     boundary: bool8,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Header
     crashes? Trap
 {
@@ -171,12 +171,12 @@ machine parse_properties(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     parameters: |decl|::GenericParameters,
     is_public: bool8,
     boundary: bool8,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Header
     crashes? Trap
 {
@@ -234,7 +234,7 @@ machine parse_default_domain(
     first: u32,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
     terminates by remaining
@@ -347,9 +347,9 @@ machine finish_carrier(
     owner: |decl|::DataDefinition,
     target: |aliases|::Result,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> DataResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: DataResult = match target {
@@ -411,7 +411,7 @@ data MemberResult [copy] {
 }
 
 data Head [copy] {
-    case Named(identity: |numbers|::OptU64, name: |ids|::Identifier, rest: |input|::ParserCursor);
+    case Named(identity: |numbers|::OptU64, name: |identifiers|::Identifier, rest: |input|::ParserCursor);
     case Retired(identity: |numbers|::OptU64, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
 }
@@ -451,13 +451,13 @@ machine take_head(
             let code: u8 = |input|::cursor_code(stream, number);
             match |literals|::take_integer_literal(source, stream, number) {
                 |literals|::IntegerResult::Taken { value, rest,.. } -> {
-                    let id: |numbers|::OptU64 = |numbers|::int_lit_value_u64(value);
+                    let literal_value: |numbers|::OptU64 = |numbers|::int_lit_value_u64(value);
                     match {
-                        !id.some -> Head::Refused {
+                        !literal_value.some -> Head::Refused {
                                 error: |expected|::data_error(stream, number, |expected|::DataError::IdentityOverflow)
                             },
-                        retired -> Head::Retired { identity: id, rest: rest },
-                        _ -> named(stream, rest, generation, id)
+                        retired -> Head::Retired { identity: literal_value, rest: rest },
+                        _ -> named(stream, rest, generation, literal_value)
                     }
                 },
                 |literals|::IntegerResult::Invalid -> {
@@ -512,21 +512,21 @@ machine parse_data_members(
     scope: |members|::Scope,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
     terminates by remaining
     crashes? Trap
 {
-    let stream_len: u64 = stream.token_len;
-    let clamped_len: u64 = match stream_len <= |tokens|::COMPACT_MAX_TOKENS {
-        true -> stream_len,
+    let stream_length: u64 = stream.token_len;
+    let clamped_length: u64 = match stream_length <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> stream_length,
         false -> |tokens|::COMPACT_MAX_TOKENS
     };
     let cur_end: u64 = cursor.end as u64;
-    let limit: u64 = match cur_end < clamped_len {
+    let limit: u64 = match cur_end < clamped_length {
         true -> cur_end,
-        false -> clamped_len
+        false -> clamped_length
     };
     parse_data_members_fast(source, stream, limit, cursor, generation, owner, scope, clauses, storage, stack, remaining)
 }
@@ -543,7 +543,7 @@ machine parse_data_members_fast(
     scope: |members|::Scope,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
     requires limit <= |tokens|::COMPACT_MAX_TOKENS
@@ -553,16 +553,16 @@ machine parse_data_members_fast(
     let kinds: @[u8] = |tokens|::stream_kinds(stream);
     let starts: @[u32] = |tokens|::stream_starts(stream);
     let slot: u64 = storage.data_member_count;
-    let cur_pos: u64 = cursor.pos as u64;
+    let current_position: u64 = cursor.pos as u64;
     let in_slices: bool8 = limit <= kinds.length && limit < starts.length;
-    let outcome: DataResult = match remaining > 0u64 && in_slices && cur_pos < limit && slot < storage.data_members.length {
+    let outcome: DataResult = match remaining > 0u64 && in_slices && current_position < limit && slot < storage.data_members.length {
         true -> {
-            let name_code: u8 = kinds[cur_pos];
+            let name_code: u8 = kinds[current_position];
             match name_code == |tokens|::KIND_IDENTIFIER {
                 false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
                 true -> {
-                    let n_start: u32 = starts[cur_pos];
-                    let n_end: u32 = starts[cur_pos + 1u64];
+                    let n_start: u32 = starts[current_position];
+                    let n_end: u32 = starts[current_position + 1u64];
                     let n_len: u32 = n_end -% n_start;
                     let b0: u8 = match n_start < n_end && (n_start as u64) < source.length {
                         true -> source[n_start as u64],
@@ -570,8 +570,8 @@ machine parse_data_members_fast(
                     };
                     let maybe_special_name: bool8 = (n_len == 4u32 && b0 == 99u8) || (n_len == 7u32 && (b0 == 114u8 || b0 == 118u8)) || (n_len == 8u32
                         && b0 == 114u8);
-                    let c1: u64 = cur_pos + 1u64;
-                    let colon_pos: u64 = match c1 < limit && (kinds[c1] -% 2u8) >= 3u8 {
+                    let c1: u64 = current_position + 1u64;
+                    let colon_position: u64 = match c1 < limit && (kinds[c1] -% 2u8) >= 3u8 {
                         true -> c1,
                         false ->
                             match c1 + 1u64 < limit && (kinds[c1 + 1u64] -% 2u8) >= 3u8 {
@@ -579,15 +579,15 @@ machine parse_data_members_fast(
                                 false -> limit
                             }
                     };
-                    let colon_code: u8 = match colon_pos < limit {
-                        true -> kinds[colon_pos],
+                    let colon_code: u8 = match colon_position < limit {
+                        true -> kinds[colon_position],
                         false -> |tokens|::TAG_INVALID
                     };
-                    let t1: u64 = match colon_pos < limit {
-                        true -> colon_pos + 1u64,
+                    let t1: u64 = match colon_position < limit {
+                        true -> colon_position + 1u64,
                         false -> limit
                     };
-                    let type_pos: u64 = match t1 < limit && (kinds[t1] -% 2u8) >= 3u8 {
+                    let type_position: u64 = match t1 < limit && (kinds[t1] -% 2u8) >= 3u8 {
                         true -> t1,
                         false ->
                             match t1 + 1u64 < limit && (kinds[t1 + 1u64] -% 2u8) >= 3u8 {
@@ -595,15 +595,15 @@ machine parse_data_members_fast(
                                 false -> limit
                             }
                     };
-                    let type_code: u8 = match type_pos < limit {
-                        true -> kinds[type_pos],
+                    let type_code: u8 = match type_position < limit {
+                        true -> kinds[type_position],
                         false -> |tokens|::TAG_INVALID
                     };
-                    let s1: u64 = match type_pos < limit {
-                        true -> type_pos + 1u64,
+                    let s1: u64 = match type_position < limit {
+                        true -> type_position + 1u64,
                         false -> limit
                     };
-                    let semi_pos: u64 = match s1 < limit && (kinds[s1] -% 2u8) >= 3u8 {
+                    let semi_position: u64 = match s1 < limit && (kinds[s1] -% 2u8) >= 3u8 {
                         true -> s1,
                         false ->
                             match s1 + 1u64 < limit && (kinds[s1 + 1u64] -% 2u8) >= 3u8 {
@@ -611,8 +611,8 @@ machine parse_data_members_fast(
                                 false -> limit
                             }
                     };
-                    let semi_code: u8 = match semi_pos < limit {
-                        true -> kinds[semi_pos],
+                    let semi_code: u8 = match semi_position < limit {
+                        true -> kinds[semi_position],
                         false -> |tokens|::TAG_INVALID
                     };
                     let name_slot: u64 = storage.type_references.used;
@@ -621,12 +621,12 @@ machine parse_data_members_fast(
                     let can_fast_field: bool8 = !maybe_special_name && colon_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON && type_code == |tokens|::KIND_IDENTIFIER
                         && semi_code == |input|::PUNCT_SEMICOLON && scope.retired <= retired && retired <= storage.retired_members.values.length
                         && scope.first <= slot && name_slot < storage.type_references.names.length && name_slot < 4294967295u64 && node_slot < storage.type_references.nodes.length
-                        && node_slot < 4294967295u64 && semi_pos < limit;
+                        && node_slot < 4294967295u64 && semi_position < limit;
                     match can_fast_field {
                         false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
                         true -> {
-                            let t_start: u32 = starts[type_pos];
-                            let t_end: u32 = starts[type_pos + 1u64];
+                            let t_start: u32 = starts[type_position];
+                            let t_end: u32 = starts[type_position + 1u64];
                             let t_len: u32 = t_end -% t_start;
                             let tb0: u8 = match t_start < t_end && (t_start as u64) < source.length {
                                 true -> source[t_start as u64],
@@ -654,8 +654,8 @@ machine parse_data_members_fast(
                                             mutable next_scope: |members|::Scope = scope;
                                             next_scope.fields = true;
                                             next_scope.plain = true;
-                                            let a1: u64 = semi_pos + 1u64;
-                                            let after_pos: u64 = match a1 < limit && (kinds[a1] -% 2u8) >= 3u8 {
+                                            let a1: u64 = semi_position + 1u64;
+                                            let after_position: u64 = match a1 < limit && (kinds[a1] -% 2u8) >= 3u8 {
                                                 true -> a1,
                                                 false ->
                                                     match a1 + 1u64 < limit && (kinds[a1 + 1u64] -% 2u8) >= 3u8 {
@@ -665,7 +665,7 @@ machine parse_data_members_fast(
                                             };
                                             let next_cursor: |input|::ParserCursor = |input|::ParserCursor {
                                                 source_id: cursor.source_id,
-                                                pos: after_pos as u32,
+                                                pos: after_position as u32,
                                                 end: limit as u32,
                                                 depth: cursor.depth,
                                                 constant_position: cursor.constant_position
@@ -711,9 +711,9 @@ machine write_fast_data_field(
 ) -> bool8
     requires name_slot < 4294967295u64 && node_slot < 4294967295u64
 {
-    let tref_names: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable storage.type_references.names);
-    let tref_nodes: @mutable [|type_ir|::TypeReferenceNode] = |dyn|::as_mut_slice::<|type_ir|::TypeReferenceNode>(@mutable storage.type_references.nodes);
-    let dm_rows: @mutable [|decl|::DataMember] = |dyn|::as_mut_slice::<|decl|::DataMember>(@mutable storage.data_members);
+    let tref_names: @mutable [|identifiers|::Identifier] = |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable storage.type_references.names);
+    let tref_nodes: @mutable [|type_ir|::TypeReferenceNode] = |dynamic_buffer|::as_mut_slice::<|type_ir|::TypeReferenceNode>(@mutable storage.type_references.nodes);
+    let dm_rows: @mutable [|decl|::DataMember] = |dynamic_buffer|::as_mut_slice::<|decl|::DataMember>(@mutable storage.data_members);
     let outcome: bool8 = match name_slot < tref_names.length && node_slot < tref_nodes.length && slot < dm_rows.length {
         false -> false,
         true -> {
@@ -725,11 +725,11 @@ machine write_fast_data_field(
                 source_id: source_id,
                 span: |spans|::SyntaxSpan { start: n_start, end: n_end }
             };
-            tref_names[name_slot] = |ids|::ident_source_backed(generation, t_loc);
+            tref_names[name_slot] = |identifiers|::ident_source_backed(generation, t_loc);
             storage.type_references.used = name_slot + 1u64;
             tref_nodes[node_slot] = |type_ir|::TypeReferenceNode::Named {
                 name: |type_ir|::StaticName {
-                    qualifier: |ids|::ident_missing(),
+                    qualifier: |identifiers|::ident_missing(),
                     qualifier_offset: 0u64,
                     path: |spans|::PageHandleSpan {
                         start: |spans|::PageHandle {
@@ -743,7 +743,7 @@ machine write_fast_data_field(
             storage.type_references.count = node_slot + 1u64;
             dm_rows[slot] = |decl|::DataMember::Field {
                 value: |decl|::DataField {
-                    name: |ids|::ident_source_backed(generation, n_loc),
+                    name: |identifiers|::ident_source_backed(generation, n_loc),
                     type_reference: |spans|::PageHandle {
                         arena_index: (node_slot + 1u64) as u32,
                         generation: generation
@@ -769,7 +769,7 @@ machine parse_data_members_slow(
     scope: |members|::Scope,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
     terminates by remaining
@@ -858,11 +858,11 @@ machine parse_member(
     stream: @|tokens|::CompactTokenStream,
     rest: |input|::ParserCursor,
     generation: u32,
-    member: |ids|::Identifier,
+    member: |identifiers|::Identifier,
     identity: |numbers|::OptU64,
     clauses: @mutable |declarations|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -924,7 +924,7 @@ machine parse_case(
     generation: u32,
     identity: |numbers|::OptU64,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -966,11 +966,11 @@ machine payload_fields(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     identity: |numbers|::OptU64,
     scope: |members|::Scope,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> MemberResult
     terminates by remaining
@@ -1095,7 +1095,7 @@ machine finish_case(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     rest: |input|::ParserCursor,
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     identity: |numbers|::OptU64,
     payload: |spans|::PageHandleSpan,
     retired: |spans|::PageHandleSpan
@@ -1129,12 +1129,12 @@ machine parse_field(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     identity: |numbers|::OptU64,
     payload: bool8,
     clauses: @mutable |declarations|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> FieldResult
     crashes? Trap
 {
@@ -1161,10 +1161,18 @@ machine parse_field(
                     }
                 },
                 _ -> {
-                    match |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
-                        |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
-                        |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
-                        |refs|::TypeResult::Parsed { handle, rest as tail } ->
+                    match |references|::parse_type_reference_handle_with_stack(
+                            source,
+                            stream,
+                            start,
+                            generation,
+                            |references|::TypePosition::Ordinary,
+                            table,
+                            stack
+                        ) {
+                        |references|::TypeResult::Incomplete -> FieldResult::Incomplete,
+                        |references|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
+                        |references|::TypeResult::Parsed { handle, rest as tail } ->
                             FieldResult::Parsed {
                                 field: |decl|::DataField {
                                     name: name,
@@ -1188,12 +1196,12 @@ machine parse_inline_data_field(
     stream: @|tokens|::CompactTokenStream,
     data_cursor: |input|::ParserCursor,
     generation: u32,
-    field_name: |ids|::Identifier,
+    field_name: |identifiers|::Identifier,
     identity: |numbers|::OptU64,
     erased: bool8,
     clauses: @mutable |declarations|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> FieldResult
     crashes? Trap
 {
@@ -1257,19 +1265,19 @@ machine parse_inline_data_field(
                                         source_id: name_cursor.source_id,
                                         ..
                                     };
-                                    match |refs|::parse_type_reference_handle_with_stack(
+                                    match |references|::parse_type_reference_handle_with_stack(
                                             source,
                                             stream,
                                             single_name_cursor,
                                             generation,
-                                            |refs|::TypePosition::Ordinary,
+                                            |references|::TypePosition::Ordinary,
                                             table,
                                             stack
                                         ) {
-                                        |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
-                                        |refs|::TypeResult::Refused { error, site } ->
+                                        |references|::TypeResult::Incomplete -> FieldResult::Incomplete,
+                                        |references|::TypeResult::Refused { error, site } ->
                                             FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
-                                        |refs|::TypeResult::Parsed { handle,.. } ->
+                                        |references|::TypeResult::Parsed { handle,.. } ->
                                             FieldResult::Parsed {
                                                 field: |decl|::DataField {
                                                     name: field_name,
@@ -1306,11 +1314,11 @@ machine store_inline_definition(
     member_end: u64,
     generation: u32
 ) -> u32 {
-    let index: u64 = table.inline_data_count;
+    let inline_index: u64 = table.inline_data_count;
     let inline_start: u64 = table.inline_data_member_count;
     let outcome: u32 = match {
         member_start > member_end || member_end > table.data_members.length -> 0u32,
-        index >= table.inline_data_defs.length || inline_start > table.inline_data_members.length -> 0u32,
+        inline_index >= table.inline_data_defs.length || inline_start > table.inline_data_members.length -> 0u32,
         _ -> {
             let member_count: u64 = member_end - member_start;
             let inline_end: u64 = inline_start + member_count;
@@ -1320,10 +1328,10 @@ machine store_inline_definition(
                     mutable stored: |decl|::DataDefinition = definition;
                     stored.members = |facts|::row_span(inline_start as u32, inline_end as u32, generation);
                     copy_inline_members(table, member_start, inline_start, 0u64, member_count);
-                    |trees|::tables_inline_data_defs_set(table, index, stored);
+                    |trees|::tables_inline_data_defs_set(table, inline_index, stored);
                     table.inline_data_member_count = inline_end;
-                    table.inline_data_count = index + 1u64;
-                    (index + 1u64) as u32
+                    table.inline_data_count = inline_index + 1u64;
+                    (inline_index + 1u64) as u32
                 }
             }
         }
@@ -1366,7 +1374,7 @@ machine parse_inline_default_domain(
     generation: u32,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> InlineDomainResult
     terminates by remaining
@@ -1400,7 +1408,7 @@ machine parse_inline_data_members(
     owner: |decl|::DataDefinition,
     scope: |members|::Scope,
     storage: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> DataResult
     terminates by remaining
@@ -1488,10 +1496,10 @@ machine parse_inline_member(
     stream: @|tokens|::CompactTokenStream,
     rest: |input|::ParserCursor,
     generation: u32,
-    member: |ids|::Identifier,
+    member: |identifiers|::Identifier,
     identity: |numbers|::OptU64,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -1551,11 +1559,11 @@ machine parse_simple_field(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     identity: |numbers|::OptU64,
     payload: bool8,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> FieldResult {
     let outcome: FieldResult = match |callable|::parse_relevance(source, stream, cursor) {
         |callable|::Relevance::Refused { error, site } ->
@@ -1575,10 +1583,18 @@ machine parse_simple_field(
                     },
                 |input|::cursor_code(stream, start) == DATA -> FieldResult::Incomplete,
                 _ -> {
-                    match |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
-                        |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
-                        |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
-                        |refs|::TypeResult::Parsed { handle, rest as tail } ->
+                    match |references|::parse_type_reference_handle_with_stack(
+                            source,
+                            stream,
+                            start,
+                            generation,
+                            |references|::TypePosition::Ordinary,
+                            table,
+                            stack
+                        ) {
+                        |references|::TypeResult::Incomplete -> FieldResult::Incomplete,
+                        |references|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
+                        |references|::TypeResult::Parsed { handle, rest as tail } ->
                             FieldResult::Parsed {
                                 field: |decl|::DataField {
                                     name: name,

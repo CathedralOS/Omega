@@ -80,10 +80,10 @@ machine call_lt(
     left: CompletedCall,
     right: CompletedCall
 ) -> bool8 {
-    let ar: CompletedOperatorRead = call_read_of(left);
-    let br: CompletedOperatorRead = call_read_of(right);
-    let outcome: bool8 = match read_eq(ar, br) {
-        false -> read_lt(ar, br),
+    let first_completed_operator_read: CompletedOperatorRead = call_read_of(left);
+    let second_completed_operator_read: CompletedOperatorRead = call_read_of(right);
+    let outcome: bool8 = match read_eq(first_completed_operator_read, second_completed_operator_read) {
+        false -> read_lt(first_completed_operator_read, second_completed_operator_read),
         true -> left.selected_id < right.selected_id
     };
     outcome
@@ -298,17 +298,17 @@ machine bsearch_read_loop(
     let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let current: CompletedOperatorRead = rows[mid];
+                    let current: CompletedOperatorRead = rows[midpoint];
                     match read_eq(current, target) {
                         true -> true,
                         false ->
                             match read_lt(current, target) {
-                                true -> bsearch_read_loop(rows, mid + 1u64, hi, target),
-                                false -> bsearch_read_loop(rows, lo, mid, target)
+                                true -> bsearch_read_loop(rows, midpoint + 1u64, hi, target),
+                                false -> bsearch_read_loop(rows, lo, midpoint, target)
                             }
                     }
                 }
@@ -486,14 +486,14 @@ machine lower_bound_call_loop(
     let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true -> {
-                    let current: CompletedOperatorRead = call_read_of(calls[mid]);
+                    let current: CompletedOperatorRead = call_read_of(calls[midpoint]);
                     match read_lt(current, target) {
-                        true -> lower_bound_call_loop(calls, count, mid + 1u64, hi, target),
-                        false -> lower_bound_call_loop(calls, count, lo, mid, target)
+                        true -> lower_bound_call_loop(calls, count, midpoint + 1u64, hi, target),
+                        false -> lower_bound_call_loop(calls, count, lo, midpoint, target)
                     }
                 }
             }
@@ -741,17 +741,17 @@ machine bsearch_transition_loop(
     let outcome: u8 = match lo >= hi {
         true -> TRANSITION_GUARD_AND_TARGET,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> TRANSITION_GUARD_AND_TARGET,
                 true -> {
-                    let current: TransitionReadRow = rows[mid];
+                    let current: TransitionReadRow = rows[midpoint];
                     match current.owner_id == owner_id && current.statement_id == statement_id {
                         true -> current.read,
                         false ->
                             match transition_loc_lt(current, owner_id, statement_id) {
-                                true -> bsearch_transition_loop(rows, mid + 1u64, hi, owner_id, statement_id),
-                                false -> bsearch_transition_loop(rows, lo, mid, owner_id, statement_id)
+                                true -> bsearch_transition_loop(rows, midpoint + 1u64, hi, owner_id, statement_id),
+                                false -> bsearch_transition_loop(rows, lo, midpoint, owner_id, statement_id)
                             }
                     }
                 }
@@ -925,17 +925,17 @@ machine bsearch_vacuous_loop(
     let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let current: VacuousRow = rows[mid];
+                    let current: VacuousRow = rows[midpoint];
                     match vacuous_eq(current, target) {
                         true -> true,
                         false ->
                             match vacuous_lt(current, target) {
-                                true -> bsearch_vacuous_loop(rows, mid + 1u64, hi, target),
-                                false -> bsearch_vacuous_loop(rows, lo, mid, target)
+                                true -> bsearch_vacuous_loop(rows, midpoint + 1u64, hi, target),
+                                false -> bsearch_vacuous_loop(rows, lo, midpoint, target)
                             }
                     }
                 }

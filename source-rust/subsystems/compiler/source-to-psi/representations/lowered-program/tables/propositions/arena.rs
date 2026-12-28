@@ -123,8 +123,9 @@ pub(super) struct Rows<T> {
 }
 impl<T: Hash> Hash for Rows<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        let len = self.body.as_ref().map_or(0, |body| body.values.len()) + self.phase.values.len();
-        len.hash(state);
+        let total_row_count =
+            self.body.as_ref().map_or(0, |body| body.values.len()) + self.phase.values.len();
+        total_row_count.hash(state);
         if let Some(body) = &self.body {
             for item in &body.values {
                 item.hash(state);
@@ -252,8 +253,8 @@ pub(super) struct SharedColumn<T> {
 
 impl<T: Hash> Hash for SharedColumn<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        let len = self.body.as_ref().map_or(0, |body| body.len()) + self.phase.len();
-        len.hash(state);
+        let total_row_count = self.body.as_ref().map_or(0, |body| body.len()) + self.phase.len();
+        total_row_count.hash(state);
         if let Some(body) = &self.body {
             for item in body.iter() {
                 item.hash(state);
@@ -332,9 +333,9 @@ pub(super) struct Slices<T> {
 }
 impl<T: Hash> Hash for Slices<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        let len =
+        let total_row_count =
             self.body.as_ref().map_or(0, |body| body.elements.len()) + self.phase.elements.len();
-        len.hash(state);
+        total_row_count.hash(state);
         if let Some(body) = &self.body {
             for item in &body.elements {
                 item.hash(state);

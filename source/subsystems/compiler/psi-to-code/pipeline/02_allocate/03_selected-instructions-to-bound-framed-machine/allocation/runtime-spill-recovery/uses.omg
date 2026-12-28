@@ -2,7 +2,7 @@
 // for FrameAddress victim lineage validation.
 // Mirrors `allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/uses.rs`.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use candidates.omg as cand;
 
 public const SPILL_WIDTH_NONE: u8 = 0u8;
@@ -83,21 +83,21 @@ public machine collect_established_stores_with_scratch(
     definition_inst: u32,
     out_stores: @mutable [u32],
     establishing: @mutable [OpPlace]
-) -> |cb|::OptU64
+) -> |codec_bytes|::OptU64
     requires access_count <= accesses.length
 {
-    let est_raw: |cb|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, establishing, 0u64);
-    let outcome: |cb|::OptU64 = match !est_raw.some || est_raw.value > establishing.length {
-        true -> |cb|::OptU64 { some: false, value: 0u64 },
+    let est_raw: |codec_bytes|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, establishing, 0u64);
+    let outcome: |codec_bytes|::OptU64 = match !est_raw.some || est_raw.value > establishing.length {
+        true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
         false -> {
             let est_count: u64 = sort_and_dedup_op(establishing, est_raw.value);
             match est_count == 0u64 {
-                true -> |cb|::OptU64 { some: true, value: 0u64 },
+                true -> |codec_bytes|::OptU64 { some: true, value: 0u64 },
                 false -> {
-                    let wr_raw: |cb|::OptU64 = collect_writes(accesses, 0u64, access_count, @establishing[..], est_count, out_stores, 0u64);
+                    let wr_raw: |codec_bytes|::OptU64 = collect_writes(accesses, 0u64, access_count, @establishing[..], est_count, out_stores, 0u64);
                     match wr_raw.some && wr_raw.value <= out_stores.length {
                         false -> wr_raw,
-                        true -> |cb|::OptU64 {
+                        true -> |codec_bytes|::OptU64 {
                                 some: true,
                                 value: sort_and_dedup_u32(out_stores, wr_raw.value)
                             }
@@ -130,19 +130,19 @@ public machine collect_established_stores_with_scratch(
     machine sift_down_op(
         buffer: @mutable [OpPlace],
         root_index: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= buffer.length && root_index < heap_len
-        terminates by heap_len - root_index
+        requires heap_length <= buffer.length && root_index < heap_length
+        terminates by heap_length - root_index
     {
-        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
         match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_len - tail_count;
+                let left_child: u64 = heap_length - tail_count;
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        let right_child: u64 = heap_length - (tail_count - 1u64);
                         match op_place_less(buffer[left_child], buffer[right_child]) {
                             true -> right_child,
                             false -> left_child
@@ -150,12 +150,12 @@ public machine collect_established_stores_with_scratch(
                     },
                     false -> left_child
                 };
-                match heap_len - largest_child < heap_len - root_index && op_place_less(buffer[root_index], buffer[largest_child]) {
+                match heap_length - largest_child < heap_length - root_index && op_place_less(buffer[root_index], buffer[largest_child]) {
                     true -> {
                         let temporary: OpPlace = buffer[root_index];
                         buffer[root_index] = buffer[largest_child];
                         buffer[largest_child] = temporary;
-                        sift_down_op(buffer, largest_child, heap_len)
+                        sift_down_op(buffer, largest_child, heap_length)
                     },
                     false -> {}
                 }
@@ -184,18 +184,18 @@ public machine collect_established_stores_with_scratch(
 
     machine drain_heap_op(
         buffer: @mutable [OpPlace],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= buffer.length
-        terminates by heap_len
+        requires heap_length <= buffer.length
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = heap_len - 1u64;
-                let max_elem: OpPlace = buffer[0u64];
+                let last: u64 = heap_length - 1u64;
+                let max_element: OpPlace = buffer[0u64];
                 buffer[0u64] = buffer[last];
-                buffer[last] = max_elem;
+                buffer[last] = max_element;
                 sift_down_op(buffer, 0u64, last);
                 drain_heap_op(buffer, last)
             }
@@ -205,25 +205,25 @@ public machine collect_established_stores_with_scratch(
     machine dedup_sorted_op(
         buffer: @mutable [OpPlace],
         byte_length: u64,
-        read_idx: u64,
-        write_idx: u64
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires byte_length <= buffer.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= byte_length
+        requires byte_length <= buffer.length && write_index >= 1u64 && write_index <= read_index && read_index <= byte_length
         ensures result <= byte_length
-        terminates by byte_length - read_idx
+        terminates by byte_length - read_index
     {
-        let outcome: u64 = match read_idx < byte_length {
+        let outcome: u64 = match read_index < byte_length {
             true -> {
-                let current: OpPlace = buffer[read_idx];
-                match !op_place_eq(buffer[write_idx - 1u64], current) {
+                let current: OpPlace = buffer[read_index];
+                match !op_place_eq(buffer[write_index - 1u64], current) {
                     true -> {
-                        buffer[write_idx] = current;
-                        dedup_sorted_op(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_index] = current;
+                        dedup_sorted_op(buffer, byte_length, read_index + 1u64, write_index + 1u64)
                     },
-                    false -> dedup_sorted_op(buffer, byte_length, read_idx + 1u64, write_idx)
+                    false -> dedup_sorted_op(buffer, byte_length, read_index + 1u64, write_index)
                 }
             },
-            false -> write_idx
+            false -> write_index
         };
         outcome
     }
@@ -287,45 +287,45 @@ public machine collect_established_stores_with_scratch(
         accesses: @[MemoryAccessRow],
         index: u64,
         count: u64,
-        definition_inst: u32,
+        definition_instruction: u32,
         establishing: @mutable [OpPlace],
         byte_length: u64
-    ) -> |cb|::OptU64
+    ) -> |codec_bytes|::OptU64
         requires count <= accesses.length && index <= count && byte_length <= establishing.length
         ensures result.value <= establishing.length
         terminates by count - index
     {
-        let outcome: |cb|::OptU64 = match index < count {
+        let outcome: |codec_bytes|::OptU64 = match index < count {
             true -> {
                 let row: MemoryAccessRow = accesses[index];
-                match row.has_operation_origin && row.role == ROLE_ADDRESS_LOCAL && row.instruction_id == definition_inst {
+                match row.has_operation_origin && row.role == ROLE_ADDRESS_LOCAL && row.instruction_id == definition_instruction {
                     true -> {
                         let item_value: OpPlace = OpPlace { operation_id: row.operation_id, place_id: row.place_id };
                         match byte_length < establishing.length {
                             true -> {
                                 establishing[byte_length] = item_value;
-                                collect_establishing(accesses, index + 1u64, count, definition_inst, establishing, byte_length + 1u64)
+                                collect_establishing(accesses, index + 1u64, count, definition_instruction, establishing, byte_length + 1u64)
                             },
                             false -> {
                                 let compacted: u64 = sort_and_dedup_op(establishing, byte_length);
                                 match compacted < establishing.length {
                                     true -> {
                                         establishing[compacted] = item_value;
-                                        collect_establishing(accesses, index + 1u64, count, definition_inst, establishing, compacted + 1u64)
+                                        collect_establishing(accesses, index + 1u64, count, definition_instruction, establishing, compacted + 1u64)
                                     },
                                     false ->
                                         match contains_op_place(@establishing[..], 0u64, compacted, item_value) {
-                                            true -> collect_establishing(accesses, index + 1u64, count, definition_inst, establishing, compacted),
-                                            false -> |cb|::OptU64 { some: false, value: compacted }
+                                            true -> collect_establishing(accesses, index + 1u64, count, definition_instruction, establishing, compacted),
+                                            false -> |codec_bytes|::OptU64 { some: false, value: compacted }
                                         }
                                 }
                             }
                         }
                     },
-                    false -> collect_establishing(accesses, index + 1u64, count, definition_inst, establishing, byte_length)
+                    false -> collect_establishing(accesses, index + 1u64, count, definition_instruction, establishing, byte_length)
                 }
             },
-            false -> |cb|::OptU64 { some: true, value: byte_length }
+            false -> |codec_bytes|::OptU64 { some: true, value: byte_length }
         };
         outcome
     }
@@ -352,19 +352,19 @@ public machine collect_established_stores_with_scratch(
     machine sift_down_u32(
         buffer: @mutable [u32],
         root_index: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= buffer.length && root_index < heap_len
-        terminates by heap_len - root_index
+        requires heap_length <= buffer.length && root_index < heap_length
+        terminates by heap_length - root_index
     {
-        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
         match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_len - tail_count;
+                let left_child: u64 = heap_length - tail_count;
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        let right_child: u64 = heap_length - (tail_count - 1u64);
                         match buffer[right_child] > buffer[left_child] {
                             true -> right_child,
                             false -> left_child
@@ -372,12 +372,12 @@ public machine collect_established_stores_with_scratch(
                     },
                     false -> left_child
                 };
-                match heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index] {
+                match heap_length - largest_child < heap_length - root_index && buffer[largest_child] > buffer[root_index] {
                     true -> {
                         let temporary: u32 = buffer[root_index];
                         buffer[root_index] = buffer[largest_child];
                         buffer[largest_child] = temporary;
-                        sift_down_u32(buffer, largest_child, heap_len)
+                        sift_down_u32(buffer, largest_child, heap_length)
                     },
                     false -> {}
                 }
@@ -406,18 +406,18 @@ public machine collect_established_stores_with_scratch(
 
     machine drain_heap_u32(
         buffer: @mutable [u32],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= buffer.length
-        terminates by heap_len
+        requires heap_length <= buffer.length
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = heap_len - 1u64;
-                let max_elem: u32 = buffer[0u64];
+                let last: u64 = heap_length - 1u64;
+                let max_element: u32 = buffer[0u64];
                 buffer[0u64] = buffer[last];
-                buffer[last] = max_elem;
+                buffer[last] = max_element;
                 sift_down_u32(buffer, 0u64, last);
                 drain_heap_u32(buffer, last)
             }
@@ -427,25 +427,25 @@ public machine collect_established_stores_with_scratch(
     machine dedup_sorted_u32(
         buffer: @mutable [u32],
         byte_length: u64,
-        read_idx: u64,
-        write_idx: u64
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires byte_length <= buffer.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= byte_length
+        requires byte_length <= buffer.length && write_index >= 1u64 && write_index <= read_index && read_index <= byte_length
         ensures result <= byte_length
-        terminates by byte_length - read_idx
+        terminates by byte_length - read_index
     {
-        let outcome: u64 = match read_idx < byte_length {
+        let outcome: u64 = match read_index < byte_length {
             true -> {
-                let current: u32 = buffer[read_idx];
-                match current != buffer[write_idx - 1u64] {
+                let current: u32 = buffer[read_index];
+                match current != buffer[write_index - 1u64] {
                     true -> {
-                        buffer[write_idx] = current;
-                        dedup_sorted_u32(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_index] = current;
+                        dedup_sorted_u32(buffer, byte_length, read_index + 1u64, write_index + 1u64)
                     },
-                    false -> dedup_sorted_u32(buffer, byte_length, read_idx + 1u64, write_idx)
+                    false -> dedup_sorted_u32(buffer, byte_length, read_index + 1u64, write_index)
                 }
             },
-            false -> write_idx
+            false -> write_index
         };
         outcome
     }
@@ -478,14 +478,14 @@ public machine collect_established_stores_with_scratch(
         count: u64,
         establishing: @[OpPlace],
         est_count: u64,
-        out_stores: @mutable [u32],
+        output_stores: @mutable [u32],
         written: u64
-    ) -> |cb|::OptU64
-        requires count <= accesses.length && index <= count && est_count <= establishing.length && written <= out_stores.length
-        ensures result.value <= out_stores.length
+    ) -> |codec_bytes|::OptU64
+        requires count <= accesses.length && index <= count && est_count <= establishing.length && written <= output_stores.length
+        ensures result.value <= output_stores.length
         terminates by count - index
     {
-        let outcome: |cb|::OptU64 = match index < count {
+        let outcome: |codec_bytes|::OptU64 = match index < count {
             true -> {
                 let row: MemoryAccessRow = accesses[index];
                 let hit: bool8 = row.has_operation_origin && row.role == ROLE_WRITE_PLACE && contains_op_place(
@@ -496,30 +496,30 @@ public machine collect_established_stores_with_scratch(
                 );
                 match hit {
                     true ->
-                        match written < out_stores.length {
+                        match written < output_stores.length {
                             true -> {
-                                out_stores[written] = row.instruction_id;
-                                collect_writes(accesses, index + 1u64, count, establishing, est_count, out_stores, written + 1u64)
+                                output_stores[written] = row.instruction_id;
+                                collect_writes(accesses, index + 1u64, count, establishing, est_count, output_stores, written + 1u64)
                             },
                             false -> {
-                                let compacted: u64 = sort_and_dedup_u32(out_stores, written);
-                                match compacted < out_stores.length {
+                                let compacted: u64 = sort_and_dedup_u32(output_stores, written);
+                                match compacted < output_stores.length {
                                     true -> {
-                                        out_stores[compacted] = row.instruction_id;
-                                        collect_writes(accesses, index + 1u64, count, establishing, est_count, out_stores, compacted + 1u64)
+                                        output_stores[compacted] = row.instruction_id;
+                                        collect_writes(accesses, index + 1u64, count, establishing, est_count, output_stores, compacted + 1u64)
                                     },
                                     false ->
-                                        match contains_u32(@out_stores[..], compacted, row.instruction_id) {
-                                            true -> collect_writes(accesses, index + 1u64, count, establishing, est_count, out_stores, compacted),
-                                            false -> |cb|::OptU64 { some: false, value: compacted }
+                                        match contains_u32(@output_stores[..], compacted, row.instruction_id) {
+                                            true -> collect_writes(accesses, index + 1u64, count, establishing, est_count, output_stores, compacted),
+                                            false -> |codec_bytes|::OptU64 { some: false, value: compacted }
                                         }
                                 }
                             }
                         },
-                    false -> collect_writes(accesses, index + 1u64, count, establishing, est_count, out_stores, written)
+                    false -> collect_writes(accesses, index + 1u64, count, establishing, est_count, output_stores, written)
                 }
             },
-            false -> |cb|::OptU64 { some: true, value: written }
+            false -> |codec_bytes|::OptU64 { some: true, value: written }
         };
         outcome
     }

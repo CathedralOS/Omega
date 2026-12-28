@@ -30,17 +30,17 @@ fn reserving_from_source_bytes_preserves_counts_and_page_adoption() {
     let mut page = SyntaxTrees::new_with_generation(SourceId(2), 2);
     page.reserve_for_source_bytes(32 * 1024);
     assert_eq!(page.syntax_node_count(), 0);
-    let expr = page
+    let expression = page
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(42)));
-    assert_eq!(expr.generation(), 2);
+    assert_eq!(expression.generation(), 2);
     assert_eq!(page.syntax_node_count(), 1);
 
     empty.adopt_page(page);
     assert_eq!(empty.syntax_node_count(), 1);
     assert_eq!(empty.page_count(), 2);
     assert!(matches!(
-        empty.expressions.expression(expr),
+        empty.expressions.expression(expression),
         ExpressionNode::Integer(literal) if literal.value_i64() == Some(42)
     ));
 }

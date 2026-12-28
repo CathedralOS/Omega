@@ -47,7 +47,7 @@ impl<'input> SideTableTyper<'input> {
                             .type_reference(local.type_reference)
                         {
                             TypeReferenceNode::Generic { arguments, .. } => {
-                                let lowered_args: Option<Vec<u32>> = self
+                                let lowered_arguments: Option<Vec<u32>> = self
                                     .ast
                                     .type_references
                                     .type_reference_handles(*arguments)
@@ -57,7 +57,7 @@ impl<'input> SideTableTyper<'input> {
                                             .map(TypeId::raw)
                                     })
                                     .collect();
-                                lowered_args.map(|args| {
+                                lowered_arguments.map(|args| {
                                     self.typed
                                         .type_pool
                                         .intern_generic_instance(owner_sym.raw(), &args)
@@ -94,8 +94,9 @@ impl<'input> SideTableTyper<'input> {
                     if pattern_variant_name.is_some() {
                         // A case-headed `let` pattern may destructure either an owned sum
                         // value (`Shape`) or a borrowed sum (`@Shape` / `@mutable Shape`).
-                        let init_ty = self.type_expression(local.initial_value, None);
-                        if let (Some(expected_carrier), Some(actual_ty)) = (annotated_type, init_ty)
+                        let init_type = self.type_expression(local.initial_value, None);
+                        if let (Some(expected_carrier), Some(actual_ty)) =
+                            (annotated_type, init_type)
                         {
                             let peeled = self.typed.type_pool.peel_references(actual_ty);
                             if peeled == expected_carrier {
@@ -110,11 +111,11 @@ impl<'input> SideTableTyper<'input> {
                                 )
                             }
                         } else {
-                            init_ty
+                            init_type
                         }
                     } else if is_record_pattern && annotated_type.is_some() {
-                        let init_ty = self.type_expression(local.initial_value, None);
-                        if let (Some(expected), Some(actual)) = (annotated_type, init_ty) {
+                        let init_type = self.type_expression(local.initial_value, None);
+                        if let (Some(expected), Some(actual)) = (annotated_type, init_type) {
                             let expected_carrier = self.typed.type_pool.peel_references(expected);
                             let actual_carrier = self.typed.type_pool.peel_references(actual);
                             let expected_owner = self
@@ -190,7 +191,7 @@ impl<'input> SideTableTyper<'input> {
                                 )
                             }
                         } else {
-                            init_ty
+                            init_type
                         }
                     } else {
                         self.type_at_destination(local.initial_value, annotated_type, let_dest)
@@ -762,9 +763,9 @@ impl<'input> SideTableTyper<'input> {
                     let path = self.ast.expressions.identifier_path_members(*members);
                     if path.len() == 1 {
                         let name = path[0].as_str(self.ast);
-                        for pkg in &mut self.state_opened_packages {
-                            if pkg.binder_name == name {
-                                pkg.invalidated = true;
+                        for package in &mut self.state_opened_packages {
+                            if package.binder_name == name {
+                                package.invalidated = true;
                             }
                         }
                     }
@@ -777,9 +778,9 @@ impl<'input> SideTableTyper<'input> {
                     let path = self.ast.expressions.identifier_path_members(*members);
                     if path.len() == 1 {
                         let name = path[0].as_str(self.ast);
-                        for pkg in &mut self.state_opened_packages {
-                            if pkg.collection_root == Some(name) {
-                                pkg.invalidated = true;
+                        for package in &mut self.state_opened_packages {
+                            if package.collection_root == Some(name) {
+                                package.invalidated = true;
                             }
                         }
                     }
@@ -789,9 +790,9 @@ impl<'input> SideTableTyper<'input> {
                 let path = self.ast.expressions.identifier_path_members(*members);
                 if path.len() == 1 {
                     let name = path[0].as_str(self.ast);
-                    for pkg in &mut self.state_opened_packages {
-                        if pkg.binder_name == name || pkg.collection_root == Some(name) {
-                            pkg.invalidated = true;
+                    for package in &mut self.state_opened_packages {
+                        if package.binder_name == name || package.collection_root == Some(name) {
+                            package.invalidated = true;
                         }
                     }
                 }

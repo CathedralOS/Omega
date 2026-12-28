@@ -367,7 +367,7 @@ fn latency(graph: &Graph, choices: &[Option<usize>]) -> u64 {
 // Prices pinned by the target encoder tests. A distinct virtual output
 // needs one copy when it names an external input or repeats a previous
 // output. This is a cost model with freely placeable virtual destinations.
-fn charge_outputs(graph: &mut Graph, copy: u32, arch: &str) -> CopyBytes {
+fn charge_outputs(graph: &mut Graph, copy: u32, architecture: &str) -> CopyBytes {
     let prices = CopyBytes {
         scalar: copy,
         vector: graph
@@ -375,7 +375,7 @@ fn charge_outputs(graph: &mut Graph, copy: u32, arch: &str) -> CopyBytes {
             .iter()
             .flatten()
             .any(vector_result)
-            .then(|| vector_copy_bytes(arch))
+            .then(|| vector_copy_bytes(architecture))
             .flatten(),
     };
     price_destinations(graph, prices);
@@ -407,18 +407,18 @@ fn price_destinations(graph: &mut Graph, prices: CopyBytes) {
 // Distinct low vector registers use a four-byte packed move on x86-64
 // and one four-byte instruction on AArch64. Keep the encoder as a
 // differential check only, outside the independent placement oracle.
-fn vector_copy_bytes(arch: &str) -> Option<u32> {
-    matches!(arch, "x86_64" | "arm64").then_some(4)
+fn vector_copy_bytes(architecture: &str) -> Option<u32> {
+    matches!(architecture, "x86_64" | "arm64").then_some(4)
 }
 
 #[cfg(feature = "dag-bytes")]
-fn encoded_vector_copy_bytes(arch: &str) -> Option<u32> {
+fn encoded_vector_copy_bytes(architecture: &str) -> Option<u32> {
     use super::{
         EmitRows, SelectedInstructionId, SelectedInstructionProvenance, VirtualRegisterId,
     };
     use register_environment::baseline_target_register_environment;
     use target::NativeTarget;
-    let target = match arch {
+    let target = match architecture {
         "x86_64" => NativeTarget::linux_x64(),
         "arm64" => NativeTarget::linux_arm64(),
         _ => return None,
@@ -1277,8 +1277,8 @@ fn captured_tradeoffs_require_reopening_extraction() {
     assert!(!cases.is_empty());
     for line in cases.lines() {
         let fields = line.splitn(7, ' ').collect::<Vec<_>>();
-        let arch = fields[0];
-        let copy = match arch {
+        let architecture = fields[0];
+        let copy = match architecture {
             "x86_64" => 3,
             "arm64" => 4,
             _ => panic!("bad target"),
@@ -1287,7 +1287,7 @@ fn captured_tradeoffs_require_reopening_extraction() {
         let raw = graph(fields[6]);
         let additive = solve(&raw, 100_000).unwrap();
         let mut region = raw.clone();
-        let prices = charge_outputs(&mut region, copy, arch);
+        let prices = charge_outputs(&mut region, copy, architecture);
         let relaxed = solve(&region, 100_000).unwrap();
         let (best, _) = super::byte_placement::minimum(
             &region, &relaxed, fields[5], prices, original, 1_000_000,

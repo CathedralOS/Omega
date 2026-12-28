@@ -4,21 +4,21 @@
 // - `callable_display_parser.omg`: call-bound and callable display parsing
 // - `package_application_matcher.omg`: type-application witness matching
 
-use callable_display_parser.omg as cdp;
-use package_application_matcher.omg as pam;
+use callable_display_parser.omg;
+use package_application_matcher.omg;
 
 public machine display_and_package_apps_parse_call_bounds(
     bytes: @[u8]
-) -> |cdp|::CallBoundsResult {
-    |cdp|::parse_call_bounds(bytes)
+) -> |callable_display_parser|::CallBoundsResult {
+    |callable_display_parser|::parse_call_bounds(bytes)
 }
 
 public machine display_and_package_apps_application_uses_witness(
-    nodes: @[|pam|::TypeAppNode],
-    arg_indices: @[u64],
-    root_idx: u64,
+    nodes: @[|package_application_matcher|::TypeAppNode],
+    argument_indices: @[u64],
+    root_index: u64,
     witness_atom_id: u32,
     stack: @mutable [u64]
 ) -> bool8 {
-    |pam|::application_uses_witness(nodes, arg_indices, root_idx, witness_atom_id, stack)
+    |package_application_matcher|::application_uses_witness(nodes, argument_indices, root_index, witness_atom_id, stack)
 }

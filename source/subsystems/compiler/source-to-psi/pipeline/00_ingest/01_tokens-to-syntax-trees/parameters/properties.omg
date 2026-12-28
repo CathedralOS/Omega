@@ -4,7 +4,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use type_and_binding_properties.omg as rules;
 
 public data PropertyError [copy] {
@@ -18,7 +18,7 @@ public data PropertyError [copy] {
 }
 
 public data PropertyResult [copy] {
-    case Parsed(properties: |decl|::DataProperties, rest: |input|::ParserCursor);
+    case Parsed(properties: |declarations|::DataProperties, rest: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
     case Refused(site: |input|::ParserCursor, issue: PropertyError);
 }
@@ -39,7 +39,7 @@ machine finish(
     erased: bool8
 ) -> PropertyResult {
     PropertyResult::Parsed {
-        properties: |decl|::DataProperties { multiplicity: multiplicity(state), erased: erased },
+        properties: |declarations|::DataProperties { multiplicity: multiplicity(state), erased: erased },
         rest: rest
     }
 }

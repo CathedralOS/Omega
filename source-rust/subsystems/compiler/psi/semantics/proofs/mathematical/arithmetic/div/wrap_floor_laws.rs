@@ -147,10 +147,10 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                 (call order_laws.int_sub_self_zero, (var lo)),
                 (call order_laws.int_sub_monotone_antitone, (var lo), (var x), (var lo), (var lo), (var h_lo), lo_refl));
             let lom = (call core.int_add, (var lo), (var mv));
-            let x1 = (call core.int_add, (var x), one);
-            let lhs0 = (call core.int_sub, x1, (var lo));
+            let integer_sum_1 = (call core.int_add, (var x), one);
+            let lhs0 = (call core.int_sub, integer_sum_1, (var lo));
             let rhs0 = (call core.int_sub, lom, (var lo));
-            let step_sub = (call order_laws.int_sub_monotone_antitone, x1, lom, (var lo), (var lo),
+            let step_sub = (call order_laws.int_sub_monotone_antitone, integer_sum_1, lom, (var lo), (var lo),
                 (call order_laws.int_lt_to_add_one_le, (var x), lom, (var h_hi)), lo_refl);
             let lhs1 = (call core.int_add, (var x), (call core.int_add, one, neg_lo));
             let lhs2 = (call core.int_add, (var x), (call core.int_add, neg_lo, one));
@@ -301,14 +301,14 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
                 let n1_d = (call core.int_mul, neg_one, (var mv));
                 let one_d = (call core.int_mul, one, (var mv));
                 let neg_one_d = (call core.int_neg, one_d);
-                let e12 = (cong int_type, int_type, (lam [_t: int_type] (call core.int_add, (shift qd, 0, 1), (var _t))), n1_d, neg_one_d,
+                let congruence_proof_12 = (cong int_type, int_type, (lam [_t: int_type] (call core.int_add, (shift qd, 0, 1), (var _t))), n1_d, neg_one_d,
                     (call mul_laws.int_mul_neg_left, one, (var mv)));
-                let e23 = (cong int_type, int_type, (lam [_t: int_type] (call core.int_add, (shift qd, 0, 1), (var _t))), neg_one_d, neg_d,
+                let congruence_proof_23 = (cong int_type, int_type, (lam [_t: int_type] (call core.int_add, (shift qd, 0, 1), (var _t))), neg_one_d, neg_d,
                     (cong int_type, int_type, (decl core.int_neg), one_d, (var mv), (call mul_laws.int_mul_one_left, (var mv))));
                 let eq_sym = (sym int_type, qm1_d, qd_nd,
                     (trans_chain int_type, qm1_d,
                         [(call core.int_add, qd, n1_d), (call mul_laws.int_mul_distrib_add_right, quotient, neg_one, (var mv))],
-                        [(call core.int_add, qd, neg_one_d), e12], [qd_nd, e23]));
+                        [(call core.int_add, qd, neg_one_d), congruence_proof_12], [qd_nd, congruence_proof_23]));
                 (call order_laws.int_le_subst_left, qd_nd, qm1_d, (var x), eq_sym, qd_nd_le_x)
             });
             (apply (apply irec, motive, nonneg_branch, negsucc_branch, remainder_term), (refl int_type, remainder_term))
@@ -357,11 +357,11 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
                 let x_lt_qdd = (call order_laws.int_lt_subst_left, qdr, (var x), qd_d, (call dl.int_quot_rem_eq, (var x), (var mv)),
                     (call order_laws.int_add_one_le_to_lt, qdr, qd_d, qdr1_le_qdd));
                 let one_d = (call core.int_mul, one, (var mv));
-                let e12 = (cong int_type, int_type, (lam [_t: int_type] (call core.int_add, (shift qd, 0, 1), (var _t))), one_d, (var mv),
+                let congruence_proof_12 = (cong int_type, int_type, (lam [_t: int_type] (call core.int_add, (shift qd, 0, 1), (var _t))), one_d, (var mv),
                     (call mul_laws.int_mul_one_left, (var mv)));
                 let qdd_eq_q1d = (sym int_type, q1_d, qd_d,
                     (trans int_type, q1_d, (call core.int_add, qd, one_d), qd_d,
-                        (call mul_laws.int_mul_distrib_add_right, quotient, one, (var mv)), e12));
+                        (call mul_laws.int_mul_distrib_add_right, quotient, one, (var mv)), congruence_proof_12));
                 (call order_laws.int_lt_subst_right, (var x), qd_d, q1_d, qdd_eq_q1d, x_lt_qdd)
             });
             let negsucc_branch = (lam [
@@ -376,7 +376,7 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
                 let qm1_p1 = (call core.int_add, (call core.int_sub, quotient, one), one);
                 let qd = (call core.int_mul, quotient, mv);
                 let qdr = (call core.int_add, qd, remainder_term);
-                let qd0 = (call core.int_add, qd, int_zero_term);
+                let integer_sum_0 = (call core.int_add, qd, int_zero_term);
                 let nk = (call core.int_negsucc, (var k));
                 let nsk = (call core.int_nonneg, (call core.nat_succ, (var k)));
                 let nk_pos = (call core.int_nonneg, (var k));
@@ -396,11 +396,11 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
                     (call order_laws.int_lt_to_add_one_le, remainder_term, int_zero_term, r_lt_z));
                 let qdr_1 = (call core.int_add, qdr, one);
                 let qd_r1 = (call core.int_add, qd, r1);
-                let qdr1_le_qd0 = (call order_laws.int_le_subst_left, qd_r1, qdr_1, qd0,
+                let qdr1_le_qd0 = (call order_laws.int_le_subst_left, qd_r1, qdr_1, integer_sum_0,
                     (sym int_type, qdr_1, qd_r1, (call order_laws.int_add_assoc, qd, remainder_term, one)),
                     qd_r1_le);
                 let qdr_lt_qd = (call order_laws.int_add_one_le_to_lt, qdr, qd,
-                    (call order_laws.int_le_subst_right, qdr_1, qd0, qd, (call order_laws.int_add_zero_right, qd), qdr1_le_qd0));
+                    (call order_laws.int_le_subst_right, qdr_1, integer_sum_0, qd, (call order_laws.int_add_zero_right, qd), qdr1_le_qd0));
                 let qd_eq_target = (cong int_type, int_type, (lam [_t: int_type] (call core.int_mul, (var _t), (shift mv, 0, 1))), quotient, qm1_p1,
                     (sym int_type, qm1_p1, quotient, (call order_laws.int_add_cancel_sub, quotient, one)));
                 (call order_laws.int_lt_subst_right, (var x), qd, (call core.int_mul, qm1_p1, mv), qd_eq_target,

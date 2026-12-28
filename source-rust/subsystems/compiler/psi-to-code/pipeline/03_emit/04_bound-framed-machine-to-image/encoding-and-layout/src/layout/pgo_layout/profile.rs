@@ -48,9 +48,9 @@ fn finalize_sorted_last_wins<K: Ord, V>(entries: &mut Vec<(K, V)>) {
         entries.sort_by(|left, right| left.0.cmp(&right.0));
     }
     let mut write = 0usize;
-    let len = entries.len();
-    for read in 0..len {
-        if read + 1 < len && entries[read].0 == entries[read + 1].0 {
+    let entry_count = entries.len();
+    for read in 0..entry_count {
+        if read + 1 < entry_count && entries[read].0 == entries[read + 1].0 {
             continue;
         }
         if write != read {
@@ -712,14 +712,17 @@ impl FunctionBranchWeights {
                 let end_cursor = succ_offsets[src_block as usize + 1];
                 if edge_cursor < end_cursor {
                     stack.push((src_block, edge_cursor + 1));
-                    let dst_block = succ_targets[edge_cursor as usize];
-                    match state[dst_block as usize] {
+                    let destination_block = succ_targets[edge_cursor as usize];
+                    match state[destination_block as usize] {
                         0 => {
-                            state[dst_block as usize] = 1;
-                            stack.push((dst_block, succ_offsets[dst_block as usize]));
+                            state[destination_block as usize] = 1;
+                            stack.push((
+                                destination_block,
+                                succ_offsets[destination_block as usize],
+                            ));
                         }
                         1 => {
-                            back_edges.push((src_block, dst_block));
+                            back_edges.push((src_block, destination_block));
                         }
                         2 => {}
                         _ => unreachable!("invalid depth-first traversal state"),
@@ -923,13 +926,13 @@ fn build_predecessor_csr(
     let mut pred_targets = vec![0u32; succ_targets.len()];
     // Reverse in-place scatter restores `pred_offsets[0..=count]` to exact CSR
     // row starts while preserving ascending source order with zero cursor allocation.
-    for src_block in (0..count).rev() {
-        let start = succ_offsets[src_block] as usize;
-        let end = succ_offsets[src_block + 1] as usize;
+    for source_block in (0..count).rev() {
+        let start = succ_offsets[source_block] as usize;
+        let end = succ_offsets[source_block + 1] as usize;
         for &dst_block in succ_targets[start..end].iter().rev() {
             let slot = pred_offsets[dst_block as usize] - 1;
             pred_offsets[dst_block as usize] = slot;
-            pred_targets[slot as usize] = src_block as u32;
+            pred_targets[slot as usize] = source_block as u32;
         }
     }
     (pred_offsets, pred_targets)
@@ -944,21 +947,21 @@ fn propagate_cold_blocks_worklist(
 ) {
     let mut remaining_warm_succs = vec![0u32; count];
     let mut worklist: Vec<u32> = Vec::new();
-    for blk in 0..count {
-        remaining_warm_succs[blk] = succ_offsets[blk + 1] - succ_offsets[blk];
-        if is_cold[blk] {
-            worklist.push(blk as u32);
+    for block in 0..count {
+        remaining_warm_succs[block] = succ_offsets[block + 1] - succ_offsets[block];
+        if is_cold[block] {
+            worklist.push(block as u32);
         }
     }
     while let Some(cold_blk) = worklist.pop() {
         let start = pred_offsets[cold_blk as usize] as usize;
         let end = pred_offsets[cold_blk as usize + 1] as usize;
         for &pred_blk in &pred_targets[start..end] {
-            let pred_idx = pred_blk as usize;
-            if remaining_warm_succs[pred_idx] > 0 {
-                remaining_warm_succs[pred_idx] -= 1;
-                if pred_idx > 0 && !is_cold[pred_idx] && remaining_warm_succs[pred_idx] == 0 {
-                    is_cold[pred_idx] = true;
+            let pred_index = pred_blk as usize;
+            if remaining_warm_succs[pred_index] > 0 {
+                remaining_warm_succs[pred_index] -= 1;
+                if pred_index > 0 && !is_cold[pred_index] && remaining_warm_succs[pred_index] == 0 {
+                    is_cold[pred_index] = true;
                     worklist.push(pred_blk);
                 }
             }

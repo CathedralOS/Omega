@@ -263,16 +263,16 @@ impl ScalarTerm {
                 // invalid index type until after the structural/canonicality
                 // checks below, matching the error precedence of
                 // `validate_after_operands`.
-                let mut invalid_index_ty = None;
+                let mut invalid_index_type = None;
                 for segment in path {
                     if let super::ScalarReadProjection::Index(index) = segment {
                         let index_ty = index.validate_leaf_or_bounded(context, next)?;
-                        if invalid_index_ty.is_none()
+                        if invalid_index_type.is_none()
                             && index_ty
                                 .as_integer()
                                 .is_none_or(|integer| integer.is_address())
                         {
-                            invalid_index_ty = Some(index_ty);
+                            invalid_index_type = Some(index_ty);
                         }
                     }
                 }
@@ -302,15 +302,15 @@ impl ScalarTerm {
                 }) {
                     return Err(PropositionError::NonCanonicalScalarReadProjection);
                 }
-                if let Some(index_ty) = invalid_index_ty {
+                if let Some(index_ty) = invalid_index_type {
                     return Err(PropositionError::StructuralReadIndexType(index_ty));
                 }
                 Ok(*scalar_type)
             }
             Self::BooleanNot { operand } => {
-                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
-                if !matches!(operand_ty, ScalarType::BooleanBits(_)) {
-                    return Err(PropositionError::BooleanNotTypeMismatch(operand_ty));
+                let operand_type = operand.validate_leaf_or_bounded(context, next)?;
+                if !matches!(operand_type, ScalarType::BooleanBits(_)) {
+                    return Err(PropositionError::BooleanNotTypeMismatch(operand_type));
                 }
                 Ok(ScalarType::Boolean)
             }
@@ -319,26 +319,26 @@ impl ScalarTerm {
                 target_type,
                 operand,
             } => {
-                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
+                let operand_type = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::Integer(*source_type);
-                if operand_ty != expected || !source_type.can_exact_cast_to(*target_type) {
+                if operand_type != expected || !source_type.can_exact_cast_to(*target_type) {
                     return Err(PropositionError::IntegerExactCastTypeMismatch {
                         source: expected,
                         target: ScalarType::Integer(*target_type),
-                        operand: operand_ty,
+                        operand: operand_type,
                     });
                 }
                 Ok(ScalarType::Integer(*target_type))
             }
             Self::BooleanEqual { left, right } => {
-                let left_ty = left.validate_leaf_or_bounded(context, next)?;
-                let right_ty = right.validate_leaf_or_bounded(context, next)?;
-                if !matches!(left_ty, ScalarType::BooleanBits(_))
-                    || !matches!(right_ty, ScalarType::BooleanBits(_))
+                let left_type = left.validate_leaf_or_bounded(context, next)?;
+                let right_type = right.validate_leaf_or_bounded(context, next)?;
+                if !matches!(left_type, ScalarType::BooleanBits(_))
+                    || !matches!(right_type, ScalarType::BooleanBits(_))
                 {
                     return Err(PropositionError::BooleanEqualTypeMismatch {
-                        left: left_ty,
-                        right: right_ty,
+                        left: left_type,
+                        right: right_type,
                     });
                 }
                 Ok(ScalarType::Boolean)
@@ -358,18 +358,18 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(context, next)?;
-                let right_ty = right.validate_leaf_or_bounded(context, next)?;
-                validate_integer_comparison_operand_types(*scalar_type, left_ty, right_ty)?;
+                let left_type = left.validate_leaf_or_bounded(context, next)?;
+                let right_type = right.validate_leaf_or_bounded(context, next)?;
+                validate_integer_comparison_operand_types(*scalar_type, left_type, right_type)?;
                 Ok(ScalarType::Boolean)
             }
             Self::IeeeFloatBits { format, operand } => {
-                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
+                let operand_type = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::IeeeFloat(*format);
-                if operand_ty != expected {
+                if operand_type != expected {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: expected,
-                        right: operand_ty,
+                        right: operand_type,
                     });
                 }
                 Ok(ScalarType::Integer(format.bits_type()))
@@ -378,15 +378,15 @@ impl ScalarTerm {
                 scalar_type,
                 operand,
             } => {
-                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
+                let operand_type = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::Integer(*scalar_type);
                 if scalar_type.width().is_none() {
                     return Err(PropositionError::WordOperationRequiresWidth);
                 }
-                if operand_ty != expected {
+                if operand_type != expected {
                     return Err(PropositionError::IntegerBitwiseNotTypeMismatch {
                         expected,
-                        operand: operand_ty,
+                        operand: operand_type,
                     });
                 }
                 Ok(expected)
@@ -396,13 +396,13 @@ impl ScalarTerm {
                 target_type,
                 operand,
             } => {
-                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
+                let operand_type = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::Integer(*source_type);
-                if operand_ty != expected || !source_type.can_widen_to(*target_type) {
+                if operand_type != expected || !source_type.can_widen_to(*target_type) {
                     return Err(PropositionError::IntegerWidenTypeMismatch {
                         source: expected,
                         target: ScalarType::Integer(*target_type),
-                        operand: operand_ty,
+                        operand: operand_type,
                     });
                 }
                 Ok(ScalarType::Integer(*target_type))
@@ -472,9 +472,9 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(context, next)?;
-                let right_ty = right.validate_leaf_or_bounded(context, next)?;
-                validate_word_operand_types(*scalar_type, left_ty, right_ty)?;
+                let left_type = left.validate_leaf_or_bounded(context, next)?;
+                let right_type = right.validate_leaf_or_bounded(context, next)?;
+                validate_word_operand_types(*scalar_type, left_type, right_type)?;
                 Ok(ScalarType::Integer(*scalar_type))
             }
             Self::WrappingIntegerShiftLeft {
@@ -511,12 +511,12 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(context, next)?;
-                let right_ty = right.validate_leaf_or_bounded(context, next)?;
+                let left_type = left.validate_leaf_or_bounded(context, next)?;
+                let right_type = right.validate_leaf_or_bounded(context, next)?;
                 validate_exact_integer_operand_types(
                     *scalar_type,
-                    left_ty,
-                    right_ty,
+                    left_type,
+                    right_type,
                     IntegerType::admits_exact_subtract_operands,
                 )?;
                 Ok(ScalarType::Integer(*scalar_type))
@@ -526,12 +526,12 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(context, next)?;
-                let right_ty = right.validate_leaf_or_bounded(context, next)?;
+                let left_type = left.validate_leaf_or_bounded(context, next)?;
+                let right_type = right.validate_leaf_or_bounded(context, next)?;
                 validate_exact_integer_operand_types(
                     *scalar_type,
-                    left_ty,
-                    right_ty,
+                    left_type,
+                    right_type,
                     IntegerType::admits_exact_add_operands,
                 )?;
                 Ok(ScalarType::Integer(*scalar_type))
@@ -551,9 +551,9 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(context, next)?;
-                let right_ty = right.validate_leaf_or_bounded(context, next)?;
-                validate_integer_operand_types(*scalar_type, left_ty, right_ty)?;
+                let left_type = left.validate_leaf_or_bounded(context, next)?;
+                let right_type = right.validate_leaf_or_bounded(context, next)?;
+                validate_integer_operand_types(*scalar_type, left_type, right_type)?;
                 Ok(ScalarType::Integer(*scalar_type))
             }
         }

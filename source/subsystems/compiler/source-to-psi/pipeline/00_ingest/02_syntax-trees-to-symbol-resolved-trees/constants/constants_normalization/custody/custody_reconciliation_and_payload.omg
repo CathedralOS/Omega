@@ -112,15 +112,15 @@ machine resolve_bound_operand_loop(
 ) -> PayloadUnwrapResult
     terminates by remaining
 {
-    let ref_idx: u64 = type_ref as u64;
-    let outcome: PayloadUnwrapResult = match ref_idx < type_nodes.length {
+    let reference_index: u64 = type_ref as u64;
+    let outcome: PayloadUnwrapResult = match reference_index < type_nodes.length {
         false -> PayloadUnwrapResult {
                 status: PAYLOAD_INVALID_REF,
                 type_ref: type_ref,
                 frame: frame
             },
         true -> {
-            let node: PayloadTypeRefNode = type_nodes[ref_idx];
+            let node: PayloadTypeRefNode = type_nodes[reference_index];
             match node.kind == TYPE_REF_NAMED {
                 false -> PayloadUnwrapResult { status: PAYLOAD_OK, type_ref: type_ref, frame: frame },
                 true -> {
@@ -136,10 +136,10 @@ machine resolve_bound_operand_loop(
                             match remaining == 0u64 {
                                 true -> PayloadUnwrapResult { status: PAYLOAD_CYCLE, type_ref: type_ref, frame: frame },
                                 false -> {
-                                    let binding_idx: u64 = found_plus_one - 1u64;
-                                    match binding_idx < bindings.length {
+                                    let binding_index: u64 = found_plus_one - 1u64;
+                                    match binding_index < bindings.length {
                                         true -> {
-                                            let bound: PayloadBindingEntry = bindings[binding_idx];
+                                            let bound: PayloadBindingEntry = bindings[binding_index];
                                             resolve_bound_operand_loop(type_nodes, bindings, bound.actual_ref, bound.actual_frame, remaining - 1u64)
                                         },
                                         false -> PayloadUnwrapResult {
@@ -179,15 +179,15 @@ machine unwrap_unconstrained_loop(
     let outcome: PayloadUnwrapResult = match resolved.status == PAYLOAD_OK {
         false -> resolved,
         true -> {
-            let ref_idx: u64 = resolved.type_ref as u64;
-            match ref_idx < type_nodes.length {
+            let reference_index: u64 = resolved.type_ref as u64;
+            match reference_index < type_nodes.length {
                 false -> PayloadUnwrapResult {
                         status: PAYLOAD_INVALID_REF,
                         type_ref: resolved.type_ref,
                         frame: resolved.frame
                     },
                 true -> {
-                    let node: PayloadTypeRefNode = type_nodes[ref_idx];
+                    let node: PayloadTypeRefNode = type_nodes[reference_index];
                     let is_wrapper: bool8 = node.kind == TYPE_REF_CONSTRAINED || node.kind == TYPE_REF_ALIAS_USE;
                     match is_wrapper {
                         false -> resolved,
@@ -294,13 +294,13 @@ machine bsearch_const_decl_loop(
             match half < span && half <= decls.length - low {
                 false -> decls.length,
                 true -> {
-                    let mid: u64 = low + half;
-                    let current: u32 = decls[mid].symbol;
+                    let midpoint: u64 = low + half;
+                    let current: u32 = decls[midpoint].symbol;
                     match current == symbol {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match current < symbol {
-                                true -> bsearch_const_decl_loop(decls, symbol, mid + 1u64, (span - half) - 1u64),
+                                true -> bsearch_const_decl_loop(decls, symbol, midpoint + 1u64, (span - half) - 1u64),
                                 false -> bsearch_const_decl_loop(decls, symbol, low, half)
                             }
                     }
@@ -358,14 +358,14 @@ machine walk_declaration_integer_chain(
                         true -> DeclarationIntResult { status: DECL_INT_CYCLE, value: 0u64 },
                         false -> {
                             visited[index] = 1u8;
-                            let decl: ConstDeclChainNode = decls[index];
-                            match decl.carrier_atom == expected_atom {
+                            let declaration: ConstDeclChainNode = decls[index];
+                            match declaration.carrier_atom == expected_atom {
                                 false -> DeclarationIntResult { status: DECL_INT_CARRIER_MISMATCH, value: 0u64 },
                                 true ->
-                                    match decl.init_kind == CONST_INIT_INTEGER {
-                                        true -> DeclarationIntResult { status: DECL_INT_OK, value: decl.init_int_value },
+                                    match declaration.init_kind == CONST_INIT_INTEGER {
+                                        true -> DeclarationIntResult { status: DECL_INT_OK, value: declaration.init_int_value },
                                         false ->
-                                            match decl.init_kind == CONST_INIT_NAME {
+                                            match declaration.init_kind == CONST_INIT_NAME {
                                                 false -> DeclarationIntResult { status: DECL_INT_NOT_INTEGER, value: 0u64 },
                                                 true ->
                                                     match remaining == 0u64 {
@@ -374,7 +374,7 @@ machine walk_declaration_integer_chain(
                                                             walk_declaration_integer_chain(
                                                                 decls,
                                                                 decls_sorted,
-                                                                decl.init_target_symbol,
+                                                                declaration.init_target_symbol,
                                                                 expected_atom,
                                                                 visited,
                                                                 remaining - 1u64
@@ -401,8 +401,8 @@ public machine resolve_declaration_integer(
         false -> visited.length
     };
     _ = clear_visited_prefix(visited, 0u64, clear_limit);
-    let decls_sorted: bool8 = decls_strictly_ascending_loop(decls, 0u64);
-    walk_declaration_integer_chain(decls, decls_sorted, start_symbol, expected_atom, visited, decls.length)
+    let declarations_sorted: bool8 = decls_strictly_ascending_loop(decls, 0u64);
+    walk_declaration_integer_chain(decls, declarations_sorted, start_symbol, expected_atom, visited, decls.length)
 }
 
 machine slice_contains_u64(
@@ -487,13 +487,13 @@ machine bsearch_contains_u64_loop(
             match half < span && half <= values.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let current: u64 = values[mid];
+                    let midpoint: u64 = low + half;
+                    let current: u64 = values[midpoint];
                     match current == needle {
                         true -> true,
                         false ->
                             match current < needle {
-                                true -> bsearch_contains_u64_loop(values, needle, mid + 1u64, (span - half) - 1u64),
+                                true -> bsearch_contains_u64_loop(values, needle, midpoint + 1u64, (span - half) - 1u64),
                                 false -> bsearch_contains_u64_loop(values, needle, low, half)
                             }
                     }

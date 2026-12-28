@@ -9,15 +9,17 @@ public trait PackedInstPromotionTests {
 public data PackedInstPromotionTestFn = machine() crashes? Trap;
 
 public machine run_packed_inst_promotion_test<const Test: PackedInstPromotionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
-    crashes? Trap {
-    transition cond {
+    crashes? Trap
+{
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -26,7 +28,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -54,16 +57,16 @@ machine full_packed_keys(
 
 machine make_bitops_inst(
     kind: u8,
-    lhs: u32,
-    rhs: u32,
+    left_operand: u32,
+    right_operand: u32,
     destination: u32,
     has_edges: bool8
 ) -> |bitops|::BitopsPackInst {
     |bitops|::BitopsPackInst {
         kind: kind,
         operand_count: 3u8,
-        operand_0_vreg: lhs,
-        operand_1_vreg: rhs,
+        operand_0_vreg: left_operand,
+        operand_1_vreg: right_operand,
         operand_2_vreg: destination,
         operand_3_vreg: 0u32,
         constraint_key: 1u32,
@@ -73,8 +76,9 @@ machine make_bitops_inst(
 
 public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap {
-    mutable insts: [|bitops|::BitopsPackInst; 6] = [
+    crashes? Trap
+{
+    mutable instructions: [|bitops|::BitopsPackInst; 6] = [
         // 0: v4 = xor(v1, v2)   [diff = a ^ b]
         make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
         // 1: v5 = and(v3, v4)   [masked = mask & diff] (reversed operand order)
@@ -91,7 +95,7 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
     let use_counts: [u64; 12] = [
         2u64, 2u64, 2u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 0u64, 0u64
     ];
-    let multi_def: [bool8; 12] = [
+    let multi_definition: [bool8; 12] = [
         false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let blank_prod: |bitops|::BitopsBinaryProducer = |bitops|::blank_binary_producer();
@@ -148,11 +152,11 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
     };
 
     let summary: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
-        @mutable insts[..],
+        @mutable instructions[..],
         6u64,
         keys,
         @use_counts[..],
-        @multi_def[..],
+        @multi_definition[..],
         @mutable xors[..],
         @mutable ands[..],
         @mutable ones[..],
@@ -161,17 +165,17 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
     require_true(summary.bsl_folds == 1u64 && summary.bic_folds == 1u64 && summary.transfer_count == 3u64);
 
     // BSL operands: mask=3, a=1, b=2, dst=6, key=77.
-    require_true(insts[2u64].kind == |bitops|::BITOPS_KIND_BIT_SELECT_I16X8);
-    require_true(insts[2u64].operand_count == 4u8);
-    require_true(insts[2u64].operand_0_vreg == 3u32 && insts[2u64].operand_1_vreg == 1u32);
-    require_true(insts[2u64].operand_2_vreg == 2u32 && insts[2u64].operand_3_vreg == 6u32);
-    require_true(insts[2u64].constraint_key == 77u32);
+    require_true(instructions[2u64].kind == |bitops|::BITOPS_KIND_BIT_SELECT_I16X8);
+    require_true(instructions[2u64].operand_count == 4u8);
+    require_true(instructions[2u64].operand_0_vreg == 3u32 && instructions[2u64].operand_1_vreg == 1u32);
+    require_true(instructions[2u64].operand_2_vreg == 2u32 && instructions[2u64].operand_3_vreg == 6u32);
+    require_true(instructions[2u64].constraint_key == 77u32);
 
     // BIC operands: mask=3, value=0, dst=9, key=88.
-    require_true(insts[5u64].kind == |bitops|::BITOPS_KIND_BIT_ANDNOT_I16X8);
-    require_true(insts[5u64].operand_count == 3u8);
-    require_true(insts[5u64].operand_0_vreg == 3u32 && insts[5u64].operand_1_vreg == 0u32);
-    require_true(insts[5u64].operand_2_vreg == 9u32 && insts[5u64].constraint_key == 88u32);
+    require_true(instructions[5u64].kind == |bitops|::BITOPS_KIND_BIT_ANDNOT_I16X8);
+    require_true(instructions[5u64].operand_count == 3u8);
+    require_true(instructions[5u64].operand_0_vreg == 3u32 && instructions[5u64].operand_1_vreg == 0u32);
+    require_true(instructions[5u64].operand_2_vreg == 9u32 && instructions[5u64].constraint_key == 88u32);
 
     // Transfers: (0 -> 2), (1 -> 2), (4 -> 5).
     require_true(transfers[0u64].source_instruction_index == 0u64 && transfers[0u64].target_instruction_index == 2u64);
@@ -181,8 +185,9 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
 
 public machine test_aarch64_bitops_pack_guards()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap {
-    mutable insts: [|bitops|::BitopsPackInst; 6] = [
+    crashes? Trap
+{
+    mutable instructions: [|bitops|::BitopsPackInst; 6] = [
         // Multi-use XOR v4 prevents BSL fold.
         make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
         make_bitops_inst(|bitops|::BITOPS_KIND_AND_U32X4, 4u32, 3u32, 5u32, false),
@@ -195,7 +200,7 @@ public machine test_aarch64_bitops_pack_guards()
     let use_counts: [u64; 12] = [
         2u64, 2u64, 2u64, 2u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64, 0u64, 0u64
     ];
-    let multi_def: [bool8; 12] = [
+    let multi_definition: [bool8; 12] = [
         false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let blank_prod: |bitops|::BitopsBinaryProducer = |bitops|::blank_binary_producer();
@@ -252,11 +257,11 @@ public machine test_aarch64_bitops_pack_guards()
     };
 
     let summary: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
-        @mutable insts[..],
+        @mutable instructions[..],
         6u64,
         keys,
         @use_counts[..],
-        @multi_def[..],
+        @multi_definition[..],
         @mutable xors[..],
         @mutable ands[..],
         @mutable ones[..],
@@ -274,7 +279,7 @@ public machine test_aarch64_bitops_pack_guards()
         2u64,
         keys,
         @use_counts[..],
-        @multi_def[..],
+        @multi_definition[..],
         @mutable xors[..],
         @mutable ands[..],
         @mutable ones[..],
@@ -283,7 +288,7 @@ public machine test_aarch64_bitops_pack_guards()
     require_true(summary_xor_only.bsl_folds == 0u64 && summary_xor_only.bic_folds == 0u64);
 
     // Undersized multi_def slice (vreg >= multi_def.length) must fail closed and block folding.
-    mutable oob_md_insts: [|bitops|::BitopsPackInst; 3] = [
+    mutable oob_md_instructions: [|bitops|::BitopsPackInst; 3] = [
         make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
         make_bitops_inst(|bitops|::BITOPS_KIND_AND_U32X4, 3u32, 4u32, 5u32, false),
         make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U64X2, 2u32, 5u32, 6u32, false)
@@ -292,37 +297,38 @@ public machine test_aarch64_bitops_pack_guards()
         2u64, 2u64, 2u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 0u64, 0u64
     ];
     let summary_oob_md: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
-        @mutable oob_md_insts[..],
+        @mutable oob_md_instructions[..],
         3u64,
         keys,
         @short_use_counts[..],
-        @multi_def[0u64..6u64],
+        @multi_definition[0u64..6u64],
         @mutable xors[..],
         @mutable ands[..],
         @mutable ones[..],
         @mutable transfers[..]
     );
-    require_true(summary_oob_md.bsl_folds == 0u64 && oob_md_insts[2u64].kind == |bitops|::BITOPS_KIND_XOR_U64X2);
+    require_true(summary_oob_md.bsl_folds == 0u64 && oob_md_instructions[2u64].kind == |bitops|::BITOPS_KIND_XOR_U64X2);
 
     // Undersized transfers_out (capacity 1 < 2 needed for BSL) must not rewrite the instruction.
     let summary_short_xfer: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
-        @mutable oob_md_insts[..],
+        @mutable oob_md_instructions[..],
         3u64,
         keys,
         @short_use_counts[..],
-        @multi_def[..],
+        @multi_definition[..],
         @mutable xors[..],
         @mutable ands[..],
         @mutable ones[..],
         @mutable transfers[0u64..1u64]
     );
     require_true(summary_short_xfer.bsl_folds == 0u64 && summary_short_xfer.transfer_count == 0u64);
-    require_true(oob_md_insts[2u64].kind == |bitops|::BITOPS_KIND_XOR_U64X2);
+    require_true(oob_md_instructions[2u64].kind == |bitops|::BITOPS_KIND_XOR_U64X2);
 }
 
 public machine test_packed_key_and_op_eligibility()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable keys: |promo|::PackedKeyAvailability = full_packed_keys();
     let local_zero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_LOCAL, byte_offset: 0u32 };
     let ext_nonzero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_EXTERNAL, byte_offset: 16u32 };
@@ -353,7 +359,8 @@ public machine test_packed_key_and_op_eligibility()
 
 public machine test_packed_fusion_and_promotion_plans()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let keys: |promo|::PackedKeyAvailability = full_packed_keys();
     let local_zero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_LOCAL, byte_offset: 0u32 };
     let blank_pair: |promo|::BitPairOrigin = |promo|::blank_bit_pair_origin();
@@ -491,7 +498,8 @@ public machine test_packed_fusion_and_promotion_plans()
 
 public machine test_wired_all_packed_inst_promotion_entrypoints()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|bitops|::is_bitops_xor_kind(|bitops|::BITOPS_KIND_XOR_U32X4));
     require_true(!|bitops|::is_bitops_xor_kind(0u8));
 

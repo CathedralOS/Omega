@@ -49,21 +49,21 @@ machine scalar_parameters(
     cursor_position: @mutable |cursor|::Cursor,
     values: @mutable [|scalar|::ScalarValue],
     count: u64,
-    param_index: u64
+    parameter_index: u64
 ) -> bool8
-    requires param_index <= count
-    terminates by count - param_index
+    requires parameter_index <= count
+    terminates by count - parameter_index
 {
     let outcome: bool8 = match {
-        param_index == count -> true,
-        param_index >= values.length -> false,
+        parameter_index == count -> true,
+        parameter_index >= values.length -> false,
         _ -> {
             let value: |scalar|::ScalarValue = |row_fields|::value_decl(native_admission, qualifications, bytes, cursor_position);
             match {
-                value.id == 0 || |value_checks|::parameter_type(values, param_index, value.id).tag != 0 -> false,
+                value.id == 0 || |value_checks|::parameter_type(values, parameter_index, value.id).tag != 0 -> false,
                 _ -> {
-                    values[param_index] = value;
-                    scalar_parameters(native_admission, qualifications, bytes, cursor_position, values, count, param_index + 1)
+                    values[parameter_index] = value;
+                    scalar_parameters(native_admission, qualifications, bytes, cursor_position, values, count, parameter_index + 1)
                 }
             }
         }
@@ -79,23 +79,23 @@ public machine record_parameters(
     start: u64,
     table: @mutable |inputs|::Table,
     record_rows: @mutable [|inputs|::Input],
-    out: @mutable |inputs|::Formals
+    output: @mutable |inputs|::Formals
 ) -> bool8 {
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     let outcome: bool8 = match start == 0 {
         true -> true,
         false -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cursor_position);
-            out.start = start;
+            output.start = start;
             let ok: bool8 = count.ok && count.value > 0 && count.value <= 64 && read_record_formals(
                 bytes,
                 @mutable cursor_position,
                 table,
                 record_rows,
-                @mutable out.span,
+                @mutable output.span,
                 count.value as u64
             );
-            out.end = cursor_position.offset;
+            output.end = cursor_position.offset;
             ok
         }
     };
@@ -522,13 +522,14 @@ public machine signature(
         first >= end || id.value == 0 || !|row_fields|::byte_is(bytes, cursor_position, 1) -> false,
         _ -> {
             let start: u64 = cursor_position.offset;
-            let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, types);
+            let machine_declaration_decoding: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, types);
             let size: u64 = end - first;
-            body.parameter_count = decl.declaration.parameter_count;
-            cursor_position.offset = decl.next_offset;
+            body.parameter_count = machine_declaration_decoding.declaration.parameter_count;
+            cursor_position.offset = machine_declaration_decoding.next_offset;
             match {
-                decl.status != |declaration|::CALLABLE_OK || decl.next_offset < start || decl.next_offset - start != size -> false,
-                !supports_declaration(bytes, identities, @decl.declaration) -> false,
+                machine_declaration_decoding.status != |declaration|::CALLABLE_OK || machine_declaration_decoding.next_offset < start || machine_declaration_decoding.next_offset - start != size ->
+                    false,
+                !supports_declaration(bytes, identities, @machine_declaration_decoding.declaration) -> false,
                 !equal_fields(bytes, first, start, size) || !|row_fields|::byte_is(bytes, cursor_position, 0) -> false,
                 !signature_parameters(native_admission, qualifications, bytes, identities, cursor_position, types, values, table, record_rows, body) -> false,
                 _ -> {
@@ -539,18 +540,19 @@ public machine signature(
                             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
                             let storage: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
                             let multiplicity: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-                            let local_res: u64 = |local_records|::local_id(locals, place.value);
-                            let diverging_result: bool8 = body.record_result.place == 0 && body.record_result.storage == 0 && locals.result_place == local_res
+                            let local_result: u64 = |local_records|::local_id(locals, place.value);
+                            let diverging_result: bool8 = body.record_result.place == 0 && body.record_result.storage == 0 && locals.result_place == local_result
                                 && body.crash_exit_count != 0;
-                            let returned_result: bool8 = body.record_result.place == local_res && body.record_result.storage != 0 && body.record_result.storage == storage.value;
-                            let matched_decl: bool8 = place.ok && storage.ok && multiplicity.ok && (returned_result || diverging_result) && |local_records|::result_matches(
+                            let returned_result: bool8 = body.record_result.place == local_result && body.record_result.storage != 0 && body.record_result.storage == storage.value;
+                            let matched_declaration: bool8 = place.ok && storage.ok && multiplicity.ok && (returned_result || diverging_result)
+                                && |local_records|::result_matches(
                                 bytes,
                                 records,
                                 storage.value,
-                                decl.declaration.result_type,
+                                machine_declaration_decoding.declaration.result_type,
                                 multiplicity.value
                             );
-                            let result_ok: bool8 = match matched_decl && diverging_result {
+                            let result_ok: bool8 = match matched_declaration && diverging_result {
                                 true -> {
                                     mutable div_place: |local_records|::Place;
                                     match |local_records|::describe_diverging_result(bytes, records, storage.value, locals, @mutable div_place) {
@@ -559,16 +561,16 @@ public machine signature(
                                             let record: |inputs|::RecordResult = |field_layout|::diverging_record_result(
                                                 locals,
                                                 @mutable body.layout,
-                                                local_res,
+                                                local_result,
                                                 div_place
                                             );
                                             body.record_result = record;
                                             body.result.scalar_type = |field_layout|::result_carrier(@body.layout, record);
-                                            record.storage == storage.value && record.place == local_res
+                                            record.storage == storage.value && record.place == local_result
                                         }
                                     }
                                 },
-                                false -> matched_decl
+                                false -> matched_declaration
                             };
                             mutable projected: |inputs|::RequirementSpan;
                             mutable direct: |inputs|::RequirementSpan;
@@ -583,7 +585,7 @@ public machine signature(
                                 record_rows,
                                 selections,
                                 selection_rows,
-                                @decl.declaration,
+                                @machine_declaration_decoding.declaration,
                                 operations,
                                 contract,
                                 bytes,
@@ -600,7 +602,7 @@ public machine signature(
                                 record_rows,
                                 selections,
                                 selection_rows,
-                                @decl.declaration,
+                                @machine_declaration_decoding.declaration,
                                 operations,
                                 contract,
                                 bytes,
@@ -617,7 +619,7 @@ public machine signature(
                                 record_rows,
                                 selections,
                                 selection_rows,
-                                @decl.declaration,
+                                @machine_declaration_decoding.declaration,
                                 operations,
                                 contract,
                                 bytes,

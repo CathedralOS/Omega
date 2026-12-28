@@ -1,6 +1,6 @@
-use logical_inventory.omg as inv;
+use logical_inventory.omg;
 use logical_inventory_and_assembly.omg as entrypoints;
-use stage_assembly.omg as asm;
+use stage_assembly.omg;
 
 public trait LogicalInventoryAndAssemblyTests {
     machine run()
@@ -41,76 +41,83 @@ public machine test_logical_inventory_filtering_lookup_and_take()
     let w_txt: PoolWrite = push_str(@mutable pool[..], w_prep.next_offset, "readme.txt");
     let w_ex_child: PoolWrite = push_str(@mutable pool[..], w_txt.next_offset, "child");
     let w_missing: PoolWrite = push_str(@mutable pool[..], w_ex_child.next_offset, "elsewhere/odd.omg");
-    let s_root: |inv|::TextSpan = w_root.span;
-    let s_units: |inv|::TextSpan = w_units.span;
-    let s_ops: |inv|::TextSpan = w_ops.span;
-    let s_child_f: |inv|::TextSpan = w_child_f.span;
-    let s_child2: |inv|::TextSpan = w_child2.span;
-    let s_prep: |inv|::TextSpan = w_prep.span;
-    let s_txt: |inv|::TextSpan = w_txt.span;
-    let s_ex_child: |inv|::TextSpan = w_ex_child.span;
-    let s_missing: |inv|::TextSpan = w_missing.span;
+    let s_root: |logical_inventory|::TextSpan = w_root.span;
+    let s_units: |logical_inventory|::TextSpan = w_units.span;
+    let s_ops: |logical_inventory|::TextSpan = w_ops.span;
+    let s_child_f: |logical_inventory|::TextSpan = w_child_f.span;
+    let s_child2: |logical_inventory|::TextSpan = w_child2.span;
+    let s_prep: |logical_inventory|::TextSpan = w_prep.span;
+    let s_txt: |logical_inventory|::TextSpan = w_txt.span;
+    let s_ex_child: |logical_inventory|::TextSpan = w_ex_child.span;
+    let s_missing: |logical_inventory|::TextSpan = w_missing.span;
 
     // Extension & directory-boundary prefix checks
-    require_true(|inv|::has_omg_extension(@pool[..], s_root));
-    require_true(!|inv|::has_omg_extension(@pool[..], s_txt));
-    require_true(|inv|::span_has_dir_prefix(@pool[..], s_child_f, s_ex_child));
+    require_true(|logical_inventory|::has_omg_extension(@pool[..], s_root));
+    require_true(!|logical_inventory|::has_omg_extension(@pool[..], s_txt));
+    require_true(|logical_inventory|::span_has_dir_prefix(@pool[..], s_child_f, s_ex_child));
     // `childhood/ok.omg` must NOT be excluded by directory prefix `child`!
-    require_true(!|inv|::span_has_dir_prefix(@pool[..], s_child2, s_ex_child));
+    require_true(!|logical_inventory|::span_has_dir_prefix(@pool[..], s_child2, s_ex_child));
 
     // Merge combined excluded (`excluded_paths` + `owner.build_files`), sorted & deduped.
-    let ex_in: [|inv|::TextSpan; 2] = [s_ex_child, s_prep];
-    let bf_in: [|inv|::TextSpan; 1] = [s_prep];
-    mutable merged_ex: [|inv|::TextSpan; 4];
-    let mres: |inv|::MergeSpansResult = |inv|::merge_combined_excluded(@pool[..], @ex_in[..], 2u64, @bf_in[..], 1u64, @mutable merged_ex[..]);
-    require_true(mres.status == |inv|::INV_OK && mres.len == 2u64);
+    let ex_in: [|logical_inventory|::TextSpan; 2] = [s_ex_child, s_prep];
+    let bf_in: [|logical_inventory|::TextSpan; 1] = [s_prep];
+    mutable merged_ex: [|logical_inventory|::TextSpan; 4];
+    let mres: |logical_inventory|::MergeSpansResult = |logical_inventory|::merge_combined_excluded(
+        @pool[..],
+        @ex_in[..],
+        2u64,
+        @bf_in[..],
+        1u64,
+        @mutable merged_ex[..]
+    );
+    require_true(mres.status == |logical_inventory|::INV_OK && mres.len == 2u64);
 
     // Refresh detection: same fs + same excluded -> false; different fs or excluded -> true.
-    require_true(!|inv|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @merged_ex[..], 2u64, @merged_ex[..], 2u64));
-    require_true(|inv|::inventory_needs_refresh(@pool[..], 11u64, 12u64, @merged_ex[..], 2u64, @merged_ex[..], 2u64));
-    require_true(|inv|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @merged_ex[..], 2u64, @merged_ex[..], 1u64));
+    require_true(!|logical_inventory|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @merged_ex[..], 2u64, @merged_ex[..], 2u64));
+    require_true(|logical_inventory|::inventory_needs_refresh(@pool[..], 11u64, 12u64, @merged_ex[..], 2u64, @merged_ex[..], 2u64));
+    require_true(|logical_inventory|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @merged_ex[..], 2u64, @merged_ex[..], 1u64));
 
     // Build inventory preserving capture order in `units` while indexing `by_name` sorted.
-    let cands: [|inv|::CapturedUnitCandidate; 7] = [
-        |inv|::CapturedUnitCandidate {
+    let cands: [|logical_inventory|::CapturedUnitCandidate; 7] = [
+        |logical_inventory|::CapturedUnitCandidate {
             name: s_root,
             declares_operator_family: false,
             syntax_handle: 101u64
         },
-        |inv|::CapturedUnitCandidate {
+        |logical_inventory|::CapturedUnitCandidate {
             name: s_units,
             declares_operator_family: false,
             syntax_handle: 102u64
         },
-        |inv|::CapturedUnitCandidate {
+        |logical_inventory|::CapturedUnitCandidate {
             name: s_ops,
             declares_operator_family: true,
             syntax_handle: 103u64
         },
-        |inv|::CapturedUnitCandidate {
+        |logical_inventory|::CapturedUnitCandidate {
             name: s_child_f,
             declares_operator_family: true,
             syntax_handle: 104u64
         },
-        |inv|::CapturedUnitCandidate {
+        |logical_inventory|::CapturedUnitCandidate {
             name: s_child2,
             declares_operator_family: true,
             syntax_handle: 105u64
         },
-        |inv|::CapturedUnitCandidate {
+        |logical_inventory|::CapturedUnitCandidate {
             name: s_prep,
             declares_operator_family: false,
             syntax_handle: 106u64
         },
-        |inv|::CapturedUnitCandidate {
+        |logical_inventory|::CapturedUnitCandidate {
             name: s_txt,
             declares_operator_family: true,
             syntax_handle: 107u64
         }
     ];
-    mutable units: [|inv|::LogicalUnitRecord; 8];
+    mutable units: [|logical_inventory|::LogicalUnitRecord; 8];
     mutable by_name: [u32; 8];
-    let bres: |inv|::BuildInventoryResult = |inv|::build_logical_inventory(
+    let bres: |logical_inventory|::BuildInventoryResult = |logical_inventory|::build_logical_inventory(
         @pool[..],
         @cands[..],
         7u64,
@@ -121,47 +128,90 @@ public machine test_logical_inventory_filtering_lookup_and_take()
     );
     // Kept: root.omg, units/units.omg, operations/operators.omg, childhood/ok.omg (4 units).
     // Excluded: child/foreign.omg (prefix), prepare.omg (build file), readme.txt (non-.omg).
-    require_true(bres.status == |inv|::INV_OK && bres.unit_count == 4u64);
+    require_true(bres.status == |logical_inventory|::INV_OK && bres.unit_count == 4u64);
 
     // Endpoint-guarded sorted lookup hits kept units and misses excluded/foreign ones.
-    let h_ops: |inv|::LookupIndexResult = |inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_ops);
+    let h_ops: |logical_inventory|::LookupIndexResult = |logical_inventory|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_ops);
     require_true(h_ops.found && h_ops.index == 2u64);
-    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_child_f).found);
-    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_prep).found);
-    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_missing).found);
+    require_true(!|logical_inventory|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_child_f).found);
+    require_true(!|logical_inventory|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_prep).found);
+    require_true(!|logical_inventory|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], s_missing).found);
 
     // `operator_family_sources`:
     // 1) Admitted Product unit (`units/units.omg`) gets operator homes in capture order:
     //    `operations/operators.omg` then `childhood/ok.omg`.
-    mutable op_out: [|inv|::TextSpan; 4];
-    let op1: |inv|::MergeSpansResult = |inv|::select_operator_family_sources(@pool[..], @units[..], 4u64, @by_name[..], s_units, false, @mutable op_out[..]);
-    require_true(op1.status == |inv|::INV_OK && op1.len == 2u64);
-    require_true(|inv|::spans_equal(@pool[..], op_out[0u64], s_ops) && |inv|::spans_equal(@pool[..], op_out[1u64], s_child2));
+    mutable op_out: [|logical_inventory|::TextSpan; 4];
+    let merge_spans_result: |logical_inventory|::MergeSpansResult = |logical_inventory|::select_operator_family_sources(
+        @pool[..],
+        @units[..],
+        4u64,
+        @by_name[..],
+        s_units,
+        false,
+        @mutable op_out[..]
+    );
+    require_true(merge_spans_result.status == |logical_inventory|::INV_OK && merge_spans_result.len == 2u64);
+    require_true(|logical_inventory|::spans_equal(@pool[..], op_out[0u64], s_ops) && |logical_inventory|::spans_equal(@pool[..], op_out[1u64], s_child2));
 
     // 2) Selected Build file (`prepare.omg`, excluded from inventory) still acquires operator homes.
-    let op2: |inv|::MergeSpansResult = |inv|::select_operator_family_sources(@pool[..], @units[..], 4u64, @by_name[..], s_prep, true, @mutable op_out[..]);
-    require_true(op2.status == |inv|::INV_OK && op2.len == 2u64);
+    let merge_spans_result_2: |logical_inventory|::MergeSpansResult = |logical_inventory|::select_operator_family_sources(
+        @pool[..],
+        @units[..],
+        4u64,
+        @by_name[..],
+        s_prep,
+        true,
+        @mutable op_out[..]
+    );
+    require_true(merge_spans_result_2.status == |logical_inventory|::INV_OK && merge_spans_result_2.len == 2u64);
 
     // 3) Unknown file outside inventory & not a Build file returns 0.
-    let op3: |inv|::MergeSpansResult = |inv|::select_operator_family_sources(@pool[..], @units[..], 4u64, @by_name[..], s_missing, false, @mutable op_out[..]);
-    require_true(op3.status == |inv|::INV_OK && op3.len == 0u64);
+    let merge_spans_result_3: |logical_inventory|::MergeSpansResult = |logical_inventory|::select_operator_family_sources(
+        @pool[..],
+        @units[..],
+        4u64,
+        @by_name[..],
+        s_missing,
+        false,
+        @mutable op_out[..]
+    );
+    require_true(merge_spans_result_3.status == |logical_inventory|::INV_OK && merge_spans_result_3.len == 0u64);
 
     // `take_retained_syntax`: moves out on first call; second call returns found = false.
-    let t1: |inv|::TakeSyntaxResult = |inv|::take_retained_syntax(@pool[..], @mutable units[..], 4u64, @by_name[..], s_ops);
-    require_true(t1.found && t1.syntax_handle == 103u64);
-    let t2: |inv|::TakeSyntaxResult = |inv|::take_retained_syntax(@pool[..], @mutable units[..], 4u64, @by_name[..], s_ops);
-    require_true(!t2.found);
+    let take_syntax_result: |logical_inventory|::TakeSyntaxResult = |logical_inventory|::take_retained_syntax(
+        @pool[..],
+        @mutable units[..],
+        4u64,
+        @by_name[..],
+        s_ops
+    );
+    require_true(take_syntax_result.found && take_syntax_result.syntax_handle == 103u64);
+    let take_syntax_result_2: |logical_inventory|::TakeSyntaxResult = |logical_inventory|::take_retained_syntax(
+        @pool[..],
+        @mutable units[..],
+        4u64,
+        @by_name[..],
+        s_ops
+    );
+    require_true(!take_syntax_result_2.found);
 
     // Out-of-bounds TextSpans return SPAN_CMP_INVALID instead of 0i8 (EQUAL) and fail closed.
-    let oob_span: |inv|::TextSpan = |inv|::TextSpan { offset: 255u64, len: 4u64 };
-    require_true(|inv|::cmp_text_spans(@pool[..], s_root, oob_span) == |inv|::SPAN_CMP_INVALID);
-    require_true(|inv|::cmp_text_spans(@pool[..], oob_span, oob_span) == |inv|::SPAN_CMP_INVALID);
-    require_true(!|inv|::spans_equal(@pool[..], oob_span, oob_span));
-    let oob_list: [|inv|::TextSpan; 1] = [oob_span];
-    require_true(|inv|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @oob_list[..], 1u64, @oob_list[..], 1u64));
-    let bad_merge: |inv|::MergeSpansResult = |inv|::merge_combined_excluded(@pool[..], @oob_list[..], 1u64, @bf_in[..], 0u64, @mutable merged_ex[..]);
-    require_true(bad_merge.status == |inv|::INV_ERR_INVALID_SPAN);
-    require_true(!|inv|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], oob_span).found);
+    let oob_span: |logical_inventory|::TextSpan = |logical_inventory|::TextSpan { offset: 255u64, len: 4u64 };
+    require_true(|logical_inventory|::cmp_text_spans(@pool[..], s_root, oob_span) == |logical_inventory|::SPAN_CMP_INVALID);
+    require_true(|logical_inventory|::cmp_text_spans(@pool[..], oob_span, oob_span) == |logical_inventory|::SPAN_CMP_INVALID);
+    require_true(!|logical_inventory|::spans_equal(@pool[..], oob_span, oob_span));
+    let oob_list: [|logical_inventory|::TextSpan; 1] = [oob_span];
+    require_true(|logical_inventory|::inventory_needs_refresh(@pool[..], 11u64, 11u64, @oob_list[..], 1u64, @oob_list[..], 1u64));
+    let bad_merge: |logical_inventory|::MergeSpansResult = |logical_inventory|::merge_combined_excluded(
+        @pool[..],
+        @oob_list[..],
+        1u64,
+        @bf_in[..],
+        0u64,
+        @mutable merged_ex[..]
+    );
+    require_true(bad_merge.status == |logical_inventory|::INV_ERR_INVALID_SPAN);
+    require_true(!|logical_inventory|::lookup_unit_index(@pool[..], @units[..], 4u64, @by_name[..], oob_span).found);
 }
 
 public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
@@ -171,52 +221,66 @@ public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
     // 1. `collect_sorted_source_ids` sorts and deduplicates.
     let raw_ids: [u64; 6] = [40u64, 10u64, 30u64, 10u64, 20u64, 40u64];
     mutable sorted_ids: [u64; 6];
-    let sres: |asm|::SortedIdsOutcome = |asm|::collect_sorted_source_ids(@raw_ids[..], 6u64, @mutable sorted_ids[..]);
-    require_true(sres.status == |asm|::ASM_OK && sres.len == 4u64);
+    let sres: |stage_assembly|::SortedIdsOutcome = |stage_assembly|::collect_sorted_source_ids(@raw_ids[..], 6u64, @mutable sorted_ids[..]);
+    require_true(sres.status == |stage_assembly|::ASM_OK && sres.len == 4u64);
     require_true(sorted_ids[0u64] == 10u64 && sorted_ids[1u64] == 20u64 && sorted_ids[2u64] == 30u64 && sorted_ids[3u64] == 40u64);
 
     // 2. `filter_handoff_source_ids` with and without filter.
-    let files: [|asm|::StageFileRecord; 4] = [
-        |asm|::StageFileRecord {
+    let files: [|stage_assembly|::StageFileRecord; 4] = [
+        |stage_assembly|::StageFileRecord {
             source_id: 10u64,
-            dependency_scope: |asm|::SCOPE_BUILD,
+            dependency_scope: |stage_assembly|::SCOPE_BUILD,
             selected: true
         },
-        |asm|::StageFileRecord {
+        |stage_assembly|::StageFileRecord {
             source_id: 20u64,
-            dependency_scope: |asm|::SCOPE_PRODUCT,
+            dependency_scope: |stage_assembly|::SCOPE_PRODUCT,
             selected: true
         },
-        |asm|::StageFileRecord {
+        |stage_assembly|::StageFileRecord {
             source_id: 30u64,
-            dependency_scope: |asm|::SCOPE_BUILD,
+            dependency_scope: |stage_assembly|::SCOPE_BUILD,
             selected: false
         },
-        |asm|::StageFileRecord {
+        |stage_assembly|::StageFileRecord {
             source_id: 40u64,
-            dependency_scope: |asm|::SCOPE_BUILD,
+            dependency_scope: |stage_assembly|::SCOPE_BUILD,
             selected: true
         }
     ];
     let handoff_allow: [u64; 2] = [10u64, 20u64];
     mutable kept_ids: [u64; 4];
-    let h_all: |asm|::SortedIdsOutcome = |asm|::filter_handoff_source_ids(@files[..], 4u64, false, @handoff_allow[..], 2u64, @mutable kept_ids[..]);
-    require_true(h_all.status == |asm|::ASM_OK && h_all.len == 3u64);
-    let h_filt: |asm|::SortedIdsOutcome = |asm|::filter_handoff_source_ids(@files[..], 4u64, true, @handoff_allow[..], 2u64, @mutable kept_ids[..]);
-    require_true(h_filt.status == |asm|::ASM_OK && h_filt.len == 2u64 && kept_ids[0u64] == 10u64 && kept_ids[1u64] == 20u64);
+    let h_all: |stage_assembly|::SortedIdsOutcome = |stage_assembly|::filter_handoff_source_ids(
+        @files[..],
+        4u64,
+        false,
+        @handoff_allow[..],
+        2u64,
+        @mutable kept_ids[..]
+    );
+    require_true(h_all.status == |stage_assembly|::ASM_OK && h_all.len == 3u64);
+    let h_filt: |stage_assembly|::SortedIdsOutcome = |stage_assembly|::filter_handoff_source_ids(
+        @files[..],
+        4u64,
+        true,
+        @handoff_allow[..],
+        2u64,
+        @mutable kept_ids[..]
+    );
+    require_true(h_filt.status == |stage_assembly|::ASM_OK && h_filt.len == 2u64 && kept_ids[0u64] == 10u64 && kept_ids[1u64] == 20u64);
 
     // 3. `extract_build_scope_stage`: missing build entry fails; present retains only Build-scope selected sources.
     let roots: [u64; 3] = [10u64, 20u64, 40u64];
-    let bindings: [|asm|::StageBindingRecord; 3] = [
-        |asm|::StageBindingRecord { reference_source_id: 10u64, target_symbol_id: 1u64 },
-        |asm|::StageBindingRecord { reference_source_id: 20u64, target_symbol_id: 2u64 },
-        |asm|::StageBindingRecord { reference_source_id: 40u64, target_symbol_id: 3u64 }
+    let bindings: [|stage_assembly|::StageBindingRecord; 3] = [
+        |stage_assembly|::StageBindingRecord { reference_source_id: 10u64, target_symbol_id: 1u64 },
+        |stage_assembly|::StageBindingRecord { reference_source_id: 20u64, target_symbol_id: 2u64 },
+        |stage_assembly|::StageBindingRecord { reference_source_id: 40u64, target_symbol_id: 3u64 }
     ];
     mutable out_build_ids: [u64; 4];
     mutable out_roots: [u64; 4];
-    mutable out_bindings: [|asm|::StageBindingRecord; 4];
+    mutable out_bindings: [|stage_assembly|::StageBindingRecord; 4];
 
-    let no_entry: |asm|::BuildScopeExtractOutcome = |asm|::extract_build_scope_stage(
+    let no_entry: |stage_assembly|::BuildScopeExtractOutcome = |stage_assembly|::extract_build_scope_stage(
         false,
         @files[..],
         4u64,
@@ -228,9 +292,9 @@ public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
         @mutable out_roots[..],
         @mutable out_bindings[..]
     );
-    require_true(no_entry.status == |asm|::ASM_ERR_MISSING_BUILD_ENTRY);
+    require_true(no_entry.status == |stage_assembly|::ASM_ERR_MISSING_BUILD_ENTRY);
 
-    let ok_stage: |asm|::BuildScopeExtractOutcome = |asm|::extract_build_scope_stage(
+    let ok_stage: |stage_assembly|::BuildScopeExtractOutcome = |stage_assembly|::extract_build_scope_stage(
         true,
         @files[..],
         4u64,
@@ -242,22 +306,22 @@ public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
         @mutable out_roots[..],
         @mutable out_bindings[..]
     );
-    require_true(ok_stage.status == |asm|::ASM_OK && ok_stage.file_count == 2u64 && ok_stage.root_count == 2u64 && ok_stage.binding_count == 2u64);
+    require_true(ok_stage.status == |stage_assembly|::ASM_OK && ok_stage.file_count == 2u64 && ok_stage.root_count == 2u64 && ok_stage.binding_count == 2u64);
     require_true(out_build_ids[0u64] == 10u64 && out_build_ids[1u64] == 40u64 && out_bindings[1u64].target_symbol_id == 3u64);
 
     // 4. `seed_provider_sources_fixed_point`: transitive chain 10 -> 50 -> 60 reaches fixed point.
-    let rules_ok: [|asm|::ProviderSeedRule; 3] = [
-        |asm|::ProviderSeedRule {
+    let rules_ok: [|stage_assembly|::ProviderSeedRule; 3] = [
+        |stage_assembly|::ProviderSeedRule {
             trigger_source_id: 10u64,
             required_source_id: 50u64,
             resolves: true
         },
-        |asm|::ProviderSeedRule {
+        |stage_assembly|::ProviderSeedRule {
             trigger_source_id: 50u64,
             required_source_id: 60u64,
             resolves: true
         },
-        |asm|::ProviderSeedRule {
+        |stage_assembly|::ProviderSeedRule {
             trigger_source_id: 60u64,
             required_source_id: 50u64,
             resolves: true
@@ -266,14 +330,26 @@ public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
     mutable loaded: [u64; 8];
     loaded[0u64] = 10u64;
     mutable queued: [u64; 8];
-    let p_ok: |asm|::ProviderSeedOutcome = |asm|::seed_provider_sources_fixed_point(@rules_ok[..], 3u64, @mutable loaded[..], 1u64, @mutable queued[..]);
-    require_true(p_ok.status == |asm|::ASM_OK && p_ok.queued_count == 2u64 && queued[0u64] == 50u64 && queued[1u64] == 60u64);
+    let p_ok: |stage_assembly|::ProviderSeedOutcome = |stage_assembly|::seed_provider_sources_fixed_point(
+        @rules_ok[..],
+        3u64,
+        @mutable loaded[..],
+        1u64,
+        @mutable queued[..]
+    );
+    require_true(p_ok.status == |stage_assembly|::ASM_OK && p_ok.queued_count == 2u64 && queued[0u64] == 50u64 && queued[1u64] == 60u64);
 
     // Unresolved provider import refuses closed.
-    let rules_bad: [|asm|::ProviderSeedRule; 1] = [|asm|::ProviderSeedRule { trigger_source_id: 10u64, required_source_id: 99u64, resolves: false }];
+    let rules_bad: [|stage_assembly|::ProviderSeedRule; 1] = [|stage_assembly|::ProviderSeedRule { trigger_source_id: 10u64, required_source_id: 99u64, resolves: false }];
     loaded[0u64] = 10u64;
-    let p_bad: |asm|::ProviderSeedOutcome = |asm|::seed_provider_sources_fixed_point(@rules_bad[..], 1u64, @mutable loaded[..], 1u64, @mutable queued[..]);
-    require_true(p_bad.status == |asm|::ASM_ERR_UNRESOLVED_PROVIDER_IMPORT);
+    let p_bad: |stage_assembly|::ProviderSeedOutcome = |stage_assembly|::seed_provider_sources_fixed_point(
+        @rules_bad[..],
+        1u64,
+        @mutable loaded[..],
+        1u64,
+        @mutable queued[..]
+    );
+    require_true(p_bad.status == |stage_assembly|::ASM_ERR_UNRESOLVED_PROVIDER_IMPORT);
 }
 
 // Mirrors Rust `#19565`: `find_exclusive_captured_mount` (deepest mount vs
@@ -292,31 +368,36 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
     let w_excl_b: PoolWrite = push_str(@mutable pool[..], w_excl_a.next_offset, "/ws/dep/benches");
 
     // 1. Exclusive captured mount: single mount covering `/ws/dep` succeeds.
-    let single_caps: [|inv|::CapturedMountEntry; 1] = [|inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 77u64 }];
-    let m_ok: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @single_caps[..], 1u64, w_dep.span);
-    require_true(m_ok.found && m_ok.tree_id == 77u64 && |inv|::spans_equal(@pool[..], m_ok.mount_root, w_root.span));
+    let single_caps: [|logical_inventory|::CapturedMountEntry; 1] = [|logical_inventory|::CapturedMountEntry { mount_root: w_root.span, tree_id: 77u64 }];
+    let m_ok: |logical_inventory|::ExclusiveMountResult = |logical_inventory|::find_exclusive_captured_mount(@pool[..], @single_caps[..], 1u64, w_dep.span);
+    require_true(m_ok.found && m_ok.tree_id == 77u64 && |logical_inventory|::spans_equal(@pool[..], m_ok.mount_root, w_root.span));
 
     // Negative twin A: physical path outside any capture returns found = false.
-    let m_phys: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @single_caps[..], 1u64, w_phys.span);
+    let m_phys: |logical_inventory|::ExclusiveMountResult = |logical_inventory|::find_exclusive_captured_mount(@pool[..], @single_caps[..], 1u64, w_phys.span);
     require_true(!m_phys.found);
 
     // Negative twin B: nested override mount beneath `/ws/dep` disables exclusive sharing for `/ws/dep`,
     // while querying `/ws/dep/override` itself resolves exclusively to the deeper child mount (tree 88).
-    let nested_caps: [|inv|::CapturedMountEntry; 2] = [
-        |inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 77u64 },
-        |inv|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 88u64 }
+    let nested_caps: [|logical_inventory|::CapturedMountEntry; 2] = [
+        |logical_inventory|::CapturedMountEntry { mount_root: w_root.span, tree_id: 77u64 },
+        |logical_inventory|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 88u64 }
     ];
-    let m_blocked: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @nested_caps[..], 2u64, w_dep.span);
+    let m_blocked: |logical_inventory|::ExclusiveMountResult = |logical_inventory|::find_exclusive_captured_mount(@pool[..], @nested_caps[..], 2u64, w_dep.span);
     require_true(!m_blocked.found);
-    let m_child: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount(@pool[..], @nested_caps[..], 2u64, w_nested.span);
-    require_true(m_child.found && m_child.tree_id == 88u64 && |inv|::spans_equal(@pool[..], m_child.mount_root, w_nested.span));
+    let m_child: |logical_inventory|::ExclusiveMountResult = |logical_inventory|::find_exclusive_captured_mount(
+        @pool[..],
+        @nested_caps[..],
+        2u64,
+        w_nested.span
+    );
+    require_true(m_child.found && m_child.tree_id == 88u64 && |logical_inventory|::spans_equal(@pool[..], m_child.mount_root, w_nested.span));
 
     // 2. Shared logical inventory cache keyed by (root, mount_root, tree_id, excluded_paths).
-    let stored_excl: [|inv|::TextSpan; 2] = [w_excl_a.span, w_excl_b.span];
-    let q_excl_a: [|inv|::TextSpan; 1] = [w_excl_a.span];
-    let q_excl_b: [|inv|::TextSpan; 1] = [w_excl_b.span];
-    mutable entries: [|inv|::SharedLogicalInventoryEntry; 4];
-    let entry0: |inv|::SharedLogicalInventoryEntry = |inv|::SharedLogicalInventoryEntry {
+    let stored_excl: [|logical_inventory|::TextSpan; 2] = [w_excl_a.span, w_excl_b.span];
+    let q_excl_a: [|logical_inventory|::TextSpan; 1] = [w_excl_a.span];
+    let q_excl_b: [|logical_inventory|::TextSpan; 1] = [w_excl_b.span];
+    mutable entries: [|logical_inventory|::SharedLogicalInventoryEntry; 4];
+    let entry0: |logical_inventory|::SharedLogicalInventoryEntry = |logical_inventory|::SharedLogicalInventoryEntry {
         root: w_dep.span,
         mount_root: w_root.span,
         tree_id: 77u64,
@@ -327,7 +408,7 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
         by_name_start: 10u64,
         by_name_len: 3u64
     };
-    let ins0: |inv|::SharedInventoryInsertResult = |inv|::insert_shared_logical_inventory(
+    let shared_inventory_insert_result: |logical_inventory|::SharedInventoryInsertResult = |logical_inventory|::insert_shared_logical_inventory(
         @pool[..],
         @mutable entries[..],
         0u64,
@@ -336,22 +417,22 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
         @q_excl_a[..],
         1u64
     );
-    require_true(ins0.status == |inv|::INV_OK && ins0.entry_index == 0u64 && ins0.entry_count == 1u64);
+    require_true(shared_inventory_insert_result.status == |logical_inventory|::INV_OK && shared_inventory_insert_result.entry_index == 0u64 && shared_inventory_insert_result.entry_count == 1u64);
 
     // Duplicate insert returns existing index without growing entry_count.
-    let ins_dup: |inv|::SharedInventoryInsertResult = |inv|::insert_shared_logical_inventory(
+    let ins_dup: |logical_inventory|::SharedInventoryInsertResult = |logical_inventory|::insert_shared_logical_inventory(
         @pool[..],
         @mutable entries[..],
-        ins0.entry_count,
+        shared_inventory_insert_result.entry_count,
         @stored_excl[..],
         entry0,
         @q_excl_a[..],
         1u64
     );
-    require_true(ins_dup.status == |inv|::INV_OK && ins_dup.entry_index == 0u64 && ins_dup.entry_count == 1u64);
+    require_true(ins_dup.status == |logical_inventory|::INV_OK && ins_dup.entry_index == 0u64 && ins_dup.entry_count == 1u64);
 
     // Positive lookup hit for sibling filesystem sharing the same exclusive mount & excluded list.
-    let hit: |inv|::LookupIndexResult = |inv|::lookup_shared_logical_inventory(
+    let hit: |logical_inventory|::LookupIndexResult = |logical_inventory|::lookup_shared_logical_inventory(
         @pool[..],
         @entries[..],
         ins_dup.entry_count,
@@ -365,7 +446,7 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
     require_true(hit.found && hit.index == 0u64);
 
     // Negative twin A: different tree_id misses.
-    let miss_tree: |inv|::LookupIndexResult = |inv|::lookup_shared_logical_inventory(
+    let miss_tree: |logical_inventory|::LookupIndexResult = |logical_inventory|::lookup_shared_logical_inventory(
         @pool[..],
         @entries[..],
         ins_dup.entry_count,
@@ -379,7 +460,7 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
     require_true(!miss_tree.found);
 
     // Negative twin B: different excluded_paths misses.
-    let miss_excl: |inv|::LookupIndexResult = |inv|::lookup_shared_logical_inventory(
+    let miss_excl: |logical_inventory|::LookupIndexResult = |logical_inventory|::lookup_shared_logical_inventory(
         @pool[..],
         @entries[..],
         ins_dup.entry_count,
@@ -393,10 +474,10 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
     require_true(!miss_excl.found);
 
     // 3. Generalized retained parse deferral (user and toolchain parses alike).
-    require_true(|inv|::can_defer_retained_parse(true, true, true));
-    require_true(!|inv|::can_defer_retained_parse(false, true, true));
-    require_true(!|inv|::can_defer_retained_parse(true, false, true));
-    require_true(!|inv|::can_defer_retained_parse(true, true, false));
+    require_true(|logical_inventory|::can_defer_retained_parse(true, true, true));
+    require_true(!|logical_inventory|::can_defer_retained_parse(false, true, true));
+    require_true(!|logical_inventory|::can_defer_retained_parse(true, false, true));
+    require_true(!|logical_inventory|::can_defer_retained_parse(true, true, false));
 }
 
 // Mirrors Rust `#19965`: `exclusive_captured_mount_excluding` ignores nested
@@ -414,32 +495,39 @@ public machine test_exclusive_captured_mount_excluding_nested_submounts()
     let w_other: PoolWrite = push_str(@mutable pool[..], w_sub.next_offset, "/workspace/other");
     let w_partial: PoolWrite = push_str(@mutable pool[..], w_other.next_offset, "/workspace/nest");
 
-    let caps: [|inv|::CapturedMountEntry; 2] = [
-        |inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 10u64 },
-        |inv|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 20u64 }
+    let caps: [|logical_inventory|::CapturedMountEntry; 2] = [
+        |logical_inventory|::CapturedMountEntry { mount_root: w_root.span, tree_id: 10u64 },
+        |logical_inventory|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 20u64 }
     ];
 
     // Negative twins: empty exclusion, unrelated path, or non-boundary prefix do not exclude `/workspace/nested`.
-    require_true(!|inv|::find_exclusive_captured_mount(@pool[..], @caps[..], 2u64, w_root.span).found);
-    let excl_other: [|inv|::TextSpan; 1] = [w_other.span];
-    require_true(!|inv|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_other[..], 1u64).found);
-    let excl_partial: [|inv|::TextSpan; 1] = [w_partial.span];
-    require_true(!|inv|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_partial[..], 1u64).found);
+    require_true(!|logical_inventory|::find_exclusive_captured_mount(@pool[..], @caps[..], 2u64, w_root.span).found);
+    let excl_other: [|logical_inventory|::TextSpan; 1] = [w_other.span];
+    require_true(!|logical_inventory|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_other[..], 1u64).found);
+    let excl_partial: [|logical_inventory|::TextSpan; 1] = [w_partial.span];
+    require_true(!|logical_inventory|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_partial[..], 1u64).found);
 
     // Positive twin: excluding `/workspace/nested` yields the parent's sole captured mount.
-    let excl_nested: [|inv|::TextSpan; 1] = [w_nested.span];
-    let ok_exact: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount_excluding(@pool[..], @caps[..], 2u64, w_root.span, @excl_nested[..], 1u64);
-    require_true(ok_exact.found && ok_exact.tree_id == 10u64 && |inv|::spans_equal(@pool[..], ok_exact.mount_root, w_root.span));
+    let excl_nested: [|logical_inventory|::TextSpan; 1] = [w_nested.span];
+    let ok_exact: |logical_inventory|::ExclusiveMountResult = |logical_inventory|::find_exclusive_captured_mount_excluding(
+        @pool[..],
+        @caps[..],
+        2u64,
+        w_root.span,
+        @excl_nested[..],
+        1u64
+    );
+    require_true(ok_exact.found && ok_exact.tree_id == 10u64 && |logical_inventory|::spans_equal(@pool[..], ok_exact.mount_root, w_root.span));
 
     // Two nested sub-mounts: excluding only one still refuses; excluding an ancestor directory covers deep child.
-    let three_caps: [|inv|::CapturedMountEntry; 3] = [
-        |inv|::CapturedMountEntry { mount_root: w_root.span, tree_id: 10u64 },
-        |inv|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 20u64 },
-        |inv|::CapturedMountEntry { mount_root: w_deep.span, tree_id: 30u64 }
+    let three_caps: [|logical_inventory|::CapturedMountEntry; 3] = [
+        |logical_inventory|::CapturedMountEntry { mount_root: w_root.span, tree_id: 10u64 },
+        |logical_inventory|::CapturedMountEntry { mount_root: w_nested.span, tree_id: 20u64 },
+        |logical_inventory|::CapturedMountEntry { mount_root: w_deep.span, tree_id: 30u64 }
     ];
-    require_true(!|inv|::find_exclusive_captured_mount_excluding(@pool[..], @three_caps[..], 3u64, w_root.span, @excl_nested[..], 1u64).found);
-    let excl_both: [|inv|::TextSpan; 2] = [w_nested.span, w_sub.span];
-    let ok_both: |inv|::ExclusiveMountResult = |inv|::find_exclusive_captured_mount_excluding(
+    require_true(!|logical_inventory|::find_exclusive_captured_mount_excluding(@pool[..], @three_caps[..], 3u64, w_root.span, @excl_nested[..], 1u64).found);
+    let excl_both: [|logical_inventory|::TextSpan; 2] = [w_nested.span, w_sub.span];
+    let ok_both: |logical_inventory|::ExclusiveMountResult = |logical_inventory|::find_exclusive_captured_mount_excluding(
         @pool[..],
         @three_caps[..],
         3u64,
@@ -447,11 +535,11 @@ public machine test_exclusive_captured_mount_excluding_nested_submounts()
         @excl_both[..],
         2u64
     );
-    require_true(ok_both.found && ok_both.tree_id == 10u64 && |inv|::spans_equal(@pool[..], ok_both.mount_root, w_root.span));
+    require_true(ok_both.found && ok_both.tree_id == 10u64 && |logical_inventory|::spans_equal(@pool[..], ok_both.mount_root, w_root.span));
 }
 
 data PoolWrite [copy] {
-    span: |inv|::TextSpan;
+    span: |logical_inventory|::TextSpan;
     next_offset: u64;
 }
 
@@ -466,13 +554,13 @@ machine push_str(
     let count: u64 = source.length;
     let outcome: PoolWrite = match count <= pool.length - offset {
         false -> PoolWrite {
-                span: |inv|::TextSpan { offset: offset, len: 0u64 },
+                span: |logical_inventory|::TextSpan { offset: offset, len: 0u64 },
                 next_offset: offset
             },
         true -> {
             copy(pool, offset, source, count, 0u64);
             PoolWrite {
-                span: |inv|::TextSpan { offset: offset, len: count },
+                span: |logical_inventory|::TextSpan { offset: offset, len: count },
                 next_offset: offset + count
             }
         }
@@ -507,15 +595,15 @@ public machine test_wired_logical_inventory_and_assembly_entrypoints()
     crashes? Trap
 {
     let pool: [u8; 4] = [97u8, 98u8, 97u8, 98u8];
-    let s1: |inv|::TextSpan = |inv|::TextSpan { offset: 0u64, len: 2u64 };
-    let s2: |inv|::TextSpan = |inv|::TextSpan { offset: 2u64, len: 2u64 };
-    let s3: |inv|::TextSpan = |inv|::TextSpan { offset: 1u64, len: 2u64 };
-    require_true(|entrypoints|::spans_equal(@pool[..], s1, s2));
-    require_true(!|entrypoints|::spans_equal(@pool[..], s1, s3));
+    let text_span: |logical_inventory|::TextSpan = |logical_inventory|::TextSpan { offset: 0u64, len: 2u64 };
+    let text_span_2: |logical_inventory|::TextSpan = |logical_inventory|::TextSpan { offset: 2u64, len: 2u64 };
+    let text_span_3: |logical_inventory|::TextSpan = |logical_inventory|::TextSpan { offset: 1u64, len: 2u64 };
+    require_true(|entrypoints|::spans_equal(@pool[..], text_span, text_span_2));
+    require_true(!|entrypoints|::spans_equal(@pool[..], text_span, text_span_3));
 
     let rows: [u64; 3] = [10u64, 20u64, 30u64];
-    let hit: |asm|::SortedSearchU64 = |entrypoints|::search_sorted_u64(@rows[..], 3u64, 20u64);
-    let miss: |asm|::SortedSearchU64 = |entrypoints|::search_sorted_u64(@rows[..], 3u64, 25u64);
+    let hit: |stage_assembly|::SortedSearchU64 = |entrypoints|::search_sorted_u64(@rows[..], 3u64, 20u64);
+    let miss: |stage_assembly|::SortedSearchU64 = |entrypoints|::search_sorted_u64(@rows[..], 3u64, 25u64);
     require_true(hit.found && hit.index == 1u64);
     require_true(!miss.found);
 }

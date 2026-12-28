@@ -2,19 +2,19 @@
 // Mirrors `tools/xtask/src/rust_producer_omission.rs`.
 
 use foundation/bytes.omg;
-use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/filesystem_helpers.omg;
 use foundation/json.omg;
 use foundation/platform.omg as host_platform;
 use foundation/repository.omg;
-use foundation/string_list.omg as slist;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use foundation/string_list.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg;
-use {system}/filesystem/filesystem_host.omg as fs_paths;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -25,12 +25,12 @@ data LineSplit [copy] {
 }
 
 data OmissionWorkspace [linear] {
-    finding_checks: |slist|::DynamicStringList;
-    finding_members: |slist|::DynamicStringList;
-    finding_details: |slist|::DynamicStringList;
+    finding_checks: |string_list|::DynamicStringList;
+    finding_members: |string_list|::DynamicStringList;
+    finding_details: |string_list|::DynamicStringList;
     finding_overflow: bool8;
-    canon_manifests: |slist|::DynamicStringList;
-    canon_steps: |slist|::DynamicStringList;
+    canon_manifests: |string_list|::DynamicStringList;
+    canon_steps: |string_list|::DynamicStringList;
     root_path: |bytes|::DynamicBytes;
     member_count: u64;
     step_count: u64;
@@ -53,54 +53,55 @@ data AuditRunOutcome {
 
 data SplitTokensOutcome {
     ok: bool8;
-    tokens: |slist|::DynamicStringList;
+    tokens: |string_list|::DynamicStringList;
 }
 
 machine workspace_allocate(
 ) -> WorkspaceCreateOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
-    let outcome: WorkspaceCreateOutcome = match |slist|::list_allocate() {
-        |slist|::StringListCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
-        |slist|::StringListCreateOutcome::Ok { list as checks } ->
-            match |slist|::list_allocate() {
-                |slist|::StringListCreateOutcome::Failed -> {
-                    |slist|::list_release(move checks);
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceCreateOutcome = match |string_list|::list_allocate() {
+        |string_list|::StringListCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
+        |string_list|::StringListCreateOutcome::Ok { list as checks } ->
+            match |string_list|::list_allocate() {
+                |string_list|::StringListCreateOutcome::Failed -> {
+                    |string_list|::list_release(move checks);
                     WorkspaceCreateOutcome::Failed
                 },
-                |slist|::StringListCreateOutcome::Ok { list as members } ->
-                    match |slist|::list_allocate() {
-                        |slist|::StringListCreateOutcome::Failed -> {
-                            |slist|::list_release(move members);
-                            |slist|::list_release(move checks);
+                |string_list|::StringListCreateOutcome::Ok { list as members } ->
+                    match |string_list|::list_allocate() {
+                        |string_list|::StringListCreateOutcome::Failed -> {
+                            |string_list|::list_release(move members);
+                            |string_list|::list_release(move checks);
                             WorkspaceCreateOutcome::Failed
                         },
-                        |slist|::StringListCreateOutcome::Ok { list as details } ->
-                            match |slist|::list_allocate() {
-                                |slist|::StringListCreateOutcome::Failed -> {
-                                    |slist|::list_release(move details);
-                                    |slist|::list_release(move members);
-                                    |slist|::list_release(move checks);
+                        |string_list|::StringListCreateOutcome::Ok { list as details } ->
+                            match |string_list|::list_allocate() {
+                                |string_list|::StringListCreateOutcome::Failed -> {
+                                    |string_list|::list_release(move details);
+                                    |string_list|::list_release(move members);
+                                    |string_list|::list_release(move checks);
                                     WorkspaceCreateOutcome::Failed
                                 },
-                                |slist|::StringListCreateOutcome::Ok { list as manifests } ->
-                                    match |slist|::list_allocate() {
-                                        |slist|::StringListCreateOutcome::Failed -> {
-                                            |slist|::list_release(move manifests);
-                                            |slist|::list_release(move details);
-                                            |slist|::list_release(move members);
-                                            |slist|::list_release(move checks);
+                                |string_list|::StringListCreateOutcome::Ok { list as manifests } ->
+                                    match |string_list|::list_allocate() {
+                                        |string_list|::StringListCreateOutcome::Failed -> {
+                                            |string_list|::list_release(move manifests);
+                                            |string_list|::list_release(move details);
+                                            |string_list|::list_release(move members);
+                                            |string_list|::list_release(move checks);
                                             WorkspaceCreateOutcome::Failed
                                         },
-                                        |slist|::StringListCreateOutcome::Ok { list as steps } ->
+                                        |string_list|::StringListCreateOutcome::Ok { list as steps } ->
                                             match |bytes|::buffer_allocate(4096) {
                                                 |bytes|::BufferCreateOutcome::Failed -> {
-                                                    |slist|::list_release(move steps);
-                                                    |slist|::list_release(move manifests);
-                                                    |slist|::list_release(move details);
-                                                    |slist|::list_release(move members);
-                                                    |slist|::list_release(move checks);
+                                                    |string_list|::list_release(move steps);
+                                                    |string_list|::list_release(move manifests);
+                                                    |string_list|::list_release(move details);
+                                                    |string_list|::list_release(move members);
+                                                    |string_list|::list_release(move checks);
                                                     WorkspaceCreateOutcome::Failed
                                                 },
                                                 |bytes|::BufferCreateOutcome::Ok { buffer as root } ->
@@ -131,7 +132,8 @@ machine workspace_release(
 )
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let OmissionWorkspace {
         finding_checks,
         finding_members,
@@ -143,18 +145,19 @@ machine workspace_release(
         member_count as _,
         step_count as _
     } = move workspace;
-    |slist|::list_release(move finding_checks);
-    |slist|::list_release(move finding_members);
-    |slist|::list_release(move finding_details);
-    |slist|::list_release(move canon_manifests);
-    |slist|::list_release(move canon_steps);
+    |string_list|::list_release(move finding_checks);
+    |string_list|::list_release(move finding_members);
+    |string_list|::list_release(move finding_details);
+    |string_list|::list_release(move canon_manifests);
+    |string_list|::list_release(move canon_steps);
     |bytes|::buffer_release(move root_path);
 }
 
 public machine is_closure_header(
     line: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match |bytes|::find_subslice_from(line, "SourceClosureV", 0) {
         |bytes|::FindOutcome::NotFound -> false,
         |bytes|::FindOutcome::Found { index } ->
@@ -176,7 +179,8 @@ public machine is_closure_header(
     ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0 {
             false -> true,
             true -> {
@@ -197,7 +201,8 @@ public machine is_closure_header(
     ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
@@ -213,7 +218,8 @@ public machine is_closure_header(
 machine all_ascii(
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(bytes, 0, bytes.length)
 
     machine scan(
@@ -223,7 +229,8 @@ machine all_ascii(
     ) -> bool8
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
@@ -246,7 +253,8 @@ machine next_line(
         && result.line_end <= text.length
         && result.next_offset >= result.line_end
         && result.next_offset <= text.length
-    reaches none {
+    reaches none
+{
     let end: u64 = find_eol(text, offset);
     let next: u64 = match end < text.length {
         false -> end,
@@ -265,7 +273,8 @@ machine next_line(
         requires position <= text.length
         ensures result >= position && result <= text.length
         reaches none
-        terminates by text.length - position {
+        terminates by text.length - position
+    {
         let outcome: u64 = match position < text.length {
             false -> position,
             true ->
@@ -287,7 +296,8 @@ machine record_finding(
 ) -> OmissionWorkspace
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let OmissionWorkspace {
         finding_checks,
         finding_members,
@@ -360,33 +370,33 @@ machine record_finding(
                                 },
                                 |bytes|::BufferAppendOutcome::Ok { buffer as detail_ready } -> {
                                     let detail_slice: @[u8] = |bytes|::buffer_slice(@detail_ready);
-                                    let push_c: |slist|::StringListAppendOutcome = |slist|::list_push(move finding_checks, check);
-                                    let push_m: |slist|::StringListAppendOutcome = |slist|::list_push(move finding_members, member);
-                                    let push_d: |slist|::StringListAppendOutcome = |slist|::list_push(move finding_details, detail_slice);
+                                    let push_c: |string_list|::StringListAppendOutcome = |string_list|::list_push(move finding_checks, check);
+                                    let push_m: |string_list|::StringListAppendOutcome = |string_list|::list_push(move finding_members, member);
+                                    let push_d: |string_list|::StringListAppendOutcome = |string_list|::list_push(move finding_details, detail_slice);
                                     |bytes|::buffer_release(move detail_ready);
                                     mutable check_pushed: bool8 = false;
-                                    let next_checks: |slist|::DynamicStringList = match push_c {
-                                        |slist|::StringListAppendOutcome::Ok { list as updated } -> {
+                                    let next_checks: |string_list|::DynamicStringList = match push_c {
+                                        |string_list|::StringListAppendOutcome::Ok { list as updated } -> {
                                             check_pushed = true;
                                             updated
                                         },
-                                        |slist|::StringListAppendOutcome::Failed { list as failed } -> failed
+                                        |string_list|::StringListAppendOutcome::Failed { list as failed } -> failed
                                     };
                                     mutable member_pushed: bool8 = false;
-                                    let next_members: |slist|::DynamicStringList = match push_m {
-                                        |slist|::StringListAppendOutcome::Ok { list as updated } -> {
+                                    let next_members: |string_list|::DynamicStringList = match push_m {
+                                        |string_list|::StringListAppendOutcome::Ok { list as updated } -> {
                                             member_pushed = true;
                                             updated
                                         },
-                                        |slist|::StringListAppendOutcome::Failed { list as failed } -> failed
+                                        |string_list|::StringListAppendOutcome::Failed { list as failed } -> failed
                                     };
                                     mutable detail_pushed: bool8 = false;
-                                    let next_details: |slist|::DynamicStringList = match push_d {
-                                        |slist|::StringListAppendOutcome::Ok { list as updated } -> {
+                                    let next_details: |string_list|::DynamicStringList = match push_d {
+                                        |string_list|::StringListAppendOutcome::Ok { list as updated } -> {
                                             detail_pushed = true;
                                             updated
                                         },
-                                        |slist|::StringListAppendOutcome::Failed { list as failed } -> failed
+                                        |string_list|::StringListAppendOutcome::Failed { list as failed } -> failed
                                     };
                                     OmissionWorkspace {
                                         finding_checks: move next_checks,
@@ -413,7 +423,8 @@ machine record_canon_manifest(
 ) -> WorkspaceStepOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let OmissionWorkspace {
         finding_checks,
         finding_members,
@@ -425,8 +436,8 @@ machine record_canon_manifest(
         member_count,
         step_count
     } = move workspace;
-    let outcome: WorkspaceStepOutcome = match |slist|::list_push(move canon_manifests, path) {
-        |slist|::StringListAppendOutcome::Failed { list as failed_manifests } ->
+    let outcome: WorkspaceStepOutcome = match |string_list|::list_push(move canon_manifests, path) {
+        |string_list|::StringListAppendOutcome::Failed { list as failed_manifests } ->
             WorkspaceStepOutcome {
                 ok: false,
                 workspace: OmissionWorkspace {
@@ -441,7 +452,7 @@ machine record_canon_manifest(
                     step_count: step_count
                 }
             },
-        |slist|::StringListAppendOutcome::Ok { list as next_manifests } ->
+        |string_list|::StringListAppendOutcome::Ok { list as next_manifests } ->
             WorkspaceStepOutcome {
                 ok: true,
                 workspace: OmissionWorkspace {
@@ -466,7 +477,8 @@ machine record_canon_step(
 ) -> WorkspaceStepOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let OmissionWorkspace {
         finding_checks,
         finding_members,
@@ -478,8 +490,8 @@ machine record_canon_step(
         member_count,
         step_count
     } = move workspace;
-    let outcome: WorkspaceStepOutcome = match |slist|::list_push(move canon_steps, path) {
-        |slist|::StringListAppendOutcome::Failed { list as failed_steps } ->
+    let outcome: WorkspaceStepOutcome = match |string_list|::list_push(move canon_steps, path) {
+        |string_list|::StringListAppendOutcome::Failed { list as failed_steps } ->
             WorkspaceStepOutcome {
                 ok: false,
                 workspace: OmissionWorkspace {
@@ -494,7 +506,7 @@ machine record_canon_step(
                     step_count: step_count
                 }
             },
-        |slist|::StringListAppendOutcome::Ok { list as next_steps } ->
+        |string_list|::StringListAppendOutcome::Ok { list as next_steps } ->
             WorkspaceStepOutcome {
                 ok: true,
                 workspace: OmissionWorkspace {
@@ -516,7 +528,8 @@ machine record_canon_step(
 machine is_bad_member_spelling(
     spelling: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match spelling.length == 0 {
         true -> true,
         false -> has_bad_bytes(spelling, 0, spelling.length) || has_bad_component(spelling, 0, spelling.length)
@@ -530,7 +543,8 @@ machine is_bad_member_spelling(
     ) -> bool8
         requires remaining <= spelling.length && index == spelling.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0 {
             false -> false,
             true -> {
@@ -551,7 +565,8 @@ machine is_bad_member_spelling(
     ) -> bool8
         requires start <= limit && limit == spelling.length
         reaches none
-        terminates by limit - start {
+        terminates by limit - start
+    {
         let outcome: bool8 = match start < limit {
             false -> spelling.length == 0 || spelling[spelling.length - 1] == 47,
             true -> {
@@ -582,7 +597,8 @@ machine is_bad_member_spelling(
 machine check_rust_producer_tree_component(
     path: @[u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     // Returns: 0 = none, 1 = source-rust, 2 = omega-rust-v2, 3 = omega-rust.
     scan(path, 0, path.length)
 
@@ -593,7 +609,8 @@ machine check_rust_producer_tree_component(
     ) -> u8
         requires start <= limit && limit == path.length
         reaches none
-        terminates by limit - start {
+        terminates by limit - start
+    {
         let outcome: u8 = match start < limit {
             false -> 0,
             true -> {
@@ -632,7 +649,8 @@ machine check_rust_producer_tree_component(
         requires position <= limit && limit <= path.length
         ensures result >= position && result <= limit
         reaches none
-        terminates by limit - position {
+        terminates by limit - position
+    {
         let outcome: u64 = match position < limit {
             false -> position,
             true ->
@@ -649,7 +667,8 @@ machine strip_root_prefix<'a>(
     root: @[u8],
     resolved: @'a [u8]
 ) -> |bytes|::FindOutcome
-    reaches none {
+    reaches none
+{
     // Returns `Found { index: offset }` inside `resolved` if `resolved` starts with `root` at a separator boundary.
     let clean_root: @[u8] = match root.length > 0 && |bytes|::is_path_separator(root[root.length - 1]) {
         true -> @root[0..(root.length - 1)],
@@ -681,7 +700,8 @@ machine strip_root_prefix<'a>(
     ) -> bool8
         requires left.length == right.length && remaining <= left.length && index == left.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0 {
             false -> true,
             true -> {
@@ -701,7 +721,7 @@ machine strip_root_prefix<'a>(
 data ShlexStateOutcome {
     ok: bool8;
     oom: bool8;
-    tokens: |slist|::DynamicStringList;
+    tokens: |string_list|::DynamicStringList;
     token_buffer: |bytes|::DynamicBytes;
 }
 
@@ -715,19 +735,20 @@ data WordScanOutcome {
 data StepLinesOutcome {
     ok: bool8;
     workspace: OmissionWorkspace;
-    tokens: |slist|::DynamicStringList;
+    tokens: |string_list|::DynamicStringList;
 }
 
 machine split_shell_tokens(
     line: @[u8],
-    tokens: |slist|::DynamicStringList
+    tokens: |string_list|::DynamicStringList
 ) -> SplitTokensOutcome
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
-    mutable cleared_tokens: |slist|::DynamicStringList = move tokens;
-    |slist|::list_clear(@mutable cleared_tokens);
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable cleared_tokens: |string_list|::DynamicStringList = move tokens;
+    |string_list|::list_clear(@mutable cleared_tokens);
     let outcome: SplitTokensOutcome = match |bytes|::buffer_allocate(1024) {
         |bytes|::BufferCreateOutcome::Failed -> SplitTokensOutcome { ok: false, tokens: move cleared_tokens },
         |bytes|::BufferCreateOutcome::Ok { buffer as token_buffer } -> {
@@ -750,8 +771,8 @@ machine split_shell_tokens(
                             SplitTokensOutcome { ok: true, tokens: move scanned_tokens }
                         },
                         false -> {
-                            mutable fallback_tokens: |slist|::DynamicStringList = move scanned_tokens;
-                            |slist|::list_clear(@mutable fallback_tokens);
+                            mutable fallback_tokens: |string_list|::DynamicStringList = move scanned_tokens;
+                            |string_list|::list_clear(@mutable fallback_tokens);
                             let ws_res: SplitTokensOutcome = whitespace_scan(line, 0u64, move fallback_tokens, move reused_buffer);
                             ws_res
                         }
@@ -762,32 +783,34 @@ machine split_shell_tokens(
     outcome
 
     machine push_current_token(
-        tokens: |slist|::DynamicStringList,
+        tokens: |string_list|::DynamicStringList,
         token_buffer: |bytes|::DynamicBytes
     ) -> SplitTokensOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let tok_slice: @[u8] = |bytes|::buffer_slice(@token_buffer);
-        let pushed: |slist|::StringListAppendOutcome = |slist|::list_push(move tokens, tok_slice);
+        let pushed: |string_list|::StringListAppendOutcome = |string_list|::list_push(move tokens, tok_slice);
         |bytes|::buffer_release(move token_buffer);
         transition pushed {
-            |slist|::StringListAppendOutcome::Failed { list as failed } -> SplitTokensOutcome { ok: false, tokens: move failed },
-            |slist|::StringListAppendOutcome::Ok { list as ready } -> SplitTokensOutcome { ok: true, tokens: move ready }
+            |string_list|::StringListAppendOutcome::Failed { list as failed } -> SplitTokensOutcome { ok: false, tokens: move failed },
+            |string_list|::StringListAppendOutcome::Ok { list as ready } -> SplitTokensOutcome { ok: true, tokens: move ready }
         }
     }
 
     machine shlex_scan(
         line: @[u8],
         position: u64,
-        tokens: |slist|::DynamicStringList,
+        tokens: |string_list|::DynamicStringList,
         token_buffer: |bytes|::DynamicBytes,
         in_token: bool8
     ) -> ShlexStateOutcome
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: ShlexStateOutcome = match position < line.length {
             false -> ShlexStateOutcome {
                     ok: true,
@@ -821,15 +844,15 @@ machine split_shell_tokens(
                                         },
                                     false -> {
                                         let tok_slice: @[u8] = |bytes|::buffer_slice(@filled_tok);
-                                        match |slist|::list_push(move tokens, tok_slice) {
-                                            |slist|::StringListAppendOutcome::Failed { list as failed_tokens } ->
+                                        match |string_list|::list_push(move tokens, tok_slice) {
+                                            |string_list|::StringListAppendOutcome::Failed { list as failed_tokens } ->
                                                 ShlexStateOutcome {
                                                     ok: false,
                                                     oom: true,
                                                     tokens: move failed_tokens,
                                                     token_buffer: move filled_tok
                                                 },
-                                            |slist|::StringListAppendOutcome::Ok { list as next_tokens } ->
+                                            |string_list|::StringListAppendOutcome::Ok { list as next_tokens } ->
                                                 shlex_scan(line, next_pos, move next_tokens, move filled_tok, false)
                                         }
                                     }
@@ -850,7 +873,8 @@ machine split_shell_tokens(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: WordScanOutcome = match position < line.length {
             false -> WordScanOutcome {
                     next_pos: position,
@@ -930,7 +954,8 @@ machine split_shell_tokens(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by line.length - position {
+        terminates by line.length - position
+    {
         let outcome: WordScanOutcome = match position < line.length {
             false -> WordScanOutcome {
                     next_pos: position,
@@ -973,7 +998,8 @@ machine split_shell_tokens(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by line.length - position {
+        terminates by line.length - position
+    {
         let outcome: WordScanOutcome = match position < line.length {
             false -> WordScanOutcome {
                     next_pos: position,
@@ -1047,13 +1073,14 @@ machine split_shell_tokens(
     machine whitespace_scan(
         line: @[u8],
         position: u64,
-        tokens: |slist|::DynamicStringList,
+        tokens: |string_list|::DynamicStringList,
         token_buffer: |bytes|::DynamicBytes
     ) -> SplitTokensOutcome
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: SplitTokensOutcome = match position < line.length {
             false -> {
                 |bytes|::buffer_release(move token_buffer);
@@ -1064,12 +1091,13 @@ machine split_shell_tokens(
                     true -> whitespace_scan(line, position + 1u64, move tokens, move token_buffer),
                     false -> {
                         let word_end: u64 = find_ws_end(line, position);
-                        match |slist|::list_push(move tokens, @line[position..word_end]) {
-                            |slist|::StringListAppendOutcome::Failed { list as failed } -> {
+                        match |string_list|::list_push(move tokens, @line[position..word_end]) {
+                            |string_list|::StringListAppendOutcome::Failed { list as failed } -> {
                                 |bytes|::buffer_release(move token_buffer);
                                 SplitTokensOutcome { ok: false, tokens: move failed }
                             },
-                            |slist|::StringListAppendOutcome::Ok { list as next_tokens } -> whitespace_scan(line, word_end, move next_tokens, move token_buffer)
+                            |string_list|::StringListAppendOutcome::Ok { list as next_tokens } ->
+                                whitespace_scan(line, word_end, move next_tokens, move token_buffer)
                         }
                     }
                 }
@@ -1084,7 +1112,8 @@ machine split_shell_tokens(
         requires position <= line.length
         ensures result >= position && result <= line.length
         reaches none
-        terminates by line.length - position {
+        terminates by line.length - position
+    {
         let outcome: u64 = match position < line.length {
             false -> position,
             true ->
@@ -1100,7 +1129,8 @@ machine split_shell_tokens(
 machine is_rust_tool_name(
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |bytes|::slice_equal(name, "cargo") || |bytes|::slice_equal(name, "rustc") || |bytes|::slice_equal(name, "rustup") || |bytes|::slice_equal(name, "mbx")
         || |bytes|::slice_equal(name, "nextest") || |bytes|::slice_equal(name, "cargo-nextest")
 }
@@ -1108,7 +1138,8 @@ machine is_rust_tool_name(
 machine contains_rust_producer_tree(
     token: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let has_source_rust: bool8 = match |bytes|::find_subslice_from(token, "source-rust", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
@@ -1127,7 +1158,8 @@ machine contains_rust_producer_tree(
 machine is_checkout_derived_token(
     token: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let has_manifest_dir: bool8 = match |bytes|::find_subslice_from(token, "CARGO_MANIFEST_DIR", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
@@ -1154,44 +1186,46 @@ data MemberExtractOutcome<'a> {
 
 data OmissionParseOutcome {
     ok: bool8;
-    manifest_paths: |slist|::DynamicStringList;
-    step_paths: |slist|::DynamicStringList;
+    manifest_paths: |string_list|::DynamicStringList;
+    step_paths: |string_list|::DynamicStringList;
 }
 
 public machine run_cli(
-    arguments: @|slist|::DynamicStringList,
+    arguments: @|string_list|::DynamicStringList,
     arg_start: u64
 ) -> i32
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     blocks? run_cli_from_dir(".", arguments, arg_start)
 }
 
 public machine run_cli_from_dir(
     start_directory: @[u8],
-    arguments: @|slist|::DynamicStringList,
+    arguments: @|string_list|::DynamicStringList,
     arg_start: u64
 ) -> i32
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let init_manifests: |slist|::DynamicStringList = match |slist|::list_allocate() {
-        |slist|::StringListCreateOutcome::Failed -> {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let init_manifests: |string_list|::DynamicStringList = match |string_list|::list_allocate() {
+        |string_list|::StringListCreateOutcome::Failed -> {
             crash Trap;
         },
-        |slist|::StringListCreateOutcome::Ok { list as allocated_manifests } -> allocated_manifests
+        |string_list|::StringListCreateOutcome::Ok { list as allocated_manifests } -> allocated_manifests
     };
-    let init_steps: |slist|::DynamicStringList = match |slist|::list_allocate() {
-        |slist|::StringListCreateOutcome::Failed -> {
-            |slist|::list_release(move init_manifests);
+    let init_steps: |string_list|::DynamicStringList = match |string_list|::list_allocate() {
+        |string_list|::StringListCreateOutcome::Failed -> {
+            |string_list|::list_release(move init_manifests);
             crash Trap;
         },
-        |slist|::StringListCreateOutcome::Ok { list as allocated_steps } -> allocated_steps
+        |string_list|::StringListCreateOutcome::Ok { list as allocated_steps } -> allocated_steps
     };
     mutable root_arg_position: u64 = 0;
     mutable has_root: bool8 = false;
@@ -1232,16 +1266,24 @@ public machine run_cli_from_dir(
                 false ->
                     match has_root && root_arg_position < arguments.count {
                         true -> {
-                            let list_full_text_1: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                            let list_item_span_1: |slist|::StringSpanRange = |slist|::list_span(arguments, root_arg_position, list_full_text_1.length);
-                            let list_item_view_1: @[u8] = @list_full_text_1[list_item_span_1.start..list_item_span_1.end];
-                            let root_arg: @[u8] = list_item_view_1;
+                            let root_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
+                            let root_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
+                                arguments,
+                                root_arg_position,
+                                root_argument_list_bytes.length
+                            );
+                            let root_argument_view: @[u8] = @root_argument_list_bytes[root_argument_bounds.start..root_argument_bounds.end];
+                            let root_arg: @[u8] = root_argument_view;
                             match has_record && record_arg_position < arguments.count {
                                 true -> {
-                                    let list_full_text_2: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                                    let list_item_span_2: |slist|::StringSpanRange = |slist|::list_span(arguments, record_arg_position, list_full_text_2.length);
-                                    let list_item_view_2: @[u8] = @list_full_text_2[list_item_span_2.start..list_item_span_2.end];
-                                    blocks? execute_audit(@manifest_paths, @step_paths, start_directory, root_arg, list_item_view_2, expected_omitted)
+                                    let record_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
+                                    let record_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
+                                        arguments,
+                                        record_arg_position,
+                                        record_argument_list_bytes.length
+                                    );
+                                    let record_argument_view: @[u8] = @record_argument_list_bytes[record_argument_bounds.start..record_argument_bounds.end];
+                                    blocks? execute_audit(@manifest_paths, @step_paths, start_directory, root_arg, record_argument_view, expected_omitted)
                                 },
                                 false -> blocks? execute_audit(@manifest_paths, @step_paths, start_directory, root_arg, "", expected_omitted)
                             }
@@ -1249,35 +1291,40 @@ public machine run_cli_from_dir(
                         false ->
                             match has_record && record_arg_position < arguments.count {
                                 true -> {
-                                    let list_full_text_3: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                                    let list_item_span_3: |slist|::StringSpanRange = |slist|::list_span(arguments, record_arg_position, list_full_text_3.length);
-                                    let list_item_view_3: @[u8] = @list_full_text_3[list_item_span_3.start..list_item_span_3.end];
-                                    blocks? execute_audit(@manifest_paths, @step_paths, start_directory, "", list_item_view_3, expected_omitted)
+                                    let explicit_record_argument_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
+                                    let explicit_record_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
+                                        arguments,
+                                        record_arg_position,
+                                        explicit_record_argument_list_bytes.length
+                                    );
+                                    let explicit_record_argument_view: @[u8] = @explicit_record_argument_list_bytes[explicit_record_argument_bounds.start..explicit_record_argument_bounds.end];
+                                    blocks? execute_audit(@manifest_paths, @step_paths, start_directory, "", explicit_record_argument_view, expected_omitted)
                                 },
                                 false -> blocks? execute_audit(@manifest_paths, @step_paths, start_directory, "", "", expected_omitted)
                             }
                     }
             }
     };
-    |slist|::list_release(move manifest_paths);
-    |slist|::list_release(move step_paths);
+    |string_list|::list_release(move manifest_paths);
+    |string_list|::list_release(move step_paths);
     exit_code
 
     machine err_exit(
         message: @[u8],
         code: i32
     ) -> i32
-        reaches |proc_auth|::StandardError {
+        reaches |process_authority|::StandardError
+    {
         |stderr|::ErrorConsole::write("rust producer omission: ");
         |stderr|::ErrorConsole::write_line(message);
         code
     }
 
     machine parse_args(
-        arguments: @|slist|::DynamicStringList,
+        arguments: @|string_list|::DynamicStringList,
         index: u64,
-        manifest_paths: |slist|::DynamicStringList,
-        step_paths: |slist|::DynamicStringList,
+        manifest_paths: |string_list|::DynamicStringList,
+        step_paths: |string_list|::DynamicStringList,
         root_arg_position: @mutable u64,
         has_root: @mutable bool8,
         record_arg_position: @mutable u64,
@@ -1286,8 +1333,9 @@ public machine run_cli_from_dir(
     ) -> OmissionParseOutcome
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
-        terminates? {
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        terminates?
+    {
         let outcome: OmissionParseOutcome = match index < arguments.count {
             false -> OmissionParseOutcome {
                     ok: true,
@@ -1295,10 +1343,10 @@ public machine run_cli_from_dir(
                     step_paths: move step_paths
                 },
             true -> {
-                let list_full_text_4: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                let list_item_span_4: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_4.length);
-                let list_item_view_4: @[u8] = @list_full_text_4[list_item_span_4.start..list_item_span_4.end];
-                let option: @[u8] = list_item_view_4;
+                let option_name_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
+                let option_name_bounds: |string_list|::StringSpanRange = |string_list|::list_span(arguments, index, option_name_list_bytes.length);
+                let option_name_view: @[u8] = @option_name_list_bytes[option_name_bounds.start..option_name_bounds.end];
+                let option: @[u8] = option_name_view;
                 let value_index: u64 = index + 1;
                 match value_index < arguments.count {
                     false -> {
@@ -1311,14 +1359,18 @@ public machine run_cli_from_dir(
                         }
                     },
                     true -> {
-                        let list_full_text_5: @[u8] = |bytes|::buffer_slice(@arguments.text);
-                        let list_item_span_5: |slist|::StringSpanRange = |slist|::list_span(arguments, value_index, list_full_text_5.length);
-                        let list_item_view_5: @[u8] = @list_full_text_5[list_item_span_5.start..list_item_span_5.end];
-                        let value: @[u8] = list_item_view_5;
+                        let option_value_list_bytes: @[u8] = |bytes|::buffer_slice(@arguments.text);
+                        let option_value_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
+                            arguments,
+                            value_index,
+                            option_value_list_bytes.length
+                        );
+                        let option_value_view: @[u8] = @option_value_list_bytes[option_value_bounds.start..option_value_bounds.end];
+                        let value: @[u8] = option_value_view;
                         match |bytes|::slice_equal(option, "--manifest") {
                             true ->
-                                match |slist|::list_push(move manifest_paths, value) {
-                                    |slist|::StringListAppendOutcome::Ok { list as updated_manifests } ->
+                                match |string_list|::list_push(move manifest_paths, value) {
+                                    |string_list|::StringListAppendOutcome::Ok { list as updated_manifests } ->
                                         parse_args(
                                             arguments,
                                             index + 2,
@@ -1330,7 +1382,7 @@ public machine run_cli_from_dir(
                                             has_record,
                                             expected_omitted
                                         ),
-                                    |slist|::StringListAppendOutcome::Failed { list as failed_manifests } ->
+                                    |string_list|::StringListAppendOutcome::Failed { list as failed_manifests } ->
                                         OmissionParseOutcome {
                                             ok: false,
                                             manifest_paths: move failed_manifests,
@@ -1340,8 +1392,8 @@ public machine run_cli_from_dir(
                             false ->
                                 match |bytes|::slice_equal(option, "--steps") {
                                     true ->
-                                        match |slist|::list_push(move step_paths, value) {
-                                            |slist|::StringListAppendOutcome::Ok { list as updated_steps } ->
+                                        match |string_list|::list_push(move step_paths, value) {
+                                            |string_list|::StringListAppendOutcome::Ok { list as updated_steps } ->
                                                 parse_args(
                                                     arguments,
                                                     index + 2,
@@ -1353,7 +1405,7 @@ public machine run_cli_from_dir(
                                                     has_record,
                                                     expected_omitted
                                                 ),
-                                            |slist|::StringListAppendOutcome::Failed { list as failed_steps } ->
+                                            |string_list|::StringListAppendOutcome::Failed { list as failed_steps } ->
                                                 OmissionParseOutcome {
                                                     ok: false,
                                                     manifest_paths: move manifest_paths,
@@ -1465,8 +1517,8 @@ public machine run_cli_from_dir(
     }
 
     machine execute_audit(
-        manifest_paths: @|slist|::DynamicStringList,
-        step_paths: @|slist|::DynamicStringList,
+        manifest_paths: @|string_list|::DynamicStringList,
+        step_paths: @|string_list|::DynamicStringList,
         start_directory: @[u8],
         root_arg: @[u8],
         record_arg: @[u8],
@@ -1476,7 +1528,8 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: i32 = match workspace_allocate() {
             WorkspaceCreateOutcome::Failed -> 2,
             WorkspaceCreateOutcome::Ok { workspace as empty_workspace } -> {
@@ -1498,8 +1551,8 @@ public machine run_cli_from_dir(
     }
 
     machine run_audit_with_workspace(
-        manifest_paths: @|slist|::DynamicStringList,
-        step_paths: @|slist|::DynamicStringList,
+        manifest_paths: @|string_list|::DynamicStringList,
+        step_paths: @|string_list|::DynamicStringList,
         start_directory: @[u8],
         root_arg: @[u8],
         record_arg: @[u8],
@@ -1510,7 +1563,8 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let root_step: WorkspaceStepOutcome = blocks? resolve_declared_root(start_directory, root_arg, move workspace);
         let WorkspaceStepOutcome { ok as root_ok, workspace as ws_after_root } = move root_step;
         let outcome: AuditRunOutcome = match root_ok {
@@ -1580,7 +1634,8 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: WorkspaceStepOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> WorkspaceStepOutcome { ok: false, workspace: move workspace },
             |bytes|::BufferCreateOutcome::Ok { buffer as root_buffer } ->
@@ -1616,18 +1671,19 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let step_res: WorkspaceStepOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> WorkspaceStepOutcome { ok: false, workspace: move workspace },
             |bytes|::BufferCreateOutcome::Ok { buffer as canon_buffer } -> {
                 let in_slice: @[u8] = |bytes|::buffer_slice(@raw_root_buffer);
-                match blocks? |fs_helpers|::canonicalize_to_buffer(in_slice, move canon_buffer) {
-                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
+                match blocks? |filesystem_helpers|::canonicalize_to_buffer(in_slice, move canon_buffer) {
+                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
                         |bytes|::buffer_release(move failed_buffer);
                         |stderr|::ErrorConsole::write_line("rust producer omission: declared root canonicalize failed");
                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                     },
-                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
+                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
                         let root_slice: @[u8] = |bytes|::buffer_slice(@canonical);
                         let is_dir: bool8 = blocks? path_is_directory(root_slice);
                         match is_dir {
@@ -1698,11 +1754,12 @@ public machine run_cli_from_dir(
         path: @[u8]
     ) -> bool8
         blocks?
-        reaches |fs_auth|::FilesystemMetadataQuery {
-        let outcome: bool8 = match |byte_obs|::no_nul(path) {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(path) {
             false -> false,
             true ->
-                match blocks? |filesystem|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
+                match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_paths|::Path) {
                     |filesystem|::MetadataResult::Ok { meta } ->
                         match meta.kind {
                             |filesystem|::FileKind::Directory -> true,
@@ -1718,10 +1775,11 @@ public machine run_cli_from_dir(
         path: @[u8]
     ) -> |filesystem|::MetadataResult
         blocks?
-        reaches |fs_auth|::FilesystemMetadataQuery {
-        let outcome: |filesystem|::MetadataResult = match |byte_obs|::no_nul(path) {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: |filesystem|::MetadataResult = match |byte_observation|::no_nul(path) {
             false -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-            true -> blocks? |filesystem|::Filesystem::symlink_metadata(path as + |fs_paths|::Path)
+            true -> blocks? |filesystem|::Filesystem::symlink_metadata(path as + |filesystem_paths|::Path)
         };
         outcome
     }
@@ -1729,29 +1787,30 @@ public machine run_cli_from_dir(
     machine read_regular_text_checked(
         path: @[u8],
         out_buffer: |bytes|::DynamicBytes
-    ) -> |fs_helpers|::BytesReadOutcome
+    ) -> |filesystem_helpers|::BytesReadOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::BytesReadOutcome = match |byte_obs|::no_nul(path) {
-            false -> |fs_helpers|::BytesReadOutcome::InvalidPath { buffer: move out_buffer },
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::BytesReadOutcome = match |byte_observation|::no_nul(path) {
+            false -> |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer: move out_buffer },
             true ->
                 match blocks? query_symlink_metadata(path) {
                     |filesystem|::MetadataResult::Error { kind as _ } -> {
                         |stderr|::ErrorConsole::write("rust producer omission: ");
                         |stderr|::ErrorConsole::write(path);
                         |stderr|::ErrorConsole::write_line(": missing or unreadable");
-                        |fs_helpers|::BytesReadOutcome::Failed { buffer: move out_buffer }
+                        |filesystem_helpers|::BytesReadOutcome::Failed { buffer: move out_buffer }
                     },
                     |filesystem|::MetadataResult::Ok { meta } ->
                         match meta.kind {
-                            |filesystem|::FileKind::File -> blocks? |fs_helpers|::read_entire_file_exact(path, move out_buffer),
+                            |filesystem|::FileKind::File -> blocks? |filesystem_helpers|::read_entire_file_exact(path, move out_buffer),
                             _ -> {
                                 |stderr|::ErrorConsole::write("rust producer omission: not a regular file: ");
                                 |stderr|::ErrorConsole::write_line(path);
-                                |fs_helpers|::BytesReadOutcome::Failed { buffer: move out_buffer }
+                                |filesystem_helpers|::BytesReadOutcome::Failed { buffer: move out_buffer }
                             }
                         }
                 }
@@ -1762,7 +1821,8 @@ public machine run_cli_from_dir(
     machine bump_member_count(
         workspace: OmissionWorkspace
     ) -> OmissionWorkspace
-        reaches none {
+        reaches none
+    {
         let OmissionWorkspace {
             finding_checks,
             finding_members,
@@ -1790,7 +1850,8 @@ public machine run_cli_from_dir(
     machine bump_step_count(
         workspace: OmissionWorkspace
     ) -> OmissionWorkspace
-        reaches none {
+        reaches none
+    {
         let OmissionWorkspace {
             finding_checks,
             finding_members,
@@ -1816,7 +1877,7 @@ public machine run_cli_from_dir(
     }
 
     machine audit_all_manifests(
-        manifest_paths: @|slist|::DynamicStringList,
+        manifest_paths: @|string_list|::DynamicStringList,
         index: u64,
         remaining: u64,
         workspace: OmissionWorkspace,
@@ -1827,14 +1888,15 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: OmissionWorkspace = match remaining > 0 {
             false -> move workspace,
             true -> {
-                let list_full_text_6: @[u8] = |bytes|::buffer_slice(@manifest_paths.text);
-                let list_item_span_6: |slist|::StringSpanRange = |slist|::list_span(manifest_paths, index, list_full_text_6.length);
-                let list_item_view_6: @[u8] = @list_full_text_6[list_item_span_6.start..list_item_span_6.end];
-                let next_ws: OmissionWorkspace = blocks? audit_one_manifest_step(list_item_view_6, move workspace, failure_count);
+                let manifest_path_list_bytes: @[u8] = |bytes|::buffer_slice(@manifest_paths.text);
+                let manifest_path_bounds: |string_list|::StringSpanRange = |string_list|::list_span(manifest_paths, index, manifest_path_list_bytes.length);
+                let manifest_path_view: @[u8] = @manifest_path_list_bytes[manifest_path_bounds.start..manifest_path_bounds.end];
+                let next_ws: OmissionWorkspace = blocks? audit_one_manifest_step(manifest_path_view, move workspace, failure_count);
                 blocks? audit_all_manifests(manifest_paths, index + 1, remaining - 1, move next_ws, failure_count)
             }
         };
@@ -1849,7 +1911,8 @@ public machine run_cli_from_dir(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+            reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
             let outcome: OmissionWorkspace = match $failure_count == 0 {
                 false -> move workspace,
                 true -> {
@@ -1876,24 +1939,25 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: WorkspaceStepOutcome = match |bytes|::buffer_allocate(16384) {
             |bytes|::BufferCreateOutcome::Failed -> WorkspaceStepOutcome { ok: false, workspace: move workspace },
             |bytes|::BufferCreateOutcome::Ok { buffer as text_buffer } ->
                 match blocks? read_regular_text_checked(manifest_path, move text_buffer) {
-                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                     },
-                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                     },
-                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                     },
-                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
                         let loaded_slice: @[u8] = |bytes|::buffer_slice(@loaded);
                         let manifest_outcome: WorkspaceStepOutcome = blocks? process_loaded_manifest(manifest_path, loaded_slice, move workspace);
                         |bytes|::buffer_release(move loaded);
@@ -1913,7 +1977,8 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: WorkspaceStepOutcome = match all_ascii(text) {
             false -> {
                 |stderr|::ErrorConsole::write("rust producer omission: manifest is not ASCII: ");
@@ -1924,12 +1989,12 @@ public machine run_cli_from_dir(
                 match |bytes|::buffer_allocate(4096) {
                     |bytes|::BufferCreateOutcome::Failed -> WorkspaceStepOutcome { ok: false, workspace: move workspace },
                     |bytes|::BufferCreateOutcome::Ok { buffer as canon_buffer } ->
-                        match blocks? |fs_helpers|::canonicalize_to_buffer(manifest_path, move canon_buffer) {
-                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
+                        match blocks? |filesystem_helpers|::canonicalize_to_buffer(manifest_path, move canon_buffer) {
+                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
                                 |bytes|::buffer_release(move failed_buffer);
                                 WorkspaceStepOutcome { ok: false, workspace: move workspace }
                             },
-                            |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
+                            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
                                 let canon_slice: @[u8] = |bytes|::buffer_slice(@canonical);
                                 let rec_step: WorkspaceStepOutcome = record_canon_manifest(move workspace, canon_slice);
                                 let WorkspaceStepOutcome { ok as ok_rec, workspace as ws_after_rec } = move rec_step;
@@ -1950,9 +2015,9 @@ public machine run_cli_from_dir(
                                 let is_closure: bool8 = match text.length > 0 {
                                     true -> {
                                         let first_split: LineSplit = next_line(text, 0);
-                                        let span_src_1: @[u8] = @text[first_split.line_start..first_split.line_end];
-                                        let span_slice_1: @[u8] = |bytes|::trim_ascii_whitespace(span_src_1);
-                                        is_closure_header(span_slice_1)
+                                        let closure_header_source: @[u8] = @text[first_split.line_start..first_split.line_end];
+                                        let closure_header_view: @[u8] = |bytes|::trim_ascii_whitespace(closure_header_source);
+                                        is_closure_header(closure_header_view)
                                     },
                                     false -> false
                                 };
@@ -1981,15 +2046,16 @@ public machine run_cli_from_dir(
         requires offset <= text.length
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
-        terminates? {
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+        terminates?
+    {
         let outcome: WorkspaceStepOutcome = match offset < text.length {
             false -> WorkspaceStepOutcome { ok: true, workspace: move workspace },
             true -> {
                 let split: LineSplit = next_line(text, offset);
-                let span_src_2: @[u8] = @text[split.line_start..split.line_end];
-                let span_slice_2: @[u8] = |bytes|::trim_ascii_whitespace(span_src_2);
-                let trimmed: @[u8] = span_slice_2;
+                let closure_line_source: @[u8] = @text[split.line_start..split.line_end];
+                let closure_line_view: @[u8] = |bytes|::trim_ascii_whitespace(closure_line_source);
+                let trimmed: @[u8] = closure_line_view;
                 let skip: bool8 = (line_index == 0 && is_closure) || trimmed.length == 0 || trimmed[0] == 35;
                 match skip {
                     true -> scan_manifest_lines(manifest_path, manifest_base, text, split.next_offset, line_index +| 1, is_closure, move workspace),
@@ -2027,7 +2093,8 @@ public machine run_cli_from_dir(
     machine extract_closure_member<'a>(
         line: @'a [u8]
     ) -> MemberExtractOutcome<'a>
-        reaches none {
+        reaches none
+    {
         let outcome: MemberExtractOutcome<'a> = match line.length >= 7 && |bytes|::starts_with(line, "member ") {
             false -> MemberExtractOutcome::Malformed,
             true ->
@@ -2054,7 +2121,8 @@ public machine run_cli_from_dir(
     ) -> OmissionWorkspace
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         let outcome: OmissionWorkspace = match |bytes|::buffer_allocate(manifest_base.length +| spelling.length +| 4u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
@@ -2165,7 +2233,7 @@ public machine run_cli_from_dir(
     }
 
     machine audit_all_steps(
-        step_paths: @|slist|::DynamicStringList,
+        step_paths: @|string_list|::DynamicStringList,
         index: u64,
         remaining: u64,
         workspace: OmissionWorkspace,
@@ -2176,14 +2244,15 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: OmissionWorkspace = match remaining > 0 {
             false -> move workspace,
             true -> {
-                let slist_full_text_3: @[u8] = |bytes|::buffer_slice(@step_paths.text);
-                let slist_item_span_3: |slist|::StringSpanRange = |slist|::list_span(step_paths, index, slist_full_text_3.length);
-                let slist_item_view_3: @[u8] = @slist_full_text_3[slist_item_span_3.start..slist_item_span_3.end];
-                let next_ws: OmissionWorkspace = blocks? audit_one_steps_step(slist_item_view_3, move workspace, failure_count);
+                let step_path_list_bytes: @[u8] = |bytes|::buffer_slice(@step_paths.text);
+                let step_path_bounds: |string_list|::StringSpanRange = |string_list|::list_span(step_paths, index, step_path_list_bytes.length);
+                let step_path_view: @[u8] = @step_path_list_bytes[step_path_bounds.start..step_path_bounds.end];
+                let next_ws: OmissionWorkspace = blocks? audit_one_steps_step(step_path_view, move workspace, failure_count);
                 blocks? audit_all_steps(step_paths, index + 1, remaining - 1, move next_ws, failure_count)
             }
         };
@@ -2198,7 +2267,8 @@ public machine run_cli_from_dir(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+            reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
             let outcome: OmissionWorkspace = match $failure_count == 0 {
                 false -> move workspace,
                 true -> {
@@ -2225,34 +2295,35 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: WorkspaceStepOutcome = match |bytes|::buffer_allocate(16384) {
             |bytes|::BufferCreateOutcome::Failed -> WorkspaceStepOutcome { ok: false, workspace: move workspace },
             |bytes|::BufferCreateOutcome::Ok { buffer as text_buffer } ->
                 match blocks? read_regular_text_checked(steps_path, move text_buffer) {
-                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                     },
-                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                     },
-                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                     },
-                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
                         let text: @[u8] = |bytes|::buffer_slice(@loaded);
                         let step_outcome: WorkspaceStepOutcome = match |bytes|::buffer_allocate(4096) {
                             |bytes|::BufferCreateOutcome::Failed -> WorkspaceStepOutcome { ok: false, workspace: move workspace },
                             |bytes|::BufferCreateOutcome::Ok { buffer as canon_buffer } ->
-                                match blocks? |fs_helpers|::canonicalize_to_buffer(steps_path, move canon_buffer) {
-                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
+                                match blocks? |filesystem_helpers|::canonicalize_to_buffer(steps_path, move canon_buffer) {
+                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed_buffer } -> {
                                         |bytes|::buffer_release(move failed_buffer);
                                         WorkspaceStepOutcome { ok: false, workspace: move workspace }
                                     },
-                                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
+                                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
                                         let raw_can: @[u8] = |pages|::as_slice::<u8>(@canonical.run);
                                         let rec_step: WorkspaceStepOutcome = record_canon_step(
                                             move workspace,
@@ -2263,9 +2334,10 @@ public machine run_cli_from_dir(
                                         match ok_rec {
                                             false -> WorkspaceStepOutcome { ok: false, workspace: move ws_after_rec },
                                             true ->
-                                                match |slist|::list_allocate() {
-                                                    |slist|::StringListCreateOutcome::Failed -> WorkspaceStepOutcome { ok: false, workspace: move ws_after_rec },
-                                                    |slist|::StringListCreateOutcome::Ok { list as scratch_tokens } -> {
+                                                match |string_list|::list_allocate() {
+                                                    |string_list|::StringListCreateOutcome::Failed ->
+                                                        WorkspaceStepOutcome { ok: false, workspace: move ws_after_rec },
+                                                    |string_list|::StringListCreateOutcome::Ok { list as scratch_tokens } -> {
                                                         let scan_res: StepLinesOutcome = scan_step_lines(
                                                             steps_path,
                                                             text,
@@ -2275,7 +2347,7 @@ public machine run_cli_from_dir(
                                                             move scratch_tokens
                                                         );
                                                         let StepLinesOutcome { ok as lines_ok, workspace as ws_done, tokens as done_tokens } = move scan_res;
-                                                        |slist|::list_release(move done_tokens);
+                                                        |string_list|::list_release(move done_tokens);
                                                         WorkspaceStepOutcome { ok: lines_ok, workspace: move ws_done }
                                                     }
                                                 }
@@ -2297,20 +2369,21 @@ public machine run_cli_from_dir(
         offset: u64,
         line_index: u64,
         workspace: OmissionWorkspace,
-        tokens: |slist|::DynamicStringList
+        tokens: |string_list|::DynamicStringList
     ) -> StepLinesOutcome
         requires offset <= text.length
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates? {
+        terminates?
+    {
         let outcome: StepLinesOutcome = match offset < text.length {
             false -> StepLinesOutcome { ok: true, workspace: move workspace, tokens: move tokens },
             true -> {
                 let split: LineSplit = next_line(text, offset);
-                let span_src_4: @[u8] = @text[split.line_start..split.line_end];
-                let span_slice_4: @[u8] = |bytes|::trim_ascii_whitespace(span_src_4);
-                let trimmed: @[u8] = span_slice_4;
+                let manifest_line_source: @[u8] = @text[split.line_start..split.line_end];
+                let manifest_line_view: @[u8] = |bytes|::trim_ascii_whitespace(manifest_line_source);
+                let trimmed: @[u8] = manifest_line_view;
                 match trimmed.length == 0 || trimmed[0] == 35 {
                     true -> scan_step_lines(steps_path, text, split.next_offset, line_index +| 1, move workspace, move tokens),
                     false -> {
@@ -2343,7 +2416,8 @@ public machine run_cli_from_dir(
     ) -> |bytes|::BufferCreateOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferCreateOutcome = match |bytes|::buffer_allocate(steps_path.length +| 32u64) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferCreateOutcome::Failed,
             |bytes|::BufferCreateOutcome::Ok { buffer as label_empty } ->
@@ -2374,7 +2448,7 @@ public machine run_cli_from_dir(
 
     machine inspect_tokens(
         workspace: OmissionWorkspace,
-        tokens: @|slist|::DynamicStringList,
+        tokens: @|string_list|::DynamicStringList,
         label: @[u8],
         index: u64,
         remaining: u64
@@ -2383,12 +2457,13 @@ public machine run_cli_from_dir(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: OmissionWorkspace = match remaining > 0 {
             false -> move workspace,
             true -> {
                 let full_text: @[u8] = |bytes|::buffer_slice(@tokens.text);
-                let span: |slist|::StringSpanRange = |slist|::list_span(tokens, index, full_text.length);
+                let span: |string_list|::StringSpanRange = |string_list|::list_span(tokens, index, full_text.length);
                 let next_ws: OmissionWorkspace = inspect_one_token(move workspace, label, @full_text[span.start..span.end]);
                 inspect_tokens(move next_ws, tokens, label, index + 1u64, remaining - 1u64)
             }
@@ -2402,7 +2477,8 @@ public machine run_cli_from_dir(
         ) -> OmissionWorkspace
             crashes? Trap
             crashes? Abort
-            reaches |virtual_memory|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             let base_name: @[u8] = match |bytes|::rfind_byte(token, 47) {
                 |bytes|::FindOutcome::Found { index as slash } ->
                     match slash < token.length {
@@ -2437,7 +2513,8 @@ public machine run_cli_from_dir(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match |bytes|::buffer_allocate(16384) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as json_buffer } ->
@@ -2452,12 +2529,12 @@ public machine run_cli_from_dir(
                             |bytes|::BufferCreateOutcome::Failed -> false,
                             |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> {
                                 let json_slice: @[u8] = |bytes|::buffer_slice(@ready_json);
-                                match blocks? |fs_helpers|::atomic_write_bytes(record_path, json_slice, is_win, ".record.", move scratch) {
-                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
+                                match blocks? |filesystem_helpers|::atomic_write_bytes(record_path, json_slice, is_win, ".record.", move scratch) {
+                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
                                         |bytes|::buffer_release(move scratch_buffer);
                                         false
                                     },
-                                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
+                                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
                                         |bytes|::buffer_release(move scratch_buffer);
                                         true
                                     }
@@ -2478,7 +2555,8 @@ public machine run_cli_from_dir(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let checks: [@[u8]; 4] = [
             "canonical-spelling",
             "producer-artifact",
@@ -2537,7 +2615,8 @@ public machine run_cli_from_dir(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let count: u64 = workspace.finding_checks.count;
         let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_key_prefix(move buffer, 1, "findings") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
@@ -2567,18 +2646,19 @@ public machine run_cli_from_dir(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
-            terminates by remaining {
+            terminates by remaining
+        {
             let outcome: |bytes|::BufferAppendOutcome = match remaining > 0 {
                 false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
                 true -> {
                     let checks_full: @[u8] = |bytes|::buffer_slice(@workspace.finding_checks.text);
-                    let check_span: |slist|::StringSpanRange = |slist|::list_span(@workspace.finding_checks, index, checks_full.length);
+                    let check_span: |string_list|::StringSpanRange = |string_list|::list_span(@workspace.finding_checks, index, checks_full.length);
                     let check_s: @[u8] = @checks_full[check_span.start..check_span.end];
                     let details_full: @[u8] = |bytes|::buffer_slice(@workspace.finding_details.text);
-                    let detail_span: |slist|::StringSpanRange = |slist|::list_span(@workspace.finding_details, index, details_full.length);
+                    let detail_span: |string_list|::StringSpanRange = |string_list|::list_span(@workspace.finding_details, index, details_full.length);
                     let detail_s: @[u8] = @details_full[detail_span.start..detail_span.end];
                     let members_full: @[u8] = |bytes|::buffer_slice(@workspace.finding_members.text);
-                    let member_span: |slist|::StringSpanRange = |slist|::list_span(@workspace.finding_members, index, members_full.length);
+                    let member_span: |string_list|::StringSpanRange = |string_list|::list_span(@workspace.finding_members, index, members_full.length);
                     let member_s: @[u8] = @members_full[member_span.start..member_span.end];
                     let comma: @[u8] = match remaining > 1 {
                         true -> "    },\n",
@@ -2621,7 +2701,8 @@ public machine run_cli_from_dir(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let m_count: u64 = workspace.canon_manifests.count;
         let s_count: u64 = workspace.canon_steps.count;
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "  \"subject\": {\n") {
@@ -2644,7 +2725,7 @@ public machine run_cli_from_dir(
 
         machine append_canon_array(
             buffer: |bytes|::DynamicBytes,
-            list: @|slist|::DynamicStringList,
+            list: @|string_list|::DynamicStringList,
             key: @[u8],
             count: u64,
             trailing_comma: bool8
@@ -2652,7 +2733,8 @@ public machine run_cli_from_dir(
             requires count <= list.count
             crashes? Trap
             crashes? Abort
-            reaches |virtual_memory|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_key_prefix(move buffer, 2, key) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as with_key } ->
@@ -2685,7 +2767,7 @@ public machine run_cli_from_dir(
 
         machine append_canon_items(
             buffer: |bytes|::DynamicBytes,
-            list: @|slist|::DynamicStringList,
+            list: @|string_list|::DynamicStringList,
             index: u64,
             remaining: u64
         ) -> |bytes|::BufferAppendOutcome
@@ -2693,12 +2775,13 @@ public machine run_cli_from_dir(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
-            terminates by remaining {
+            terminates by remaining
+        {
             let outcome: |bytes|::BufferAppendOutcome = match remaining > 0 {
                 false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
                 true -> {
                     let item_full: @[u8] = |bytes|::buffer_slice(@list.text);
-                    let item_span: |slist|::StringSpanRange = |slist|::list_span(list, index, item_full.length);
+                    let item_span: |string_list|::StringSpanRange = |string_list|::list_span(list, index, item_full.length);
                     let item: @[u8] = @item_full[item_span.start..item_span.end];
                     match |bytes|::buffer_append_bytes(move buffer, "      ") {
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
@@ -2724,7 +2807,8 @@ public machine run_cli_from_dir(
         workspace: @OmissionWorkspace,
         is_omitted: bool8
     )
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         mutable m_digits: [u8; 24];
         let mc: u64 = |bytes|::format_u64(workspace.member_count, @mutable m_digits[..]);
         mutable s_digits: [u8; 24];
@@ -2752,16 +2836,17 @@ public machine run_cli_from_dir(
         remaining: u64
     )
         requires remaining <= workspace.finding_checks.count && index <= workspace.finding_checks.count - remaining
-        reaches |proc_auth|::StandardError
-        terminates by remaining {
+        reaches |process_authority|::StandardError
+        terminates by remaining
+    {
         match remaining > 0 {
             false -> {},
             true -> {
                 let checks_full: @[u8] = |bytes|::buffer_slice(@workspace.finding_checks.text);
-                let check_span: |slist|::StringSpanRange = |slist|::list_span(@workspace.finding_checks, index, checks_full.length);
+                let check_span: |string_list|::StringSpanRange = |string_list|::list_span(@workspace.finding_checks, index, checks_full.length);
                 let check_s: @[u8] = @checks_full[check_span.start..check_span.end];
                 let details_full: @[u8] = |bytes|::buffer_slice(@workspace.finding_details.text);
-                let detail_span: |slist|::StringSpanRange = |slist|::list_span(@workspace.finding_details, index, details_full.length);
+                let detail_span: |string_list|::StringSpanRange = |string_list|::list_span(@workspace.finding_details, index, details_full.length);
                 let detail_s: @[u8] = @details_full[detail_span.start..detail_span.end];
                 |stderr|::ErrorConsole::write("  ");
                 |stderr|::ErrorConsole::write(check_s);

@@ -57,8 +57,11 @@ fn profiles_and_forwarded_arguments_are_separate_from_program_arguments() {
         )
     };
     success(run("8"));
-    let (ok, reason) = project::status(&run("7"));
-    assert!(!ok && reason.contains("wrong_workers.omg"), "{reason}");
+    let (command_succeeded, reason) = project::status(&run("7"));
+    assert!(
+        !command_succeeded && reason.contains("wrong_workers.omg"),
+        "{reason}"
+    );
     // Default entry does not inspect workers. No --build-args is required.
     success(project::omega(
         root,
@@ -171,9 +174,9 @@ fn only_free_profiles_in_the_entry_file_are_selectable() {
                 ["default", "ci"]
             );
         } else {
-            let (ok, message) = project::status(&listed);
+            let (command_succeeded, message) = project::status(&listed);
             assert!(
-                !ok && message.contains("invalid or duplicate Build profile"),
+                !command_succeeded && message.contains("invalid or duplicate Build profile"),
                 "{message}"
             );
         }

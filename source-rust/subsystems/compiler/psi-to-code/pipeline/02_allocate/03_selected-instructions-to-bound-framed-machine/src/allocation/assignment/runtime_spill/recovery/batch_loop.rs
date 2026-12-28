@@ -49,11 +49,11 @@ fn single_function_program(
     base_plan: &SelectedInstructionPlan,
     opt_unit: optimization_core::OptimizationUnitIdentity,
     work_sched: semantic_vocabulary::WorkScheduleIdentity,
-    func_idx: usize,
+    function_index: usize,
 ) -> selected_instructions::SelectedProgram {
-    let func_arc = base_plan
+    let function_arc = base_plan
         .functions
-        .shared_at(func_idx)
+        .shared_at(function_index)
         .expect("failing function index in bounds");
     let single_plan = std::sync::Arc::new(SelectedInstructionPlan {
         contracts: std::sync::Arc::clone(&base_plan.contracts),
@@ -61,7 +61,7 @@ fn single_function_program(
         work_schedule: base_plan.work_schedule,
         target: base_plan.target,
         entry: base_plan.entry,
-        functions: selected_instructions::SelectedFunctions::from_single_shared(func_arc),
+        functions: selected_instructions::SelectedFunctions::from_single_shared(function_arc),
     });
     selected_instructions::SelectedProgram {
         plan: single_plan,
@@ -658,11 +658,11 @@ fn recover_over_unsealed(
             if func_idx >= batch_indices.len() {
                 batch_indices.resize_with(func_idx + 1, || None);
             }
-            let func_body = selected.plan().functions.get(func_idx);
+            let function_body = selected.plan().functions.get(func_idx);
             batch_indices[func_idx] =
                 Some(BatchFunctionIndex::with_function_legality_depths_and_focus(
                     func_ranges,
-                    func_body,
+                    function_body,
                     current_facts
                         .legality_functions()
                         .get(func_idx)

@@ -1,5 +1,5 @@
 use driver/source_batch/tests/page_rows.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {omega_source_text}/source_text.omg as src;
@@ -11,7 +11,7 @@ use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use driver/source_batch/stages/lower_source_batch.omg as lowering;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -438,7 +438,7 @@ machine run_import(
                                     let entry: @[u8] = @bytes[..split];
                                     check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
                                     check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                                    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                                    let module_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
                                         entry,
                                         files[0],
                                         @pages_entry.roots,
@@ -451,7 +451,7 @@ machine run_import(
                                         @mutable symbols
                                     );
                                     let _wrap_res_typed: Result = check_import_res(
-                                        res,
+                                        module_result,
                                         policy,
                                         expected,
                                         helper,
@@ -497,7 +497,7 @@ machine run_import(
         output: @mutable |type_batch|::TypedBatch
     ) -> Result
         requires bindings.length >= 1
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         let outcome: Result = match res {
@@ -530,11 +530,11 @@ machine run_import(
                                             },
                                             |preparation|::BatchAllocation::Ready { storage } -> move storage
                                         };
-                                        mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-                                            |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                        mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+                                            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
                                                 crash Trap;
                                             },
-                                            |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
+                                            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
                                         };
                                         check(|preparation|::prepare_with_entry(
                                             @entry_page.roots,
@@ -571,16 +571,16 @@ machine run_import(
                                         check(program.machine_count == expected);
                                         check(helper < 2);
                                         // The entry file starts with the use declaration.
-                                        check(|ir|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(symbols, first.root_syms, 1));
+                                        check(|lowered_program|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(symbols, first.root_syms, 1));
                                         let roots0: @[u32] = |resolve_batch|::symbols(symbols, bindings[0].root_syms);
-                                        check(|ir|::machines_at(@program, 1).sym_id == |page_rows|::at::<u32>(roots0, helper));
+                                        check(|lowered_program|::machines_at(@program, 1).sym_id == |page_rows|::at::<u32>(roots0, helper));
                                         match expected == 3 {
                                             false -> {},
-                                            true -> check(|ir|::machines_at(@program, 2).sym_id == |page_rows|::at::<u32>(roots0, helper + 2))
+                                            true -> check(|lowered_program|::machines_at(@program, 2).sym_id == |page_rows|::at::<u32>(roots0, helper + 2))
                                         };
                                         |preparation|::release_batch(move saved);
                                         |prepared|::prepared_syntax_side_table_release(move facts);
-                                        |ir|::lowered_program_release(move program);
+                                        |lowered_program|::lowered_program_release(move program);
                                     }
                                 };
                             }
@@ -748,11 +748,11 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
                                                     },
                                                     |preparation|::BatchAllocation::Ready { storage } -> move storage
                                                 };
-                                                mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-                                                    |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                                mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+                                                    |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
                                                         crash Trap;
                                                     },
-                                                    |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
+                                                    |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
                                                 };
                                                 check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
                                                 check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
@@ -806,12 +806,20 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
                                                 ) in |lowering|::ModuleResult::Complete);
                                                 check(program.machine_count == 3);
                                                 check(program.inst_count >= 2);
-                                                check(|ir|::machines_at(@program, 1).sym_id == |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0));
-                                                check(|ir|::machines_at(@program, 2).sym_id == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
-                                                check(|ir|::insts_at(@program, 0).op == |ir|::OP_CALL);
-                                                check(|ir|::insts_at(@program, 0).arg_a == |ir|::machines_at(@program, 1).spec_id);
-                                                check(|ir|::insts_at(@program, 1).op == |ir|::OP_CALL);
-                                                check(|ir|::insts_at(@program, 1).arg_a == |ir|::machines_at(@program, 2).spec_id);
+                                                check(|lowered_program|::machines_at(@program, 1).sym_id == |resolve_batch|::symbol_at(
+                                                    @symbols,
+                                                    bindings[0].root_syms,
+                                                    0
+                                                ));
+                                                check(|lowered_program|::machines_at(@program, 2).sym_id == |resolve_batch|::symbol_at(
+                                                    @symbols,
+                                                    bindings[1].root_syms,
+                                                    0
+                                                ));
+                                                check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_CALL);
+                                                check(|lowered_program|::insts_at(@program, 0).arg_a == |lowered_program|::machines_at(@program, 1).spec_id);
+                                                check(|lowered_program|::insts_at(@program, 1).op == |lowered_program|::OP_CALL);
+                                                check(|lowered_program|::insts_at(@program, 1).arg_a == |lowered_program|::machines_at(@program, 2).spec_id);
 
                                                 mutable verdict: |checked|::CheckedProgramVerdict = match |checked|::verdict_create() {
                                                     |checked|::VerdictCreateOutcome::Failed -> {
@@ -860,9 +868,9 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
 
                                                 // Distinct source IDs cannot claim the same logical path in
                                                 // one Product, even if the importer gives each a unique alias.
-                                                mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                                                sf2.path = files[1].path;
-                                                |packed|::set_source_file(@mutable pages, 2, sf2);
+                                                mutable source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+                                                source_file.path = files[1].path;
+                                                |packed|::set_source_file(@mutable pages, 2, source_file);
                                                 check(|resolve_batch|::resolve_imported_with_entry(
                                                     entry,
                                                     files[0],
@@ -877,7 +885,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
                                                 ) in |resolve_batch|::ModuleResult::InvalidPage);
                                                 |preparation|::release_batch(move saved);
                                                 |prepared|::prepared_syntax_side_table_release(move facts);
-                                                |ir|::lowered_program_release(move program);
+                                                |lowered_program|::lowered_program_release(move program);
                                                 |checked|::verdict_release(move verdict);
                                             }
                                         };

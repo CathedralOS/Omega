@@ -515,15 +515,15 @@ public machine resolve_actual_storage_type_from_owners(
             match direct.status == CASE_OWNER_ERR_NO_OWNER {
                 false -> direct,
                 true -> {
-                    let ref_sel: ReferenceOwnerSelection = select_live_reference_storage_owner(reference_candidates, target_opaque_identity);
-                    match ref_sel.status != CASE_OWNER_OK {
-                        true -> ActualStorageTypeResult { status: ref_sel.status, storage_type_id: 0u64 },
+                    let ref_selected: ReferenceOwnerSelection = select_live_reference_storage_owner(reference_candidates, target_opaque_identity);
+                    match ref_selected.status != CASE_OWNER_OK {
+                        true -> ActualStorageTypeResult { status: ref_selected.status, storage_type_id: 0u64 },
                         false ->
-                            match !ref_sel.found {
+                            match !ref_selected.found {
                                 true -> ActualStorageTypeResult { status: CASE_OWNER_ERR_NO_OWNER, storage_type_id: 0u64 },
                                 false -> ActualStorageTypeResult {
                                         status: CASE_OWNER_OK,
-                                        storage_type_id: ref_sel.actual_storage_type_id
+                                        storage_type_id: ref_selected.actual_storage_type_id
                                     }
                             }
                     }

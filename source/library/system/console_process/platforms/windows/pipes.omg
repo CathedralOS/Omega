@@ -1,7 +1,7 @@
 use console_process/platforms/windows/pipes_io.omg as windows_pipes_io;
 // The parent owns the server end. Its handles support overlapped I/O, but
 // child standard streams remain synchronous and require no protocol changes.
-use console_process/platforms/windows/console_process_host.omg as raw_cp;
+use console_process/platforms/windows/console_process_host.omg as raw_console_process;
 
 const INVALID_HANDLE_VALUE: u64 = 18446744073709551615;
 const INFINITE: u32 = 4294967295;
@@ -126,7 +126,7 @@ public machine pipe_pair(
                             close_child: true,
                             error_code: 0
                         },
-                    false -> fail(server, client, |raw_cp|::WIN_ERR_INVALID_PARAMETER)
+                    false -> fail(server, client, |raw_console_process|::WIN_ERR_INVALID_PARAMETER)
                 }
             }
         };
@@ -220,7 +220,7 @@ public machine write_quota(
     let outcome: i64 = match {
         result == 0 && status[1] == 40 -> info[7] as i64,
         result < 0 -> 0 - (|windows_pipes_io|::PipeIo::error_code(result) as i64),
-        _ -> 0 - (|raw_cp|::WIN_ERR_INVALID_PARAMETER as i64)
+        _ -> 0 - (|raw_console_process|::WIN_ERR_INVALID_PARAMETER as i64)
     };
     outcome
 }

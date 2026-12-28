@@ -627,14 +627,14 @@ public machine structural_path_rebase_into(
     original_segments: @[CanonicalPathSegment],
     prefix: @[CanonicalPathSegment],
     out_segments: @mutable [CanonicalPathSegment],
-    out_len: @mutable u64
+    output_length: @mutable u64
 ) -> u8 {
     let outcome: u8 = match prefix.length > out_segments.length || original_segments.length > out_segments.length - prefix.length {
         true -> SCALAR_ERR_CAPACITY,
         false -> {
             copy_segs(prefix, @mutable out_segments[0u64..prefix.length], 0u64);
             copy_segs(original_segments, @mutable out_segments[prefix.length..(prefix.length + original_segments.length)], 0u64);
-            $out_len = prefix.length + original_segments.length;
+            $output_length = prefix.length + original_segments.length;
             SCALAR_OK
         }
     };
@@ -1236,9 +1236,9 @@ public machine validate_full_scalar_node_slice(
                 let entry: ScalarReadProjectionEntry = projs[position];
                 match entry.kind == PROJ_ALIGNMENT {
                     true -> {
-                        let node_ty: |scalars|::ScalarTypeDesc = nodes[node_index].scalar_type;
-                        let is_u64: bool8 = node_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && node_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
-                            && node_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED && node_ty.int_bits == 64u16;
+                        let node_type: |scalars|::ScalarTypeDesc = nodes[node_index].scalar_type;
+                        let is_u64: bool8 = node_type.kind == |scalars|::SCALAR_TYPE_INTEGER && node_type.int_carrier == |scalars|::INT_CARRIER_FIXED
+                            && node_type.int_sign == |integer_carrier|::SIGN_UNSIGNED && node_type.int_bits == 64u16;
                         match position + 1u64 == end && is_u64 {
                             true -> scan_projections(nodes, projs, node_index, position + 1u64, end),
                             false -> SCALAR_ERR_NON_CANONICAL_PROJECTION
@@ -1272,8 +1272,8 @@ public machine validate_full_scalar_node_slice(
         let outcome: u8 = match index_node < node_index {
             false -> SCALAR_ERR_OUT_OF_BOUNDS,
             true -> {
-                let operand_ty: |scalars|::ScalarTypeDesc = full_scalar_node_type(@nodes[index_node]);
-                match operand_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && operand_ty.int_carrier != |scalars|::INT_CARRIER_ADDRESS {
+                let operand_type: |scalars|::ScalarTypeDesc = full_scalar_node_type(@nodes[index_node]);
+                match operand_type.kind == |scalars|::SCALAR_TYPE_INTEGER && operand_type.int_carrier != |scalars|::INT_CARRIER_ADDRESS {
                     true -> scan_projections(nodes, projs, node_index, position + 1u64, end),
                     false -> SCALAR_ERR_STRUCTURAL_READ_INDEX_TYPE
                 }
@@ -1600,14 +1600,14 @@ public machine validate_full_scalar_arena_slice(
 
 public machine scalar_arena_push_checked_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
     limbs: @[u64],
     node: FullScalarNode
 ) -> ScalarBuildResult {
-    let slot: u64 = $node_len;
+    let slot: u64 = $node_length;
     let outcome: ScalarBuildResult = match slot >= nodes.length || slot > 65535u64 {
         true -> ScalarBuildResult { status: SCALAR_ERR_CAPACITY, node_index: 0u16 },
         false -> {
@@ -1615,7 +1615,7 @@ public machine scalar_arena_push_checked_into(
             let status: u8 = validate_full_scalar_node_slice(@nodes[0u64..(slot + 1u64)], projections, path_segments, arguments, limbs, slot);
             match status == SCALAR_OK {
                 true -> {
-                    $node_len = slot + 1u64;
+                    $node_length = slot + 1u64;
                     ScalarBuildResult { status: SCALAR_OK, node_index: slot as u16 }
                 },
                 false -> ScalarBuildResult { status: status, node_index: 0u16 }
@@ -1627,7 +1627,7 @@ public machine scalar_arena_push_checked_into(
 
 public machine scalar_push_boolean_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
@@ -1637,12 +1637,12 @@ public machine scalar_push_boolean_into(
     mutable node: FullScalarNode = zero_scalar_node();
     node.kind = SCALAR_KIND_BOOLEAN;
     node.bool_value = value;
-    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, node)
 }
 
 public machine scalar_push_integer_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
@@ -1654,7 +1654,7 @@ public machine scalar_push_integer_into(
     node.kind = SCALAR_KIND_INTEGER;
     node.primary_int_type = integer_type;
     node.integer_value = value;
-    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, node)
 }
 
 // Construction and normalization publish the same checked representation.
@@ -1662,7 +1662,7 @@ public machine scalar_push_integer_into(
 machine store_wide_literal_into(
     nodes: @mutable [FullScalarNode],
     limbs: @mutable [u64],
-    limb_len: @mutable u64,
+    limb_length: @mutable u64,
     slot: u64,
     carrier: |integer_types|::IntegerType,
     negative: bool8,
@@ -1670,14 +1670,14 @@ machine store_wide_literal_into(
 ) -> u8
     requires slot < nodes.length
 {
-    let start: u64 = $limb_len;
+    let start: u64 = $limb_length;
     let outcome: u8 = match {
         start > limbs.length || start > 65535u64 || value_limbs.length > 65535u64 || value_limbs.length > limbs.length - start -> SCALAR_ERR_CAPACITY,
         !|integer_types|::int_type_admits_wide(carrier, negative, value_limbs) -> SCALAR_ERR_INVALID_WIDE_LITERAL,
         _ -> {
             let end: u64 = start + value_limbs.length;
             copy_limbs(@mutable limbs[start..end], value_limbs, 0u64);
-            $limb_len = end;
+            $limb_length = end;
             mutable node: FullScalarNode = zero_scalar_node();
             node.kind = SCALAR_KIND_WIDE_INTEGER;
             node.primary_int_type = carrier;
@@ -1693,21 +1693,21 @@ machine store_wide_literal_into(
 
 public machine scalar_push_wide_integer_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     limbs: @mutable [u64],
-    limb_len: @mutable u64,
+    limb_length: @mutable u64,
     carrier: |integer_types|::IntegerType,
     negative: bool8,
     value_limbs: @[u64]
 ) -> ScalarBuildResult {
-    let slot: u64 = $node_len;
+    let slot: u64 = $node_length;
     let outcome: ScalarBuildResult = match slot >= nodes.length || slot > 65535u64 {
         true -> ScalarBuildResult { status: SCALAR_ERR_CAPACITY, node_index: 0u16 },
         false -> {
-            let status: u8 = store_wide_literal_into(nodes, limbs, limb_len, slot, carrier, negative, value_limbs);
+            let status: u8 = store_wide_literal_into(nodes, limbs, limb_length, slot, carrier, negative, value_limbs);
             match status == SCALAR_OK {
                 true -> {
-                    $node_len = slot + 1u64;
+                    $node_length = slot + 1u64;
                     ScalarBuildResult { status: status, node_index: slot as u16 }
                 },
                 false -> ScalarBuildResult { status: status, node_index: 0u16 }
@@ -1736,7 +1736,7 @@ machine copy_limbs(
 
 public machine scalar_push_value_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
@@ -1748,12 +1748,12 @@ public machine scalar_push_value_into(
     node.kind = SCALAR_KIND_VALUE;
     node.identifier = value_id;
     node.scalar_type = scalar_type;
-    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, node)
 }
 
 public machine scalar_push_float_literal_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
@@ -1765,13 +1765,13 @@ public machine scalar_push_float_literal_into(
     node.kind = SCALAR_KIND_IEEE_FLOAT_LITERAL;
     node.float_format = format;
     node.float_bits = bits;
-    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, node)
 }
 
 // Mirrors `ScalarTerm::ieee_float_bits` over caller slices.
 public machine scalar_push_ieee_float_bits_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
@@ -1780,8 +1780,8 @@ public machine scalar_push_ieee_float_bits_into(
     operand_node: u16
 ) -> ScalarBuildResult {
     let operand_index: u64 = operand_node as u64;
-    let current_len: u64 = $node_len;
-    let outcome: ScalarBuildResult = match operand_index >= current_len || operand_index >= nodes.length {
+    let current_length: u64 = $node_length;
+    let outcome: ScalarBuildResult = match operand_index >= current_length || operand_index >= nodes.length {
         true -> ScalarBuildResult { status: SCALAR_ERR_OUT_OF_BOUNDS, node_index: 0u16 },
         false -> {
             let status: u8 = validate_float_bits_operand(@nodes[operand_index], format);
@@ -1794,14 +1794,14 @@ public machine scalar_push_ieee_float_bits_into(
                     lit_node.kind = SCALAR_KIND_INTEGER;
                     lit_node.primary_int_type = ieee_float_bits_type(format);
                     lit_node.integer_value = |integer_types|::int_val_u(bits);
-                    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, lit_node)
+                    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, lit_node)
                 },
                 _ -> {
                     mutable node: FullScalarNode = zero_scalar_node();
                     node.kind = SCALAR_KIND_IEEE_FLOAT_BITS;
                     node.float_format = format;
                     node.left_node = operand_node;
-                    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+                    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, node)
                 }
             }
         }
@@ -1811,7 +1811,7 @@ public machine scalar_push_ieee_float_bits_into(
 
 public machine scalar_push_unary_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
@@ -1826,12 +1826,12 @@ public machine scalar_push_unary_into(
     node.primary_int_type = source_type;
     node.secondary_int_type = target_type;
     node.left_node = operand_node;
-    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, node)
 }
 
 public machine scalar_push_binary_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
@@ -1848,14 +1848,14 @@ public machine scalar_push_binary_into(
     node.secondary_int_type = secondary_type;
     node.left_node = left_node;
     node.right_node = right_node;
-    scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, arguments, limbs, node)
+    scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, arguments, limbs, node)
 }
 
 public machine scalar_push_structural_read_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @mutable [ScalarReadProjectionEntry],
-    projection_len: @mutable u64,
+    projection_length: @mutable u64,
     path_segments: @[CanonicalPathSegment],
     arguments: @[u16],
     limbs: @[u64],
@@ -1863,7 +1863,7 @@ public machine scalar_push_structural_read_into(
     new_projections: @[ScalarReadProjectionEntry],
     scalar_type: |scalars|::ScalarTypeDesc
 ) -> ScalarBuildResult {
-    let start: u64 = $projection_len;
+    let start: u64 = $projection_length;
     let outcome: ScalarBuildResult = match new_projections.length == 0u64 {
         true -> ScalarBuildResult {
                 status: SCALAR_ERR_EMPTY_STRUCTURAL_READ_PATH,
@@ -1875,7 +1875,7 @@ public machine scalar_push_structural_read_into(
                 false -> {
                     let end: u64 = start + new_projections.length;
                     copy_projs(@mutable projections[start..end], new_projections, 0u64);
-                    $projection_len = end;
+                    $projection_length = end;
                     mutable node: FullScalarNode = zero_scalar_node();
                     node.kind = SCALAR_KIND_STRUCTURAL_READ;
                     node.identifier = root_place;
@@ -1884,7 +1884,7 @@ public machine scalar_push_structural_read_into(
                     node.scalar_type = scalar_type;
                     let result: ScalarBuildResult = scalar_arena_push_checked_into(
                         nodes,
-                        node_len,
+                        node_length,
                         @projections[0u64..end],
                         path_segments,
                         arguments,
@@ -1894,7 +1894,7 @@ public machine scalar_push_structural_read_into(
                     match result.status == SCALAR_OK {
                         true -> result,
                         false -> {
-                            $projection_len = start;
+                            $projection_length = start;
                             result
                         }
                     }
@@ -1923,10 +1923,10 @@ public machine scalar_push_structural_read_into(
 
 public machine scalar_push_field_path_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @mutable [CanonicalPathSegment],
-    path_segment_len: @mutable u64,
+    path_segment_length: @mutable u64,
     arguments: @[u16],
     limbs: @[u64],
     kind: u8,
@@ -1937,13 +1937,13 @@ public machine scalar_push_field_path_into(
     float_format: u8,
     byte_predicate: u8
 ) -> ScalarBuildResult {
-    let start: u64 = $path_segment_len;
+    let start: u64 = $path_segment_length;
     let outcome: ScalarBuildResult = match start > path_segments.length || start > 65535u64 || segments.length > 65535u64 || segments.length > path_segments.length - start {
         true -> ScalarBuildResult { status: SCALAR_ERR_CAPACITY, node_index: 0u16 },
         false -> {
             let end: u64 = start + segments.length;
             copy_segs(@mutable path_segments[start..end], segments, 0u64);
-            $path_segment_len = end;
+            $path_segment_length = end;
             mutable node: FullScalarNode = zero_scalar_node();
             node.kind = kind;
             node.field_version = version;
@@ -1953,11 +1953,11 @@ public machine scalar_push_field_path_into(
             node.primary_int_type = integer_type;
             node.float_format = float_format;
             node.byte_predicate = byte_predicate;
-            let result: ScalarBuildResult = scalar_arena_push_checked_into(nodes, node_len, projections, @path_segments[0u64..end], arguments, limbs, node);
+            let result: ScalarBuildResult = scalar_arena_push_checked_into(nodes, node_length, projections, @path_segments[0u64..end], arguments, limbs, node);
             match result.status == SCALAR_OK {
                 true -> result,
                 false -> {
-                    $path_segment_len = start;
+                    $path_segment_length = start;
                     result
                 }
             }
@@ -1985,34 +1985,34 @@ public machine scalar_push_field_path_into(
 
 public machine scalar_push_decl_application_into(
     nodes: @mutable [FullScalarNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     projections: @[ScalarReadProjectionEntry],
     path_segments: @[CanonicalPathSegment],
     arguments: @mutable [u16],
-    argument_len: @mutable u64,
+    argument_length: @mutable u64,
     limbs: @[u64],
     declaration_id: u64,
     new_arguments: @[u16],
     scalar_type: |scalars|::ScalarTypeDesc
 ) -> ScalarBuildResult {
-    let start: u64 = $argument_len;
+    let start: u64 = $argument_length;
     let outcome: ScalarBuildResult = match start > arguments.length || start > 65535u64 || new_arguments.length > 65535u64 || new_arguments.length > arguments.length - start {
         true -> ScalarBuildResult { status: SCALAR_ERR_CAPACITY, node_index: 0u16 },
         false -> {
             let end: u64 = start + new_arguments.length;
             copy_args(@mutable arguments[start..end], new_arguments, 0u64);
-            $argument_len = end;
+            $argument_length = end;
             mutable node: FullScalarNode = zero_scalar_node();
             node.kind = SCALAR_KIND_DECL_APP;
             node.identifier = declaration_id;
             node.child_start = start as u16;
             node.child_len = new_arguments.length as u16;
             node.scalar_type = scalar_type;
-            let result: ScalarBuildResult = scalar_arena_push_checked_into(nodes, node_len, projections, path_segments, @arguments[0u64..end], limbs, node);
+            let result: ScalarBuildResult = scalar_arena_push_checked_into(nodes, node_length, projections, path_segments, @arguments[0u64..end], limbs, node);
             match result.status == SCALAR_OK {
                 true -> result,
                 false -> {
-                    $argument_len = start;
+                    $argument_length = start;
                     result
                 }
             }
@@ -2132,12 +2132,12 @@ public machine scalar_policy_div_rem(
 machine evaluated_limbs_slice(
     magnitude: EvaluatedMagnitude,
     limbs: @[u64],
-    limb_len: u64
+    limb_length: u64
 ) -> @[u64] {
     let start: u64 = magnitude.start as u64;
     let length: u64 = magnitude.length as u64;
     let end: u64 = start + length;
-    transition end <= limb_len && limb_len <= limbs.length {
+    transition end <= limb_length && limb_length <= limbs.length {
         true -> @limbs[start..end],
         false -> @limbs[0u64..0u64]
     }
@@ -2146,11 +2146,11 @@ machine evaluated_limbs_slice(
 public machine normalize_wide_result_into(
     nodes: @mutable [FullScalarNode],
     limbs: @mutable [u64],
-    limb_len: @mutable u64,
+    limb_length: @mutable u64,
     eval_integers: @[ScalarOptTypedInt],
     eval_magnitudes: @[EvaluatedMagnitude],
     eval_limbs: @[u64],
-    eval_limb_len: u64,
+    eval_limb_length: u64,
     node_index: u64
 ) -> bool8 {
     let outcome: bool8 = match node_index >= nodes.length || node_index >= eval_integers.length || node_index >= eval_magnitudes.length {
@@ -2164,11 +2164,11 @@ public machine normalize_wide_result_into(
                     carrier.some && store_wide_literal_into(
                         nodes,
                         limbs,
-                        limb_len,
+                        limb_length,
                         node_index,
                         carrier.value,
                         magnitude.negative,
-                        evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_len)
+                        evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_length)
                     ) == SCALAR_OK
                 }
             }
@@ -2272,8 +2272,8 @@ public machine eval_full_scalar_arena_into(
         match node_index < limit {
             false -> done(),
             true -> {
-                let int_val: ScalarOptTypedInt = eval_int_at(nodes, @out_integers[..], node_index);
-                out_integers[node_index] = int_val;
+                let int_value: ScalarOptTypedInt = eval_int_at(nodes, @out_integers[..], node_index);
+                out_integers[node_index] = int_value;
                 record_integer(
                     nodes,
                     projections,
@@ -2449,21 +2449,25 @@ public machine eval_full_scalar_arena_into(
         match operand < node_index && validate_full_scalar_node_slice(nodes, projections, path_segments, arguments, source_limbs, node_index) == SCALAR_OK {
             false -> {},
             true -> {
-                let dst_type: |integer_types|::IntegerType = nodes[node_index].secondary_int_type;
+                let destination_type: |integer_types|::IntegerType = nodes[node_index].secondary_int_type;
                 let magnitude: EvaluatedMagnitude = out_magnitudes[operand];
                 let compact: |integer_types|::OptIntegerVal = |integer_types|::compact_from_magnitude(
-                    dst_type,
+                    destination_type,
                     magnitude.negative,
                     evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_len)
                 );
                 let wide_ok: bool8 = |integer_types|::int_type_admits_wide(
-                    dst_type,
+                    destination_type,
                     magnitude.negative,
                     evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_len)
                 );
                 match compact.some {
                     true -> {
-                        out_integers[node_index] = ScalarOptTypedInt { some: true, integer_type: dst_type, value: compact.value };
+                        out_integers[node_index] = ScalarOptTypedInt {
+                            some: true,
+                            integer_type: destination_type,
+                            value: compact.value
+                        };
                         out_magnitudes[node_index] = magnitude;
                     },
                     false ->
@@ -2814,12 +2818,12 @@ public machine eval_full_scalar_arena_into(
         let outcome: ScalarOptTypedInt = match operand_index < node_index {
             false -> none_typed_int(),
             true -> {
-                let operand_val: ScalarOptTypedInt = eval_integers[operand_index];
+                let operand_value: ScalarOptTypedInt = eval_integers[operand_index];
                 let source_type: |integer_types|::IntegerType = nodes[node_index].primary_int_type;
-                match operand_val.some && |integer_types|::int_type_eq(operand_val.integer_type, source_type) {
+                match operand_value.some && |integer_types|::int_type_eq(operand_value.integer_type, source_type) {
                     false -> none_typed_int(),
                     true -> {
-                        let computed: |integer_types|::OptIntegerVal = |integer_types|::int_type_bitwise_not(source_type, operand_val.value);
+                        let computed: |integer_types|::OptIntegerVal = |integer_types|::int_type_bitwise_not(source_type, operand_value.value);
                         match computed.some {
                             true -> ScalarOptTypedInt { some: true, integer_type: source_type, value: computed.value },
                             false -> none_typed_int()
@@ -3100,15 +3104,15 @@ public machine zero_math_node(
 
 public machine math_arena_push_into(
     nodes: @mutable [MathNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     node: MathNode
 ) -> MathBuildResult {
-    let slot: u64 = $node_len;
+    let slot: u64 = $node_length;
     let outcome: MathBuildResult = match slot >= nodes.length || slot > 65535u64 {
         true -> MathBuildResult { some: false, node_index: 0u16 },
         false -> {
             nodes[slot] = node;
-            $node_len = slot + 1u64;
+            $node_length = slot + 1u64;
             MathBuildResult { some: true, node_index: slot as u16 }
         }
     };
@@ -3117,18 +3121,18 @@ public machine math_arena_push_into(
 
 public machine math_push_literal_into(
     nodes: @mutable [MathNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     value: |integer_types|::IntegerVal
 ) -> MathBuildResult {
     mutable node: MathNode = zero_math_node();
     node.kind = MATH_KIND_LITERAL;
     node.literal_value = value;
-    math_arena_push_into(nodes, node_len, node)
+    math_arena_push_into(nodes, node_length, node)
 }
 
 public machine math_push_value_into(
     nodes: @mutable [MathNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     source_type: |integer_types|::IntegerType,
     value_id: u64
 ) -> MathBuildResult {
@@ -3136,12 +3140,12 @@ public machine math_push_value_into(
     node.kind = MATH_KIND_VALUE;
     node.source_type = source_type;
     node.value_id = value_id;
-    math_arena_push_into(nodes, node_len, node)
+    math_arena_push_into(nodes, node_length, node)
 }
 
 public machine math_push_binary_into(
     nodes: @mutable [MathNode],
-    node_len: @mutable u64,
+    node_length: @mutable u64,
     kind: u8,
     left_node: u16,
     right_node: u16
@@ -3150,13 +3154,13 @@ public machine math_push_binary_into(
     node.kind = kind;
     node.left_node = left_node;
     node.right_node = right_node;
-    math_arena_push_into(nodes, node_len, node)
+    math_arena_push_into(nodes, node_length, node)
 }
 
 // Mirrors `IntegerMathTerm::embed` over caller slices.
 public machine math_embed_scalar_into(
     math_nodes: @mutable [MathNode],
-    math_len: @mutable u64,
+    math_length: @mutable u64,
     scalar_nodes: @[FullScalarNode],
     scalar_node_index: u64
 ) -> MathBuildResult {
@@ -3170,15 +3174,15 @@ public machine math_embed_scalar_into(
                 true -> {
                     let kind: u8 = scalar_nodes[scalar_node_index].kind;
                     match kind == SCALAR_KIND_VALUE {
-                        true -> math_push_value_into(math_nodes, math_len, int_opt.value, scalar_nodes[scalar_node_index].identifier),
+                        true -> math_push_value_into(math_nodes, math_length, int_opt.value, scalar_nodes[scalar_node_index].identifier),
                         false ->
                             match kind == SCALAR_KIND_INTEGER {
-                                true -> math_push_literal_into(math_nodes, math_len, scalar_nodes[scalar_node_index].integer_value),
+                                true -> math_push_literal_into(math_nodes, math_length, scalar_nodes[scalar_node_index].integer_value),
                                 false -> {
                                     mutable node: MathNode = zero_math_node();
                                     node.kind = MATH_KIND_EMBED;
                                     node.embedded_scalar_node = scalar_node_index as u16;
-                                    math_arena_push_into(math_nodes, math_len, node)
+                                    math_arena_push_into(math_nodes, math_length, node)
                                 }
                             }
                     }
@@ -3192,24 +3196,24 @@ public machine math_embed_scalar_into(
 // Mirrors `IntegerMathTerm::carrier_minimum` over caller slices.
 public machine math_carrier_minimum_into(
     math_nodes: @mutable [MathNode],
-    math_len: @mutable u64,
+    math_length: @mutable u64,
     integer_type: |integer_types|::IntegerType
 ) -> MathBuildResult {
     let min_opt: |integer_types|::OptIntegerVal = |integer_types|::int_type_minimum_value(integer_type);
     let outcome: MathBuildResult = match min_opt.some {
-        true -> math_push_literal_into(math_nodes, math_len, min_opt.value),
+        true -> math_push_literal_into(math_nodes, math_length, min_opt.value),
         false ->
             match integer_type.sign == |integer_carrier|::SIGN_UNSIGNED {
-                true -> math_push_literal_into(math_nodes, math_len, |integer_types|::int_val_u(0u64)),
+                true -> math_push_literal_into(math_nodes, math_length, |integer_types|::int_val_u(0u64)),
                 false -> {
-                    let power: MathBuildResult = math_width_power_into(math_nodes, math_len, integer_type, true);
+                    let power: MathBuildResult = math_width_power_into(math_nodes, math_length, integer_type, true);
                     match power.some {
                         false -> power,
                         true -> {
-                            let zero: MathBuildResult = math_push_literal_into(math_nodes, math_len, |integer_types|::int_val_s(0i64));
+                            let zero: MathBuildResult = math_push_literal_into(math_nodes, math_length, |integer_types|::int_val_s(0i64));
                             match zero.some {
                                 false -> zero,
-                                true -> math_push_binary_into(math_nodes, math_len, MATH_KIND_SUBTRACT, zero.node_index, power.node_index)
+                                true -> math_push_binary_into(math_nodes, math_length, MATH_KIND_SUBTRACT, zero.node_index, power.node_index)
                             }
                         }
                     }
@@ -3222,21 +3226,21 @@ public machine math_carrier_minimum_into(
 // Mirrors `IntegerMathTerm::carrier_maximum` over caller slices.
 public machine math_carrier_maximum_into(
     math_nodes: @mutable [MathNode],
-    math_len: @mutable u64,
+    math_length: @mutable u64,
     integer_type: |integer_types|::IntegerType
 ) -> MathBuildResult {
     let max_opt: |integer_types|::OptIntegerVal = |integer_types|::int_type_maximum_value(integer_type);
     let outcome: MathBuildResult = match max_opt.some {
-        true -> math_push_literal_into(math_nodes, math_len, max_opt.value),
+        true -> math_push_literal_into(math_nodes, math_length, max_opt.value),
         false -> {
-            let power: MathBuildResult = math_width_power_into(math_nodes, math_len, integer_type, integer_type.sign == |integer_carrier|::SIGN_SIGNED);
+            let power: MathBuildResult = math_width_power_into(math_nodes, math_length, integer_type, integer_type.sign == |integer_carrier|::SIGN_SIGNED);
             match power.some {
                 false -> power,
                 true -> {
-                    let one: MathBuildResult = math_push_literal_into(math_nodes, math_len, |integer_types|::int_val_u(1u64));
+                    let one: MathBuildResult = math_push_literal_into(math_nodes, math_length, |integer_types|::int_val_u(1u64));
                     match one.some {
                         false -> one,
-                        true -> math_push_binary_into(math_nodes, math_len, MATH_KIND_SUBTRACT, power.node_index, one.node_index)
+                        true -> math_push_binary_into(math_nodes, math_length, MATH_KIND_SUBTRACT, power.node_index, one.node_index)
                     }
                 }
             }
@@ -3247,7 +3251,7 @@ public machine math_carrier_maximum_into(
 
 machine math_width_power_into(
     math_nodes: @mutable [MathNode],
-    math_len: @mutable u64,
+    math_length: @mutable u64,
     integer_type: |integer_types|::IntegerType,
     reduced: bool8
 ) -> MathBuildResult {
@@ -3258,17 +3262,17 @@ machine math_width_power_into(
                 true -> {
                     let width_val: MathBuildResult = math_push_value_into(
                         math_nodes,
-                        math_len,
+                        math_length,
                         |integer_types|::int_type_width_binder(),
                         integer_type.width.param.value
                     );
                     match width_val.some && reduced {
                         false -> width_val,
                         true -> {
-                            let one_node: MathBuildResult = math_push_literal_into(math_nodes, math_len, |integer_types|::int_val_u(1u64));
+                            let one_node: MathBuildResult = math_push_literal_into(math_nodes, math_length, |integer_types|::int_val_u(1u64));
                             match one_node.some {
                                 false -> one_node,
-                                true -> math_push_binary_into(math_nodes, math_len, MATH_KIND_SUBTRACT, width_val.node_index, one_node.node_index)
+                                true -> math_push_binary_into(math_nodes, math_length, MATH_KIND_SUBTRACT, width_val.node_index, one_node.node_index)
                             }
                         }
                     }
@@ -3281,17 +3285,17 @@ machine math_width_power_into(
                                 true -> (integer_type.width.bits - 1u16) as u64,
                                 false -> integer_type.width.bits as u64
                             };
-                            math_push_literal_into(math_nodes, math_len, |integer_types|::int_val_u(exp_bits))
+                            math_push_literal_into(math_nodes, math_length, |integer_types|::int_val_u(exp_bits))
                         }
                     }
             };
             match exponent.some {
                 false -> exponent,
                 true -> {
-                    let base_one: MathBuildResult = math_push_literal_into(math_nodes, math_len, |integer_types|::int_val_u(1u64));
+                    let base_one: MathBuildResult = math_push_literal_into(math_nodes, math_length, |integer_types|::int_val_u(1u64));
                     match base_one.some {
                         false -> base_one,
-                        true -> math_push_binary_into(math_nodes, math_len, MATH_KIND_SHIFT_LEFT, base_one.node_index, exponent.node_index)
+                        true -> math_push_binary_into(math_nodes, math_length, MATH_KIND_SHIFT_LEFT, base_one.node_index, exponent.node_index)
                     }
                 }
             }
@@ -3349,8 +3353,8 @@ public machine validate_math_arena_slice(
                 match embedded < scalar_nodes.length {
                     false -> SCALAR_ERR_OUT_OF_BOUNDS,
                     true -> {
-                        let ty: |scalars|::ScalarTypeDesc = full_scalar_node_type(@scalar_nodes[embedded]);
-                        match ty.kind == |scalars|::SCALAR_TYPE_INTEGER {
+                        let scalar_type_descriptor: |scalars|::ScalarTypeDesc = full_scalar_node_type(@scalar_nodes[embedded]);
+                        match scalar_type_descriptor.kind == |scalars|::SCALAR_TYPE_INTEGER {
                             true -> SCALAR_OK,
                             false -> SCALAR_ERR_NON_INTEGER_EMBED
                         }
@@ -3423,10 +3427,10 @@ public machine scalar_lower_mathematical_comparison_into(
                 match left_index < scalar_node_index && right_index < scalar_node_index {
                     false -> none_cmp,
                     true -> {
-                        let left_ty: |scalars|::ScalarTypeDesc = full_scalar_node_type(@scalar_nodes[left_index]);
-                        let right_ty: |scalars|::ScalarTypeDesc = full_scalar_node_type(@scalar_nodes[right_index]);
-                        let left_int_ty: |integer_types|::IntegerType = scalar_nodes[scalar_node_index].primary_int_type;
-                        match scalar_type_equals(left_ty, right_ty) || !integer_comparison_operands_match(left_int_ty, left_ty, right_ty) {
+                        let left_type: |scalars|::ScalarTypeDesc = full_scalar_node_type(@scalar_nodes[left_index]);
+                        let right_type: |scalars|::ScalarTypeDesc = full_scalar_node_type(@scalar_nodes[right_index]);
+                        let left_integer_type: |integer_types|::IntegerType = scalar_nodes[scalar_node_index].primary_int_type;
+                        match scalar_type_equals(left_type, right_type) || !integer_comparison_operands_match(left_integer_type, left_type, right_type) {
                             true -> none_cmp,
                             false -> {
                                 let left_math: MathBuildResult = to_math_operand(scalar_nodes, eval_integers, left_index, math_nodes, math_len);

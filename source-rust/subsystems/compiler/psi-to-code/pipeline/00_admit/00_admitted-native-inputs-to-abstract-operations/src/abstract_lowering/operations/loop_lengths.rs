@@ -80,11 +80,11 @@ fn block_index(function: &AbstractFunction, block_id: BlockId) -> Option<usize> 
 fn preheader(
     function: &AbstractFunction,
     header: BlockId,
-    preds: &Predecessors,
+    predecessors: &Predecessors,
     pending: &mut Vec<BlockId>,
     visited: &mut arena::EpochMarks,
 ) -> Option<usize> {
-    let [first_predecessor, second_predecessor] = preds.get(&header)? else {
+    let [first_predecessor, second_predecessor] = predecessors.get(&header)? else {
         return None;
     };
     'candidate: for (incoming, latch) in [
@@ -124,7 +124,7 @@ fn preheader(
             {
                 continue 'candidate;
             }
-            pending.extend(preds.get(&block_id)?);
+            pending.extend(predecessors.get(&block_id)?);
         }
         if reached_header {
             return Some(incoming_index);

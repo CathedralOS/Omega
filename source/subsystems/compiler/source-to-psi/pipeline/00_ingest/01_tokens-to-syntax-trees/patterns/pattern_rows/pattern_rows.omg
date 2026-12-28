@@ -9,7 +9,7 @@
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use {psi_tokens}/delimiters.omg;
@@ -25,7 +25,7 @@ public const ROW_PATH_MULTI_VALUE: u8 = 6u8;
 public data BindingSubjectEntry [copy] {
     // Zero binds the whole subject. Named fields retain their match field ID.
     member_id: u32;
-    name: |cm|::TokenSpan;
+    name: |compact|::TokenSpan;
     subject: |relocation|::PageHandle;
 }
 
@@ -51,7 +51,7 @@ public data ParsedRow [copy] {
     case ExcessComponent;
     case ArityMismatch;
     case TupleProofSelector;
-    case DuplicateBinding(name: |cm|::TokenSpan);
+    case DuplicateBinding(name: |compact|::TokenSpan);
     case Full;
 }
 
@@ -205,18 +205,18 @@ public data BareDecomposition [copy] {
 // The input ends before the arrow. Allocate the name and its saved
 // subject only after the head matches. The caller owns the row checkpoint.
 public machine parse_bare_decomposition(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     source: @[u8],
     cursor: |input|::ParserCursor,
     capture: |relocation|::PageHandle,
     table: @mutable |values|::ExpressionTable
 ) -> BareDecomposition {
-    let span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
+    let span: |compact|::TokenSpan = |compact|::stream_span(stream, (cursor.pos as u64));
     let first: u64 = span.start as u64;
     let last: u64 = span.end as u64;
     let outcome: BareDecomposition = match {
-        cursor.pos >= cursor.end || cursor.end > |cm|::stream_kinds_len(stream) || first >= last || last > source.length -> BareDecomposition::None,
-        !|heads|::is_bare_binding_pattern_head(|cm|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), @source[first..last]) ->
+        cursor.pos >= cursor.end || cursor.end > |compact|::stream_kinds_len(stream) || first >= last || last > source.length -> BareDecomposition::None,
+        !|heads|::is_bare_binding_pattern_head(|compact|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), @source[first..last]) ->
             BareDecomposition::None,
         _ -> {
             let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
@@ -246,7 +246,7 @@ public machine classify_dispatch_row_path(
     kinds: @[u8],
     pattern: |values|::MatchPattern
 ) -> u8 {
-    let first: u64 = |cm|::next_semantic(kinds, 0u64);
+    let first: u64 = |compact|::next_semantic(kinds, 0u64);
     let outcome: u8 = match {
         subject_count == 1u64 && (pattern in |values|::MatchPattern::Destructure) -> ROW_PATH_DECOMPOSITION,
         first < kinds.length && kinds[first] == |delimiters|::LEFT_PAREN -> {
@@ -305,7 +305,7 @@ machine find_subject_entry(
     entries: @[BindingSubjectEntry],
     entry_count: u64,
     scan_index: u64,
-    name: |cm|::TokenSpan
+    name: |compact|::TokenSpan
 ) -> u64
     requires scan_index <= entry_count, entry_count <= entries.length
     ensures result <= entry_count
@@ -314,7 +314,7 @@ machine find_subject_entry(
     let outcome: u64 = match scan_index < entry_count {
         false -> entry_count,
         true -> {
-            match |cm|::same_spelling(source, entries[scan_index].name, name) {
+            match |compact|::same_spelling(source, entries[scan_index].name, name) {
                 true -> scan_index,
                 false -> find_subject_entry(source, entries, entry_count, scan_index + 1u64, name)
             }
@@ -325,17 +325,17 @@ machine find_subject_entry(
 
 public data BindingCheck [copy] {
     case Valid;
-    case DuplicateInArm(name: |cm|::TokenSpan);
-    case DuplicateProofSelector(name: |cm|::TokenSpan);
-    case DuplicateAcrossTupleSubjects(name: |cm|::TokenSpan);
+    case DuplicateInArm(name: |compact|::TokenSpan);
+    case DuplicateProofSelector(name: |compact|::TokenSpan);
+    case DuplicateAcrossTupleSubjects(name: |compact|::TokenSpan);
 }
 
 // As in Decomposition::into_pattern, selectors are already unique. Check their
 // local bindings against the fields in declaration order.
 public machine validate_arm_bindings(
     source: @[u8],
-    fields: @[|cm|::TokenSpan],
-    selectors: @[|cm|::TokenSpan]
+    fields: @[|compact|::TokenSpan],
+    selectors: @[|compact|::TokenSpan]
 ) -> BindingCheck {
     let outcome: BindingCheck = match needs_arm_duplicate_check(fields.length, selectors.length) {
         false -> BindingCheck::Valid,
@@ -345,8 +345,8 @@ public machine validate_arm_bindings(
 
     machine scan(
         source: @[u8],
-        fields: @[|cm|::TokenSpan],
-        selectors: @[|cm|::TokenSpan],
+        fields: @[|compact|::TokenSpan],
+        selectors: @[|compact|::TokenSpan],
         index: u64
     ) -> BindingCheck
         requires index <= fields.length
@@ -355,10 +355,10 @@ public machine validate_arm_bindings(
         let outcome: BindingCheck = match index < fields.length {
             false -> BindingCheck::Valid,
             true -> {
-                let name: |cm|::TokenSpan = fields[index];
+                let name: |compact|::TokenSpan = fields[index];
                 match {
-                    |cm|::contains_spelling(source, @fields[0u64..index], name) -> BindingCheck::DuplicateInArm { name: name },
-                    |cm|::contains_spelling(source, selectors, name) -> BindingCheck::DuplicateProofSelector { name: name },
+                    |compact|::contains_spelling(source, @fields[0u64..index], name) -> BindingCheck::DuplicateInArm { name: name },
+                    |compact|::contains_spelling(source, selectors, name) -> BindingCheck::DuplicateProofSelector { name: name },
                     _ -> scan(source, fields, selectors, index + 1u64)
                 }
             }

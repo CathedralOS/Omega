@@ -1,10 +1,10 @@
 use {psi_mathematical_term_arena}/declarations/declaration_groups.omg as groups;
 use {psi_mathematical_term_arena}/declarations/assumptions.omg;
 use {psi_mathematical_term_arena}/core/syntax.omg;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
+use {psi_mathematical_term_arena}/core/levels.omg;
 use {psi_mathematical_term_arena}/reduction/term_summaries.omg as summary;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 
 public trait TermRemapTests {
     machine run()
@@ -13,32 +13,52 @@ public trait TermRemapTests {
 
 // Five shared pairs over one leaf represent 63 occurrences in six rows.
 machine seed(
-    nodes: @mutable [|tw|::TermNode]
+    nodes: @mutable [|term_reduction|::TermNode]
 )
     requires nodes.length >= 6
 {
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 0u32, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1u32, c1: 1u32, .. };
-    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 2u32, c1: 2u32, .. };
-    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 3u32, c1: 3u32, .. };
-    nodes[5] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 4u32, c1: 4u32, .. };
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 3u32, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 0u32, c1: 0u32, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 1u32, c1: 1u32, .. };
+    nodes[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 2u32, c1: 2u32, .. };
+    nodes[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 3u32, c1: 3u32, .. };
+    nodes[5] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 4u32, c1: 4u32, .. };
 }
 
 public machine shift_preserves_shared_pairs()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable nodes: [|tw|::TermNode; 12];
+    mutable nodes: [|term_reduction|::TermNode; 12];
     seed(@mutable nodes[..]);
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0, .. };
     // One slot per level, independent of the number of pending siblings.
-    mutable work: [|tw|::RemapFrame; 6];
-    mutable slots: [|rm|::RemapSlot; 6];
-    let short: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, 1, @mutable slots[..], @mutable work[..5], 16);
-    require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW && short.next_len == 6);
-    let result: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, 1, @mutable slots[..], @mutable work[..], 16);
-    transition result.status == |tw|::KERNEL_OK && result.next_len == 12 && result.handle == 11 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 1 {
+    mutable work: [|term_reduction|::RemapFrame; 6];
+    mutable slots: [|remapping_cache|::RemapSlot; 6];
+    let short: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @|term_reduction|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        6,
+        5,
+        0,
+        1,
+        @mutable slots[..],
+        @mutable work[..5],
+        16
+    );
+    require_true(short.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW && short.next_len == 6);
+    let result: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @|term_reduction|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        6,
+        5,
+        0,
+        1,
+        @mutable slots[..],
+        @mutable work[..],
+        16
+    );
+    transition result.status == |term_reduction|::KERNEL_OK && result.next_len == 12 && result.handle == 11 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 1 {
         true -> {},
         false -> {
             crash Trap;
@@ -52,19 +72,19 @@ public machine substitute_shared_argument_under_binder()
 {
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable intern_count: u64 = 0;
-    mutable nodes: [|tw|::TermNode; 15];
+    mutable nodes: [|term_reduction|::TermNode; 15];
     seed(@mutable nodes[..]);
     // The same variable occurs outside the binder and inside the
     // argument. Its substitution and its shift have different results.
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
-    nodes[6] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1, .. };
-    nodes[7] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 6, .. };
-    mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable work: [|tw|::RemapFrame; 16];
-    let bad: |tw|::TermOpResult = |tw|::substitute(
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0, .. };
+    nodes[6] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 1, .. };
+    nodes[7] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0, c1: 6, .. };
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 16];
+    mutable work: [|term_reduction|::RemapFrame; 16];
+    let bad: |term_reduction|::TermOpResult = |term_reduction|::substitute(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         8,
         0,
@@ -75,10 +95,10 @@ public machine substitute_shared_argument_under_binder()
     );
     // Enter the binder and reach the substitution site. The argument
     // shift must consume the remaining budget of this same traversal.
-    let limited: |tw|::TermOpResult = |tw|::substitute(
+    let limited: |term_reduction|::TermOpResult = |term_reduction|::substitute(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         8,
         7,
@@ -87,16 +107,16 @@ public machine substitute_shared_argument_under_binder()
         @mutable work[..],
         3
     );
-    match bad.status == |tw|::KERNEL_ERR_INVALID_HANDLE && limited.status == |tw|::KERNEL_ERR_STEP_CEILING && limited.next_len == 8 {
+    match bad.status == |term_reduction|::KERNEL_ERR_INVALID_HANDLE && limited.status == |term_reduction|::KERNEL_ERR_STEP_CEILING && limited.next_len == 8 {
         true -> {},
         false -> {
             crash Trap;
         }
     };
-    let result: |tw|::TermOpResult = |tw|::substitute(
+    let result: |term_reduction|::TermOpResult = |term_reduction|::substitute(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         8,
         7,
@@ -105,8 +125,8 @@ public machine substitute_shared_argument_under_binder()
         @mutable work[..],
         100
     );
-    transition result.status == |tw|::KERNEL_OK && result.next_len == 15 && result.handle == 14 && nodes[14].c0 == 5 && nodes[14].c1 == 13 && nodes[13].c0 == nodes[13].c1
-            && nodes[8].payload == 1 {
+    transition result.status == |term_reduction|::KERNEL_OK && result.next_len == 15 && result.handle == 14 && nodes[14].c0 == 5 && nodes[14].c1 == 13
+            && nodes[13].c0 == nodes[13].c1 && nodes[8].payload == 1 {
         true -> {},
         false -> {
             crash Trap;
@@ -118,12 +138,12 @@ public machine relocation_preserves_shared_pairs()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable nodes: [|tw|::TermNode; 12];
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 16];
+    mutable remap_work: [|term_reduction|::RemapFrame; 16];
+    mutable nodes: [|term_reduction|::TermNode; 12];
     seed(@mutable nodes[..]);
-    let result: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    let result: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         6u32,
         5u32,
@@ -132,7 +152,8 @@ public machine relocation_preserves_shared_pairs()
         @mutable remap_work[..],
         4096
     );
-    transition result.status == |tw|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 4u32 {
+    transition result.status == |term_reduction|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1
+            && nodes[6].payload == 4u32 {
         true -> {},
         false -> {
             crash Trap;
@@ -146,17 +167,17 @@ public machine substitution_preserves_shared_pairs()
 {
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable intern_count: u64 = 0;
-    mutable remap_slots: [|rm|::RemapSlot; 96];
-    mutable remap_frames: [|tw|::RemapFrame; 96];
+    mutable remap_slots: [|remapping_cache|::RemapSlot; 96];
+    mutable remap_frames: [|term_reduction|::RemapFrame; 96];
 
-    mutable nodes: [|tw|::TermNode; 12];
+    mutable nodes: [|term_reduction|::TermNode; 12];
     seed(@mutable nodes[..]);
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
-    nodes[6] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::substitute(
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0u32, .. };
+    nodes[6] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO, .. };
+    let result: |term_reduction|::TermOpResult = |term_reduction|::substitute(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         7u32,
         5u32,
@@ -165,8 +186,8 @@ public machine substitution_preserves_shared_pairs()
         @mutable remap_frames[..],
         65536
     );
-    transition result.status == |tw|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1 && nodes[7].c0 == 6u32
-            && nodes[7].c1 == 6u32 {
+    transition result.status == |term_reduction|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1
+            && nodes[7].c0 == 6u32 && nodes[7].c1 == 6u32 {
         true -> {},
         false -> {
             crash Trap;
@@ -178,13 +199,13 @@ public machine unchanged_graph_needs_no_slots()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable nodes: [|tw|::TermNode; 6];
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 16];
+    mutable remap_work: [|term_reduction|::RemapFrame; 16];
+    mutable nodes: [|term_reduction|::TermNode; 6];
     seed(@mutable nodes[..]);
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO, .. };
+    let result: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         6u32,
         5u32,
@@ -193,7 +214,7 @@ public machine unchanged_graph_needs_no_slots()
         @mutable remap_work[..],
         4096
     );
-    transition result.status == |tw|::KERNEL_OK && result.next_len == 6u32 && result.handle == 5u32 {
+    transition result.status == |term_reduction|::KERNEL_OK && result.next_len == 6u32 && result.handle == 5u32 {
         true -> {},
         false -> {
             crash Trap;
@@ -207,17 +228,17 @@ public machine substitution_distinguishes_binder_depth()
 {
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable intern_count: u64 = 0;
-    mutable remap_slots: [|rm|::RemapSlot; 96];
-    mutable remap_frames: [|tw|::RemapFrame; 96];
+    mutable remap_slots: [|remapping_cache|::RemapSlot; 96];
+    mutable remap_frames: [|term_reduction|::RemapFrame; 96];
 
-    mutable nodes: [|tw|::TermNode; 4];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 0u32, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::substitute(
+    mutable nodes: [|term_reduction|::TermNode; 4];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0u32, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0u32, c1: 0u32, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO, .. };
+    let result: |term_reduction|::TermOpResult = |term_reduction|::substitute(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         3u32,
         1u32,
@@ -226,7 +247,7 @@ public machine substitution_distinguishes_binder_depth()
         @mutable remap_frames[..],
         65536
     );
-    transition result.status == |tw|::KERNEL_OK && result.handle == 3u32 && nodes[3].c0 == 2u32 && nodes[3].c1 == 0u32 {
+    transition result.status == |term_reduction|::KERNEL_OK && result.handle == 3u32 && nodes[3].c0 == 2u32 && nodes[3].c1 == 0u32 {
         true -> {},
         false -> {
             crash Trap;
@@ -238,12 +259,12 @@ public machine relocation_is_local_to_query()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable nodes: [|tw|::TermNode; 3];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
-    let first: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 16];
+    mutable remap_work: [|term_reduction|::RemapFrame; 16];
+    mutable nodes: [|term_reduction|::TermNode; 3];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 3u32, .. };
+    let first: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         1u32,
         0u32,
@@ -252,8 +273,8 @@ public machine relocation_is_local_to_query()
         @mutable remap_work[..],
         4096
     );
-    let second: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    let second: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         2u32,
         0u32,
@@ -262,8 +283,8 @@ public machine relocation_is_local_to_query()
         @mutable remap_work[..],
         4096
     );
-    transition first.status == |tw|::KERNEL_OK && second.status == |tw|::KERNEL_OK && first.handle == 1u32 && second.handle == 2u32 && nodes[1].payload == 4u32
-            && nodes[2].payload == 5u32 {
+    transition first.status == |term_reduction|::KERNEL_OK && second.status == |term_reduction|::KERNEL_OK && first.handle == 1u32 && second.handle == 2u32
+            && nodes[1].payload == 4u32 && nodes[2].payload == 5u32 {
         true -> {},
         false -> {
             crash Trap;
@@ -275,12 +296,16 @@ public machine relocation_refuses_overflow()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable nodes: [|tw|::TermNode; 2];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 4294967295u32, .. };
-    let result: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 16];
+    mutable remap_work: [|term_reduction|::RemapFrame; 16];
+    mutable nodes: [|term_reduction|::TermNode; 2];
+    nodes[0] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CONSTANT,
+        payload: 4294967295u32,
+        ..
+    };
+    let result: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         1u32,
         0u32,
@@ -289,7 +314,7 @@ public machine relocation_refuses_overflow()
         @mutable remap_work[..],
         4096
     );
-    transition result.status == |tw|::KERNEL_ERR_OVERFLOW && result.next_len == 1u32 {
+    transition result.status == |term_reduction|::KERNEL_ERR_OVERFLOW && result.next_len == 1u32 {
         true -> {},
         false -> {
             crash Trap;
@@ -301,14 +326,14 @@ public machine appended_rows_cannot_validate_bad_input_edges()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable nodes: [|tw|::TermNode; 6];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 16];
+    mutable remap_work: [|term_reduction|::RemapFrame; 16];
+    mutable nodes: [|term_reduction|::TermNode; 6];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 3u32, .. };
     // Remapping the first child appends row 2. The input has no such child.
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 2u32, .. };
-    let result: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 0u32, c1: 2u32, .. };
+    let result: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         2u32,
         1u32,
@@ -317,7 +342,7 @@ public machine appended_rows_cannot_validate_bad_input_edges()
         @mutable remap_work[..],
         4096
     );
-    transition result.status == |tw|::KERNEL_ERR_INVALID_HANDLE {
+    transition result.status == |term_reduction|::KERNEL_ERR_INVALID_HANDLE {
         true -> {},
         false -> {
             crash Trap;
@@ -329,13 +354,13 @@ public machine relocation_shares_high_handles_in_a_small_table()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable memo_slots: [|rm|::RemapSlot; 35];
-    mutable remap_work: [|tw|::RemapFrame; 37];
-    mutable nodes: [|tw|::TermNode; 136];
-    nodes[64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 35];
+    mutable remap_work: [|term_reduction|::RemapFrame; 37];
+    mutable nodes: [|term_reduction|::TermNode; 136];
+    nodes[64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 3u32, .. };
     chain(@mutable nodes[..], 65u64);
-    let result: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    let result: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         99u32,
         98u32,
@@ -344,7 +369,7 @@ public machine relocation_shares_high_handles_in_a_small_table()
         @mutable remap_work[..],
         4096
     );
-    match result.status == |tw|::KERNEL_OK && result.next_len == 134u32 && nodes[99].payload == 4u32 {
+    match result.status == |term_reduction|::KERNEL_OK && result.next_len == 134u32 && nodes[99].payload == 4u32 {
         true -> {},
         false -> {
             crash Trap;
@@ -353,9 +378,9 @@ public machine relocation_shares_high_handles_in_a_small_table()
 
     // All 35 keys are above the table capacity. Two edges to handle 98 must share one chain.
     // The arena fits precisely the 35 new rows and their shared parent.
-    nodes[99] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 98, c1: 98, .. };
-    let shared: |tw|::TermOpResult = |tw|::relocate(
-        @|tw|::NO_SUMMARIES[..],
+    nodes[99] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 98, c1: 98, .. };
+    let shared: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         100,
         99,
@@ -364,11 +389,11 @@ public machine relocation_shares_high_handles_in_a_small_table()
         @mutable remap_work[..],
         100
     );
-    require_true(shared.status == |tw|::KERNEL_OK && shared.handle == 135 && shared.next_len == 136);
+    require_true(shared.status == |term_reduction|::KERNEL_OK && shared.handle == 135 && shared.next_len == 136);
     require_true(nodes[135].c0 == 134 && nodes[135].c1 == 134 && nodes[100].payload == 4);
 
     machine chain(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         index: u64
     )
         requires nodes.length >= 99u64 && index >= 65u64 && index <= 99u64
@@ -376,7 +401,11 @@ public machine relocation_shares_high_handles_in_a_small_table()
     {
         match index < 99u64 {
             true -> {
-                nodes[index] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: (index - 1u64) as u32, .. };
+                nodes[index] = |term_reduction|::TermNode {
+                    tag: |term_reduction|::TERM_FST,
+                    c0: (index - 1u64) as u32,
+                    ..
+                };
                 chain(nodes, index + 1u64)
             },
             _ -> {}
@@ -394,7 +423,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     test_unbounded_assumption_closure();
 
     machine dirty_frames(
-        buffer: @mutable [|tw|::RemapFrame],
+        buffer: @mutable [|term_reduction|::RemapFrame],
         value: u32,
         index: u64
     )
@@ -403,7 +432,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     {
         match index < buffer.length {
             true -> {
-                buffer[index] = |tw|::RemapFrame { term: value, depth: value, next: 4, .. };
+                buffer[index] = |term_reduction|::RemapFrame { term: value, depth: value, next: 4, .. };
                 dirty_frames(buffer, value, index + 1u64)
             },
             _ -> {}
@@ -428,7 +457,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine build_fst_chain(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         start: u64,
         end_excl: u64
     )
@@ -437,7 +466,11 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     {
         match start < end_excl {
             true -> {
-                nodes[start] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: (start - 1u64) as u32, .. };
+                nodes[start] = |term_reduction|::TermNode {
+                    tag: |term_reduction|::TERM_FST,
+                    c0: (start - 1u64) as u32,
+                    ..
+                };
                 build_fst_chain(nodes, start + 1u64, end_excl)
             },
             _ -> {}
@@ -445,7 +478,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine build_pair_chain(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         start: u64,
         end_excl: u64,
         snd_handle: u32
@@ -455,8 +488,8 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     {
         match start < end_excl {
             true -> {
-                nodes[start] = |tw|::TermNode {
-                    tag: |tw|::TERM_PAIR,
+                nodes[start] = |term_reduction|::TermNode {
+                    tag: |term_reduction|::TERM_PAIR,
                     c0: (start - 1u64) as u32,
                     c1: snd_handle,
                     ..
@@ -468,7 +501,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine follow_fst_leaf(
-        nodes: @[|tw|::TermNode],
+        nodes: @[|term_reduction|::TermNode],
         current: u32,
         steps: u64
     ) -> u32
@@ -476,7 +509,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     {
         let outcome: u32 = match steps > 0u64 {
             true ->
-                match (current as u64) < nodes.length && nodes[current as u64].tag == |tw|::TERM_FST {
+                match (current as u64) < nodes.length && nodes[current as u64].tag == |term_reduction|::TERM_FST {
                     true -> follow_fst_leaf(nodes, nodes[current as u64].c0, steps - 1u64),
                     _ -> current
                 },
@@ -501,16 +534,16 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     machine test_deep_shift_and_relocate()
         crashes? Trap
     {
-        mutable nodes: [|tw|::TermNode; 180];
-        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
+        mutable nodes: [|term_reduction|::TermNode; 180];
+        nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0u32, .. };
         build_fst_chain(@mutable nodes[..], 1u64, 81u64);
 
-        mutable memo_slots: [|rm|::RemapSlot; 256];
-        mutable w_work: [|tw|::RemapFrame; 256];
+        mutable memo_slots: [|remapping_cache|::RemapSlot; 256];
+        mutable w_work: [|term_reduction|::RemapFrame; 256];
         dirty_frames(@mutable w_work[..], 99u32, 0u64);
 
-        let short: |tw|::TermOpResult = |tw|::shift(
-            @|tw|::NO_SUMMARIES[..],
+        let short: |term_reduction|::TermOpResult = |term_reduction|::shift(
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable nodes[..],
             81,
             80,
@@ -520,9 +553,9 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable w_work[..80],
             65536
         );
-        assert_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-        let shifted: |tw|::TermOpResult = |tw|::shift(
-            @|tw|::NO_SUMMARIES[..],
+        assert_true(short.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+        let shifted: |term_reduction|::TermOpResult = |term_reduction|::shift(
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable nodes[..],
             81u32,
             80u32,
@@ -533,15 +566,15 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             65536u64
         );
         let shifted_leaf: u32 = follow_fst_leaf(@nodes[..], shifted.handle, 100u64);
-        assert_true(shifted.status == |tw|::KERNEL_OK && shifted.next_len == 162u32 && (shifted_leaf as u64) < nodes.length && nodes[shifted_leaf as u64].tag == |tw|::TERM_VARIABLE
+        assert_true(shifted.status == |term_reduction|::KERNEL_OK && shifted.next_len == 162u32 && (shifted_leaf as u64) < nodes.length && nodes[shifted_leaf as u64].tag == |term_reduction|::TERM_VARIABLE
             && nodes[shifted_leaf as u64].payload == 5u32);
 
         // Now test 80-deep constant relocation over pre-dirtied scratch.
-        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 7u32, .. };
+        nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 7u32, .. };
         build_fst_chain(@mutable nodes[..], 1u64, 81u64);
         dirty_frames(@mutable w_work[..], 77u32, 0u64);
-        let reloc: |tw|::TermOpResult = |tw|::relocate(
-            @|tw|::NO_SUMMARIES[..],
+        let reloc: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable nodes[..],
             81u32,
             80u32,
@@ -551,7 +584,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             65536u64
         );
         let reloc_leaf: u32 = follow_fst_leaf(@nodes[..], reloc.handle, 100u64);
-        assert_true(reloc.status == |tw|::KERNEL_OK && reloc.next_len == 162u32 && (reloc_leaf as u64) < nodes.length && nodes[reloc_leaf as u64].tag == |tw|::TERM_CONSTANT
+        assert_true(reloc.status == |term_reduction|::KERNEL_OK && reloc.next_len == 162u32 && (reloc_leaf as u64) < nodes.length && nodes[reloc_leaf as u64].tag == |term_reduction|::TERM_CONSTANT
             && nodes[reloc_leaf as u64].payload == 10u32);
     }
 
@@ -560,23 +593,23 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     {
         mutable intern_slots: [|syntax|::Slot; 128];
         mutable intern_count: u64 = 0;
-        mutable nodes: [|tw|::TermNode; 400];
-        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+        mutable nodes: [|term_reduction|::TermNode; 400];
+        nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
         // Argument: 80-deep FST chain over VAR(0), handle 81.
-        nodes[1] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
+        nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0u32, .. };
         build_fst_chain(@mutable nodes[..], 2u64, 82u64);
         // Body: LAMBDA(TWO, 79-deep FST chain over VAR(1)), handle 162 (depth 81).
-        nodes[82] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1u32, .. };
+        nodes[82] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 1u32, .. };
         build_fst_chain(@mutable nodes[..], 83u64, 162u64);
-        nodes[162] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 161u32, .. };
+        nodes[162] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0u32, c1: 161u32, .. };
 
         // Undersized scratch (100 slots): fits body depth (81), fails closed on nested 80-deep argument shift.
-        mutable memo_slots: [|rm|::RemapSlot; 256];
-        mutable small_work: [|tw|::RemapFrame; 100];
-        let tight: |tw|::TermOpResult = |tw|::substitute(
+        mutable memo_slots: [|remapping_cache|::RemapSlot; 256];
+        mutable small_work: [|term_reduction|::RemapFrame; 100];
+        let tight: |term_reduction|::TermOpResult = |term_reduction|::substitute(
             @mutable intern_slots[..],
             @mutable intern_count,
-            @|tw|::NO_SUMMARIES[..],
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable nodes[..],
             163u32,
             162u32,
@@ -585,15 +618,15 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable small_work[..],
             65536u64
         );
-        assert_true(tight.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+        assert_true(tight.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
 
         // 256-slot pre-dirtied scratch fits body (81) + nested argument shift (80) on tail.
-        mutable w_work: [|tw|::RemapFrame; 256];
+        mutable w_work: [|term_reduction|::RemapFrame; 256];
         dirty_frames(@mutable w_work[..], 55u32, 0u64);
-        let sub: |tw|::TermOpResult = |tw|::substitute(
+        let sub: |term_reduction|::TermOpResult = |term_reduction|::substitute(
             @mutable intern_slots[..],
             @mutable intern_count,
-            @|tw|::NO_SUMMARIES[..],
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable nodes[..],
             163u32,
             162u32,
@@ -602,11 +635,11 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable w_work[..],
             65536u64
         );
-        match sub.status == |tw|::KERNEL_OK && (sub.handle as u64) < nodes.length && nodes[sub.handle as u64].tag == |tw|::TERM_LAMBDA {
+        match sub.status == |term_reduction|::KERNEL_OK && (sub.handle as u64) < nodes.length && nodes[sub.handle as u64].tag == |term_reduction|::TERM_LAMBDA {
             true -> {
                 let inner_root: u32 = nodes[sub.handle as u64].c1;
                 let leaf: u32 = follow_fst_leaf(@nodes[..], inner_root, 200u64);
-                assert_true((leaf as u64) < nodes.length && nodes[leaf as u64].tag == |tw|::TERM_VARIABLE && nodes[leaf as u64].payload == 1u32);
+                assert_true((leaf as u64) < nodes.length && nodes[leaf as u64].tag == |term_reduction|::TERM_VARIABLE && nodes[leaf as u64].payload == 1u32);
             },
             false -> {
                 crash Trap;
@@ -621,33 +654,33 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable intern_count: u64 = 0;
         mutable reduction_args: [u32; 0];
 
-        mutable nodes: [|tw|::TermNode; 200];
-        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-        nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+        mutable nodes: [|term_reduction|::TermNode; 200];
+        nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO, .. };
+        nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ONE, .. };
         // 80 nested pairs: nodes[2] = PAIR(0, 1), ..., nodes[81] = PAIR(80, 1).
-        nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 1u32, .. };
+        nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 0u32, c1: 1u32, .. };
         build_pair_chain(@mutable nodes[..], 3u64, 82u64, 1u32);
         // 80 nested FST projections: nodes[82] = FST(81), ..., nodes[161] = FST(160).
         build_fst_chain(@mutable nodes[..], 82u64, 162u64);
-        mutable decls: [|tw|::Declaration; 1];
-        decls[0] = |tw|::Declaration {
+        mutable decls: [|term_reduction|::Declaration; 1];
+        decls[0] = |term_reduction|::Declaration {
             level_arity: 0u32,
             ty: 0u32,
             has_body: false,
             body: 0u32,
-            kind: |tw|::DeclarationKind::Ordinary
+            kind: |term_reduction|::DeclarationKind::Ordinary
         };
 
-        mutable memo_slots: [|rm|::RemapSlot; 32];
-        mutable subst_work: [|tw|::RemapFrame; 128];
+        mutable memo_slots: [|remapping_cache|::RemapSlot; 32];
+        mutable subst_work: [|term_reduction|::RemapFrame; 128];
         dirty_frames(@mutable subst_work[..], 666666u32, 0u64);
 
-        mutable whnf_levels: [|lv|::LevelNode; 0];
-        mutable whnf_visits: [|lv|::LevelVisit; 0];
+        mutable whnf_levels: [|levels|::LevelNode; 0];
+        mutable whnf_visits: [|levels|::LevelVisit; 0];
         mutable whnf_len: u32 = 0;
-        let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
-        let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
-            @|tw|::NO_SUMMARIES[..],
+        let sig_decls: [|term_reduction|::SignatureEntry; 1] = [|term_reduction|::entry(decls[0])];
+        let whnf: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             @mutable intern_count,
             @mutable nodes[..],
@@ -657,17 +690,17 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable whnf_visits[..],
             @sig_decls[..],
             161u32,
-            |tw|::budget_default(),
+            |term_reduction|::budget_default(),
             @mutable memo_slots[..],
             @mutable subst_work[..],
             @mutable reduction_args[..],
             65536u64
         );
-        assert_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == 0u32);
+        assert_true(whnf.status == |term_reduction|::KERNEL_OK && whnf.handle == 0u32);
 
         // A shorter stack cannot reach the leaf.
-        let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
-            @|tw|::NO_SUMMARIES[..],
+        let bad_whnf: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             @mutable intern_count,
             @mutable nodes[..],
@@ -677,22 +710,22 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable whnf_visits[..],
             @sig_decls[..],
             161u32,
-            |tw|::budget_default(),
+            |term_reduction|::budget_default(),
             @mutable memo_slots[..],
             @mutable subst_work[..32],
             @mutable reduction_args[..],
             65536u64
         );
-        assert_true(bad_whnf.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+        assert_true(bad_whnf.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
     }
 
     machine test_unbounded_assumption_closure()
         crashes? Trap
     {
         // Both bitsets span five words for 270 declarations and 306 terms.
-        mutable nodes: [|tw|::TermNode; 306];
-        mutable decls: [|tw|::Declaration; 270];
-        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+        mutable nodes: [|term_reduction|::TermNode; 306];
+        mutable decls: [|term_reduction|::Declaration; 270];
+        nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
         seed_decls_and_consts(@mutable nodes[..], @mutable decls[..], 0u64);
         // Chain 35 FST wrappers above nodes[270] = CONST(269), so root is 305 (> 256).
         build_fst_chain(@mutable nodes[..], 271u64, 306u64);
@@ -716,7 +749,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable closure_work[..],
             4096u64
         );
-        assert_true(item_count.status == |tw|::KERNEL_OK && item_count.count == 136);
+        assert_true(item_count.status == |term_reduction|::KERNEL_OK && item_count.count == 136);
 
         // The final 14 declarations and 49 terms each fit one dirty word.
         let suffix: |assumptions|::Result = |assumptions|::count(
@@ -730,7 +763,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable closure_work[..],
             4096
         );
-        assert_true(suffix.status == |tw|::KERNEL_OK && suffix.count == 7);
+        assert_true(suffix.status == |term_reduction|::KERNEL_OK && suffix.count == 7);
 
         // Fail-closed twin: undersized seen_decls bitset (256 < 270).
         mutable small_decls: [u64; 4];
@@ -745,11 +778,11 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable closure_work[..],
             4096u64
         );
-        assert_true(bad_cnt.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+        assert_true(bad_cnt.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
 
         machine seed_decls_and_consts(
-            nodes: @mutable [|tw|::TermNode],
-            decls: @mutable [|tw|::Declaration],
+            nodes: @mutable [|term_reduction|::TermNode],
+            decls: @mutable [|term_reduction|::Declaration],
             index: u64
         )
             requires nodes.length >= 271u64 && decls.length == 270u64 && index <= 270u64
@@ -757,22 +790,27 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         {
             match index < 270u64 {
                 true -> {
-                    nodes[index + 1u64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: index as u32, .. };
+                    nodes[index + 1u64] = |term_reduction|::TermNode {
+                        tag: |term_reduction|::TERM_CONSTANT,
+                        payload: index as u32,
+                        ..
+                    };
                     decls[index] = match index == 0u64 {
-                        true -> |tw|::Declaration {
+                        true ->
+                            |term_reduction|::Declaration {
                                 level_arity: 0u32,
                                 ty: 0u32,
                                 has_body: false,
                                 body: 0u32,
-                                kind: |tw|::DeclarationKind::Ordinary
+                                kind: |term_reduction|::DeclarationKind::Ordinary
                             },
                         _ ->
-                            |tw|::Declaration {
+                            |term_reduction|::Declaration {
                                 level_arity: 0u32,
                                 ty: index as u32,
                                 has_body: (index % 2u64) == 0u64,
                                 body: 0u32,
-                                kind: |tw|::DeclarationKind::Ordinary
+                                kind: |term_reduction|::DeclarationKind::Ordinary
                             }
                     };
                     seed_decls_and_consts(nodes, decls, index + 1u64)
@@ -798,9 +836,9 @@ machine require_true(
 }
 
 machine read_node(
-    nodes: @[|tw|::TermNode],
+    nodes: @[|term_reduction|::TermNode],
     handle: u32
-) -> |tw|::TermNode
+) -> |term_reduction|::TermNode
     crashes? Trap
 {
     let index: u64 = handle as u64;
@@ -816,13 +854,13 @@ public machine test_term_summaries_binding_and_universe_requirements()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable level_work: [|lv|::LevelVisit; 1];
-    let input_levels: [|lv|::LevelNode; 1] = [|lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 3,.. }];
-    mutable nodes: [|tw|::TermNode; 16];
-    mutable summaries: [|tw|::TermSummary; 16];
+    mutable level_work: [|levels|::LevelVisit; 1];
+    let input_levels: [|levels|::LevelNode; 1] = [|levels|::LevelNode { tag: |levels|::LEVEL_PARAMETER, payload: 3,.. }];
+    mutable nodes: [|term_reduction|::TermNode; 16];
+    mutable summaries: [|term_reduction|::TermSummary; 16];
     // 0: Sort(u3) -> req_bind=0, arity=4
-    nodes[0] = |tw|::TermNode {
-        tag: |tw|::TERM_SORT,
+    nodes[0] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SORT,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -830,8 +868,8 @@ public machine test_term_summaries_binding_and_universe_requirements()
         c3: 0u32
     };
     // 1: Var(0) -> req_bind=1, arity=0
-    nodes[1] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    nodes[1] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -839,8 +877,8 @@ public machine test_term_summaries_binding_and_universe_requirements()
         c3: 0u32
     };
     // 2: Var(2) -> req_bind=3, arity=0
-    nodes[2] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    nodes[2] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 2u32,
         c0: 0u32,
         c1: 0u32,
@@ -848,8 +886,8 @@ public machine test_term_summaries_binding_and_universe_requirements()
         c3: 0u32
     };
     // 3: Lambda(Sort(u3), Var(0)) -> closed! req_bind=0, arity=4
-    nodes[3] = |tw|::TermNode {
-        tag: |tw|::TERM_LAMBDA,
+    nodes[3] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_LAMBDA,
         payload: 0u32,
         c0: 0u32,
         c1: 1u32,
@@ -857,8 +895,8 @@ public machine test_term_summaries_binding_and_universe_requirements()
         c3: 0u32
     };
     // 4: Lambda(Sort(u3), Var(2)) -> binds 1, so req_bind=2, arity=4
-    nodes[4] = |tw|::TermNode {
-        tag: |tw|::TERM_LAMBDA,
+    nodes[4] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_LAMBDA,
         payload: 0u32,
         c0: 0u32,
         c1: 2u32,
@@ -866,8 +904,8 @@ public machine test_term_summaries_binding_and_universe_requirements()
         c3: 0u32
     };
     // 5: Apply(Var(0), Var(0)) -> req_bind=1, arity=0
-    nodes[5] = |tw|::TermNode {
-        tag: |tw|::TERM_APPLY,
+    nodes[5] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_APPLY,
         payload: 0u32,
         c0: 1u32,
         c1: 1u32,
@@ -884,9 +922,9 @@ public machine test_term_summaries_binding_and_universe_requirements()
     require_true(summaries[4].req_bind == 2u32 && summaries[4].levels.arity == 4);
     require_true(summaries[5].req_bind == 1u32 && summaries[5].levels.arity == 0);
 
-    require_true(|tw|::bindings_preserved(summaries[3], 0u32));
-    require_true(!|tw|::bindings_preserved(summaries[4], 1u32));
-    require_true(|tw|::bindings_preserved(summaries[4], 2u32));
+    require_true(|term_reduction|::bindings_preserved(summaries[3], 0u32));
+    require_true(!|term_reduction|::bindings_preserved(summaries[4], 1u32));
+    require_true(|term_reduction|::bindings_preserved(summaries[4], 2u32));
     require_true(summaries[5].levels.arity == 0);
     require_true(summaries[3].levels.arity == 4);
 }
@@ -895,31 +933,40 @@ public machine test_incomplete_summary_cannot_hide_bad_edges()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable nodes: [|tw|::TermNode; 3];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 2, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 0, .. };
-    mutable summaries: [|tw|::TermSummary; 2];
-    let no_levels: [|lv|::LevelNode; 0] = [];
-    mutable no_visits: [|lv|::LevelVisit; 0];
+    mutable nodes: [|term_reduction|::TermNode; 3];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_FST, c0: 2, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0, c1: 0, .. };
+    mutable summaries: [|term_reduction|::TermSummary; 2];
+    let no_levels: [|levels|::LevelNode; 0] = [];
+    mutable no_visits: [|levels|::LevelVisit; 0];
     require_true(|summary|::term_summaries_build(@nodes[..], 2, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]) == 2);
-    mutable memo_slots: [|rm|::RemapSlot; 4];
-    mutable work: [|tw|::RemapFrame; 4];
-    let result: |tw|::TermOpResult = |tw|::relocate(@summaries[..], @mutable nodes[..], 2, 1, 1, @mutable memo_slots[..], @mutable work[..], 16);
-    require_true(result.status == |tw|::KERNEL_ERR_INVALID_HANDLE && result.next_len == 2);
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 4];
+    mutable work: [|term_reduction|::RemapFrame; 4];
+    let result: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @summaries[..],
+        @mutable nodes[..],
+        2,
+        1,
+        1,
+        @mutable memo_slots[..],
+        @mutable work[..],
+        16
+    );
+    require_true(result.status == |term_reduction|::KERNEL_ERR_INVALID_HANDLE && result.next_len == 2);
 }
 
 public machine test_remapping_skips_closed_and_memoizes_diamonds()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable nodes: [|tw|::TermNode; 32];
-    mutable summaries: [|tw|::TermSummary; 32];
-    mutable memo_slots: [|rm|::RemapSlot; 8];
-    mutable work: [|tw|::RemapFrame; 8];
+    mutable nodes: [|term_reduction|::TermNode; 32];
+    mutable summaries: [|term_reduction|::TermSummary; 32];
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 8];
+    mutable work: [|term_reduction|::RemapFrame; 8];
 
     // 0: Sort(0)
-    nodes[0] = |tw|::TermNode {
-        tag: |tw|::TERM_SORT,
+    nodes[0] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SORT,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -927,8 +974,8 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         c3: 0u32
     };
     // 1: Var(0) (bound inside Lambda below)
-    nodes[1] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    nodes[1] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -936,8 +983,8 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         c3: 0u32
     };
     // 2: Closed subtree: Lambda(Sort(0), Var(0)) -> req_bind=0
-    nodes[2] = |tw|::TermNode {
-        tag: |tw|::TERM_LAMBDA,
+    nodes[2] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_LAMBDA,
         payload: 0u32,
         c0: 0u32,
         c1: 1u32,
@@ -945,8 +992,8 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         c3: 0u32
     };
     // 3: Free Var(1) -> req_bind=2
-    nodes[3] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    nodes[3] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 1u32,
         c0: 0u32,
         c1: 0u32,
@@ -954,8 +1001,8 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         c3: 0u32
     };
     // 4: Shared diamond node: Apply(Var(1), Closed)
-    nodes[4] = |tw|::TermNode {
-        tag: |tw|::TERM_APPLY,
+    nodes[4] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_APPLY,
         payload: 0u32,
         c0: 3u32,
         c1: 2u32,
@@ -963,8 +1010,8 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         c3: 0u32
     };
     // 5: Root diamond: Apply(4, 4) -> shares node 4 twice!
-    nodes[5] = |tw|::TermNode {
-        tag: |tw|::TERM_APPLY,
+    nodes[5] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_APPLY,
         payload: 0u32,
         c0: 4u32,
         c1: 4u32,
@@ -972,36 +1019,46 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         c3: 0u32
     };
 
-    let no_levels: [|lv|::LevelNode; 0] = [];
-    mutable no_visits: [|lv|::LevelVisit; 0];
+    let no_levels: [|levels|::LevelNode; 0] = [];
+    mutable no_visits: [|levels|::LevelVisit; 0];
     _ = |summary|::term_summaries_build(@nodes[..], 6u32, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]);
     // Seven visits fit exactly when the closed lambda is skipped and
     // the second edge to the application reuses the first result.
-    let shifted: |tw|::TermOpResult = |tw|::shift(@summaries[0..6], @mutable nodes[..], 6u32, 5u32, 0u32, 3u32, @mutable memo_slots[..], @mutable work[..], 7);
-    require_true(shifted.status == |tw|::KERNEL_OK);
+    let shifted: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @summaries[0..6],
+        @mutable nodes[..],
+        6u32,
+        5u32,
+        0u32,
+        3u32,
+        @mutable memo_slots[..],
+        @mutable work[..],
+        7
+    );
+    require_true(shifted.status == |term_reduction|::KERNEL_OK);
 
     // Root Apply must share the exact same shifted child handle for both c0 and c1,
     // and its shifted Var(1) must now be Var(4).
-    let root_node: |tw|::TermNode = read_node(@nodes[..], shifted.handle);
-    require_true(root_node.tag == |tw|::TERM_APPLY && root_node.c0 == root_node.c1);
-    let mid_node: |tw|::TermNode = read_node(@nodes[..], root_node.c0);
-    require_true(mid_node.tag == |tw|::TERM_APPLY && mid_node.c1 == 2u32);
-    let var_node: |tw|::TermNode = read_node(@nodes[..], mid_node.c0);
-    require_true(var_node.tag == |tw|::TERM_VARIABLE && var_node.payload == 4u32);
+    let root_node: |term_reduction|::TermNode = read_node(@nodes[..], shifted.handle);
+    require_true(root_node.tag == |term_reduction|::TERM_APPLY && root_node.c0 == root_node.c1);
+    let mid_node: |term_reduction|::TermNode = read_node(@nodes[..], root_node.c0);
+    require_true(mid_node.tag == |term_reduction|::TERM_APPLY && mid_node.c1 == 2u32);
+    let var_node: |term_reduction|::TermNode = read_node(@nodes[..], mid_node.c0);
+    require_true(var_node.tag == |term_reduction|::TERM_VARIABLE && var_node.payload == 4u32);
 }
 
 public machine test_declaration_prefix_summary_and_relocation()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable nodes: [|tw|::TermNode; 32];
-    mutable summaries: [|tw|::TermSummary; 32];
-    mutable memo_slots: [|rm|::RemapSlot; 8];
-    mutable work: [|tw|::RemapFrame; 8];
+    mutable nodes: [|term_reduction|::TermNode; 32];
+    mutable summaries: [|term_reduction|::TermSummary; 32];
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 8];
+    mutable work: [|term_reduction|::RemapFrame; 8];
 
     // 0: Sort(0) (no constants)
-    nodes[0] = |tw|::TermNode {
-        tag: |tw|::TERM_SORT,
+    nodes[0] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SORT,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -1009,8 +1066,8 @@ public machine test_declaration_prefix_summary_and_relocation()
         c3: 0u32
     };
     // 1: Var(0) (no constants)
-    nodes[1] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    nodes[1] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -1018,8 +1075,8 @@ public machine test_declaration_prefix_summary_and_relocation()
         c3: 0u32
     };
     // 2: Lambda(Sort(0), Var(0)) (constant-free subtree)
-    nodes[2] = |tw|::TermNode {
-        tag: |tw|::TERM_LAMBDA,
+    nodes[2] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_LAMBDA,
         payload: 0u32,
         c0: 0u32,
         c1: 1u32,
@@ -1027,8 +1084,8 @@ public machine test_declaration_prefix_summary_and_relocation()
         c3: 0u32
     };
     // 3: Const(2, c0=11, c1=22)
-    nodes[3] = |tw|::TermNode {
-        tag: |tw|::TERM_CONSTANT,
+    nodes[3] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CONSTANT,
         payload: 2u32,
         c0: 11u32,
         c1: 22u32,
@@ -1036,8 +1093,8 @@ public machine test_declaration_prefix_summary_and_relocation()
         c3: 0u32
     };
     // 4: Apply(Const(2), Lambda(Sort(0), Var(0))) — mixes constant + constant-free subtree
-    nodes[4] = |tw|::TermNode {
-        tag: |tw|::TERM_APPLY,
+    nodes[4] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_APPLY,
         payload: 0u32,
         c0: 3u32,
         c1: 2u32,
@@ -1045,8 +1102,8 @@ public machine test_declaration_prefix_summary_and_relocation()
         c3: 0u32
     };
     // 5: Apply(node 4, node 4) — shared diamond with constant
-    nodes[5] = |tw|::TermNode {
-        tag: |tw|::TERM_APPLY,
+    nodes[5] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_APPLY,
         payload: 0u32,
         c0: 4u32,
         c1: 4u32,
@@ -1054,41 +1111,59 @@ public machine test_declaration_prefix_summary_and_relocation()
         c3: 0u32
     };
     // 6: Const(U32_MAX - 1) — overflow test
-    nodes[6] = |tw|::TermNode {
-        tag: |tw|::TERM_CONSTANT,
-        payload: |lv|::U32_MAX - 1u32,
+    nodes[6] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CONSTANT,
+        payload: |levels|::U32_MAX - 1u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
         c3: 0u32
     };
 
-    let no_levels: [|lv|::LevelNode; 0] = [];
-    mutable no_visits: [|lv|::LevelVisit; 0];
+    let no_levels: [|levels|::LevelNode; 0] = [];
+    mutable no_visits: [|levels|::LevelVisit; 0];
     let built: u64 = |summary|::term_summaries_build(@nodes[..], 7u32, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]);
     require_true(built == 7u64);
     require_true(summaries[0].required_declarations == 0);
     require_true(summaries[1].required_declarations == 0);
     require_true(summaries[2].required_declarations == 0);
     require_true(summaries[3].required_declarations == 3);
-    require_true(summaries[4].required_declarations == 3 && summaries[5].required_declarations == 3 && summaries[6].required_declarations == (|lv|::U32_MAX as u64));
+    require_true(summaries[4].required_declarations == 3 && summaries[5].required_declarations == 3 && summaries[6].required_declarations == (|levels|::U32_MAX as u64));
 
-    let skip_res: |tw|::TermOpResult = |tw|::relocate(@summaries[0..7], @mutable nodes[..], 7u32, 2u32, 5u32, @mutable memo_slots[..], @mutable work[..], 1);
-    require_true(skip_res.status == |tw|::KERNEL_OK && skip_res.handle == 2u32 && skip_res.next_len == 7u32);
+    let skip_res: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @summaries[0..7],
+        @mutable nodes[..],
+        7u32,
+        2u32,
+        5u32,
+        @mutable memo_slots[..],
+        @mutable work[..],
+        1
+    );
+    require_true(skip_res.status == |term_reduction|::KERNEL_OK && skip_res.handle == 2u32 && skip_res.next_len == 7u32);
 
     // Shared diamond with constant + constant-free child:
     // Relocates Const(2) -> Const(7), preserves c0/c1, skips node 2, hits DAG table on second node 4.
-    let reloc_res: |tw|::TermOpResult = |tw|::relocate(@summaries[0..7], @mutable nodes[..], 7u32, 5u32, 5u32, @mutable memo_slots[..], @mutable work[..], 7);
-    require_true(reloc_res.status == |tw|::KERNEL_OK && reloc_res.handle != 5u32);
-    let root_node: |tw|::TermNode = read_node(@nodes[..], reloc_res.handle);
-    require_true(root_node.tag == |tw|::TERM_APPLY && root_node.c0 == root_node.c1);
-    let inner_node: |tw|::TermNode = read_node(@nodes[..], root_node.c0);
-    require_true(inner_node.tag == |tw|::TERM_APPLY && inner_node.c1 == 2u32);
-    let const_node: |tw|::TermNode = read_node(@nodes[..], inner_node.c0);
-    require_true(const_node.tag == |tw|::TERM_CONSTANT && const_node.payload == 7u32 && const_node.c0 == 11u32 && const_node.c1 == 22u32);
+    let reloc_res: |term_reduction|::TermOpResult = |term_reduction|::relocate(
+        @summaries[0..7],
+        @mutable nodes[..],
+        7u32,
+        5u32,
+        5u32,
+        @mutable memo_slots[..],
+        @mutable work[..],
+        7
+    );
+    require_true(reloc_res.status == |term_reduction|::KERNEL_OK && reloc_res.handle != 5u32);
+    let root_node: |term_reduction|::TermNode = read_node(@nodes[..], reloc_res.handle);
+    require_true(root_node.tag == |term_reduction|::TERM_APPLY && root_node.c0 == root_node.c1);
+    let inner_node: |term_reduction|::TermNode = read_node(@nodes[..], root_node.c0);
+    require_true(inner_node.tag == |term_reduction|::TERM_APPLY && inner_node.c1 == 2u32);
+    let const_node: |term_reduction|::TermNode = read_node(@nodes[..], inner_node.c0);
+    require_true(const_node.tag == |term_reduction|::TERM_CONSTANT && const_node.payload == 7u32 && const_node.c0 == 11u32 && const_node.c1 == 22u32);
 
     // Negative twin: u32 overflow on constant index fails closed.
-    let ovf_res: |tw|::TermOpResult = |tw|::relocate(
+    let ovf_res: |term_reduction|::TermOpResult = |term_reduction|::relocate(
         @summaries[0..7],
         @mutable nodes[..],
         reloc_res.next_len,
@@ -1098,10 +1173,10 @@ public machine test_declaration_prefix_summary_and_relocation()
         @mutable work[..],
         1
     );
-    require_true(ovf_res.status == |tw|::KERNEL_ERR_OVERFLOW);
+    require_true(ovf_res.status == |term_reduction|::KERNEL_ERR_OVERFLOW);
 
     // Negative twin: out-of-range handle fails closed.
-    let bad_res: |tw|::TermOpResult = |tw|::relocate(
+    let bad_res: |term_reduction|::TermOpResult = |term_reduction|::relocate(
         @summaries[0..7],
         @mutable nodes[..],
         reloc_res.next_len,
@@ -1111,27 +1186,27 @@ public machine test_declaration_prefix_summary_and_relocation()
         @mutable work[..],
         1
     );
-    require_true(bad_res.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    require_true(bad_res.status == |term_reduction|::KERNEL_ERR_INVALID_HANDLE);
 }
 
 public machine test_unbounded_dag_shift_and_relocate_slices()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable nodes: [|tw|::TermNode; 320];
-    mutable summaries: [|tw|::TermSummary; 146];
+    mutable nodes: [|term_reduction|::TermNode; 320];
+    mutable summaries: [|term_reduction|::TermSummary; 146];
 
     // Seed handle 0 = Var(0), handle 1 = Constant(3).
-    nodes[0u64] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    nodes[0u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
         c3: 0u32
     };
-    nodes[1u64] = |tw|::TermNode {
-        tag: |tw|::TERM_CONSTANT,
+    nodes[1u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CONSTANT,
         payload: 3u32,
         c0: 0u32,
         c1: 0u32,
@@ -1141,21 +1216,21 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     mutable byte_length: u32 = 2u32;
 
     // Build 72-deep Fst chain around Var(0) and 72-deep Fst chain around Constant(3).
-    let var_chain: |tw|::TermOpResult = build_fst_chain(@mutable nodes[..], byte_length, 0u32, 72u64);
-    require_true(var_chain.status == |tw|::KERNEL_OK);
+    let var_chain: |term_reduction|::TermOpResult = build_fst_chain(@mutable nodes[..], byte_length, 0u32, 72u64);
+    require_true(var_chain.status == |term_reduction|::KERNEL_OK);
     byte_length = var_chain.next_len;
-    let const_chain: |tw|::TermOpResult = build_fst_chain(@mutable nodes[..], byte_length, 1u32, 72u64);
-    require_true(const_chain.status == |tw|::KERNEL_OK);
+    let const_chain: |term_reduction|::TermOpResult = build_fst_chain(@mutable nodes[..], byte_length, 1u32, 72u64);
+    require_true(const_chain.status == |term_reduction|::KERNEL_OK);
     byte_length = const_chain.next_len;
 
     require_true((byte_length as u64) == summaries.length);
-    let no_levels: [|lv|::LevelNode; 0] = [];
-    mutable no_visits: [|lv|::LevelVisit; 0];
+    let no_levels: [|levels|::LevelNode; 0] = [];
+    mutable no_visits: [|levels|::LevelVisit; 0];
     require_true(|summary|::term_summaries_build(@nodes[..], byte_length, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]) == (byte_length as u64));
 
-    mutable memo_slots: [|rm|::RemapSlot; 96];
-    mutable work: [|tw|::RemapFrame; 96];
-    let shift_ok: |tw|::TermOpResult = |tw|::shift(
+    mutable memo_slots: [|remapping_cache|::RemapSlot; 96];
+    mutable work: [|term_reduction|::RemapFrame; 96];
+    let shift_ok: |term_reduction|::TermOpResult = |term_reduction|::shift(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1166,13 +1241,13 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[..],
         4096u64
     );
-    require_true(shift_ok.status == |tw|::KERNEL_OK);
+    require_true(shift_ok.status == |term_reduction|::KERNEL_OK);
     let shifted_leaf: u32 = walk_fst_leaf(@nodes[..], shift_ok.next_len, shift_ok.handle, 72u64);
     let shifted_leaf_idx: u64 = shifted_leaf as u64;
     require_true(shifted_leaf_idx < (shift_ok.next_len as u64) && shifted_leaf_idx < nodes.length);
-    require_true(nodes[shifted_leaf_idx].tag == |tw|::TERM_VARIABLE && nodes[shifted_leaf_idx].payload == 5u32);
+    require_true(nodes[shifted_leaf_idx].tag == |term_reduction|::TERM_VARIABLE && nodes[shifted_leaf_idx].payload == 5u32);
 
-    let shift_empty_work: |tw|::TermOpResult = |tw|::shift(
+    let shift_empty_work: |term_reduction|::TermOpResult = |term_reduction|::shift(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1183,8 +1258,8 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[0..0],
         4096u64
     );
-    require_true(shift_empty_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_short_work: |tw|::TermOpResult = |tw|::shift(
+    require_true(shift_empty_work.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    let shift_short_work: |term_reduction|::TermOpResult = |term_reduction|::shift(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1195,8 +1270,8 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[0..32],
         4096u64
     );
-    require_true(shift_short_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_zero_budget: |tw|::TermOpResult = |tw|::shift(
+    require_true(shift_short_work.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    let shift_zero_budget: |term_reduction|::TermOpResult = |term_reduction|::shift(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1207,10 +1282,10 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[..],
         0u64
     );
-    require_true(shift_zero_budget.status == |tw|::KERNEL_ERR_STEP_CEILING);
+    require_true(shift_zero_budget.status == |term_reduction|::KERNEL_ERR_STEP_CEILING);
 
     // Reuse the same dirty frames for the other operation.
-    let rel_ok: |tw|::TermOpResult = |tw|::relocate(
+    let rel_ok: |term_reduction|::TermOpResult = |term_reduction|::relocate(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1220,13 +1295,13 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[..],
         4096u64
     );
-    require_true(rel_ok.status == |tw|::KERNEL_OK);
+    require_true(rel_ok.status == |term_reduction|::KERNEL_OK);
     let rel_leaf: u32 = walk_fst_leaf(@nodes[..], rel_ok.next_len, rel_ok.handle, 72u64);
     let rel_leaf_idx: u64 = rel_leaf as u64;
     require_true(rel_leaf_idx < (rel_ok.next_len as u64) && rel_leaf_idx < nodes.length);
-    require_true(nodes[rel_leaf_idx].tag == |tw|::TERM_CONSTANT && nodes[rel_leaf_idx].payload == 13u32);
+    require_true(nodes[rel_leaf_idx].tag == |term_reduction|::TERM_CONSTANT && nodes[rel_leaf_idx].payload == 13u32);
 
-    let rel_empty_work: |tw|::TermOpResult = |tw|::relocate(
+    let rel_empty_work: |term_reduction|::TermOpResult = |term_reduction|::relocate(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1236,8 +1311,8 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[0..0],
         4096u64
     );
-    require_true(rel_empty_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let rel_short_work: |tw|::TermOpResult = |tw|::relocate(
+    require_true(rel_empty_work.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    let rel_short_work: |term_reduction|::TermOpResult = |term_reduction|::relocate(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1247,8 +1322,8 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[0..32],
         4096u64
     );
-    require_true(rel_short_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let rel_zero_budget: |tw|::TermOpResult = |tw|::relocate(
+    require_true(rel_short_work.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    let rel_zero_budget: |term_reduction|::TermOpResult = |term_reduction|::relocate(
         @summaries[..],
         @mutable nodes[..],
         byte_length,
@@ -1258,29 +1333,30 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable work[..],
         0u64
     );
-    require_true(rel_zero_budget.status == |tw|::KERNEL_ERR_STEP_CEILING);
+    require_true(rel_zero_budget.status == |term_reduction|::KERNEL_ERR_STEP_CEILING);
 
     machine build_fst_chain(
-        arena: @mutable [|tw|::TermNode],
+        arena: @mutable [|term_reduction|::TermNode],
         cur_len: u32,
         current: u32,
         remaining: u64
-    ) -> |tw|::TermOpResult
+    ) -> |term_reduction|::TermOpResult
         terminates by remaining
     {
-        let outcome: |tw|::TermOpResult = match remaining > 0u64 {
-            false -> |tw|::TermOpResult {
-                    status: |tw|::KERNEL_OK,
+        let outcome: |term_reduction|::TermOpResult = match remaining > 0u64 {
+            false ->
+                |term_reduction|::TermOpResult {
+                    status: |term_reduction|::KERNEL_OK,
                     handle: current,
                     next_len: cur_len,
-                    budget: |tw|::budget_default()
+                    budget: |term_reduction|::budget_default()
                 },
             true -> {
-                let range_value: |tw|::TermOpResult = |tw|::term_push(
+                let range_value: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                     arena,
                     cur_len,
-                    |tw|::TermNode {
-                        tag: |tw|::TERM_FST,
+                    |term_reduction|::TermNode {
+                        tag: |term_reduction|::TERM_FST,
                         payload: 0u32,
                         c0: current,
                         c1: 0u32,
@@ -1288,7 +1364,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
                         c3: 0u32
                     }
                 );
-                match range_value.status == |tw|::KERNEL_OK {
+                match range_value.status == |term_reduction|::KERNEL_OK {
                     true -> build_fst_chain(arena, range_value.next_len, range_value.handle, remaining - 1u64),
                     false -> range_value
                 }
@@ -1298,7 +1374,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     }
 
     machine walk_fst_leaf(
-        arena: @[|tw|::TermNode],
+        arena: @[|term_reduction|::TermNode],
         cur_len: u32,
         current: u32,
         remaining: u64
@@ -1309,7 +1385,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
             false -> current,
             true -> {
                 let index: u64 = current as u64;
-                match index < (cur_len as u64) && index < arena.length && arena[index].tag == |tw|::TERM_FST {
+                match index < (cur_len as u64) && index < arena.length && arena[index].tag == |term_reduction|::TERM_FST {
                     true -> walk_fst_leaf(arena, cur_len, arena[index].c0, remaining - 1u64),
                     false -> current
                 }
@@ -1329,21 +1405,21 @@ public machine beta_preserves_waiting_projection()
     mutable intern_count: u64 = 0;
     mutable reduction_args: [u32; 0];
 
-    mutable nodes: [|tw|::TermNode; 9];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 0, .. };
-    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c1: 2, .. };
-    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 3, c1: 1, .. };
-    nodes[5] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 4, .. };
-    mutable work: [|tw|::RemapFrame; 3];
-    mutable slots: [|rm|::RemapSlot; 4];
-    mutable whnf_levels: [|lv|::LevelNode; 0];
-    mutable whnf_visits: [|lv|::LevelVisit; 0];
+    mutable nodes: [|term_reduction|::TermNode; 9];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ZERO, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 0, c1: 0, .. };
+    nodes[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c1: 2, .. };
+    nodes[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 3, c1: 1, .. };
+    nodes[5] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_FST, c0: 4, .. };
+    mutable work: [|term_reduction|::RemapFrame; 3];
+    mutable slots: [|remapping_cache|::RemapSlot; 4];
+    mutable whnf_levels: [|levels|::LevelNode; 0];
+    mutable whnf_visits: [|levels|::LevelVisit; 0];
     mutable whnf_len: u32 = 0;
-    let sig_decls: [|tw|::SignatureEntry; 0] = [];
-    let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
-        @|tw|::NO_SUMMARIES[..],
+    let sig_decls: [|term_reduction|::SignatureEntry; 0] = [];
+    let short: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable nodes[..],
@@ -1353,15 +1429,15 @@ public machine beta_preserves_waiting_projection()
         @mutable whnf_visits[..],
         @sig_decls[..],
         5,
-        |tw|::budget_default(),
+        |term_reduction|::budget_default(),
         @mutable slots[..],
         @mutable work[..2],
         @mutable reduction_args[..],
         100
     );
-    require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let result: |tw|::TermOpResult = |tw|::weak_head_normalize(
-        @|tw|::NO_SUMMARIES[..],
+    require_true(short.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    let result: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable nodes[..],
@@ -1371,28 +1447,28 @@ public machine beta_preserves_waiting_projection()
         @mutable whnf_visits[..],
         @sig_decls[..],
         5,
-        |tw|::budget_default(),
+        |term_reduction|::budget_default(),
         @mutable slots[..],
         @mutable work[..],
         @mutable reduction_args[..],
         100
     );
-    require_true(result.status == |tw|::KERNEL_OK && result.handle == 1);
+    require_true(result.status == |term_reduction|::KERNEL_OK && result.handle == 1);
 }
 
 public machine test_declarations_only_see_their_own_prefix()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable nodes: [|tw|::TermNode; 5];
-    mutable scratch: [|tw|::TermSummary; 5];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
-    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 2, c1: 2, .. };
-    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, .. };
-    let levels: [|lv|::LevelNode; 0] = [];
-    mutable visits: [|lv|::LevelVisit; 0];
+    mutable nodes: [|term_reduction|::TermNode; 5];
+    mutable scratch: [|term_reduction|::TermSummary; 5];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ONE, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0, .. };
+    nodes[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 2, c1: 2, .. };
+    nodes[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 1, .. };
+    let levels: [|levels|::LevelNode; 0] = [];
+    mutable visits: [|levels|::LevelVisit; 0];
     let short: u64 = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..4]);
     require_true(short == 4 && !|summary|::closed_in(@scratch[..short], 4, 2));
     let built: u64 = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
@@ -1402,12 +1478,12 @@ public machine test_declarations_only_see_their_own_prefix()
     nodes[4].payload = 2;
     _ = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
     require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].required_declarations == 3);
-    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 4, .. };
+    nodes[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 0, c1: 4, .. };
     _ = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
-    require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].req_bind == |lv|::U32_MAX);
-    nodes[4] = |tw|::TermNode { tag: 255, .. };
+    require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].req_bind == |levels|::U32_MAX);
+    nodes[4] = |term_reduction|::TermNode { tag: 255, .. };
     _ = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
-    require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].req_bind == |lv|::U32_MAX);
+    require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].req_bind == |levels|::U32_MAX);
 }
 
 public machine instantiate_nested_level_arguments()
@@ -1416,46 +1492,52 @@ public machine instantiate_nested_level_arguments()
 {
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable intern_count: u64 = 0;
-    mutable levels: [|lv|::LevelNode; 14];
-    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 1, .. };
-    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_SUCCESSOR, left: 2, .. };
-    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
-    levels[3] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 7, .. };
-    levels[4] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 2, .. };
-    mutable terms: [|tw|::TermNode; 12];
-    terms[0] = |tw|::TermNode {
-        tag: |tw|::TERM_SORT,
-        payload: |lv|::SORT_STRICT as u32,
+    mutable levels: [|levels|::LevelNode; 14];
+    levels[0] = |levels|::LevelNode { tag: |levels|::LEVEL_PARAMETER, payload: 1, .. };
+    levels[1] = |levels|::LevelNode { tag: |levels|::LEVEL_SUCCESSOR, left: 2, .. };
+    levels[2] = |levels|::LevelNode { tag: |levels|::LEVEL_PARAMETER, payload: 0, .. };
+    levels[3] = |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 7, .. };
+    levels[4] = |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 2, .. };
+    mutable terms: [|term_reduction|::TermNode; 12];
+    terms[0] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SORT,
+        payload: |levels|::SORT_STRICT as u32,
         c0: 1,
         ..
     };
-    terms[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 9, c0: 0, c1: 2, .. };
-    terms[2] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 1, .. };
-    mutable work: [|tw|::RemapFrame; 4];
-    mutable slots: [|rm|::RemapSlot; 4];
-    mutable visits: [|lv|::LevelVisit; 5];
+    terms[1] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CONSTANT,
+        payload: 9,
+        c0: 0,
+        c1: 2,
+        ..
+    };
+    terms[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 0, c1: 1, .. };
+    mutable work: [|term_reduction|::RemapFrame; 4];
+    mutable slots: [|remapping_cache|::RemapSlot; 4];
+    mutable visits: [|levels|::LevelVisit; 5];
     mutable length: u32 = 5;
-    let args: |lv|::Arguments = |lv|::Arguments { first: 3, count: 2 };
-    let missing: |tw|::TermOpResult = |tw|::instantiate_levels(
+    let args: |levels|::Arguments = |levels|::Arguments { first: 3, count: 2 };
+    let missing: |term_reduction|::TermOpResult = |term_reduction|::instantiate_levels(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable terms[..],
         3,
         2,
         @mutable levels[..],
         @mutable length,
-        |lv|::Arguments { first: 3, count: 1 },
+        |levels|::Arguments { first: 3, count: 1 },
         @mutable visits[..],
         @mutable slots[..],
         @mutable work[..],
         64
     );
-    require_true(missing.status == |tw|::KERNEL_ERR_UNBOUND_LEVEL && length == 5 && missing.next_len == 3);
-    let full: |tw|::TermOpResult = |tw|::instantiate_levels(
+    require_true(missing.status == |term_reduction|::KERNEL_ERR_UNBOUND_LEVEL && length == 5 && missing.next_len == 3);
+    let full: |term_reduction|::TermOpResult = |term_reduction|::instantiate_levels(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable terms[..],
         3,
         2,
@@ -1467,11 +1549,11 @@ public machine instantiate_nested_level_arguments()
         @mutable work[..],
         64
     );
-    require_true(full.status == |tw|::KERNEL_ERR_ARENA_FULL && length == 5 && full.next_len == 3);
-    let result: |tw|::TermOpResult = |tw|::instantiate_levels(
+    require_true(full.status == |term_reduction|::KERNEL_ERR_ARENA_FULL && length == 5 && full.next_len == 3);
+    let result: |term_reduction|::TermOpResult = |term_reduction|::instantiate_levels(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable terms[..],
         3,
         2,
@@ -1483,11 +1565,11 @@ public machine instantiate_nested_level_arguments()
         @mutable work[..],
         64
     );
-    require_true(result.status == |tw|::KERNEL_OK && result.handle == 5 && result.next_len == 6);
-    require_true(terms[5].tag == |tw|::TERM_PI && terms[5].c0 == 3 && terms[5].c1 == 4);
-    require_true(terms[3].tag == |tw|::TERM_SORT && terms[3].payload == 1 && terms[3].c0 == 5);
-    require_true(levels[5].tag == |lv|::LEVEL_CONSTANT && levels[5].payload == 8);
-    require_true(terms[4].tag == |tw|::TERM_CONSTANT && terms[4].payload == 9 && terms[4].c0 == 6 && terms[4].c1 == 2);
+    require_true(result.status == |term_reduction|::KERNEL_OK && result.handle == 5 && result.next_len == 6);
+    require_true(terms[5].tag == |term_reduction|::TERM_PI && terms[5].c0 == 3 && terms[5].c1 == 4);
+    require_true(terms[3].tag == |term_reduction|::TERM_SORT && terms[3].payload == 1 && terms[3].c0 == 5);
+    require_true(levels[5].tag == |levels|::LEVEL_CONSTANT && levels[5].payload == 8);
+    require_true(terms[4].tag == |term_reduction|::TERM_CONSTANT && terms[4].payload == 9 && terms[4].c0 == 6 && terms[4].c1 == 2);
     require_true(levels[6].payload == 2 && levels[7].payload == 8);
 }
 
@@ -1495,56 +1577,56 @@ public machine check_mutual_declaration_scope()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    let terms: [|tw|::TermNode; 4] = [
-        |tw|::TermNode { tag: |tw|::TERM_TWO, .. },
-        |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. },
-        |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, .. },
-        |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 2, .. }
+    let terms: [|term_reduction|::TermNode; 4] = [
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. },
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0, .. },
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 1, .. },
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 2, .. }
     ];
-    mutable scratch: [|tw|::TermSummary; 4];
-    mutable rows: [|tw|::Declaration; 6];
-    rows[0] = |tw|::Declaration {
+    mutable scratch: [|term_reduction|::TermSummary; 4];
+    mutable rows: [|term_reduction|::Declaration; 6];
+    rows[0] = |term_reduction|::Declaration {
         ty: 0,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive { num_mutual: 2, mutual_index: 0, num_constructors: 2, .. }
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive { num_mutual: 2, mutual_index: 0, num_constructors: 2, .. }
         },
         ..
     };
-    rows[1] = |tw|::Declaration {
+    rows[1] = |term_reduction|::Declaration {
         ty: 0,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive { num_mutual: 2, mutual_index: 1, num_constructors: 2, .. }
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive { num_mutual: 2, mutual_index: 1, num_constructors: 2, .. }
         },
         ..
     };
-    rows[2] = |tw|::Declaration {
+    rows[2] = |term_reduction|::Declaration {
         ty: 2,
-        kind: |tw|::DeclarationKind::Constructor {
-            slot: |tw|::Constructor { inductive: 1, constructor_index: 0 }
+        kind: |term_reduction|::DeclarationKind::Constructor {
+            slot: |term_reduction|::Constructor { inductive: 1, constructor_index: 0 }
         },
         ..
     };
-    rows[3] = |tw|::Declaration {
+    rows[3] = |term_reduction|::Declaration {
         ty: 1,
-        kind: |tw|::DeclarationKind::Constructor {
-            slot: |tw|::Constructor { inductive: 0, constructor_index: 1 }
+        kind: |term_reduction|::DeclarationKind::Constructor {
+            slot: |term_reduction|::Constructor { inductive: 0, constructor_index: 1 }
         },
         ..
     };
-    rows[4] = |tw|::Declaration {
+    rows[4] = |term_reduction|::Declaration {
         ty: 3,
         level_arity: 1,
-        kind: |tw|::DeclarationKind::Recursor { inductive: 0 },
+        kind: |term_reduction|::DeclarationKind::Recursor { inductive: 0 },
         ..
     };
-    rows[5] = |tw|::Declaration {
+    rows[5] = |term_reduction|::Declaration {
         ty: 3,
         level_arity: 1,
-        kind: |tw|::DeclarationKind::Recursor { inductive: 1 },
+        kind: |term_reduction|::DeclarationKind::Recursor { inductive: 1 },
         ..
     };
-    let levels: [|lv|::LevelNode; 0] = [];
-    mutable visits: [|lv|::LevelVisit; 0];
+    let levels: [|levels|::LevelNode; 0] = [];
+    mutable visits: [|levels|::LevelVisit; 0];
     require_true(|summary|::term_summaries_build(@terms[..], 4, @levels[..], 0, @mutable visits[..], @mutable scratch[..]) == 4);
     let block: |groups|::Group = |groups|::containing(@rows[..], 0);
     require_true(block.valid && !|groups|::containing(@rows[..5], 0).valid);
@@ -1555,12 +1637,12 @@ public machine check_mutual_declaration_scope()
     require_true(|summary|::closed_in(@scratch[..], rows[3].ty, |groups|::scope(block, 3)));
     require_true(!|summary|::closed_in(@scratch[..], 3, |groups|::scope(block, 3)));
     require_true(|summary|::closed_in(@scratch[..], rows[5].ty, |groups|::scope(block, 5)));
-    rows[3].kind = |tw|::DeclarationKind::Constructor {
-        slot: |tw|::Constructor { inductive: 0, constructor_index: 0 }
+    rows[3].kind = |term_reduction|::DeclarationKind::Constructor {
+        slot: |term_reduction|::Constructor { inductive: 0, constructor_index: 0 }
     };
     require_true(!|groups|::containing(@rows[..], 0).valid);
-    rows[3].kind = |tw|::DeclarationKind::Constructor {
-        slot: |tw|::Constructor { inductive: 2, constructor_index: 1 }
+    rows[3].kind = |term_reduction|::DeclarationKind::Constructor {
+        slot: |term_reduction|::Constructor { inductive: 2, constructor_index: 1 }
     };
     require_true(!|groups|::containing(@rows[..], 0).valid);
 }
@@ -1571,24 +1653,24 @@ public machine instantiate_telescope_under_binders()
 {
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable intern_count: u64 = 0;
-    mutable nodes: [|tw|::TermNode; 24];
-    mutable slots: [|rm|::RemapSlot; 32];
-    mutable work: [|tw|::RemapFrame; 12];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 2, .. };
-    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 3, .. };
-    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    nodes[5] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1, c1: 2, .. };
-    nodes[6] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 3, .. };
-    nodes[7] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 5, c1: 6, .. };
-    nodes[8] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 7, .. };
+    mutable nodes: [|term_reduction|::TermNode; 24];
+    mutable slots: [|remapping_cache|::RemapSlot; 32];
+    mutable work: [|term_reduction|::RemapFrame; 12];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 1, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 2, .. };
+    nodes[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 3, .. };
+    nodes[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    nodes[5] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 1, c1: 2, .. };
+    nodes[6] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 0, c1: 3, .. };
+    nodes[7] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 5, c1: 6, .. };
+    nodes[8] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0, c1: 7, .. };
     let args: [u32; 2] = [4, 0];
     let invalid: [u32; 2] = [9, 0];
-    let bad: |tw|::TermOpResult = |tw|::instantiate(
+    let bad: |term_reduction|::TermOpResult = |term_reduction|::instantiate(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         9,
         8,
@@ -1597,11 +1679,11 @@ public machine instantiate_telescope_under_binders()
         @mutable work[..],
         256
     );
-    require_true(bad.status == |tw|::KERNEL_ERR_INVALID_HANDLE && bad.next_len == 9);
-    let result: |tw|::TermOpResult = |tw|::instantiate(
+    require_true(bad.status == |term_reduction|::KERNEL_ERR_INVALID_HANDLE && bad.next_len == 9);
+    let result: |term_reduction|::TermOpResult = |term_reduction|::instantiate(
         @mutable intern_slots[..],
         @mutable intern_count,
-        @|tw|::NO_SUMMARIES[..],
+        @|term_reduction|::NO_SUMMARIES[..],
         @mutable nodes[..],
         9,
         8,
@@ -1610,21 +1692,21 @@ public machine instantiate_telescope_under_binders()
         @mutable work[..],
         256
     );
-    require_true(result.status == |tw|::KERNEL_OK);
-    let root: |tw|::TermNode = get(@nodes[..], result.handle);
-    require_true(root.tag == |tw|::TERM_LAMBDA && root.c0 == 0);
-    let body: |tw|::TermNode = get(@nodes[..], root.c1);
-    let replacements: |tw|::TermNode = get(@nodes[..], body.c0);
-    let rest: |tw|::TermNode = get(@nodes[..], body.c1);
-    let lifted: |tw|::TermNode = get(@nodes[..], replacements.c0);
-    let lowered: |tw|::TermNode = get(@nodes[..], rest.c1);
-    require_true(lifted.tag == |tw|::TERM_VARIABLE && lifted.payload == 1 && replacements.c1 == 4);
-    require_true(rest.c0 == 0 && lowered.tag == |tw|::TERM_VARIABLE && lowered.payload == 1);
+    require_true(result.status == |term_reduction|::KERNEL_OK);
+    let root: |term_reduction|::TermNode = get(@nodes[..], result.handle);
+    require_true(root.tag == |term_reduction|::TERM_LAMBDA && root.c0 == 0);
+    let body: |term_reduction|::TermNode = get(@nodes[..], root.c1);
+    let replacements: |term_reduction|::TermNode = get(@nodes[..], body.c0);
+    let rest: |term_reduction|::TermNode = get(@nodes[..], body.c1);
+    let lifted: |term_reduction|::TermNode = get(@nodes[..], replacements.c0);
+    let lowered: |term_reduction|::TermNode = get(@nodes[..], rest.c1);
+    require_true(lifted.tag == |term_reduction|::TERM_VARIABLE && lifted.payload == 1 && replacements.c1 == 4);
+    require_true(rest.c0 == 0 && lowered.tag == |term_reduction|::TERM_VARIABLE && lowered.payload == 1);
 
     machine get(
-        nodes: @[|tw|::TermNode],
+        nodes: @[|term_reduction|::TermNode],
         index: u32
-    ) -> |tw|::TermNode
+    ) -> |term_reduction|::TermNode
         crashes? Trap
     {
         let entry_index: u64 = index as u64;
@@ -1641,17 +1723,37 @@ public machine test_one_memo_slot_preserves_shared_applications()
     satisfies TermRemapTests::run
     crashes? Trap
 {
-    mutable slots: [|rm|::RemapSlot; 1];
-    mutable work: [|tw|::RemapFrame; 3];
-    mutable nodes: [|tw|::TermNode; 3];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 0, c1: 0, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 1, c1: 1, .. };
+    mutable slots: [|remapping_cache|::RemapSlot; 1];
+    mutable work: [|term_reduction|::RemapFrame; 3];
+    mutable nodes: [|term_reduction|::TermNode; 3];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 0, c1: 0, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 1, c1: 1, .. };
 
     // An unchanged leaf needs no row. Seven visits cover both applications
     // and a hit on the second edge to the shared child.
-    let shared: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 3, 2, 0, 1, @mutable slots[..], @mutable work[..], 7);
-    require_true(shared.status == |tw|::KERNEL_OK && shared.handle == 2 && shared.next_len == 3);
-    let short: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 3, 2, 0, 1, @mutable slots[..], @mutable work[..], 6);
-    require_true(short.status == |tw|::KERNEL_ERR_STEP_CEILING);
+    let shared: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @|term_reduction|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        3,
+        2,
+        0,
+        1,
+        @mutable slots[..],
+        @mutable work[..],
+        7
+    );
+    require_true(shared.status == |term_reduction|::KERNEL_OK && shared.handle == 2 && shared.next_len == 3);
+    let short: |term_reduction|::TermOpResult = |term_reduction|::shift(
+        @|term_reduction|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        3,
+        2,
+        0,
+        1,
+        @mutable slots[..],
+        @mutable work[..],
+        6
+    );
+    require_true(short.status == |term_reduction|::KERNEL_ERR_STEP_CEILING);
 }

@@ -164,8 +164,8 @@ fn gcd_is_euclid() {
     assert_eq!(big(-12).gcd(&big(18)), big(6));
     assert_eq!(big(0).gcd(&big(0)), big(0));
     assert_eq!(big(0).gcd(&big(5)), big(5));
-    let a = big(1 << 100);
-    assert_eq!(a.gcd(&big(1 << 60)), big(1 << 60));
+    let two_to_100 = big(1 << 100);
+    assert_eq!(two_to_100.gcd(&big(1 << 60)), big(1 << 60));
 }
 
 #[test]
@@ -462,11 +462,11 @@ fn dyadic_division_and_gcd_match_generic_long_division_across_limb_edges() {
 #[test]
 fn multi_limb_tail_propagation_shifts_pow10_and_same_den_rationals() {
     // Carry propagation across multiple limbs + early-exit tail copy.
-    let all_ones_3 =
+    let three_full_limbs =
         BigInt::from_canonical_words(false, vec![u64::MAX, u64::MAX, u64::MAX]).unwrap();
-    let carry_sum = all_ones_3.add(&BigInt::from_u64(1));
+    let carry_sum = three_full_limbs.add(&BigInt::from_u64(1));
     assert_eq!(carry_sum, BigInt::from_u64(1).shl_bits(192));
-    assert_eq!(carry_sum.sub(&BigInt::from_u64(1)), all_ones_3);
+    assert_eq!(carry_sum.sub(&BigInt::from_u64(1)), three_full_limbs);
 
     // Partial carry stopping before the top limbs (exercises tail extend_from_slice).
     let with_tail = BigInt::from_canonical_words(false, vec![u64::MAX, 5, 9, 13]).unwrap();
@@ -487,42 +487,61 @@ fn multi_limb_tail_propagation_shifts_pow10_and_same_den_rationals() {
         vec![0x1111_2222_3333_4444, 0, u64::MAX, 0x8000_0000_0000_0001],
     )
     .unwrap();
-    let prod_lr = small.mul(&wide);
-    let prod_rl = wide.mul(&small);
-    assert_eq!(prod_lr, prod_rl);
-    let (q, r) = prod_lr.div_rem(&small).unwrap();
-    assert_eq!(q, wide);
-    assert!(r.is_zero());
-    let (q2, r2) = prod_lr.div_rem(&wide).unwrap();
-    assert_eq!(q2, small);
-    assert!(r2.is_zero());
+    let small_times_wide = small.mul(&wide);
+    let wide_times_small = wide.mul(&small);
+    assert_eq!(small_times_wide, wide_times_small);
+    let (quotient, remainder) = small_times_wide.div_rem(&small).unwrap();
+    assert_eq!(quotient, wide);
+    assert!(remainder.is_zero());
+    let (small_quotient, small_remainder) = small_times_wide.div_rem(&wide).unwrap();
+    assert_eq!(small_quotient, small);
+    assert!(small_remainder.is_zero());
 
     // Word-aligned shifts and pow10 lookup boundary (0..=25).
     assert_eq!(wide.shl_bits(128).shr_bits(128), wide);
     assert_eq!(wide.negate().shl_bits(64).shr_bits(64), wide.negate());
-    let mut expected_pow10 = BigInt::from_u64(1);
+    let mut expected_power_of_ten = BigInt::from_u64(1);
     let ten = BigInt::from_u64(10);
-    for exp in 0..=25 {
-        assert_eq!(super::pow10(exp), expected_pow10, "10^{exp}");
-        expected_pow10 = expected_pow10.mul(&ten);
+    for exponent in 0..=25 {
+        assert_eq!(
+            super::pow10(exponent),
+            expected_power_of_ten,
+            "10^{exponent}"
+        );
+        expected_power_of_ten = expected_power_of_ten.mul(&ten);
     }
 
     // BigRational same-denominator, sign, and zero fast paths.
-    let q1 = BigRational::new(BigInt::from_i64(3), BigInt::from_i64(8)).unwrap();
-    let q2 = BigRational::new(BigInt::from_i64(5), BigInt::from_i64(8)).unwrap();
-    assert_eq!(q1.cmp_value(&q2), std::cmp::Ordering::Less);
-    assert_eq!(q2.cmp_value(&q1), std::cmp::Ordering::Greater);
-    assert_eq!(q1.add(&q2), BigRational::from_integer(BigInt::from_i64(1)));
+    let three_eighths = BigRational::new(BigInt::from_i64(3), BigInt::from_i64(8)).unwrap();
+    let five_eighths = BigRational::new(BigInt::from_i64(5), BigInt::from_i64(8)).unwrap();
     assert_eq!(
-        q2.sub(&q1),
+        three_eighths.cmp_value(&five_eighths),
+        std::cmp::Ordering::Less
+    );
+    assert_eq!(
+        five_eighths.cmp_value(&three_eighths),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(
+        three_eighths.add(&five_eighths),
+        BigRational::from_integer(BigInt::from_i64(1))
+    );
+    assert_eq!(
+        five_eighths.sub(&three_eighths),
         BigRational::new(BigInt::from_i64(1), BigInt::from_i64(4)).unwrap()
     );
-    assert_eq!(q1.negate().cmp_value(&q2), std::cmp::Ordering::Less);
-    assert_eq!(BigRational::zero().add(&q1), q1);
-    assert_eq!(q1.add(&BigRational::zero()), q1);
-    assert_eq!(BigRational::zero().sub(&q1), q1.negate());
-    let neg_zero_prod = BigRational::signed_zero(true).mul(&q1);
-    assert!(neg_zero_prod.is_zero() && neg_zero_prod.is_negative());
+    assert_eq!(
+        three_eighths.negate().cmp_value(&five_eighths),
+        std::cmp::Ordering::Less
+    );
+    assert_eq!(BigRational::zero().add(&three_eighths), three_eighths);
+    assert_eq!(three_eighths.add(&BigRational::zero()), three_eighths);
+    assert_eq!(
+        BigRational::zero().sub(&three_eighths),
+        three_eighths.negate()
+    );
+    let negative_zero_product = BigRational::signed_zero(true).mul(&three_eighths);
+    assert!(negative_zero_product.is_zero() && negative_zero_product.is_negative());
 }
 
 #[test]
@@ -530,14 +549,18 @@ fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
     // 1. Trigger Knuth Algorithm D step D6 (add-back): v = [B-1, 0, B/2] (shift=0),
     // u = (B-1)*v - 2 has q_hat = B-1 with r_hat = 0 and v_lo = 0, so D3 does not
     // decrement q_hat and D4 underflows by 2, exercising D6 add-back.
-    let v_addback = BigInt::from_canonical_words(false, vec![u64::MAX, 0, 1u64 << 63]).unwrap();
-    let u_addback = v_addback
+    let addback_divisor =
+        BigInt::from_canonical_words(false, vec![u64::MAX, 0, 1u64 << 63]).unwrap();
+    let addback_dividend = addback_divisor
         .mul(&BigInt::from_u64(u64::MAX))
         .sub(&BigInt::from_u64(2));
-    let (q, r) = u_addback.div_rem(&v_addback).unwrap();
-    assert_eq!(q, BigInt::from_u64(u64::MAX - 1));
-    assert_eq!(r, v_addback.sub(&BigInt::from_u64(2)));
-    assert_eq!(q.mul(&v_addback).add(&r), u_addback);
+    let (quotient, remainder) = addback_dividend.div_rem(&addback_divisor).unwrap();
+    assert_eq!(quotient, BigInt::from_u64(u64::MAX - 1));
+    assert_eq!(remainder, addback_divisor.sub(&BigInt::from_u64(2)));
+    assert_eq!(
+        quotient.mul(&addback_divisor).add(&remainder),
+        addback_dividend
+    );
 
     // 2. Trigger u_hi == v_hi (q_hat saturates to u64::MAX) both with shift=0 and shift>0.
     for divisor_limbs in [
@@ -551,9 +574,9 @@ fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
             .shl_bits(64)
             .sub(&BigInt::from_u64(1))
             .add(&BigInt::from_u64(0));
-        let (q, r) = dividend.div_rem(&divisor).unwrap();
-        assert_eq!(q.mul(&divisor).add(&r), dividend);
-        assert!(r < divisor);
+        let (quotient, remainder) = dividend.div_rem(&divisor).unwrap();
+        assert_eq!(quotient.mul(&divisor).add(&remainder), dividend);
+        assert!(remainder < divisor);
     }
 
     // 3. Deterministic multi-limb grid across shift=0..63, 2..6 divisor limbs, 2..10 dividend limbs.
@@ -565,71 +588,78 @@ fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
         seed ^ (seed >> 29)
     };
     for case_index in 0..400usize {
-        let divisor_len = 2 + (case_index % 5);
-        let dividend_len = divisor_len + (case_index % 6);
-        let mut divisor_limbs = Vec::with_capacity(divisor_len);
-        for _ in 0..divisor_len - 1 {
+        let divisor_length = 2 + (case_index % 5);
+        let dividend_length = divisor_length + (case_index % 6);
+        let mut divisor_limbs = Vec::with_capacity(divisor_length);
+        for _ in 0..divisor_length - 1 {
             divisor_limbs.push(next_u64());
         }
         let top_shift = (case_index % 64) as u32;
         let top_limb = (next_u64() >> top_shift).max(1);
         divisor_limbs.push(top_limb);
 
-        let mut dividend_limbs = Vec::with_capacity(dividend_len);
-        for _ in 0..dividend_len - 1 {
+        let mut dividend_limbs = Vec::with_capacity(dividend_length);
+        for _ in 0..dividend_length - 1 {
             dividend_limbs.push(next_u64());
         }
         dividend_limbs.push(next_u64().max(1));
 
-        let (q_limbs, r_limbs) = div_rem_magnitudes(&dividend_limbs, &divisor_limbs);
-        assert_ne!(q_limbs.last(), Some(&0));
-        assert_ne!(r_limbs.last(), Some(&0));
+        let (quotient_limbs, remainder_limbs) = div_rem_magnitudes(&dividend_limbs, &divisor_limbs);
+        assert_ne!(quotient_limbs.last(), Some(&0));
+        assert_ne!(remainder_limbs.last(), Some(&0));
         let dividend = BigInt::from_canonical_words(false, dividend_limbs).unwrap();
         let divisor = BigInt::from_canonical_words(false, divisor_limbs).unwrap();
-        let q = BigInt::from_canonical_words(false, q_limbs.to_vec()).unwrap();
-        let r = BigInt::from_canonical_words(false, r_limbs.to_vec()).unwrap();
-        assert_eq!(q.mul(&divisor).add(&r), dividend, "case {case_index}");
-        assert!(r < divisor, "case {case_index} remainder not smaller");
+        let quotient = BigInt::from_canonical_words(false, quotient_limbs.to_vec()).unwrap();
+        let remainder = BigInt::from_canonical_words(false, remainder_limbs.to_vec()).unwrap();
+        assert_eq!(
+            quotient.mul(&divisor).add(&remainder),
+            dividend,
+            "case {case_index}"
+        );
+        assert!(
+            remainder < divisor,
+            "case {case_index} remainder not smaller"
+        );
     }
 
     // 4. Verify pow10 across the u64 (0..=19), u128 (20..=38), and multi-block (>= 39) boundaries.
     let mut expected = BigInt::from_u64(1);
     let ten = BigInt::from_u64(10);
-    for exp in 0..=85 {
-        assert_eq!(super::pow10(exp), expected, "pow10({exp})");
+    for exponent in 0..=85 {
+        assert_eq!(super::pow10(exponent), expected, "pow10({exponent})");
         expected = expected.mul(&ten);
     }
     let pow308 = super::pow10(308);
     assert_eq!(pow308.to_string(), format!("1{}", "0".repeat(308)));
 
     // 5. Verify Knuth division across borrowed (shift=0), inline (n <= 8), and heap (n > 8) divisor paths.
-    for (divisor_len, top_limb) in [
+    for (divisor_length, top_limb) in [
         (3usize, 1u64 << 63),      // borrowed (shift == 0)
         (8usize, 0x0012_3456u64),  // inline stack ceiling (n == 8, shift > 0)
         (10usize, 0x0000_0007u64), // heap spill (n > 8, shift > 0)
         (11usize, u64::MAX),       // heap-sized but borrowed (shift == 0)
     ] {
-        let mut divisor_limbs = vec![0x9e37_79b9_7f4a_7c15u64; divisor_len - 1];
+        let mut divisor_limbs = vec![0x9e37_79b9_7f4a_7c15u64; divisor_length - 1];
         divisor_limbs.push(top_limb);
-        let mut dividend_limbs = vec![0x517c_c1b7_2722_0a95u64; divisor_len + 4];
+        let mut dividend_limbs = vec![0x517c_c1b7_2722_0a95u64; divisor_length + 4];
         dividend_limbs.push(0x0fed_cba9_8765_4321u64);
-        let (q_limbs, r_limbs) = div_rem_magnitudes(&dividend_limbs, &divisor_limbs);
+        let (quotient_limbs, remainder_limbs) = div_rem_magnitudes(&dividend_limbs, &divisor_limbs);
         let dividend = BigInt::from_canonical_words(false, dividend_limbs).unwrap();
         let divisor = BigInt::from_canonical_words(false, divisor_limbs).unwrap();
-        let q = BigInt::from_canonical_words(false, q_limbs.to_vec()).unwrap();
-        let r = BigInt::from_canonical_words(false, r_limbs.to_vec()).unwrap();
-        assert_eq!(q.mul(&divisor).add(&r), dividend);
-        assert!(r < divisor);
+        let quotient = BigInt::from_canonical_words(false, quotient_limbs.to_vec()).unwrap();
+        let remainder = BigInt::from_canonical_words(false, remainder_limbs.to_vec()).unwrap();
+        assert_eq!(quotient.mul(&divisor).add(&remainder), dividend);
+        assert!(remainder < divisor);
     }
 }
 
 #[test]
 fn rational_unit_den_cross_cancel_and_trailing_zero_decimal_fast_paths() {
     // Huge-exponent zeros must short-circuit without constructing pow10(1_000_000).
-    let pos_zero = BigRational::from_decimal_str("0.000e-1000000").unwrap();
-    assert!(pos_zero.is_zero() && !pos_zero.is_negative());
-    let neg_zero = BigRational::from_decimal_str("-0.000e+1000000").unwrap();
-    assert!(neg_zero.is_zero() && neg_zero.is_negative());
+    let positive_zero = BigRational::from_decimal_str("0.000e-1000000").unwrap();
+    assert!(positive_zero.is_zero() && !positive_zero.is_negative());
+    let negative_zero = BigRational::from_decimal_str("-0.000e+1000000").unwrap();
+    assert!(negative_zero.is_zero() && negative_zero.is_negative());
 
     // Trailing fractional and whole zeros cancel with fractional places before pow10/gcd.
     assert_eq!(
@@ -646,41 +676,41 @@ fn rational_unit_den_cross_cancel_and_trailing_zero_decimal_fast_paths() {
     );
 
     // Unit-denominator add/sub fast paths.
-    let int_val = BigRational::from_integer(BigInt::from_i64(-3));
-    let frac = BigRational::new(BigInt::from_i64(5), BigInt::from_i64(7)).unwrap();
+    let integer_value = BigRational::from_integer(BigInt::from_i64(-3));
+    let fraction = BigRational::new(BigInt::from_i64(5), BigInt::from_i64(7)).unwrap();
     assert_eq!(
-        int_val.add(&frac),
+        integer_value.add(&fraction),
         BigRational::new(BigInt::from_i64(-16), BigInt::from_i64(7)).unwrap()
     );
     assert_eq!(
-        frac.add(&int_val),
+        fraction.add(&integer_value),
         BigRational::new(BigInt::from_i64(-16), BigInt::from_i64(7)).unwrap()
     );
     assert_eq!(
-        int_val.sub(&frac),
+        integer_value.sub(&fraction),
         BigRational::new(BigInt::from_i64(-26), BigInt::from_i64(7)).unwrap()
     );
     assert_eq!(
-        frac.sub(&int_val),
+        fraction.sub(&integer_value),
         BigRational::new(BigInt::from_i64(26), BigInt::from_i64(7)).unwrap()
     );
 
     // Cross-cancelled mul & div keep exact reduced form and signed zeros.
-    let a = BigRational::new(BigInt::from_i64(-14), BigInt::from_i64(15)).unwrap();
-    let b = BigRational::new(BigInt::from_i64(25), BigInt::from_i64(21)).unwrap();
+    let left_fraction = BigRational::new(BigInt::from_i64(-14), BigInt::from_i64(15)).unwrap();
+    let right_fraction = BigRational::new(BigInt::from_i64(25), BigInt::from_i64(21)).unwrap();
     assert_eq!(
-        a.mul(&b),
+        left_fraction.mul(&right_fraction),
         BigRational::new(BigInt::from_i64(-10), BigInt::from_i64(9)).unwrap()
     );
     assert_eq!(
-        a.div(&b).unwrap(),
+        left_fraction.div(&right_fraction).unwrap(),
         BigRational::new(BigInt::from_i64(-98), BigInt::from_i64(125)).unwrap()
     );
-    let neg_div_zero = BigRational::from_decimal_str("-0.0")
+    let zero_quotient = BigRational::from_decimal_str("-0.0")
         .unwrap()
-        .div(&a)
+        .div(&left_fraction)
         .unwrap();
-    assert!(neg_div_zero.is_zero() && !neg_div_zero.is_negative());
+    assert!(zero_quotient.is_zero() && !zero_quotient.is_negative());
 
     // BigInt div_rem zero / +-1 and single-limb non-negative bitwise fast paths.
     let big = BigInt::from_i64(-42);
@@ -713,15 +743,24 @@ fn rational_unit_den_cross_cancel_and_trailing_zero_decimal_fast_paths() {
         scaled.div_rem(&BigInt::from_u64(7)),
         Some((wide.clone(), BigInt::zero()))
     );
-    let pow2_div = BigInt::from_u64(1u64 << 13);
-    let with_rem = wide.add(&BigInt::from_u64(1234));
-    let (q_pow2, r_pow2) = with_rem.div_rem(&pow2_div).unwrap();
-    assert_eq!(r_pow2, BigInt::from_u64(1234));
-    assert_eq!(q_pow2.mul(&pow2_div).add(&r_pow2), with_rem);
+    let power_of_two_divisor = BigInt::from_u64(1u64 << 13);
+    let with_remainder = wide.add(&BigInt::from_u64(1234));
+    let (power_of_two_quotient, power_of_two_remainder) =
+        with_remainder.div_rem(&power_of_two_divisor).unwrap();
+    assert_eq!(power_of_two_remainder, BigInt::from_u64(1234));
+    assert_eq!(
+        power_of_two_quotient
+            .mul(&power_of_two_divisor)
+            .add(&power_of_two_remainder),
+        with_remainder
+    );
     let high_bit = BigInt::from_u64(1u64 << 63);
-    let (q_hi, r_hi) = with_rem.div_rem(&high_bit).unwrap();
-    assert_eq!(q_hi.mul(&high_bit).add(&r_hi), with_rem);
-    assert!(r_hi < high_bit);
+    let (high_bit_quotient, high_bit_remainder) = with_remainder.div_rem(&high_bit).unwrap();
+    assert_eq!(
+        high_bit_quotient.mul(&high_bit).add(&high_bit_remainder),
+        with_remainder
+    );
+    assert!(high_bit_remainder < high_bit);
 }
 
 #[test]
@@ -757,18 +796,18 @@ fn knuth_rational_add_sub_zero_cmp_and_nonnegative_shr_fast_paths() {
     );
 
     // Exact cancellation to zero across shared factors: -1/6 + 1/6 and 2/6 via 1/10 + (-1/10).
-    let neg_one_sixth = one_sixth.negate();
-    assert_eq!(one_sixth.add(&neg_one_sixth), BigRational::zero());
+    let negative_one_sixth = one_sixth.negate();
+    assert_eq!(one_sixth.add(&negative_one_sixth), BigRational::zero());
     assert_eq!(one_sixth.sub(&one_sixth), BigRational::zero());
 
     // Large power-of-two shared denominators avoid forming d1 * d2.
-    let p60 = BigInt::from_u64(1).shl_bits(60);
-    let p80 = BigInt::from_u64(1).shl_bits(80);
-    let r60 = BigRational::new(BigInt::from_i64(1), p60).unwrap();
-    let r80 = BigRational::new(BigInt::from_i64(1), p80.clone()).unwrap();
-    let sum_p = r60.add(&r80);
-    assert_eq!(sum_p.numerator(), &BigInt::from_u64((1u64 << 20) + 1));
-    assert_eq!(sum_p.denominator(), &p80);
+    let two_to_60 = BigInt::from_u64(1).shl_bits(60);
+    let two_to_80 = BigInt::from_u64(1).shl_bits(80);
+    let one_over_two_to_60 = BigRational::new(BigInt::from_i64(1), two_to_60).unwrap();
+    let one_over_two_to_80 = BigRational::new(BigInt::from_i64(1), two_to_80.clone()).unwrap();
+    let power_sum = one_over_two_to_60.add(&one_over_two_to_80);
+    assert_eq!(power_sum.numerator(), &BigInt::from_u64((1u64 << 20) + 1));
+    assert_eq!(power_sum.denominator(), &two_to_80);
 
     // Zero & opposite-sign cmp_value fast paths.
     assert_eq!(
@@ -776,7 +815,7 @@ fn knuth_rational_add_sub_zero_cmp_and_nonnegative_shr_fast_paths() {
         std::cmp::Ordering::Less
     );
     assert_eq!(
-        BigRational::zero().cmp_value(&neg_one_sixth),
+        BigRational::zero().cmp_value(&negative_one_sixth),
         std::cmp::Ordering::Greater
     );
     assert_eq!(
@@ -784,19 +823,20 @@ fn knuth_rational_add_sub_zero_cmp_and_nonnegative_shr_fast_paths() {
         std::cmp::Ordering::Greater
     );
     assert_eq!(
-        neg_one_sixth.cmp_value(&BigRational::zero()),
+        negative_one_sixth.cmp_value(&BigRational::zero()),
         std::cmp::Ordering::Less
     );
 
     // Non-negative and negative shr_bits across whole-limb and intra-limb boundaries.
-    let pos_multi = BigInt::from_u128(0x0001_0000_0000_0000_0000_0000_0000_00ff).shl_bits(64);
+    let positive_multi_limb_value =
+        BigInt::from_u128(0x0001_0000_0000_0000_0000_0000_0000_00ff).shl_bits(64);
     assert_eq!(
-        pos_multi.shr_bits(72),
+        positive_multi_limb_value.shr_bits(72),
         BigInt::from_u128(0x0001_0000_0000_0000_0000_0000_0000_00ff >> 8)
     );
-    let neg_multi = pos_multi.negate();
+    let negative_multi_limb_value = positive_multi_limb_value.negate();
     assert_eq!(
-        neg_multi.shr_bits(72),
+        negative_multi_limb_value.shr_bits(72),
         BigInt::from_u128((0x0001_0000_0000_0000_0000_0000_0000_00ff >> 8) + 1).negate()
     );
 }
@@ -813,10 +853,10 @@ fn radix_parsing_packs_power_of_two_limbs_and_chunks_general_bases() {
     assert_eq!(BigInt::from_str_radix("0000g", 16), None);
 
     // Binary multi-limb parsing across > 128 bits.
-    let bin_str = format!("0001{}101", "0".repeat(127));
-    let bin_val = BigInt::from_str_radix(&bin_str, 2).unwrap();
+    let binary_text = format!("0001{}101", "0".repeat(127));
+    let binary_value = BigInt::from_str_radix(&binary_text, 2).unwrap();
     assert_eq!(
-        bin_val,
+        binary_value,
         BigInt::from_u64(1).shl_bits(130).add(&BigInt::from_u64(5))
     );
     assert_eq!(
@@ -830,14 +870,16 @@ fn radix_parsing_packs_power_of_two_limbs_and_chunks_general_bases() {
         BigInt::from_str_radix("777", 8).unwrap(),
         BigInt::from_u64(511)
     );
-    let b36_large = BigInt::from_str_radix("zzzzzzzzzzzzzzzzzzzzzzzz", 36).unwrap();
-    let expected_b36 = BigInt::from_u64(36)
+    let large_base36_value = BigInt::from_str_radix("zzzzzzzzzzzzzzzzzzzzzzzz", 36).unwrap();
+    let expected_base36_value = BigInt::from_u64(36)
         .mul(&BigInt::from_u64(36))
         .mul(&BigInt::from_u64(36));
-    let expected_b36 = expected_b36.mul(&expected_b36); // 36^6
-    let expected_b36 = expected_b36.mul(&expected_b36); // 36^12
-    let expected_b36 = expected_b36.mul(&expected_b36).sub(&BigInt::from_u64(1)); // 36^24 - 1
-    assert_eq!(b36_large, expected_b36);
+    let expected_base36_value = expected_base36_value.mul(&expected_base36_value); // 36^6
+    let expected_base36_value = expected_base36_value.mul(&expected_base36_value); // 36^12
+    let expected_base36_value = expected_base36_value
+        .mul(&expected_base36_value)
+        .sub(&BigInt::from_u64(1)); // 36^24 - 1
+    assert_eq!(large_base36_value, expected_base36_value);
     assert_eq!(BigInt::from_str_radix("10", 1), None);
     assert_eq!(BigInt::from_str_radix("10", 37), None);
 }
@@ -845,16 +887,21 @@ fn radix_parsing_packs_power_of_two_limbs_and_chunks_general_bases() {
 #[test]
 fn rational_cmp_fast_paths_and_negative_ieee_rounding_match_exact_arithmetic() {
     // Single-limb u128 cross-multiply fast path (including near-u64::MAX operands and negatives).
-    let max_over_m1 =
+    let maximum_over_previous =
         BigRational::new(BigInt::from_u64(u64::MAX), BigInt::from_u64(u64::MAX - 1)).unwrap();
-    let m1_over_m2 = BigRational::new(
+    let previous_over_two_below_maximum = BigRational::new(
         BigInt::from_u64(u64::MAX - 1),
         BigInt::from_u64(u64::MAX - 2),
     )
     .unwrap();
-    assert_eq!(max_over_m1.cmp_value(&m1_over_m2), std::cmp::Ordering::Less);
     assert_eq!(
-        max_over_m1.negate().cmp_value(&m1_over_m2.negate()),
+        maximum_over_previous.cmp_value(&previous_over_two_below_maximum),
+        std::cmp::Ordering::Less
+    );
+    assert_eq!(
+        maximum_over_previous
+            .negate()
+            .cmp_value(&previous_over_two_below_maximum.negate()),
         std::cmp::Ordering::Greater
     );
 
@@ -898,28 +945,28 @@ fn rational_cmp_fast_paths_and_negative_ieee_rounding_match_exact_arithmetic() {
     );
 
     // Negative IEEE rounding without abs-clone (shift == 0 exact integer, power-of-two, general denominator).
-    let exact_neg = BigRational::from_integer(BigInt::from_i64(-(1i64 << 52) - 3));
+    let exact_negative = BigRational::from_integer(BigInt::from_i64(-(1i64 << 52) - 3));
     assert_eq!(
-        exact_neg
+        exact_negative
             .to_f64_with_rounding(super::IeeeRounding::NearestTiesToEven)
             .to_bits(),
         (-((1i64 << 52) as f64 + 3.0)).to_bits()
     );
-    let neg_third = BigRational::new(BigInt::from_i64(-1), BigInt::from_i64(3)).unwrap();
+    let negative_third = BigRational::new(BigInt::from_i64(-1), BigInt::from_i64(3)).unwrap();
     assert_eq!(
-        neg_third
+        negative_third
             .to_f64_with_rounding(super::IeeeRounding::NearestTiesToEven)
             .to_bits(),
         (-1.0_f64 / 3.0_f64).to_bits()
     );
     assert_eq!(
-        neg_third
+        negative_third
             .to_f64_with_rounding(super::IeeeRounding::TowardNegative)
             .to_bits(),
         f64::from_bits((-1.0_f64 / 3.0_f64).to_bits() + 1).to_bits()
     );
     assert_eq!(
-        neg_third
+        negative_third
             .to_f64_with_rounding(super::IeeeRounding::TowardPositive)
             .to_bits(),
         (-1.0_f64 / 3.0_f64).to_bits()
@@ -939,69 +986,69 @@ fn inline_16_limb_fast_path_and_transparent_heap_spill_boundaries() {
     };
 
     // Exact 16-limb (1024-bit) maximum: 2^1024 - 1 stays inline.
-    let max_inline = BigInt::from_canonical_words(false, vec![u64::MAX; INLINE_LIMBS]).unwrap();
-    assert!(max_inline.is_inline());
-    assert_eq!(max_inline.bit_length(), 1024);
-    assert_eq!(max_inline.magnitude_words().len(), INLINE_LIMBS);
+    let maximum_inline = BigInt::from_canonical_words(false, vec![u64::MAX; INLINE_LIMBS]).unwrap();
+    assert!(maximum_inline.is_inline());
+    assert_eq!(maximum_inline.bit_length(), 1024);
+    assert_eq!(maximum_inline.magnitude_words().len(), INLINE_LIMBS);
 
     // 2^1024 - 1 + 1 = 2^1024 transparently spills to 17 limbs (heap).
-    let min_heap = max_inline.add(&BigInt::from_u64(1));
-    assert!(!min_heap.is_inline());
-    assert_eq!(min_heap.bit_length(), 1025);
-    assert_eq!(min_heap.magnitude_words().len(), INLINE_LIMBS + 1);
-    assert_eq!(min_heap, BigInt::from_u64(1).shl_bits(1024));
+    let minimum_heap = maximum_inline.add(&BigInt::from_u64(1));
+    assert!(!minimum_heap.is_inline());
+    assert_eq!(minimum_heap.bit_length(), 1025);
+    assert_eq!(minimum_heap.magnitude_words().len(), INLINE_LIMBS + 1);
+    assert_eq!(minimum_heap, BigInt::from_u64(1).shl_bits(1024));
 
     // Subtracting 1 demotes back to inline and preserves exact equality & hash.
-    let demoted = min_heap.sub(&BigInt::from_u64(1));
+    let demoted = minimum_heap.sub(&BigInt::from_u64(1));
     assert!(demoted.is_inline());
-    assert_eq!(demoted, max_inline);
-    assert_eq!(hash_of(&demoted), hash_of(&max_inline));
+    assert_eq!(demoted, maximum_inline);
+    assert_eq!(hash_of(&demoted), hash_of(&maximum_inline));
 
     // Shift left across 1024 bits spills; shift right back demotes to inline.
     let shifted_up = BigInt::from_u64(1).shl_bits(1023);
     assert!(shifted_up.is_inline());
     let shifted_spill = shifted_up.shl_bits(1);
     assert!(!shifted_spill.is_inline());
-    assert_eq!(shifted_spill, min_heap);
+    assert_eq!(shifted_spill, minimum_heap);
     let shifted_back = shifted_spill.shr_bits(1);
     assert!(shifted_back.is_inline());
     assert_eq!(shifted_back, shifted_up);
 
     // Negative shift right across boundary demotes cleanly.
-    let neg_spill = min_heap.negate();
-    assert!(!neg_spill.is_inline());
-    let neg_demoted = neg_spill.shr_bits(1);
-    assert!(neg_demoted.is_inline());
-    assert_eq!(neg_demoted, shifted_up.negate());
+    let negative_spill = minimum_heap.negate();
+    assert!(!negative_spill.is_inline());
+    let negative_demoted = negative_spill.shr_bits(1);
+    assert!(negative_demoted.is_inline());
+    assert_eq!(negative_demoted, shifted_up.negate());
 
     // Multiplication: 8 limbs * 8 limbs = 16 limbs (stays inline);
     // 8 limbs * 9 limbs = 17 limbs (spills to heap); dividing back demotes to inline.
     let eight_limb = BigInt::from_canonical_words(false, vec![u64::MAX; 8]).unwrap();
     assert!(eight_limb.is_inline());
-    let prod_16 = eight_limb.mul(&eight_limb);
-    assert!(prod_16.is_inline());
-    assert_eq!(prod_16.magnitude_words().len(), 16);
+    let product_16 = eight_limb.mul(&eight_limb);
+    assert!(product_16.is_inline());
+    assert_eq!(product_16.magnitude_words().len(), 16);
 
     let nine_limb = BigInt::from_canonical_words(false, vec![u64::MAX; 9]).unwrap();
     assert!(nine_limb.is_inline());
-    let prod_17 = eight_limb.mul(&nine_limb);
-    assert!(!prod_17.is_inline());
-    assert_eq!(prod_17.magnitude_words().len(), 17);
-    let (quotient, remainder) = prod_17.div_rem(&nine_limb).unwrap();
+    let product_17 = eight_limb.mul(&nine_limb);
+    assert!(!product_17.is_inline());
+    assert_eq!(product_17.magnitude_words().len(), 17);
+    let (quotient, remainder) = product_17.div_rem(&nine_limb).unwrap();
     assert!(quotient.is_inline());
     assert!(remainder.is_inline());
     assert_eq!(quotient, eight_limb);
     assert!(remainder.is_zero());
 
     // 16-limb * 1-limb without carry stays inline; with carry spills to 17 limbs.
-    let almost_max = BigInt::from_u64(1).shl_bits(1022);
-    assert!(almost_max.mul(&BigInt::from_u64(3)).is_inline());
-    let spilled_1x16 = max_inline.mul(&BigInt::from_u64(2));
+    let almost_maximum = BigInt::from_u64(1).shl_bits(1022);
+    assert!(almost_maximum.mul(&BigInt::from_u64(3)).is_inline());
+    let spilled_1x16 = maximum_inline.mul(&BigInt::from_u64(2));
     assert!(!spilled_1x16.is_inline());
-    let (q_half, r_half) = spilled_1x16.div_rem(&BigInt::from_u64(2)).unwrap();
-    assert!(q_half.is_inline());
-    assert_eq!(q_half, max_inline);
-    assert!(r_half.is_zero());
+    let (quotient_half, remainder_half) = spilled_1x16.div_rem(&BigInt::from_u64(2)).unwrap();
+    assert!(quotient_half.is_inline());
+    assert_eq!(quotient_half, maximum_inline);
+    assert!(remainder_half.is_zero());
 
     // Knuth multi-limb division with 16-limb dividend & 8-limb divisor stays inline,
     // and >16-limb dividend & >16-limb divisor transparently spills and computes exact results.
@@ -1014,61 +1061,61 @@ fn inline_16_limb_fast_path_and_transparent_heap_spill_boundaries() {
     assert!(!big_divisor.is_inline());
     assert!(!big_factor.is_inline());
     let big_product = big_divisor.mul(&big_factor).add(&BigInt::from_u64(12345));
-    let (big_q, big_r) = big_product.div_rem(&big_divisor).unwrap();
-    assert!(!big_q.is_inline());
-    assert!(big_r.is_inline());
-    assert_eq!(big_q, big_factor);
-    assert_eq!(big_r, BigInt::from_u64(12345));
+    let (big_quotient, big_remainder) = big_product.div_rem(&big_divisor).unwrap();
+    assert!(!big_quotient.is_inline());
+    assert!(big_remainder.is_inline());
+    assert_eq!(big_quotient, big_factor);
+    assert_eq!(big_remainder, BigInt::from_u64(12345));
 
     // Bitwise across 16-limb / 17-limb boundary (positive & negative).
-    let masked = min_heap.bitwise(&max_inline, super::IntegerBitwiseOperation::And);
+    let masked = minimum_heap.bitwise(&maximum_inline, super::IntegerBitwiseOperation::And);
     assert!(masked.is_inline());
     assert!(masked.is_zero());
-    let or_spilled = min_heap.bitwise(&max_inline, super::IntegerBitwiseOperation::Or);
+    let or_spilled = minimum_heap.bitwise(&maximum_inline, super::IntegerBitwiseOperation::Or);
     assert!(!or_spilled.is_inline());
     assert_eq!(
         or_spilled,
         BigInt::from_u64(1).shl_bits(1025).sub(&BigInt::from_u64(1))
     );
-    let xor_demoted = or_spilled.bitwise(&min_heap, super::IntegerBitwiseOperation::Xor);
+    let xor_demoted = or_spilled.bitwise(&minimum_heap, super::IntegerBitwiseOperation::Xor);
     assert!(xor_demoted.is_inline());
-    assert_eq!(xor_demoted, max_inline);
-    let neg_and = max_inline
+    assert_eq!(xor_demoted, maximum_inline);
+    let negative_and = maximum_inline
         .negate()
         .bitwise(&BigInt::from_i64(-1), super::IntegerBitwiseOperation::And);
-    assert!(neg_and.is_inline());
-    assert_eq!(neg_and, max_inline.negate());
+    assert!(negative_and.is_inline());
+    assert_eq!(negative_and, maximum_inline.negate());
 
     // Decimal, hex, binary parsing and Display round-trip on both sides of 1024 bits.
-    let max_inline_decimal = max_inline.to_string();
-    let parsed_max_inline = BigInt::from_decimal_str(&max_inline_decimal).unwrap();
-    assert!(parsed_max_inline.is_inline());
-    assert_eq!(parsed_max_inline, max_inline);
+    let maximum_inline_decimal = maximum_inline.to_string();
+    let parsed_maximum_inline = BigInt::from_decimal_str(&maximum_inline_decimal).unwrap();
+    assert!(parsed_maximum_inline.is_inline());
+    assert_eq!(parsed_maximum_inline, maximum_inline);
 
-    let min_heap_decimal = min_heap.to_string();
-    let parsed_min_heap = BigInt::from_decimal_str(&min_heap_decimal).unwrap();
-    assert!(!parsed_min_heap.is_inline());
-    assert_eq!(parsed_min_heap, min_heap);
+    let minimum_heap_decimal = minimum_heap.to_string();
+    let parsed_minimum_heap = BigInt::from_decimal_str(&minimum_heap_decimal).unwrap();
+    assert!(!parsed_minimum_heap.is_inline());
+    assert_eq!(parsed_minimum_heap, minimum_heap);
 
-    let hex_16 = "f".repeat(256);
-    let parsed_hex_16 = BigInt::from_str_radix(&hex_16, 16).unwrap();
-    assert!(parsed_hex_16.is_inline());
-    assert_eq!(parsed_hex_16, max_inline);
+    let inline_hex = "f".repeat(256);
+    let parsed_inline_hex = BigInt::from_str_radix(&inline_hex, 16).unwrap();
+    assert!(parsed_inline_hex.is_inline());
+    assert_eq!(parsed_inline_hex, maximum_inline);
 
-    let hex_17 = format!("1{}", "0".repeat(256));
-    let parsed_hex_17 = BigInt::from_str_radix(&hex_17, 16).unwrap();
-    assert!(!parsed_hex_17.is_inline());
-    assert_eq!(parsed_hex_17, min_heap);
+    let heap_hex = format!("1{}", "0".repeat(256));
+    let parsed_heap_hex = BigInt::from_str_radix(&heap_hex, 16).unwrap();
+    assert!(!parsed_heap_hex.is_inline());
+    assert_eq!(parsed_heap_hex, minimum_heap);
 
     // Record encode/decode round-trip for zero, inline, 16-limb max, and >16-limb heap values.
     let limits = record_storage::RecordLimits::default();
     for sample in [
         BigInt::zero(),
         BigInt::from_i64(-42),
-        max_inline.clone(),
-        max_inline.negate(),
-        min_heap.clone(),
-        min_heap.negate(),
+        maximum_inline.clone(),
+        maximum_inline.negate(),
+        minimum_heap.clone(),
+        minimum_heap.negate(),
         big_product,
     ] {
         let encoded = record_storage::encode(&sample, limits).expect("encode BigInt");
@@ -1082,35 +1129,48 @@ fn inline_16_limb_fast_path_and_transparent_heap_spill_boundaries() {
 fn symmetric_squaring_and_shifted_gcd_match_reference() {
     // 1. Symmetric squaring (`&a * &a`) must match distinct-buffer multiplication (`&a * &a.clone()`)
     //    across inline (4..=16 limbs) and heap-spilled (17..=24 limbs) values, including all-MAX and sparse.
-    for len in [4usize, 5, 8, 9, 15, 16, 17, 20, 24] {
-        let all_max = BigInt::from_canonical_words(false, vec![u64::MAX; len]).unwrap();
-        let all_max_clone = all_max.clone();
-        assert_eq!(all_max.mul(&all_max), all_max.mul(&all_max_clone));
+    for limb_count in [4usize, 5, 8, 9, 15, 16, 17, 20, 24] {
+        let all_maximum = BigInt::from_canonical_words(false, vec![u64::MAX; limb_count]).unwrap();
+        let all_maximum_clone = all_maximum.clone();
+        assert_eq!(
+            all_maximum.mul(&all_maximum),
+            all_maximum.mul(&all_maximum_clone)
+        );
 
-        let mut pattern = Vec::with_capacity(len);
-        for i in 0..len {
-            let word = if i % 3 == 1 && i + 1 < len {
+        let mut pattern = Vec::with_capacity(limb_count);
+        for limb_index in 0..limb_count {
+            let word = if limb_index % 3 == 1 && limb_index + 1 < limb_count {
                 0
             } else {
-                0x9e37_79b9_7f4a_7c15u64.wrapping_mul((i as u64) + 1)
+                0x9e37_79b9_7f4a_7c15u64.wrapping_mul((limb_index as u64) + 1)
             };
             pattern.push(word);
         }
         let patterned = BigInt::from_canonical_words(false, pattern).unwrap();
         let patterned_clone = patterned.clone();
-        let sq = patterned.mul(&patterned);
-        assert_eq!(sq, patterned.mul(&patterned_clone));
-        let (q, r) = sq.div_rem(&patterned).unwrap();
-        assert_eq!(q, patterned);
-        assert!(r.is_zero());
+        let square = patterned.mul(&patterned);
+        assert_eq!(square, patterned.mul(&patterned_clone));
+        let (quotient, remainder) = square.div_rem(&patterned).unwrap();
+        assert_eq!(quotient, patterned);
+        assert!(remainder.is_zero());
     }
 
     // 2. Shared trailing-zero factor stripping in multi-limb `BigInt::gcd` and `gcd_u128` -> `gcd_u64`.
-    let g_base = BigInt::from_u64(0x1234_5678_9abc_def1u64);
-    let a = g_base.mul(&BigInt::from_u64(1_000_000_007)).shl_bits(320);
-    let b = g_base.mul(&BigInt::from_u64(1_000_000_009)).shl_bits(385);
-    assert_eq!(a.gcd(&b), g_base.shl_bits(320));
-    assert_eq!(a.negate().gcd(&b), g_base.shl_bits(320));
+    let common_factor = BigInt::from_u64(0x1234_5678_9abc_def1u64);
+    let left_multiple = common_factor
+        .mul(&BigInt::from_u64(1_000_000_007))
+        .shl_bits(320);
+    let right_multiple = common_factor
+        .mul(&BigInt::from_u64(1_000_000_009))
+        .shl_bits(385);
+    assert_eq!(
+        left_multiple.gcd(&right_multiple),
+        common_factor.shl_bits(320)
+    );
+    assert_eq!(
+        left_multiple.negate().gcd(&right_multiple),
+        common_factor.shl_bits(320)
+    );
 
     // 128-bit GCD that drops below u64::MAX after the first step.
     let big_128_a = BigInt::from_u128(((1u128 << 100) + 12345) * 97);
@@ -1132,7 +1192,7 @@ fn rational_ieee_conversion_short_circuits_extreme_magnitudes_and_preserves_exac
             .expect("nonzero denominator");
     let tiny_negative = tiny_positive.negate();
 
-    for (rounding, pos_big_f64, neg_big_f64, pos_tiny_f64, neg_tiny_f64) in [
+    for (rounding, positive_big_f64, negative_big_f64, positive_tiny_f64, negative_tiny_f64) in [
         (
             IeeeRounding::NearestTiesToEven,
             f64::INFINITY.to_bits(),
@@ -1164,23 +1224,23 @@ fn rational_ieee_conversion_short_circuits_extreme_magnitudes_and_preserves_exac
     ] {
         assert_eq!(
             huge_positive.to_f64_with_rounding(rounding).to_bits(),
-            pos_big_f64
+            positive_big_f64
         );
         assert_eq!(
             huge_negative.to_f64_with_rounding(rounding).to_bits(),
-            neg_big_f64
+            negative_big_f64
         );
         assert_eq!(
             tiny_positive.to_f64_with_rounding(rounding).to_bits(),
-            pos_tiny_f64
+            positive_tiny_f64
         );
         assert_eq!(
             tiny_negative.to_f64_with_rounding(rounding).to_bits(),
-            neg_tiny_f64
+            negative_tiny_f64
         );
     }
 
-    for (rounding, pos_big_f32, neg_big_f32, pos_tiny_f32, neg_tiny_f32) in [
+    for (rounding, positive_big_f32, negative_big_f32, positive_tiny_f32, negative_tiny_f32) in [
         (
             IeeeRounding::NearestTiesToEven,
             f32::INFINITY.to_bits(),
@@ -1212,35 +1272,35 @@ fn rational_ieee_conversion_short_circuits_extreme_magnitudes_and_preserves_exac
     ] {
         assert_eq!(
             huge_positive.to_f32_with_rounding(rounding).to_bits(),
-            pos_big_f32
+            positive_big_f32
         );
         assert_eq!(
             huge_negative.to_f32_with_rounding(rounding).to_bits(),
-            neg_big_f32
+            negative_big_f32
         );
         assert_eq!(
             tiny_positive.to_f32_with_rounding(rounding).to_bits(),
-            pos_tiny_f32
+            positive_tiny_f32
         );
         assert_eq!(
             tiny_negative.to_f32_with_rounding(rounding).to_bits(),
-            neg_tiny_f32
+            negative_tiny_f32
         );
     }
 
     // Exact boundary around `half_subnormal_exponent` for f64: 0.5 * MIN_SUBNORMAL = 2^-1075.
-    let half_min_subnormal =
+    let half_minimum_subnormal =
         BigRational::new(BigInt::from_u64(1), BigInt::from_u64(1).shl_bits(1075))
             .expect("nonzero denominator");
     let epsilon = BigRational::new(BigInt::from_u64(1), BigInt::from_u64(1).shl_bits(1200))
         .expect("nonzero denominator");
-    let just_below_half = half_min_subnormal.sub(&epsilon);
-    let just_above_half = half_min_subnormal.add(&epsilon);
+    let just_below_half = half_minimum_subnormal.sub(&epsilon);
+    let just_above_half = half_minimum_subnormal.add(&epsilon);
 
     // Exact tie at 0.5 * MIN_SUBNORMAL rounds to even (0.0); strictly above rounds to 1 ULP;
     // strictly below hits strict underflow (0.0 under nearest/zero, 1 ULP under +inf for positive).
     assert_eq!(
-        half_min_subnormal
+        half_minimum_subnormal
             .to_f64_with_rounding(IeeeRounding::NearestTiesToEven)
             .to_bits(),
         0
@@ -1307,20 +1367,22 @@ fn rational_ieee_conversion_short_circuits_extreme_magnitudes_and_preserves_exac
 fn decimal_ieee_rounding_short_circuit_preserves_all_directed_rounding_modes() {
     use super::IeeeRounding;
 
-    let huge_pos_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("1e1000000", 310, -326)
+    let huge_positive_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("1e1000000", 310, -326)
         .expect("huge positive decimal");
-    let huge_neg_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e1000000", 310, -326)
+    let huge_negative_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e1000000", 310, -326)
         .expect("huge negative decimal");
-    let tiny_pos_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("1e-1000000", 310, -326)
+    let tiny_positive_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("1e-1000000", 310, -326)
         .expect("tiny positive decimal");
-    let tiny_neg_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e-1000000", 310, -326)
-        .expect("tiny negative decimal");
-    let zero_pos_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("0e-1000000", 310, -326)
+    let tiny_negative_f64 =
+        ExactFloat::from_decimal_str_for_ieee_rounding("-1e-1000000", 310, -326)
+            .expect("tiny negative decimal");
+    let zero_positive_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("0e-1000000", 310, -326)
         .expect("zero positive decimal");
-    let zero_neg_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("-0.0e1000000", 310, -326)
-        .expect("zero negative decimal");
+    let zero_negative_f64 =
+        ExactFloat::from_decimal_str_for_ieee_rounding("-0.0e1000000", 310, -326)
+            .expect("zero negative decimal");
 
-    for (rounding, pos_big, neg_big, pos_tiny, neg_tiny) in [
+    for (rounding, positive_big, negative_big, positive_tiny, negative_tiny) in [
         (
             IeeeRounding::NearestTiesToEven,
             f64::INFINITY.to_bits(),
@@ -1351,41 +1413,41 @@ fn decimal_ieee_rounding_short_circuit_preserves_all_directed_rounding_modes() {
         ),
     ] {
         assert_eq!(
-            huge_pos_f64.to_f64_with_rounding(rounding).to_bits(),
-            pos_big
+            huge_positive_f64.to_f64_with_rounding(rounding).to_bits(),
+            positive_big
         );
         assert_eq!(
-            huge_neg_f64.to_f64_with_rounding(rounding).to_bits(),
-            neg_big
+            huge_negative_f64.to_f64_with_rounding(rounding).to_bits(),
+            negative_big
         );
         assert_eq!(
-            tiny_pos_f64.to_f64_with_rounding(rounding).to_bits(),
-            pos_tiny
+            tiny_positive_f64.to_f64_with_rounding(rounding).to_bits(),
+            positive_tiny
         );
         assert_eq!(
-            tiny_neg_f64.to_f64_with_rounding(rounding).to_bits(),
-            neg_tiny
+            tiny_negative_f64.to_f64_with_rounding(rounding).to_bits(),
+            negative_tiny
         );
         assert_eq!(
-            zero_pos_f64.to_f64_with_rounding(rounding).to_bits(),
+            zero_positive_f64.to_f64_with_rounding(rounding).to_bits(),
             0.0f64.to_bits()
         );
         assert_eq!(
-            zero_neg_f64.to_f64_with_rounding(rounding).to_bits(),
+            zero_negative_f64.to_f64_with_rounding(rounding).to_bits(),
             (-0.0f64).to_bits()
         );
     }
 
-    let huge_pos_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("1e1000000", 40, -48)
+    let huge_positive_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("1e1000000", 40, -48)
         .expect("huge positive f32 decimal");
-    let huge_neg_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e1000000", 40, -48)
+    let huge_negative_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e1000000", 40, -48)
         .expect("huge negative f32 decimal");
-    let tiny_pos_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("1e-1000000", 40, -48)
+    let tiny_positive_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("1e-1000000", 40, -48)
         .expect("tiny positive f32 decimal");
-    let tiny_neg_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e-1000000", 40, -48)
+    let tiny_negative_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e-1000000", 40, -48)
         .expect("tiny negative f32 decimal");
 
-    for (rounding, pos_big, neg_big, pos_tiny, neg_tiny) in [
+    for (rounding, positive_big, negative_big, positive_tiny, negative_tiny) in [
         (
             IeeeRounding::NearestTiesToEven,
             f32::INFINITY.to_bits(),
@@ -1416,36 +1478,37 @@ fn decimal_ieee_rounding_short_circuit_preserves_all_directed_rounding_modes() {
         ),
     ] {
         assert_eq!(
-            huge_pos_f32.to_f32_with_rounding(rounding).to_bits(),
-            pos_big
+            huge_positive_f32.to_f32_with_rounding(rounding).to_bits(),
+            positive_big
         );
         assert_eq!(
-            huge_neg_f32.to_f32_with_rounding(rounding).to_bits(),
-            neg_big
+            huge_negative_f32.to_f32_with_rounding(rounding).to_bits(),
+            negative_big
         );
         assert_eq!(
-            tiny_pos_f32.to_f32_with_rounding(rounding).to_bits(),
-            pos_tiny
+            tiny_positive_f32.to_f32_with_rounding(rounding).to_bits(),
+            positive_tiny
         );
         assert_eq!(
-            tiny_neg_f32.to_f32_with_rounding(rounding).to_bits(),
-            neg_tiny
+            tiny_negative_f32.to_f32_with_rounding(rounding).to_bits(),
+            negative_tiny
         );
     }
 
     // Explicit infinity spellings remain infinite even under finite-saturating rounding modes.
-    let explicit_pos_inf =
+    let explicit_positive_infinity =
         ExactFloat::from_decimal_str_for_ieee_rounding("+inf", 310, -326).expect("positive inf");
-    let explicit_neg_inf = ExactFloat::from_decimal_str_for_ieee_rounding("-infinity", 310, -326)
-        .expect("negative inf");
+    let explicit_negative_infinity =
+        ExactFloat::from_decimal_str_for_ieee_rounding("-infinity", 310, -326)
+            .expect("negative inf");
     assert_eq!(
-        explicit_pos_inf
+        explicit_positive_infinity
             .to_f64_with_rounding(IeeeRounding::TowardZero)
             .to_bits(),
         f64::INFINITY.to_bits()
     );
     assert_eq!(
-        explicit_neg_inf
+        explicit_negative_infinity
             .to_f64_with_rounding(IeeeRounding::TowardPositive)
             .to_bits(),
         f64::NEG_INFINITY.to_bits()

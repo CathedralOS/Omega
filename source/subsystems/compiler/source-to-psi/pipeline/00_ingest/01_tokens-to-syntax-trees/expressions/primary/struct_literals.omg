@@ -6,12 +6,12 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {syntax_trees_text}/storage/relocation.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public data StructLiteralFrame [copy] {
     constructor_name: |identifiers|::Identifier;
-    application_type: |rel|::PageHandle;
+    application_type: |relocation|::PageHandle;
     field_base: u64;
 }
 
@@ -37,7 +37,7 @@ public machine begin_field(
     let outcome: bool8 = match frame.field_base > end || end >= capacity || (table.field_count as u64) >= capacity - end {
         true -> false,
         false -> {
-            let fields_view: @mutable [|values|::TableStructLiteralField] = |dyn|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable table.fields);
+            let fields_view: @mutable [|values|::TableStructLiteralField] = |dynamic_buffer|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable table.fields);
             match end < fields_view.length && (end == frame.field_base || (capacity - end < fields_view.length && fields_view[capacity - end].value.arena_index != 0u32)) {
                 false -> false,
                 true -> {
@@ -60,14 +60,14 @@ public machine begin_field(
 public machine finish_field(
     frame: StructLiteralFrame,
     table: @mutable |values|::ExpressionTable,
-    value: |rel|::PageHandle
+    value: |relocation|::PageHandle
 ) -> bool8 {
     let end: u64 = table.pending_fields;
     let capacity: u64 = table.fields.length;
     let outcome: bool8 = match end <= frame.field_base || end > capacity || value.arena_index == 0u32 || (table.field_count as u64) > capacity - end {
         true -> false,
         false -> {
-            let fields_view: @mutable [|values|::TableStructLiteralField] = |dyn|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable table.fields);
+            let fields_view: @mutable [|values|::TableStructLiteralField] = |dynamic_buffer|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable table.fields);
             let slot_index: u64 = capacity - end;
             match slot_index < fields_view.length && fields_view[slot_index].value.arena_index == 0u32 {
                 false -> false,
@@ -114,7 +114,7 @@ public machine fields(
         |tokens|::compact_is_identifier_for_parser(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> StructLiteralStep::Field,
         code != |delimiters|::RIGHT_BRACE -> StructLiteralStep::ExpectedField,
         used <= table.fields.length - end && count <= 4294967295u64 - used && (count == 0 || publish_rows(|values|::expr_fields_mut_slice(table), used, end, frame.field_base, 0)) -> {
-            let fields: |rel|::PageHandleSpan = |values|::appended_span(table.field_count, generation, count);
+            let fields: |relocation|::PageHandleSpan = |values|::appended_span(table.field_count, generation, count);
             table.field_count = (used + count) as u32;
             table.pending_fields = frame.field_base;
             let literal: |values|::TableStructLiteral = |values|::TableStructLiteral {
@@ -137,28 +137,31 @@ public machine close_literal(
     table: @mutable |values|::ExpressionTable,
     generation: u32,
     omitted: bool8,
-    location: |rel|::SyntaxSourceSpan
-) -> |rel|::PageHandle {
+    location: |relocation|::SyntaxSourceSpan
+) -> |relocation|::PageHandle {
     let end: u64 = table.pending_fields;
     let used: u64 = table.field_count as u64;
-    let expr_slot: u64 = table.count;
-    let outcome: |rel|::PageHandle = match frame.field_base <= end && end <= table.fields.length && used <= table.fields.length - end && (end - frame.field_base) <= 4294967295u64 - used
-            && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
-        false -> |rel|::PageHandle { .. },
+    let expression_slot: u64 = table.count;
+    let outcome: |relocation|::PageHandle = match frame.field_base <= end && end <= table.fields.length && used <= table.fields.length - end && (end - frame.field_base) <= 4294967295u64 - used
+            && expression_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expression_slot) {
+        false -> |relocation|::PageHandle { .. },
         true -> {
             let count: u64 = end - frame.field_base;
-            let fields_view: @mutable [|values|::TableStructLiteralField] = |dyn|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable table.fields);
+            let fields_view: @mutable [|values|::TableStructLiteralField] = |dynamic_buffer|::as_mut_slice::<|values|::TableStructLiteralField>(@mutable table.fields);
             match count == 0u64 || publish_rows(fields_view, used, end, frame.field_base, 0u64) {
-                false -> |rel|::PageHandle { .. },
+                false -> |relocation|::PageHandle { .. },
                 true -> {
-                    let prev_field_count: u32 = table.field_count;
-                    let fields_span: |rel|::PageHandleSpan = match count > 0u64 && prev_field_count < 4294967295u32 {
+                    let previous_field_count: u32 = table.field_count;
+                    let fields_span: |relocation|::PageHandleSpan = match count > 0u64 && previous_field_count < 4294967295u32 {
                         true ->
-                            |rel|::PageHandleSpan {
-                                start: |rel|::PageHandle { arena_index: prev_field_count + 1u32, generation: generation },
+                            |relocation|::PageHandleSpan {
+                                start: |relocation|::PageHandle {
+                                    arena_index: previous_field_count + 1u32,
+                                    generation: generation
+                                },
                                 count: count as u32
                             },
-                        false -> |rel|::PageHandleSpan { .. }
+                        false -> |relocation|::PageHandleSpan { .. }
                     };
                     table.field_count = (used + count) as u32;
                     table.pending_fields = frame.field_base;

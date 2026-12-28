@@ -91,17 +91,17 @@ pub(super) fn declare_carrier_function<'syntax>(
     }
     let syntax = context.syntax;
     let state = entry(syntax, machine)?;
-    let ret_decl = type_decl_for_ref(context, carrier, signature, state.return_type)?;
+    let return_declaration = type_decl_for_ref(context, carrier, signature, state.return_type)?;
     let parameters: Vec<_> = syntax
         .items
         .state_parameters(state.parameters)
         .iter()
         .map(|&handle| syntax.items.state_parameter(handle))
         .collect();
-    let mut param_decls = Vec::with_capacity(parameters.len());
+    let mut parameter_declarations = Vec::with_capacity(parameters.len());
     for parameter in &parameters {
         let decl = type_decl_for_ref(context, carrier, signature, parameter.type_reference)?;
-        param_decls.push(decl);
+        parameter_declarations.push(decl);
     }
     in_progress.push(machine_symbol);
     let declared = lower_carrier_function_body(
@@ -112,8 +112,8 @@ pub(super) fn declare_carrier_function<'syntax>(
         machine,
         state,
         &parameters,
-        &param_decls,
-        ret_decl,
+        &parameter_declarations,
+        return_declaration,
         in_progress,
     );
     in_progress.pop();
@@ -128,30 +128,30 @@ pub(super) fn lower_carrier_function_body<'syntax>(
     machine: &'syntax Machine,
     state: &'syntax State,
     parameters: &[&'syntax syntax_trees::item::StateParameterNode],
-    param_decls: &[u32],
-    ret_decl: u32,
+    parameter_declarations: &[u32],
+    return_declaration: u32,
     in_progress: &mut Vec<u32>,
 ) -> Option<u32> {
     let syntax = context.syntax;
-    let mut callable_params: Vec<(String, usize)> = Vec::new();
+    let mut callable_parameters: Vec<(String, usize)> = Vec::new();
     for type_param in syntax.items.type_parameters(machine.type_parameters) {
         let arity = callable_const_param_arity(context, type_param, carrier.symbol)?;
-        callable_params.push((type_param.name.as_str(syntax).to_owned(), arity));
+        callable_parameters.push((type_param.name.as_str(syntax).to_owned(), arity));
     }
-    let callable_count = callable_params.len();
+    let callable_count = callable_parameters.len();
     let count = callable_count + parameters.len();
-    let carrier_ty = signature.arena.insert(Term::Constant {
+    let carrier_type = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
-    let ret_ty = signature.arena.insert(Term::Constant {
-        declaration: ret_decl,
+    let return_type = signature.arena.insert(Term::Constant {
+        declaration: return_declaration,
         levels: Vec::new(),
     });
     let statements = syntax.items.statements(state.statements);
     let (tail_statement, leading_locals) = statements.split_last()?;
     let mut initial_bindings: Vec<(String, RecursionBinding)> = Vec::with_capacity(count);
-    for (index, (name, _)) in callable_params.iter().enumerate() {
+    for (index, (name, _)) in callable_parameters.iter().enumerate() {
         let term = signature
             .arena
             .insert(Term::Variable((count - 1 - index) as u32));
@@ -178,7 +178,7 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                     carrier,
                     signature,
                     machine,
-                    ret_ty,
+                    return_type,
                     local.initial_value,
                     &initial_bindings,
                     None,
@@ -206,7 +206,7 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                 if !matches!(arm.guard, TransitionGuardNode::Always) {
                     return None;
                 }
-                let expr = syntax
+                let expression = syntax
                     .statements
                     .transition_target(arm.target)
                     .expression()?;
@@ -215,8 +215,8 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                     carrier,
                     signature,
                     machine,
-                    ret_ty,
-                    expr,
+                    return_type,
+                    expression,
                     &initial_bindings,
                     None,
                     in_progress,
@@ -245,19 +245,19 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                     .filter(|&param_index| param_index != subject)
                     .collect();
                 let rest = others.len() as u32;
-                let mut landing = ret_ty;
+                let mut landing = return_type;
                 for &other_index in others.iter().rev() {
-                    let other_ty = signature.arena.insert(Term::Constant {
-                        declaration: param_decls[other_index],
+                    let other_type = signature.arena.insert(Term::Constant {
+                        declaration: parameter_declarations[other_index],
                         levels: Vec::new(),
                     });
                     landing = signature.arena.insert(Term::Pi {
-                        domain: other_ty,
+                        domain: other_type,
                         codomain: landing,
                     });
                 }
                 let motive = signature.arena.insert(Term::Lambda {
-                    domain: carrier_ty,
+                    domain: carrier_type,
                     body: landing,
                 });
                 let mut branches = Vec::with_capacity(carrier.shape.cases());
@@ -280,7 +280,7 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                                 (owner.raw(), ordinal) == expected_variant
                             })
                     })?;
-                    let target_expr = syntax
+                    let target_expression = syntax
                         .statements
                         .transition_target(arm.target)
                         .expression()?;
@@ -360,20 +360,20 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                         carrier,
                         signature,
                         machine,
-                        ret_ty,
-                        target_expr,
+                        return_type,
+                        target_expression,
                         &bindings,
                         Some(recursion_ctx),
                         in_progress,
                         0,
                     )?;
                     for &other_index in others.iter().rev() {
-                        let other_ty = signature.arena.insert(Term::Constant {
-                            declaration: param_decls[other_index],
+                        let other_type = signature.arena.insert(Term::Constant {
+                            declaration: parameter_declarations[other_index],
                             levels: Vec::new(),
                         });
                         branch_body = signature.arena.insert(Term::Lambda {
-                            domain: other_ty,
+                            domain: other_type,
                             body: branch_body,
                         });
                     }
@@ -424,7 +424,7 @@ pub(super) fn lower_carrier_function_body<'syntax>(
             } =>
         {
             let transfer = syntax.statements.transition(*transfer_handle);
-            let expr = syntax
+            let expression = syntax
                 .statements
                 .transition_target(transfer.target)
                 .expression()?;
@@ -433,8 +433,8 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                 carrier,
                 signature,
                 machine,
-                ret_ty,
-                expr,
+                return_type,
+                expression,
                 &initial_bindings,
                 None,
                 in_progress,
@@ -442,14 +442,14 @@ pub(super) fn lower_carrier_function_body<'syntax>(
             )?;
             (term, None)
         }
-        StatementNode::Expression(expr) => {
+        StatementNode::Expression(expression) => {
             let term = lower_function_expr(
                 context,
                 carrier,
                 signature,
                 machine,
-                ret_ty,
-                *expr,
+                return_type,
+                *expression,
                 &initial_bindings,
                 None,
                 in_progress,
@@ -460,29 +460,29 @@ pub(super) fn lower_carrier_function_body<'syntax>(
         _ => return None,
     };
     let mut full_term = body_term;
-    let mut full_type = ret_ty;
-    for &param_decl in param_decls.iter().rev() {
-        let param_ty = signature.arena.insert(Term::Constant {
+    let mut full_type = return_type;
+    for &param_decl in parameter_declarations.iter().rev() {
+        let parameter_type = signature.arena.insert(Term::Constant {
             declaration: param_decl,
             levels: Vec::new(),
         });
         full_term = signature.arena.insert(Term::Lambda {
-            domain: param_ty,
+            domain: parameter_type,
             body: full_term,
         });
         full_type = signature.arena.insert(Term::Pi {
-            domain: param_ty,
+            domain: parameter_type,
             codomain: full_type,
         });
     }
-    for &(_, arity) in callable_params.iter().rev() {
-        let fn_ty = callable_term_type(signature, carrier_ty, arity);
+    for &(_, arity) in callable_parameters.iter().rev() {
+        let function_type = callable_term_type(signature, carrier_type, arity);
         full_term = signature.arena.insert(Term::Lambda {
-            domain: fn_ty,
+            domain: function_type,
             body: full_term,
         });
         full_type = signature.arena.insert(Term::Pi {
-            domain: fn_ty,
+            domain: function_type,
             codomain: full_type,
         });
     }
@@ -525,7 +525,7 @@ pub(super) fn lower_nested_function_body<'syntax>(
     signature: &mut MathematicalSignature,
     enclosing_machine: &'syntax Machine,
     state: &'syntax State,
-    ret_ty: TermHandle,
+    return_type: TermHandle,
     bindings: &[(String, RecursionBinding)],
     recursion: Option<(u32, &'syntax Machine, usize, &[Option<TermHandle>])>,
     in_progress: &mut Vec<u32>,
@@ -550,7 +550,7 @@ pub(super) fn lower_nested_function_body<'syntax>(
                     carrier,
                     signature,
                     enclosing_machine,
-                    ret_ty,
+                    return_type,
                     local.initial_value,
                     &local_bindings,
                     recursion,
@@ -577,7 +577,7 @@ pub(super) fn lower_nested_function_body<'syntax>(
             } =>
         {
             let transfer = syntax.statements.transition(*transfer_handle);
-            let expr = syntax
+            let expression = syntax
                 .statements
                 .transition_target(transfer.target)
                 .expression()?;
@@ -586,21 +586,21 @@ pub(super) fn lower_nested_function_body<'syntax>(
                 carrier,
                 signature,
                 enclosing_machine,
-                ret_ty,
-                expr,
+                return_type,
+                expression,
                 &local_bindings,
                 recursion,
                 in_progress,
                 depth + 1,
             )
         }
-        StatementNode::Expression(expr) => lower_function_expr(
+        StatementNode::Expression(expression) => lower_function_expr(
             context,
             carrier,
             signature,
             enclosing_machine,
-            ret_ty,
-            *expr,
+            return_type,
+            *expression,
             &local_bindings,
             recursion,
             in_progress,
@@ -615,7 +615,7 @@ pub(super) fn lower_nested_function_body<'syntax>(
                 if !matches!(arm.guard, TransitionGuardNode::Always) {
                     return None;
                 }
-                let expr = syntax
+                let expression = syntax
                     .statements
                     .transition_target(arm.target)
                     .expression()?;
@@ -624,8 +624,8 @@ pub(super) fn lower_nested_function_body<'syntax>(
                     carrier,
                     signature,
                     enclosing_machine,
-                    ret_ty,
-                    expr,
+                    return_type,
+                    expression,
                     &local_bindings,
                     recursion,
                     in_progress,
@@ -640,20 +640,20 @@ pub(super) fn lower_nested_function_body<'syntax>(
                 carrier,
                 signature,
                 enclosing_machine,
-                ret_ty,
+                return_type,
                 *subject_expr,
                 &local_bindings,
                 recursion,
                 in_progress,
                 depth + 1,
             )?;
-            let carrier_ty = signature.arena.insert(Term::Constant {
+            let carrier_type = signature.arena.insert(Term::Constant {
                 declaration: carrier.data,
                 levels: Vec::new(),
             });
             let inner_motive = signature.arena.insert(Term::Lambda {
-                domain: carrier_ty,
-                body: ret_ty,
+                domain: carrier_type,
+                body: return_type,
             });
             let mut inner_branches = Vec::with_capacity(carrier.shape.cases());
             for case_index in 0..carrier.shape.cases() {
@@ -673,7 +673,7 @@ pub(super) fn lower_nested_function_body<'syntax>(
                         .and_then(|sym| context.resolved.variant_owner(sym))
                         .is_some_and(|(owner, ordinal)| (owner.raw(), ordinal) == expected_variant)
                 })?;
-                let target_expr = syntax
+                let target_expression = syntax
                     .statements
                     .transition_target(arm.target)
                     .expression()?;
@@ -713,7 +713,7 @@ pub(super) fn lower_nested_function_body<'syntax>(
                         .enumerate()
                     {
                         let field_name = field_pattern.member.as_str(syntax);
-                        let field_idx = if field_name.is_empty() {
+                        let field_index = if field_name.is_empty() {
                             (position < case_field_names.len()).then_some(position)?
                         } else {
                             case_field_names
@@ -726,11 +726,11 @@ pub(super) fn lower_nested_function_body<'syntax>(
                         let field_term = carrier.shape.field(
                             &mut signature.arena,
                             case_index,
-                            field_idx as u32,
+                            field_index as u32,
                             0,
                         );
                         arm_bindings.push((
-                            saved_subject_field_key(case_field_names[field_idx]),
+                            saved_subject_field_key(case_field_names[field_index]),
                             RecursionBinding::Term(field_term),
                         ));
                         arm_bindings.push((
@@ -744,8 +744,8 @@ pub(super) fn lower_nested_function_body<'syntax>(
                     carrier,
                     signature,
                     enclosing_machine,
-                    ret_ty,
-                    target_expr,
+                    return_type,
+                    target_expression,
                     &arm_bindings,
                     arm_recursion,
                     in_progress,
@@ -776,7 +776,7 @@ pub(super) fn lower_function_expr<'syntax>(
     carrier: &Inductive<'syntax>,
     signature: &mut MathematicalSignature,
     enclosing_machine: &'syntax Machine,
-    ret_ty: TermHandle,
+    return_type: TermHandle,
     expression: ExpressionHandle,
     bindings: &[(String, RecursionBinding)],
     recursion: Option<(u32, &'syntax Machine, usize, &[Option<TermHandle>])>,
@@ -871,7 +871,7 @@ pub(super) fn lower_function_expr<'syntax>(
                     carrier,
                     signature,
                     enclosing_machine,
-                    ret_ty,
+                    return_type,
                     member.receiver,
                     bindings,
                     recursion,
@@ -910,22 +910,19 @@ pub(super) fn lower_function_expr<'syntax>(
                     let field = fields
                         .iter()
                         .find(|field| field.name.as_str(syntax) == expected)?;
-                    let arg = lower_function_expr(
+                    let argument = lower_function_expr(
                         context,
                         carrier,
                         signature,
                         enclosing_machine,
-                        ret_ty,
+                        return_type,
                         field.value,
                         bindings,
                         recursion,
                         in_progress,
                         depth + 1,
                     )?;
-                    function = signature.arena.insert(Term::Apply {
-                        function,
-                        argument: arg,
-                    });
+                    function = signature.arena.insert(Term::Apply { function, argument });
                 }
                 return Some(function);
             }
@@ -948,26 +945,26 @@ pub(super) fn lower_function_expr<'syntax>(
                     let field = fields
                         .iter()
                         .find(|field| field.name.as_str(syntax) == expected)?;
-                    let arg = lower_function_expr(
+                    let argument = lower_function_expr(
                         context,
                         carrier,
                         signature,
                         enclosing_machine,
-                        ret_ty,
+                        return_type,
                         field.value,
                         bindings,
                         recursion,
                         in_progress,
                         depth + 1,
                     )?;
-                    field_terms.push(arg);
+                    field_terms.push(argument);
                 }
                 return signature.arena.tuple(&field_terms);
             }
             None
         }
         ExpressionNode::Call(call) => {
-            let arg_handles = syntax.expressions.expression_handles(call.arguments);
+            let argument_handles = syntax.expressions.expression_handles(call.arguments);
             // Inline nested helper state machines inside `enclosing_machine`
             // (e.g. `divide_next(prev, k, q, c)`, `gcd_within_step(prev, a, b)`, `mod_of(a, k)`).
             let nested_callee_name = if !call.target.as_str(syntax).is_empty() {
@@ -992,15 +989,16 @@ pub(super) fn lower_function_expr<'syntax>(
                     .find(|nested| nested.name.as_str(syntax) == nested_callee_name)
                 && let Some(nested_state) = entry(syntax, nested)
             {
-                let nested_params: Vec<_> = syntax
+                let nested_parameters: Vec<_> = syntax
                     .items
                     .state_parameters(nested_state.parameters)
                     .iter()
                     .map(|&param_handle| syntax.items.state_parameter(param_handle))
                     .collect();
-                if nested_params.len() == arg_handles.len() {
-                    let mut nested_bindings = Vec::with_capacity(nested_params.len());
-                    for (&param, &arg_expr) in nested_params.iter().zip(arg_handles.iter()) {
+                if nested_parameters.len() == argument_handles.len() {
+                    let mut nested_bindings = Vec::with_capacity(nested_parameters.len());
+                    for (&param, &arg_expr) in nested_parameters.iter().zip(argument_handles.iter())
+                    {
                         // A bare name, or a field of the dispatched subject
                         // (`prev` bound by `Nat::Succ { prev }`), keeps its
                         // binding, so a recursive call inside the nested step
@@ -1049,7 +1047,7 @@ pub(super) fn lower_function_expr<'syntax>(
                                 carrier,
                                 signature,
                                 enclosing_machine,
-                                ret_ty,
+                                return_type,
                                 arg_expr,
                                 bindings,
                                 recursion,
@@ -1066,7 +1064,7 @@ pub(super) fn lower_function_expr<'syntax>(
                         signature,
                         enclosing_machine,
                         nested_state,
-                        ret_ty,
+                        return_type,
                         &nested_bindings,
                         recursion,
                         in_progress,
@@ -1088,23 +1086,20 @@ pub(super) fn lower_function_expr<'syntax>(
                         *term
                     }
                 };
-                for &arg_handle in arg_handles {
-                    let arg = lower_function_expr(
+                for &arg_handle in argument_handles {
+                    let argument = lower_function_expr(
                         context,
                         carrier,
                         signature,
                         enclosing_machine,
-                        ret_ty,
+                        return_type,
                         arg_handle,
                         bindings,
                         recursion,
                         in_progress,
                         depth + 1,
                     )?;
-                    function = signature.arena.insert(Term::Apply {
-                        function,
-                        argument: arg,
-                    });
+                    function = signature.arena.insert(Term::Apply { function, argument });
                 }
                 return Some(function);
             }
@@ -1127,9 +1122,9 @@ pub(super) fn lower_function_expr<'syntax>(
                 false
             };
             if is_self_call && let Some((_, _, subject, hypotheses)) = recursion {
-                let subject_arg = *arg_handles.get(subject)?;
+                let subject_argument = *argument_handles.get(subject)?;
                 let saved_key: String;
-                let bound_name = match syntax.expressions.expression(subject_arg) {
+                let bound_name = match syntax.expressions.expression(subject_argument) {
                     ExpressionNode::Name { members, .. } => {
                         let [ident] = syntax.expressions.identifier_path_members(*members) else {
                             return None;
@@ -1167,16 +1162,16 @@ pub(super) fn lower_function_expr<'syntax>(
                         RecursionBinding::Term(_) => None,
                     })?;
                 let mut result = (*hypotheses.get(field_index as usize)?)?;
-                for (arg_pos, &arg_handle) in arg_handles.iter().enumerate() {
+                for (arg_pos, &arg_handle) in argument_handles.iter().enumerate() {
                     if arg_pos == subject {
                         continue;
                     }
-                    let arg = lower_function_expr(
+                    let argument = lower_function_expr(
                         context,
                         carrier,
                         signature,
                         enclosing_machine,
-                        ret_ty,
+                        return_type,
                         arg_handle,
                         bindings,
                         recursion,
@@ -1185,7 +1180,7 @@ pub(super) fn lower_function_expr<'syntax>(
                     )?;
                     result = signature.arena.insert(Term::Apply {
                         function: result,
-                        argument: arg,
+                        argument,
                     });
                 }
                 return Some(result);
@@ -1217,23 +1212,20 @@ pub(super) fn lower_function_expr<'syntax>(
                 declaration,
                 levels: Vec::new(),
             });
-            for &arg_handle in arg_handles {
-                let arg = lower_function_expr(
+            for &arg_handle in argument_handles {
+                let argument = lower_function_expr(
                     context,
                     carrier,
                     signature,
                     enclosing_machine,
-                    ret_ty,
+                    return_type,
                     arg_handle,
                     bindings,
                     recursion,
                     in_progress,
                     depth + 1,
                 )?;
-                function = signature.arena.insert(Term::Apply {
-                    function,
-                    argument: arg,
-                });
+                function = signature.arena.insert(Term::Apply { function, argument });
             }
             Some(function)
         }
@@ -1256,7 +1248,7 @@ pub(super) fn lower_function_expr<'syntax>(
                 carrier,
                 signature,
                 enclosing_machine,
-                ret_ty,
+                return_type,
                 binary.left,
                 bindings,
                 recursion,
@@ -1268,7 +1260,7 @@ pub(super) fn lower_function_expr<'syntax>(
                 carrier,
                 signature,
                 enclosing_machine,
-                ret_ty,
+                return_type,
                 binary.right,
                 bindings,
                 recursion,

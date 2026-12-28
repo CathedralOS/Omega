@@ -200,8 +200,8 @@ machine shift_right_from(
     let outcome: DomainSet = match (cursor > target_pos) && (cursor < 4u64) {
         false -> set,
         true -> {
-            let prev: DomainKey = domain_set_get(set, cursor - 1u64);
-            let updated: DomainSet = domain_set_set(set, cursor, prev);
+            let previous: DomainKey = domain_set_get(set, cursor - 1u64);
+            let updated: DomainSet = domain_set_set(set, cursor, previous);
             shift_right_from(updated, target_pos, cursor - 1u64)
         }
     };
@@ -249,8 +249,8 @@ machine shift_left_from(
     let outcome: DomainSet = match (position < 3u64) && ((position + 1u64) < count) {
         false -> set,
         true -> {
-            let next_val: DomainKey = domain_set_get(set, position + 1u64);
-            let updated: DomainSet = domain_set_set(set, position, next_val);
+            let next_value: DomainKey = domain_set_get(set, position + 1u64);
+            let updated: DomainSet = domain_set_set(set, position, next_value);
             shift_left_from(updated, position + 1u64, count)
         }
     };
@@ -268,17 +268,17 @@ public machine domain_set_without(
             match !search.found {
                 true -> DomainSetUpdate { ok: false, set: set },
                 false -> {
-                    let start_pos: u64 = match search.position <= 4u64 {
+                    let start_position: u64 = match search.position <= 4u64 {
                         true -> search.position,
                         false -> 4u64
                     };
-                    let shifted: DomainSet = shift_left_from(set, start_pos, set.len);
-                    let new_len: u64 = set.len - 1u64;
-                    let cleared: DomainSet = domain_set_set(shifted, new_len, domain_key_zero());
+                    let shifted: DomainSet = shift_left_from(set, start_position, set.len);
+                    let new_length: u64 = set.len - 1u64;
+                    let cleared: DomainSet = domain_set_set(shifted, new_length, domain_key_zero());
                     DomainSetUpdate {
                         ok: true,
                         set: DomainSet {
-                            len: new_len,
+                            len: new_length,
                             m0: cleared.m0,
                             m1: cleared.m1,
                             m2: cleared.m2,
@@ -310,17 +310,17 @@ machine domain_set_slice_bsearch(
     let outcome: DomainSearch = match lo >= hi {
         true -> DomainSearch { found: false, position: lo },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> DomainSearch { found: false, position: lo },
                 true -> {
-                    let ord: u64 = domain_key_cmp(keys[mid], target);
+                    let ord: u64 = domain_key_cmp(keys[midpoint], target);
                     match ord == cmp_eq() {
-                        true -> DomainSearch { found: true, position: mid },
+                        true -> DomainSearch { found: true, position: midpoint },
                         false ->
                             match ord == cmp_lt() {
-                                true -> domain_set_slice_bsearch(keys, mid + 1u64, hi, target),
-                                false -> domain_set_slice_bsearch(keys, lo, mid, target)
+                                true -> domain_set_slice_bsearch(keys, midpoint + 1u64, hi, target),
+                                false -> domain_set_slice_bsearch(keys, lo, midpoint, target)
                             }
                     }
                 }

@@ -43,21 +43,21 @@ public machine function_temporary_stack_bound(
     scan(insts, 0u64, 0u32)
 
     machine scan(
-        insts: @[TempStackInstRow],
-        inst_index: u64,
+        instructions: @[TempStackInstRow],
+        instruction_index: u64,
         best: u32
     ) -> u32
-        requires inst_index <= insts.length
-        terminates by insts.length - inst_index
+        requires instruction_index <= instructions.length
+        terminates by instructions.length - instruction_index
     {
-        let outcome: u32 = match inst_index < insts.length {
+        let outcome: u32 = match instruction_index < instructions.length {
             true -> {
-                let row: TempStackInstRow = insts[inst_index];
+                let row: TempStackInstRow = instructions[instruction_index];
                 let next: u32 = match row.is_temp_bytes && row.byte_count > best {
                     true -> row.byte_count,
                     false -> best
                 };
-                scan(insts, inst_index + 1u64, next)
+                scan(instructions, instruction_index + 1u64, next)
             },
             false -> best
         };
@@ -73,18 +73,18 @@ public machine validate_port_write_provenance(
     scan(insts, 0u64)
 
     machine scan(
-        insts: @[PortWriteCandidateRow],
-        inst_index: u64
+        instructions: @[PortWriteCandidateRow],
+        instruction_index: u64
     ) -> bool8
-        requires inst_index <= insts.length
-        terminates by insts.length - inst_index
+        requires instruction_index <= instructions.length
+        terminates by instructions.length - instruction_index
     {
-        let outcome: bool8 = match inst_index < insts.length {
+        let outcome: bool8 = match instruction_index < instructions.length {
             true -> {
-                let row: PortWriteCandidateRow = insts[inst_index];
+                let row: PortWriteCandidateRow = instructions[instruction_index];
                 match row.is_port_write && row.provenance_op_count != 1u32 {
                     true -> false,
-                    false -> scan(insts, inst_index + 1u64)
+                    false -> scan(instructions, instruction_index + 1u64)
                 }
             },
             false -> true

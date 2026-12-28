@@ -1,8 +1,8 @@
 // Unit tests for `source/subsystems/compiler/foundation/numeric-literals/`.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use numerics/arithmetic.omg as arith;
-use numeric-literals/numeric_literals.omg as nl;
+use numeric-literals/numeric_literals.omg;
 
 public data NumLitTestBufs {
     large_buf: [u8; 256];
@@ -87,7 +87,7 @@ machine bytes_eq(
 }
 
 public machine test_integer_literals_and_landed_types(
-    bufs: @mutable NumLitTestBufs
+    buffers: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
     crashes? Trap
@@ -98,250 +98,327 @@ public machine test_integer_literals_and_landed_types(
     let n_i: [u8; 1] = "i";
     let n_u64: [u8; 3] = "u64";
     let n_bad: [u8; 4] = "addr";
-    let lt_addr: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_addr[..]);
-    let lt_u: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_u[..]);
-    let lt_i: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_i[..]);
-    let lt_u64: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_u64[..]);
-    require_true(lt_addr.kind == |nl|::LANDED_ADDR && !|nl|::landed_is_signed(lt_addr));
-    require_true(|nl|::landed_bit_width(lt_addr).some && |nl|::landed_bit_width(lt_addr).value == 64u64);
-    require_true(lt_u.kind == |nl|::LANDED_UNBOUNDED_UNSIGNED && !|nl|::landed_admits_i128(lt_u, -1i128));
-    require_true(lt_i.kind == |nl|::LANDED_UNBOUNDED_SIGNED && |nl|::landed_admits_i128(lt_i, -9223372036854775808i128));
-    require_true(lt_u64.kind == |nl|::LANDED_FIXED && |nl|::landed_admits_i128(lt_u64, 18446744073709551615i128));
-    require_true(|nl|::landed_from_name(@n_bad[..]).kind == |nl|::LANDED_NONE);
+    let lt_addr: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name(@n_addr[..]);
+    let lt_u: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name(@n_u[..]);
+    let lt_i: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name(@n_i[..]);
+    let lt_u64: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name(@n_u64[..]);
+    require_true(lt_addr.kind == |numeric_literals|::LANDED_ADDR && !|numeric_literals|::landed_is_signed(lt_addr));
+    require_true(|numeric_literals|::landed_bit_width(lt_addr).some && |numeric_literals|::landed_bit_width(lt_addr).value == 64u64);
+    require_true(lt_u.kind == |numeric_literals|::LANDED_UNBOUNDED_UNSIGNED && !|numeric_literals|::landed_admits_i128(lt_u, -1i128));
+    require_true(lt_i.kind == |numeric_literals|::LANDED_UNBOUNDED_SIGNED && |numeric_literals|::landed_admits_i128(lt_i, -9223372036854775808i128));
+    require_true(lt_u64.kind == |numeric_literals|::LANDED_FIXED && |numeric_literals|::landed_admits_i128(lt_u64, 18446744073709551615i128));
+    require_true(|numeric_literals|::landed_from_name(@n_bad[..]).kind == |numeric_literals|::LANDED_NONE);
 
     let minimum: i128 = -170141183460469231731687303715884105728i128;
     let maximum: i128 = 170141183460469231731687303715884105727i128;
-    let i1: |nl|::LandedIntegerType = |nl|::landed_from_name("i1");
-    let i65: |nl|::LandedIntegerType = |nl|::landed_from_name("i65");
-    let i127: |nl|::LandedIntegerType = |nl|::landed_from_name("i127");
-    let i128_type: |nl|::LandedIntegerType = |nl|::landed_from_name("i128");
-    let u127: |nl|::LandedIntegerType = |nl|::landed_from_name("u127");
-    let addr: |nl|::LandedIntegerType = |nl|::landed_addr();
-    require_true(|nl|::landed_admits_i128(i1, -1i128) && |nl|::landed_admits_i128(i1, 0i128));
-    require_true(!|nl|::landed_admits_i128(i1, -2i128) && !|nl|::landed_admits_i128(i1, 1i128));
-    require_true(|nl|::landed_admits_i128(i65, -18446744073709551616i128));
-    require_true(!|nl|::landed_admits_i128(i65, -18446744073709551617i128));
-    require_true(|nl|::landed_admits_i128(i65, 18446744073709551615i128));
-    require_true(!|nl|::landed_admits_i128(i65, 18446744073709551616i128));
-    require_true(|nl|::landed_admits_i128(i127, -85070591730234615865843651857942052864i128));
-    require_true(!|nl|::landed_admits_i128(i127, minimum) && !|nl|::landed_admits_i128(i127, maximum));
-    require_true(|nl|::landed_admits_i128(i128_type, minimum) && |nl|::landed_admits_i128(i128_type, maximum));
-    require_true(|nl|::landed_admits_i128(u127, maximum) && !|nl|::landed_admits_i128(u127, -1i128));
-    require_true(|nl|::landed_admits_i128(lt_i, minimum) && |nl|::landed_admits_i128(lt_u, maximum));
-    require_true(|nl|::landed_admits_i128(addr, 18446744073709551615i128));
-    require_true(!|nl|::landed_admits_i128(addr, 18446744073709551616i128) && !|nl|::landed_admits_i128(addr, -1i128));
+    let landed_integer_type: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name("i1");
+    let landed_integer_type_2: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name("i65");
+    let landed_integer_type_3: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name("i127");
+    let i128_type: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name("i128");
+    let landed_integer_type_4: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name("u127");
+    let addr: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_addr();
+    require_true(|numeric_literals|::landed_admits_i128(landed_integer_type, -1i128) && |numeric_literals|::landed_admits_i128(landed_integer_type, 0i128));
+    require_true(!|numeric_literals|::landed_admits_i128(landed_integer_type, -2i128) && !|numeric_literals|::landed_admits_i128(landed_integer_type, 1i128));
+    require_true(|numeric_literals|::landed_admits_i128(landed_integer_type_2, -18446744073709551616i128));
+    require_true(!|numeric_literals|::landed_admits_i128(landed_integer_type_2, -18446744073709551617i128));
+    require_true(|numeric_literals|::landed_admits_i128(landed_integer_type_2, 18446744073709551615i128));
+    require_true(!|numeric_literals|::landed_admits_i128(landed_integer_type_2, 18446744073709551616i128));
+    require_true(|numeric_literals|::landed_admits_i128(landed_integer_type_3, -85070591730234615865843651857942052864i128));
+    require_true(!|numeric_literals|::landed_admits_i128(landed_integer_type_3, minimum) && !|numeric_literals|::landed_admits_i128(
+        landed_integer_type_3,
+        maximum
+    ));
+    require_true(|numeric_literals|::landed_admits_i128(i128_type, minimum) && |numeric_literals|::landed_admits_i128(i128_type, maximum));
+    require_true(|numeric_literals|::landed_admits_i128(landed_integer_type_4, maximum) && !|numeric_literals|::landed_admits_i128(
+        landed_integer_type_4,
+        -1i128
+    ));
+    require_true(|numeric_literals|::landed_admits_i128(lt_i, minimum) && |numeric_literals|::landed_admits_i128(lt_u, maximum));
+    require_true(|numeric_literals|::landed_admits_i128(addr, 18446744073709551615i128));
+    require_true(!|numeric_literals|::landed_admits_i128(addr, 18446744073709551616i128) && !|numeric_literals|::landed_admits_i128(addr, -1i128));
 
     // Spelling insensitivity within hex radix.
     let h1: [u8; 2] = "FF";
     let h2: [u8; 5] = "0_0fF";
-    let second_param: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_HEXADECIMAL, @h1[..], @mutable bufs.large_buf[..]);
-    let p2: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_HEXADECIMAL, @h2[..], @mutable bufs.large_buf[..]);
-    require_true(second_param.ok && p2.ok && |nl|::int_lit_small_eq(second_param.literal, p2.literal));
-    let sp1: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(second_param.literal, @mutable bufs.spell_buf[..]);
+    let integer_literal_from_parts_result: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        false,
+        |numeric_literals|::RADIX_HEXADECIMAL,
+        @h1[..],
+        @mutable buffers.large_buf[..]
+    );
+    let integer_parse_result: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        false,
+        |numeric_literals|::RADIX_HEXADECIMAL,
+        @h2[..],
+        @mutable buffers.large_buf[..]
+    );
+    require_true(integer_literal_from_parts_result.ok && integer_parse_result.ok && |numeric_literals|::int_lit_small_eq(
+        integer_literal_from_parts_result.literal,
+        integer_parse_result.literal
+    ));
+    let write_result: |codec_bytes|::WriteResult = |numeric_literals|::int_lit_canonical_spelling(
+        integer_literal_from_parts_result.literal,
+        @mutable buffers.spell_buf[..]
+    );
     let exp_hex: [u8; 4] = "0xff";
-    require_true(sp1.ok && sp1.next_pos == 4u64 && bytes_eq(@bufs.spell_buf[..4u64], @exp_hex[..]));
+    require_true(write_result.ok && write_result.next_pos == 4u64 && bytes_eq(@buffers.spell_buf[..4u64], @exp_hex[..]));
 
     // i64::MIN via negation of 9223372036854775808.
     let min_mag: [u8; 19] = "9223372036854775808";
-    let pm: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_DECIMAL, @min_mag[..], @mutable bufs.large_buf[..]);
-    require_true(pm.ok && !|nl|::int_lit_value_i64(pm.literal).some);
-    let neg_min: |nl|::IntegerLiteral = |nl|::int_lit_negated(pm.literal);
-    let vi_min: |nl|::OptI64 = |nl|::int_lit_value_i64(neg_min);
+    let pm: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        false,
+        |numeric_literals|::RADIX_DECIMAL,
+        @min_mag[..],
+        @mutable buffers.large_buf[..]
+    );
+    require_true(pm.ok && !|numeric_literals|::int_lit_value_i64(pm.literal).some);
+    let neg_min: |numeric_literals|::IntegerLiteral = |numeric_literals|::int_lit_negated(pm.literal);
+    let vi_min: |numeric_literals|::OptI64 = |numeric_literals|::int_lit_value_i64(neg_min);
     require_true(vi_min.some && vi_min.value == -9223372036854775808i64);
 
     // Two's complement bits_u64 for -1 and u64::MAX.
-    let neg1: |nl|::IntegerLiteral = |nl|::int_lit_from_value(-1i64);
-    require_true(!|nl|::int_lit_value_u64(neg1).some);
-    let b_neg1: |nl|::OptU64 = |nl|::int_lit_bits_u64(neg1);
+    let integer_literal: |numeric_literals|::IntegerLiteral = |numeric_literals|::int_lit_from_value(-1i64);
+    require_true(!|numeric_literals|::int_lit_value_u64(integer_literal).some);
+    let b_neg1: |numeric_literals|::OptU64 = |numeric_literals|::int_lit_bits_u64(integer_literal);
     require_true(b_neg1.some && b_neg1.value == 18446744073709551615u64);
 
     // Oversized decimal > u64::MAX formats canonically into large_buf and still rejects invalid trailing digits.
     let over: [u8; 20] = "18446744073709551616";
-    let po: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_DECIMAL, @over[..], @mutable bufs.large_buf[..]);
+    let po: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        false,
+        |numeric_literals|::RADIX_DECIMAL,
+        @over[..],
+        @mutable buffers.large_buf[..]
+    );
     require_true(po.ok && po.literal.is_large && po.large_len == 20u64);
-    require_true(bytes_eq(@bufs.large_buf[..20u64], @over[..]));
+    require_true(bytes_eq(@buffers.large_buf[..20u64], @over[..]));
     let bad_bin: [u8; 3] = "102";
-    require_true(!|nl|::int_lit_from_parts(false, |nl|::RADIX_BINARY, @bad_bin[..], @mutable bufs.large_buf[..]).ok);
+    require_true(!|numeric_literals|::int_lit_from_parts(false, |numeric_literals|::RADIX_BINARY, @bad_bin[..], @mutable buffers.large_buf[..]).ok);
 
     // Landing rides with_landing & negation, not equality.
-    let five: |nl|::IntegerLiteral = |nl|::int_lit_from_value(5i64);
-    let landed: |nl|::IntegerLiteral = |nl|::int_lit_with_landing(five, |nl|::IntegerLanding { landed_type: lt_u64, domain: |arith|::ARITH_WRAPPING });
-    require_true(|nl|::int_lit_small_eq(five, landed) && landed.has_landing && !five.has_landing);
-    let neg_landed: |nl|::IntegerLiteral = |nl|::int_lit_negated(landed);
-    require_true(neg_landed.has_landing && |nl|::int_lit_value_i64(neg_landed).value == -5i64);
+    let five: |numeric_literals|::IntegerLiteral = |numeric_literals|::int_lit_from_value(5i64);
+    let landed: |numeric_literals|::IntegerLiteral = |numeric_literals|::int_lit_with_landing(
+        five,
+        |numeric_literals|::IntegerLanding { landed_type: lt_u64, domain: |arith|::ARITH_WRAPPING }
+    );
+    require_true(|numeric_literals|::int_lit_small_eq(five, landed) && landed.has_landing && !five.has_landing);
+    let neg_landed: |numeric_literals|::IntegerLiteral = |numeric_literals|::int_lit_negated(landed);
+    require_true(neg_landed.has_landing && |numeric_literals|::int_lit_value_i64(neg_landed).value == -5i64);
 
     // Non-decimal zero negation preserves spelling identity (-0x0 != 0x0).
     let zhex: [u8; 4] = "00_0";
-    let pz: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @zhex[..], @mutable bufs.large_buf[..]);
+    let pz: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        true,
+        |numeric_literals|::RADIX_HEXADECIMAL,
+        @zhex[..],
+        @mutable buffers.large_buf[..]
+    );
     require_true(pz.ok && !pz.literal.negative);
-    let nz: |nl|::IntegerLiteral = |nl|::int_lit_negated(pz.literal);
-    require_true(nz.negative && !|nl|::int_lit_small_eq(pz.literal, nz));
-    let nzs: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(nz, @mutable bufs.spell_buf[..]);
+    let nz: |numeric_literals|::IntegerLiteral = |numeric_literals|::int_lit_negated(pz.literal);
+    require_true(nz.negative && !|numeric_literals|::int_lit_small_eq(pz.literal, nz));
+    let nzs: |codec_bytes|::WriteResult = |numeric_literals|::int_lit_canonical_spelling(nz, @mutable buffers.spell_buf[..]);
     let exp_nz: [u8; 4] = "-0x0";
-    require_true(nzs.ok && nzs.next_pos == 4u64 && bytes_eq(@bufs.spell_buf[..4u64], @exp_nz[..]));
+    require_true(nzs.ok && nzs.next_pos == 4u64 && bytes_eq(@buffers.spell_buf[..4u64], @exp_nz[..]));
 
     // Binary and octal canonical spelling via power-of-two shift/mask fast paths.
-    let bin_src: [u8; 6] = "101_10";
-    let pbin: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_BINARY, @bin_src[..], @mutable bufs.large_buf[..]);
+    let bin_source: [u8; 6] = "101_10";
+    let pbin: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        false,
+        |numeric_literals|::RADIX_BINARY,
+        @bin_source[..],
+        @mutable buffers.large_buf[..]
+    );
     require_true(pbin.ok && !pbin.literal.is_large && pbin.literal.magnitude == 22u64);
-    let sp_bin: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(pbin.literal, @mutable bufs.spell_buf[..]);
+    let sp_bin: |codec_bytes|::WriteResult = |numeric_literals|::int_lit_canonical_spelling(pbin.literal, @mutable buffers.spell_buf[..]);
     let exp_bin: [u8; 7] = "0b10110";
-    require_true(sp_bin.ok && sp_bin.next_pos == 7u64 && bytes_eq(@bufs.spell_buf[..7u64], @exp_bin[..]));
+    require_true(sp_bin.ok && sp_bin.next_pos == 7u64 && bytes_eq(@buffers.spell_buf[..7u64], @exp_bin[..]));
 
-    let oct_src: [u8; 4] = "0_75";
-    let poct: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_OCTAL, @oct_src[..], @mutable bufs.large_buf[..]);
+    let oct_source: [u8; 4] = "0_75";
+    let poct: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        true,
+        |numeric_literals|::RADIX_OCTAL,
+        @oct_source[..],
+        @mutable buffers.large_buf[..]
+    );
     require_true(poct.ok && !poct.literal.is_large && poct.literal.negative && poct.literal.magnitude == 61u64);
-    let sp_oct: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(poct.literal, @mutable bufs.spell_buf[..]);
+    let sp_oct: |codec_bytes|::WriteResult = |numeric_literals|::int_lit_canonical_spelling(poct.literal, @mutable buffers.spell_buf[..]);
     let exp_oct: [u8; 5] = "-0o75";
-    require_true(sp_oct.ok && sp_oct.next_pos == 5u64 && bytes_eq(@bufs.spell_buf[..5u64], @exp_oct[..]));
+    require_true(sp_oct.ok && sp_oct.next_pos == 5u64 && bytes_eq(@buffers.spell_buf[..5u64], @exp_oct[..]));
 
     // Large hex literal with leading zeros and underscores strips prefix zeros cleanly.
     let large_hex: [u8; 25] = "00_01_0000_0000_0000_000A";
-    let plh: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @large_hex[..], @mutable bufs.large_buf[..]);
+    let plh: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        true,
+        |numeric_literals|::RADIX_HEXADECIMAL,
+        @large_hex[..],
+        @mutable buffers.large_buf[..]
+    );
     let exp_lh: [u8; 20] = "-0x1000000000000000a";
     require_true(plh.ok && plh.literal.is_large && plh.large_len == 20u64);
-    require_true(bytes_eq(@bufs.large_buf[..20u64], @exp_lh[..]));
+    require_true(bytes_eq(@buffers.large_buf[..20u64], @exp_lh[..]));
 }
 
 public machine test_float_literals_and_evaluated_constants(
-    bufs: @mutable NumLitTestBufs
+    buffers: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
     crashes? Trap
 {
     // Float parsing with suffix & underscore stripping.
     let f1: [u8; 12] = "+1_2.5e-1f32";
-    let second_value: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f1[..], @mutable bufs.float_buf[..]);
+    let float_literal_parse_normalize_result: |numeric_literals|::FloatParseResult = |numeric_literals|::float_lit_parse_normalize(
+        @f1[..],
+        @mutable buffers.float_buf[..]
+    );
     let exp1: [u8; 8] = "+12.5e-1";
-    require_true(second_value.ok && second_value.landing == |nl|::FLOAT_FMT_F32 && second_value.text_len == 8u64);
-    require_true(bytes_eq(@bufs.float_buf[..8u64], @exp1[..]));
+    require_true(float_literal_parse_normalize_result.ok && float_literal_parse_normalize_result.landing == |numeric_literals|::FLOAT_FMT_F32
+        && float_literal_parse_normalize_result.text_len == 8u64);
+    require_true(bytes_eq(@buffers.float_buf[..8u64], @exp1[..]));
 
     // Negation strips leading '+' and prepends '-'; double negation restores magnitude.
-    let nr1: |cb|::WriteResult = |nl|::negated_float_spelling(@bufs.float_buf[..8u64], @mutable bufs.neg_buf[..]);
+    let write_result: |codec_bytes|::WriteResult = |numeric_literals|::negated_float_spelling(@buffers.float_buf[..8u64], @mutable buffers.neg_buf[..]);
     let exp_neg: [u8; 8] = "-12.5e-1";
-    require_true(nr1.ok && nr1.next_pos == 8u64 && bytes_eq(@bufs.neg_buf[..8u64], @exp_neg[..]));
+    require_true(write_result.ok && write_result.next_pos == 8u64 && bytes_eq(@buffers.neg_buf[..8u64], @exp_neg[..]));
 
     // Specials ("inf", "-inf", "NaNf32", "+NaN", "-infinity") and leading-dot decimals accepted; invalid rejected.
     let f_inf: [u8; 4] = "-inf";
-    let r_inf: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f_inf[..], @mutable bufs.float_buf[..]);
-    require_true(r_inf.ok && r_inf.landing == |nl|::FLOAT_FMT_NONE && r_inf.text_len == 4u64);
+    let r_inf: |numeric_literals|::FloatParseResult = |numeric_literals|::float_lit_parse_normalize(@f_inf[..], @mutable buffers.float_buf[..]);
+    require_true(r_inf.ok && r_inf.landing == |numeric_literals|::FLOAT_FMT_NONE && r_inf.text_len == 4u64);
 
     let f_nan: [u8; 6] = "NaNf32";
-    let r_nan: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f_nan[..], @mutable bufs.float_buf[..]);
-    require_true(r_nan.ok && r_nan.landing == |nl|::FLOAT_FMT_F32 && r_nan.text_len == 3u64);
+    let r_nan: |numeric_literals|::FloatParseResult = |numeric_literals|::float_lit_parse_normalize(@f_nan[..], @mutable buffers.float_buf[..]);
+    require_true(r_nan.ok && r_nan.landing == |numeric_literals|::FLOAT_FMT_F32 && r_nan.text_len == 3u64);
 
     let f_pnan: [u8; 4] = "+NaN";
-    require_true(|nl|::float_accepts_decimal_str(@f_pnan[..]));
+    require_true(|numeric_literals|::float_accepts_decimal_str(@f_pnan[..]));
     let f_ninf: [u8; 9] = "-infinity";
-    require_true(|nl|::float_accepts_decimal_str(@f_ninf[..]));
+    require_true(|numeric_literals|::float_accepts_decimal_str(@f_ninf[..]));
     let f_dot: [u8; 2] = ".5";
-    require_true(|nl|::float_accepts_decimal_str(@f_dot[..]));
+    require_true(|numeric_literals|::float_accepts_decimal_str(@f_dot[..]));
     let f_sign_only: [u8; 1] = "-";
-    require_true(!|nl|::float_accepts_decimal_str(@f_sign_only[..]));
+    require_true(!|numeric_literals|::float_accepts_decimal_str(@f_sign_only[..]));
 
     let f_bad1: [u8; 5] = "wrong";
     let f_bad2: [u8; 6] = "1e+f32";
-    require_true(!|nl|::float_lit_parse_normalize(@f_bad1[..], @mutable bufs.float_buf[..]).ok);
-    require_true(!|nl|::float_lit_parse_normalize(@f_bad2[..], @mutable bufs.float_buf[..]).ok);
+    require_true(!|numeric_literals|::float_lit_parse_normalize(@f_bad1[..], @mutable buffers.float_buf[..]).ok);
+    require_true(!|numeric_literals|::float_lit_parse_normalize(@f_bad2[..], @mutable buffers.float_buf[..]).ok);
 
     // EvaluatedConstant: semantic NaN never supplies an encoding.
-    let ec_nan: |nl|::EvaluatedConstantHeader = |nl|::EvaluatedConstantHeader {
-        kind: |nl|::EVAL_CONST_UNDETERMINED_NAN,
-        float_format: |nl|::FLOAT_FMT_F64,
+    let ec_nan: |numeric_literals|::EvaluatedConstantHeader = |numeric_literals|::EvaluatedConstantHeader {
+        kind: |numeric_literals|::EVAL_CONST_UNDETERMINED_NAN,
+        float_format: |numeric_literals|::FLOAT_FMT_F64,
         encoding_len: 0u64
     };
-    let ec_ok: |nl|::EvaluatedConstantHeader = |nl|::EvaluatedConstantHeader {
-        kind: |nl|::EVAL_CONST_ENCODED,
-        float_format: |nl|::FLOAT_FMT_NONE,
+    let ec_ok: |numeric_literals|::EvaluatedConstantHeader = |numeric_literals|::EvaluatedConstantHeader {
+        kind: |numeric_literals|::EVAL_CONST_ENCODED,
+        float_format: |numeric_literals|::FLOAT_FMT_NONE,
         encoding_len: 13u64
     };
-    require_true(!|nl|::evaluated_constant_has_encoding(ec_nan));
-    require_true(|nl|::evaluated_constant_has_encoding(ec_ok));
+    require_true(!|numeric_literals|::evaluated_constant_has_encoding(ec_nan));
+    require_true(|numeric_literals|::evaluated_constant_has_encoding(ec_ok));
 }
 
 public machine test_numeric_literals_atomicity_and_integer128_digits(
-    bufs: @mutable NumLitTestBufs
+    buffers: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
     crashes? Trap
 {
     // 1. integer128 rejects empty or underscore-only digit slices even for landed zero.
     let u128_name: [u8; 4] = "u128";
-    let lt_u128: |nl|::LandedIntegerType = |nl|::landed_from_name(@u128_name[..]);
-    let landed_zero: |nl|::IntegerLiteral = |nl|::int_lit_with_landing(
-        |nl|::int_lit_zero(),
-        |nl|::IntegerLanding { landed_type: lt_u128, domain: |arith|::ARITH_EXACT }
+    let lt_u128: |numeric_literals|::LandedIntegerType = |numeric_literals|::landed_from_name(@u128_name[..]);
+    let landed_zero: |numeric_literals|::IntegerLiteral = |numeric_literals|::int_lit_with_landing(
+        |numeric_literals|::int_lit_zero(),
+        |numeric_literals|::IntegerLanding { landed_type: lt_u128, domain: |arith|::ARITH_EXACT }
     );
     let empty_digits: [u8; 0] = [];
     let only_underscores: [u8; 3] = "___";
     let valid_zero: [u8; 3] = "_0_";
-    require_true(|nl|::integer128(landed_zero, @empty_digits[..]) in |nl|::Integer128::Invalid);
-    require_true(|nl|::integer128(landed_zero, @only_underscores[..]) in |nl|::Integer128::Invalid);
+    require_true(|numeric_literals|::integer128(landed_zero, @empty_digits[..]) in |numeric_literals|::Integer128::Invalid);
+    require_true(|numeric_literals|::integer128(landed_zero, @only_underscores[..]) in |numeric_literals|::Integer128::Invalid);
     require_true(
-        match |nl|::integer128(landed_zero, @valid_zero[..]) {
-            |nl|::Integer128::Bits { low, high } -> low == 0u64 && high == 0u64,
-            |nl|::Integer128::Invalid -> false
+        match |numeric_literals|::integer128(landed_zero, @valid_zero[..]) {
+            |numeric_literals|::Integer128::Bits { low, high } -> low == 0u64 && high == 0u64,
+            |numeric_literals|::Integer128::Invalid -> false
         }
     );
 
     // 2. int_lit_from_parts leaves large_out untouched when buffer is too small.
     let sentinel4: [u8; 4] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8];
-    bufs.large_buf[0u64] = 0xAAu8;
-    bufs.large_buf[1u64] = 0xBBu8;
-    bufs.large_buf[2u64] = 0xCCu8;
-    bufs.large_buf[3u64] = 0xDDu8;
+    buffers.large_buf[0u64] = 0xAAu8;
+    buffers.large_buf[1u64] = 0xBBu8;
+    buffers.large_buf[2u64] = 0xCCu8;
+    buffers.large_buf[3u64] = 0xDDu8;
     let large_hex: [u8; 25] = "00_01_0000_0000_0000_000A";
-    let short_large: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @large_hex[..], @mutable bufs.large_buf[..4u64]);
+    let short_large: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        true,
+        |numeric_literals|::RADIX_HEXADECIMAL,
+        @large_hex[..],
+        @mutable buffers.large_buf[..4u64]
+    );
     require_true(!short_large.ok && short_large.large_len == 0u64 && !short_large.literal.is_large && short_large.literal.magnitude == 0u64);
-    require_true(bytes_eq(@bufs.large_buf[..4u64], @sentinel4[..]));
+    require_true(bytes_eq(@buffers.large_buf[..4u64], @sentinel4[..]));
     // Exact-fit 20-byte buffer succeeds.
-    let exact_large: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @large_hex[..], @mutable bufs.large_buf[..20u64]);
+    let exact_large: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        true,
+        |numeric_literals|::RADIX_HEXADECIMAL,
+        @large_hex[..],
+        @mutable buffers.large_buf[..20u64]
+    );
     let exp_lh: [u8; 20] = "-0x1000000000000000a";
-    require_true(exact_large.ok && exact_large.large_len == 20u64 && bytes_eq(@bufs.large_buf[..20u64], @exp_lh[..]));
+    require_true(exact_large.ok && exact_large.large_len == 20u64 && bytes_eq(@buffers.large_buf[..20u64], @exp_lh[..]));
 
     // 3. int_lit_canonical_spelling leaves out untouched when buffer is too small.
-    bufs.spell_buf[0u64] = 0xAAu8;
-    bufs.spell_buf[1u64] = 0xBBu8;
-    bufs.spell_buf[2u64] = 0xCCu8;
-    bufs.spell_buf[3u64] = 0xDDu8;
-    let hex_src: [u8; 2] = "FF";
-    let parsed_hex: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @hex_src[..], @mutable bufs.large_buf[..]);
+    buffers.spell_buf[0u64] = 0xAAu8;
+    buffers.spell_buf[1u64] = 0xBBu8;
+    buffers.spell_buf[2u64] = 0xCCu8;
+    buffers.spell_buf[3u64] = 0xDDu8;
+    let hex_source: [u8; 2] = "FF";
+    let parsed_hex: |numeric_literals|::IntegerParseResult = |numeric_literals|::int_lit_from_parts(
+        true,
+        |numeric_literals|::RADIX_HEXADECIMAL,
+        @hex_source[..],
+        @mutable buffers.large_buf[..]
+    );
     require_true(parsed_hex.ok);
     // "-0xff" requires 5 bytes; 4-byte slice must fail atomically without writing "-0x".
-    let short_spell: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(parsed_hex.literal, @mutable bufs.spell_buf[..4u64]);
-    require_true(!short_spell.ok && short_spell.next_pos == 0u64 && bytes_eq(@bufs.spell_buf[..4u64], @sentinel4[..]));
-    let exact_spell: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(parsed_hex.literal, @mutable bufs.spell_buf[..5u64]);
+    let short_spell: |codec_bytes|::WriteResult = |numeric_literals|::int_lit_canonical_spelling(parsed_hex.literal, @mutable buffers.spell_buf[..4u64]);
+    require_true(!short_spell.ok && short_spell.next_pos == 0u64 && bytes_eq(@buffers.spell_buf[..4u64], @sentinel4[..]));
+    let exact_spell: |codec_bytes|::WriteResult = |numeric_literals|::int_lit_canonical_spelling(parsed_hex.literal, @mutable buffers.spell_buf[..5u64]);
     let exp_spell: [u8; 5] = "-0xff";
-    require_true(exact_spell.ok && exact_spell.next_pos == 5u64 && bytes_eq(@bufs.spell_buf[..5u64], @exp_spell[..]));
+    require_true(exact_spell.ok && exact_spell.next_pos == 5u64 && bytes_eq(@buffers.spell_buf[..5u64], @exp_spell[..]));
 
     // 4. float_lit_parse_normalize leaves out untouched on invalid syntax and undersized buffer.
-    bufs.float_buf[0u64] = 0xAAu8;
-    bufs.float_buf[1u64] = 0xBBu8;
-    bufs.float_buf[2u64] = 0xCCu8;
-    bufs.float_buf[3u64] = 0xDDu8;
+    buffers.float_buf[0u64] = 0xAAu8;
+    buffers.float_buf[1u64] = 0xBBu8;
+    buffers.float_buf[2u64] = 0xCCu8;
+    buffers.float_buf[3u64] = 0xDDu8;
     let bad_float: [u8; 6] = "1e+f32";
-    require_true(!|nl|::float_lit_parse_normalize(@bad_float[..], @mutable bufs.float_buf[..4u64]).ok);
-    require_true(bytes_eq(@bufs.float_buf[..4u64], @sentinel4[..]));
+    require_true(!|numeric_literals|::float_lit_parse_normalize(@bad_float[..], @mutable buffers.float_buf[..4u64]).ok);
+    require_true(bytes_eq(@buffers.float_buf[..4u64], @sentinel4[..]));
     let valid_float: [u8; 12] = "+1_2.5e-1f32";
     // Normalized "+12.5e-1" requires 8 bytes; 4-byte slice must fail atomically.
-    require_true(!|nl|::float_lit_parse_normalize(@valid_float[..], @mutable bufs.float_buf[..4u64]).ok);
-    require_true(bytes_eq(@bufs.float_buf[..4u64], @sentinel4[..]));
+    require_true(!|numeric_literals|::float_lit_parse_normalize(@valid_float[..], @mutable buffers.float_buf[..4u64]).ok);
+    require_true(bytes_eq(@buffers.float_buf[..4u64], @sentinel4[..]));
     // Underscored float normalizes cleanly when buffer fits exact normalized length.
     let under_float: [u8; 16] = "+_1_2._5_e_-1f32";
-    let res_under: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@under_float[..], @mutable bufs.float_buf[..8u64]);
+    let result_under: |numeric_literals|::FloatParseResult = |numeric_literals|::float_lit_parse_normalize(@under_float[..], @mutable buffers.float_buf[..8u64]);
     let exp_under: [u8; 8] = "+12.5e-1";
-    require_true(res_under.ok && res_under.landing == |nl|::FLOAT_FMT_F32 && res_under.text_len == 8u64 && bytes_eq(@bufs.float_buf[..8u64], @exp_under[..]));
+    require_true(result_under.ok && result_under.landing == |numeric_literals|::FLOAT_FMT_F32 && result_under.text_len == 8u64 && bytes_eq(
+        @buffers.float_buf[..8u64],
+        @exp_under[..]
+    ));
 
     // 5. negated_float_spelling leaves out untouched when buffer is too small.
-    bufs.neg_buf[0u64] = 0xAAu8;
-    bufs.neg_buf[1u64] = 0xBBu8;
-    bufs.neg_buf[2u64] = 0xCCu8;
-    bufs.neg_buf[3u64] = 0xDDu8;
+    buffers.neg_buf[0u64] = 0xAAu8;
+    buffers.neg_buf[1u64] = 0xBBu8;
+    buffers.neg_buf[2u64] = 0xCCu8;
+    buffers.neg_buf[3u64] = 0xDDu8;
     let f_pos: [u8; 4] = "12.5";
     // "-12.5" requires 5 bytes; 4-byte slice must fail atomically without writing '-'.
-    let short_neg: |cb|::WriteResult = |nl|::negated_float_spelling(@f_pos[..], @mutable bufs.neg_buf[..4u64]);
-    require_true(!short_neg.ok && short_neg.next_pos == 0u64 && bytes_eq(@bufs.neg_buf[..4u64], @sentinel4[..]));
-    let exact_neg: |cb|::WriteResult = |nl|::negated_float_spelling(@f_pos[..], @mutable bufs.neg_buf[..5u64]);
+    let short_neg: |codec_bytes|::WriteResult = |numeric_literals|::negated_float_spelling(@f_pos[..], @mutable buffers.neg_buf[..4u64]);
+    require_true(!short_neg.ok && short_neg.next_pos == 0u64 && bytes_eq(@buffers.neg_buf[..4u64], @sentinel4[..]));
+    let exact_neg: |codec_bytes|::WriteResult = |numeric_literals|::negated_float_spelling(@f_pos[..], @mutable buffers.neg_buf[..5u64]);
     let exp_fneg: [u8; 5] = "-12.5";
-    require_true(exact_neg.ok && exact_neg.next_pos == 5u64 && bytes_eq(@bufs.neg_buf[..5u64], @exp_fneg[..]));
+    require_true(exact_neg.ok && exact_neg.next_pos == 5u64 && bytes_eq(@buffers.neg_buf[..5u64], @exp_fneg[..]));
 }

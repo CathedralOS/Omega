@@ -110,9 +110,9 @@ fn pair_visits_and_cross_machine_products_are_distinct() {
 #[test]
 fn inspection_and_analysis_share_the_publication_boundary() {
     let path = Path::new(FIXTURE).join("../../invalid/recursion/main.omg");
-    let invoke = |args: &[&str]| {
+    let invoke = |arguments: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(args)
+            .args(arguments)
             .args(["--machine", "recurse"])
             .arg(&path)
             .stdin(Stdio::null())
@@ -205,10 +205,10 @@ fn failing_call_keeps_later_helper_without_claiming_a_total() {
     let fixture = Path::new(FIXTURE);
     fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
     let definitions = fs::read_to_string(fixture.join("main.omg")).unwrap();
-    let (helpers, _) = definitions.split_once("machine main()").unwrap();
+    let (helper_definitions, _) = definitions.split_once("machine main()").unwrap();
     fs::write(
         root.join("main.omg"),
-        format!("{helpers}machine main() {{ missing(); pairs(16); }}\n"),
+        format!("{helper_definitions}machine main() {{ missing(); pairs(16); }}\n"),
     )
     .unwrap();
     let report = omega(root, &["source", "complexity", "--budget", "999999"]);
@@ -222,8 +222,8 @@ fn failing_call_keeps_later_helper_without_claiming_a_total() {
         "{report}"
     );
     assert!(!report.contains("Work ceiling") && !report.contains("covered by ceiling"));
-    let helper = omega(root, &["source", "complexity", "--helper", "pairs"]);
-    assert_eq!(ceiling(&helper), ceiling(&inspect("pairs")));
+    let helper_output = omega(root, &["source", "complexity", "--helper", "pairs"]);
+    assert_eq!(ceiling(&helper_output), ceiling(&inspect("pairs")));
     let limited = omega(root, &["source", "complexity", "--analysis-limit", "1"]);
     assert!(!limited.contains("::pairs["), "{limited}");
 }
@@ -234,10 +234,10 @@ fn compare(body: &str, exact: bool) -> u64 {
     let fixture = Path::new(FIXTURE);
     fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
     let definitions = fs::read_to_string(fixture.join("main.omg")).unwrap();
-    let (helpers, _) = definitions.split_once("machine main()").unwrap();
+    let (helper_definitions, _) = definitions.split_once("machine main()").unwrap();
     fs::write(
         root.join("main.omg"),
-        format!("{helpers}machine main() {{ {body} }}\n"),
+        format!("{helper_definitions}machine main() {{ {body} }}\n"),
     )
     .unwrap();
     measure(root, body, exact)
@@ -533,9 +533,9 @@ fn external_measurements_enforce_v2_identity_and_binary_verification() {
         .as_str()
         .to_owned();
 
-    let run_compare = |current_dir: &Path, args: &[&str]| {
+    let run_compare = |current_directory: &Path, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(current_dir)
+            .current_dir(current_directory)
             .args(["source", "complexity"])
             .args(args)
             .stdin(Stdio::null())
@@ -884,18 +884,18 @@ fn external_measurements_enforce_v2_identity_and_binary_verification() {
     );
 
     // Effective optimization configuration mismatch is caught even when Psi fingerprints match!
-    let opt_root = scratch.path().join("opt-candidate");
-    fs::create_dir(&opt_root).unwrap();
+    let optimization_root = scratch.path().join("opt-candidate");
+    fs::create_dir(&optimization_root).unwrap();
     let original_build = fs::read_to_string(fixture.join("build.omg")).unwrap();
     let optimized_build = original_build.replace(
         "builder.product = BuildProduct::Application { name: \"complexity\" };",
         "builder.product = BuildProduct::Application { name: \"complexity\" };\n    Optimizations::enable(@mutable builder.optimizations, Optimization::X86ElideFallthroughJumps);",
     );
-    fs::write(opt_root.join("build.omg"), optimized_build).unwrap();
-    fs::copy(fixture.join("main.omg"), opt_root.join("main.omg")).unwrap();
+    fs::write(optimization_root.join("build.omg"), optimized_build).unwrap();
+    fs::copy(fixture.join("main.omg"), optimization_root.join("main.omg")).unwrap();
 
-    let opt_compare = run_compare(
-        &opt_root,
+    let optimization_compare = run_compare(
+        &optimization_root,
         &[
             "--target",
             "linux_x86_64",
@@ -904,43 +904,47 @@ fn external_measurements_enforce_v2_identity_and_binary_verification() {
             "build.omg",
         ],
     );
-    let opt_stdout = String::from_utf8(opt_compare.stdout).unwrap();
+    let optimization_stdout = String::from_utf8(optimization_compare.stdout).unwrap();
     assert_eq!(
-        opt_compare.status.code(),
+        optimization_compare.status.code(),
         Some(0),
-        "{opt_stdout} {}",
-        String::from_utf8_lossy(&opt_compare.stderr)
+        "{optimization_stdout} {}",
+        String::from_utf8_lossy(&optimization_compare.stderr)
     );
-    let opt_header: Vec<&str> = opt_stdout.lines().take(6).collect();
+    let optimization_header: Vec<&str> = optimization_stdout.lines().take(6).collect();
     assert_ne!(
-        opt_header[5], base_header[5],
+        optimization_header[5], base_header[5],
         "effective optimization selection identity must reflect optimization configuration changes"
     );
 
-    let mut opt_mismatch_header = opt_header.clone();
-    opt_mismatch_header[5] = base_header[5];
-    let opt_mismatch_tsv = write_tsv(
+    let mut optimization_mismatch_header = optimization_header.clone();
+    optimization_mismatch_header[5] = base_header[5];
+    let optimization_mismatch_tsv = write_tsv(
         "opt_mismatch.tsv",
-        &opt_mismatch_header.join("\n"),
+        &optimization_mismatch_header.join("\n"),
         &valid_body,
     );
-    let opt_mismatch = run_compare(
-        &opt_root,
+    let optimization_mismatch = run_compare(
+        &optimization_root,
         &[
             "--target",
             "linux_x86_64",
             "--compare",
             fixture.join("build.omg").to_str().unwrap(),
             "--measurements",
-            opt_mismatch_tsv.to_str().unwrap(),
+            optimization_mismatch_tsv.to_str().unwrap(),
             "build.omg",
         ],
     );
-    let opt_mismatch_stderr = String::from_utf8(opt_mismatch.stderr).unwrap();
-    assert_eq!(opt_mismatch.status.code(), Some(1), "{opt_mismatch_stderr}");
+    let optimization_mismatch_stderr = String::from_utf8(optimization_mismatch.stderr).unwrap();
+    assert_eq!(
+        optimization_mismatch.status.code(),
+        Some(1),
+        "{optimization_mismatch_stderr}"
+    );
     assert!(
-        opt_mismatch_stderr.contains("effective optimization configuration differs"),
-        "{opt_mismatch_stderr}"
+        optimization_mismatch_stderr.contains("effective optimization configuration differs"),
+        "{optimization_mismatch_stderr}"
     );
 
     // Malformed / all-zero binary digest and invalid producer-declared metadata are rejected.
@@ -1008,11 +1012,11 @@ fn external_measurements_enforce_v2_identity_and_binary_verification() {
 #[test]
 fn incomplete_self_comparisons_never_clear_review() {
     let assert_incomplete_self_compare =
-        |project: &Path, extra_args: &[&str], expected_marker: &str| {
+        |project: &Path, extra_arguments: &[&str], expected_marker: &str| {
             let output = Command::new(env!("CARGO_BIN_EXE_omega"))
                 .current_dir(project)
                 .args(["source", "complexity"])
-                .args(extra_args)
+                .args(extra_arguments)
                 .args(["--compare", "build.omg", "build.omg"])
                 .stdin(Stdio::null())
                 .output()
@@ -1021,16 +1025,16 @@ fn incomplete_self_comparisons_never_clear_review() {
             assert_eq!(
                 output.status.code(),
                 Some(1),
-                "{extra_args:?}: {text} {}",
+                "{extra_arguments:?}: {text} {}",
                 String::from_utf8_lossy(&output.stderr)
             );
             assert!(
                 text.contains("Review required · incomplete analysis"),
-                "{extra_args:?}: {text}"
+                "{extra_arguments:?}: {text}"
             );
             assert!(
                 text.contains(expected_marker),
-                "{extra_args:?}: expected {expected_marker:?} in {text}"
+                "{extra_arguments:?}: expected {expected_marker:?} in {text}"
             );
             assert_eq!(text.matches("Advisory Psi").count(), 2, "{text}");
         };
@@ -1102,21 +1106,21 @@ fn comparison_follows_length_inputs_across_calls() {
     );
     let fixture = Path::new(FIXTURE);
     let definitions = fs::read_to_string(fixture.join("main.omg")).unwrap();
-    let (helpers, _) = definitions.split_once("machine main()").unwrap();
+    let (helper_definitions, _) = definitions.split_once("machine main()").unwrap();
     let baseline = TemporaryDirectory::create("independent-lengths", false).unwrap();
     let current = TemporaryDirectory::create("repeated-length", false).unwrap();
     let before = baseline.path();
     let after = current.path();
     for (root, second, work) in [(before, "second", 398), (after, "first", 2318)] {
         let body = r#"runner("1234567890123456", "a");"#;
-        let helpers = helpers.replace(
+        let helper_definitions = helper_definitions.replace(
             "search_each(first.length, second.length)",
             &format!("search_each(first.length, {second}.length)"),
         );
         fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
         fs::write(
             root.join("main.omg"),
-            format!("{helpers}machine main() {{ {body} }}"),
+            format!("{helper_definitions}machine main() {{ {body} }}"),
         )
         .unwrap();
         assert_eq!(measure(root, body, false), work);

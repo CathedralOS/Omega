@@ -22,11 +22,11 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/types/types.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {wire}/record_views.omg as views;
 
 const MAX_EDIT_SOURCE_BYTES: u64 = 65536u64;
@@ -60,24 +60,24 @@ const MAX_TRANSLATED_SLOTS: u64 = 1048576u64;
 
 data TranslatedBuild [linear] {
     pool_used: u64;
-    items: |db|::DynamicBuffer<|projection|::RootItem>;
+    items: |dynamic_buffer|::DynamicBuffer<|projection|::RootItem>;
     item_count: u64;
-    exprs: |db|::DynamicBuffer<|projection|::ExprNode>;
+    exprs: |dynamic_buffer|::DynamicBuffer<|projection|::ExprNode>;
     expr_count: u64;
-    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>;
-    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>;
+    expr_source_spans: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>;
+    fields: |dynamic_buffer|::DynamicBuffer<|projection|::StructFieldNode>;
     field_count: u64;
-    args: |db|::DynamicBuffer<u64>;
+    args: |dynamic_buffer|::DynamicBuffer<u64>;
     arg_count: u64;
-    stmts: |db|::DynamicBuffer<|projection|::StmtNode>;
+    stmts: |dynamic_buffer|::DynamicBuffer<|projection|::StmtNode>;
     stmt_count: u64;
     alias_count: u64;
-    raw_rows: |db|::DynamicBuffer<|projection|::DependencyRow>;
-    accepted_sources: |db|::DynamicBuffer<u64>;
-    accepted_sels: |db|::DynamicBuffer<u64>;
-    accepted_calls: |db|::DynamicBuffer<u64>;
-    staged_rows: |db|::DynamicBuffer<|projection|::ProjectedRow>;
-    projected_rows: |db|::DynamicBuffer<|projection|::ProjectedRow>;
+    raw_rows: |dynamic_buffer|::DynamicBuffer<|projection|::DependencyRow>;
+    accepted_sources: |dynamic_buffer|::DynamicBuffer<u64>;
+    accepted_sels: |dynamic_buffer|::DynamicBuffer<u64>;
+    accepted_calls: |dynamic_buffer|::DynamicBuffer<u64>;
+    staged_rows: |dynamic_buffer|::DynamicBuffer<|projection|::ProjectedRow>;
+    projected_rows: |dynamic_buffer|::DynamicBuffer<|projection|::ProjectedRow>;
     projected_count: u64;
     receiver_span: |projection|::TextSpan;
     overflowed: bool8;
@@ -101,7 +101,7 @@ data EditWorkspaceOutcome {
 machine release_translated_build(
     build: TranslatedBuild
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         pool_used as _,
@@ -127,24 +127,24 @@ machine release_translated_build(
         receiver_span as _,
         overflowed as _
     } = move build;
-    |db|::release::<|projection|::ProjectedRow>(move projected_rows);
-    |db|::release::<|projection|::ProjectedRow>(move staged_rows);
-    |db|::release::<u64>(move accepted_calls);
-    |db|::release::<u64>(move accepted_sels);
-    |db|::release::<u64>(move accepted_sources);
-    |db|::release::<|projection|::DependencyRow>(move raw_rows);
-    |db|::release::<|projection|::StmtNode>(move stmts);
-    |db|::release::<u64>(move args);
-    |db|::release::<|projection|::StructFieldNode>(move fields);
-    |db|::release::<|views|::FieldSpan>(move expr_source_spans);
-    |db|::release::<|projection|::ExprNode>(move exprs);
-    |db|::release::<|projection|::RootItem>(move items);
+    |dynamic_buffer|::release::<|projection|::ProjectedRow>(move projected_rows);
+    |dynamic_buffer|::release::<|projection|::ProjectedRow>(move staged_rows);
+    |dynamic_buffer|::release::<u64>(move accepted_calls);
+    |dynamic_buffer|::release::<u64>(move accepted_sels);
+    |dynamic_buffer|::release::<u64>(move accepted_sources);
+    |dynamic_buffer|::release::<|projection|::DependencyRow>(move raw_rows);
+    |dynamic_buffer|::release::<|projection|::StmtNode>(move stmts);
+    |dynamic_buffer|::release::<u64>(move args);
+    |dynamic_buffer|::release::<|projection|::StructFieldNode>(move fields);
+    |dynamic_buffer|::release::<|views|::FieldSpan>(move expr_source_spans);
+    |dynamic_buffer|::release::<|projection|::ExprNode>(move exprs);
+    |dynamic_buffer|::release::<|projection|::RootItem>(move items);
 }
 
 machine release_edit_workspace(
     workspace: EditWorkspace
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { before, after } = move workspace;
     release_translated_build(move after);
@@ -153,24 +153,25 @@ machine release_edit_workspace(
 
 machine allocate_translated_build(
 ) -> TranslatedBuildOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<|projection|::RootItem>(INITIAL_ITEMS_CAP) {
-        |db|::CreateOutcome::Failed -> TranslatedBuildOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as items } -> {
-            match |db|::allocate_zeroed::<|projection|::ExprNode>(INITIAL_EXPRS_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|projection|::RootItem>(move items);
+    let outcome: TranslatedBuildOutcome = match |dynamic_buffer|::allocate_zeroed::<|projection|::RootItem>(INITIAL_ITEMS_CAP) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TranslatedBuildOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as items } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|projection|::ExprNode>(INITIAL_EXPRS_CAP) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|projection|::RootItem>(move items);
                     TranslatedBuildOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as exprs } -> {
-                    match |db|::allocate_zeroed::<|views|::FieldSpan>(INITIAL_EXPRS_CAP) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|projection|::ExprNode>(move exprs);
-                            |db|::release::<|projection|::RootItem>(move items);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as exprs } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|views|::FieldSpan>(INITIAL_EXPRS_CAP) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|projection|::ExprNode>(move exprs);
+                            |dynamic_buffer|::release::<|projection|::RootItem>(move items);
                             TranslatedBuildOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as expr_source_spans } -> allocate_translated_mid(move items, move exprs, move expr_source_spans)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_source_spans } ->
+                            allocate_translated_mid(move items, move exprs, move expr_source_spans)
                     }
                 }
             }
@@ -180,40 +181,40 @@ machine allocate_translated_build(
 }
 
 machine allocate_translated_mid(
-    items: |db|::DynamicBuffer<|projection|::RootItem>,
-    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
-    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>
+    items: |dynamic_buffer|::DynamicBuffer<|projection|::RootItem>,
+    expressions: |dynamic_buffer|::DynamicBuffer<|projection|::ExprNode>,
+    expression_source_spans: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>
 ) -> TranslatedBuildOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<|projection|::StructFieldNode>(INITIAL_FIELDS_CAP) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<|views|::FieldSpan>(move expr_source_spans);
-            |db|::release::<|projection|::ExprNode>(move exprs);
-            |db|::release::<|projection|::RootItem>(move items);
+    let outcome: TranslatedBuildOutcome = match |dynamic_buffer|::allocate_zeroed::<|projection|::StructFieldNode>(INITIAL_FIELDS_CAP) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|views|::FieldSpan>(move expression_source_spans);
+            |dynamic_buffer|::release::<|projection|::ExprNode>(move expressions);
+            |dynamic_buffer|::release::<|projection|::RootItem>(move items);
             TranslatedBuildOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as fields } -> {
-            match |db|::allocate_zeroed::<u64>(INITIAL_ARGS_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|projection|::StructFieldNode>(move fields);
-                    |db|::release::<|views|::FieldSpan>(move expr_source_spans);
-                    |db|::release::<|projection|::ExprNode>(move exprs);
-                    |db|::release::<|projection|::RootItem>(move items);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fields } -> {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(INITIAL_ARGS_CAP) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|projection|::StructFieldNode>(move fields);
+                    |dynamic_buffer|::release::<|views|::FieldSpan>(move expression_source_spans);
+                    |dynamic_buffer|::release::<|projection|::ExprNode>(move expressions);
+                    |dynamic_buffer|::release::<|projection|::RootItem>(move items);
                     TranslatedBuildOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as args } -> {
-                    match |db|::allocate_zeroed::<|projection|::StmtNode>(INITIAL_STMTS_CAP) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<u64>(move args);
-                            |db|::release::<|projection|::StructFieldNode>(move fields);
-                            |db|::release::<|views|::FieldSpan>(move expr_source_spans);
-                            |db|::release::<|projection|::ExprNode>(move exprs);
-                            |db|::release::<|projection|::RootItem>(move items);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as args } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|projection|::StmtNode>(INITIAL_STMTS_CAP) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move args);
+                            |dynamic_buffer|::release::<|projection|::StructFieldNode>(move fields);
+                            |dynamic_buffer|::release::<|views|::FieldSpan>(move expression_source_spans);
+                            |dynamic_buffer|::release::<|projection|::ExprNode>(move expressions);
+                            |dynamic_buffer|::release::<|projection|::RootItem>(move items);
                             TranslatedBuildOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as stmts } ->
-                            allocate_translated_rows(move items, move exprs, move expr_source_spans, move fields, move args, move stmts)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stmts } ->
+                            allocate_translated_rows(move items, move expressions, move expression_source_spans, move fields, move args, move stmts)
                     }
                 }
             }
@@ -223,61 +224,61 @@ machine allocate_translated_mid(
 }
 
 machine release_translated_prefix(
-    items: |db|::DynamicBuffer<|projection|::RootItem>,
-    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
-    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>,
-    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>,
-    args: |db|::DynamicBuffer<u64>,
-    stmts: |db|::DynamicBuffer<|projection|::StmtNode>
+    items: |dynamic_buffer|::DynamicBuffer<|projection|::RootItem>,
+    expressions: |dynamic_buffer|::DynamicBuffer<|projection|::ExprNode>,
+    expression_source_spans: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>,
+    fields: |dynamic_buffer|::DynamicBuffer<|projection|::StructFieldNode>,
+    arguments: |dynamic_buffer|::DynamicBuffer<u64>,
+    statements: |dynamic_buffer|::DynamicBuffer<|projection|::StmtNode>
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::release::<|projection|::StmtNode>(move stmts);
-    |db|::release::<u64>(move args);
-    |db|::release::<|projection|::StructFieldNode>(move fields);
-    |db|::release::<|views|::FieldSpan>(move expr_source_spans);
-    |db|::release::<|projection|::ExprNode>(move exprs);
-    |db|::release::<|projection|::RootItem>(move items);
+    |dynamic_buffer|::release::<|projection|::StmtNode>(move statements);
+    |dynamic_buffer|::release::<u64>(move arguments);
+    |dynamic_buffer|::release::<|projection|::StructFieldNode>(move fields);
+    |dynamic_buffer|::release::<|views|::FieldSpan>(move expression_source_spans);
+    |dynamic_buffer|::release::<|projection|::ExprNode>(move expressions);
+    |dynamic_buffer|::release::<|projection|::RootItem>(move items);
 }
 
 machine allocate_translated_rows(
-    items: |db|::DynamicBuffer<|projection|::RootItem>,
-    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
-    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>,
-    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>,
-    args: |db|::DynamicBuffer<u64>,
-    stmts: |db|::DynamicBuffer<|projection|::StmtNode>
+    items: |dynamic_buffer|::DynamicBuffer<|projection|::RootItem>,
+    expressions: |dynamic_buffer|::DynamicBuffer<|projection|::ExprNode>,
+    expression_source_spans: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>,
+    fields: |dynamic_buffer|::DynamicBuffer<|projection|::StructFieldNode>,
+    arguments: |dynamic_buffer|::DynamicBuffer<u64>,
+    statements: |dynamic_buffer|::DynamicBuffer<|projection|::StmtNode>
 ) -> TranslatedBuildOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<|projection|::DependencyRow>(INITIAL_DEP_ROWS_CAP) {
-        |db|::CreateOutcome::Failed -> {
-            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+    let outcome: TranslatedBuildOutcome = match |dynamic_buffer|::allocate_zeroed::<|projection|::DependencyRow>(INITIAL_DEP_ROWS_CAP) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            release_translated_prefix(move items, move expressions, move expression_source_spans, move fields, move arguments, move statements);
             TranslatedBuildOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as raw_rows } -> {
-            match |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|projection|::DependencyRow>(move raw_rows);
-                    release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_rows } -> {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|projection|::DependencyRow>(move raw_rows);
+                    release_translated_prefix(move items, move expressions, move expression_source_spans, move fields, move arguments, move statements);
                     TranslatedBuildOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as accepted_sources } -> {
-                    match |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<u64>(move accepted_sources);
-                            |db|::release::<|projection|::DependencyRow>(move raw_rows);
-                            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as accepted_sources } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move accepted_sources);
+                            |dynamic_buffer|::release::<|projection|::DependencyRow>(move raw_rows);
+                            release_translated_prefix(move items, move expressions, move expression_source_spans, move fields, move arguments, move statements);
                             TranslatedBuildOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as accepted_sels } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as accepted_sels } ->
                             allocate_translated_tail(
                                 move items,
-                                move exprs,
-                                move expr_source_spans,
+                                move expressions,
+                                move expression_source_spans,
                                 move fields,
-                                move args,
-                                move stmts,
+                                move arguments,
+                                move statements,
                                 move raw_rows,
                                 move accepted_sources,
                                 move accepted_sels
@@ -291,61 +292,61 @@ machine allocate_translated_rows(
 }
 
 machine allocate_translated_tail(
-    items: |db|::DynamicBuffer<|projection|::RootItem>,
-    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
-    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>,
-    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>,
-    args: |db|::DynamicBuffer<u64>,
-    stmts: |db|::DynamicBuffer<|projection|::StmtNode>,
-    raw_rows: |db|::DynamicBuffer<|projection|::DependencyRow>,
-    accepted_sources: |db|::DynamicBuffer<u64>,
-    accepted_sels: |db|::DynamicBuffer<u64>
+    items: |dynamic_buffer|::DynamicBuffer<|projection|::RootItem>,
+    expressions: |dynamic_buffer|::DynamicBuffer<|projection|::ExprNode>,
+    expression_source_spans: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>,
+    fields: |dynamic_buffer|::DynamicBuffer<|projection|::StructFieldNode>,
+    arguments: |dynamic_buffer|::DynamicBuffer<u64>,
+    statements: |dynamic_buffer|::DynamicBuffer<|projection|::StmtNode>,
+    raw_rows: |dynamic_buffer|::DynamicBuffer<|projection|::DependencyRow>,
+    accepted_sources: |dynamic_buffer|::DynamicBuffer<u64>,
+    accepted_sels: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> TranslatedBuildOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<u64>(INITIAL_ACCEPTED_CALLS_CAP) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<u64>(move accepted_sels);
-            |db|::release::<u64>(move accepted_sources);
-            |db|::release::<|projection|::DependencyRow>(move raw_rows);
-            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+    let outcome: TranslatedBuildOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(INITIAL_ACCEPTED_CALLS_CAP) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u64>(move accepted_sels);
+            |dynamic_buffer|::release::<u64>(move accepted_sources);
+            |dynamic_buffer|::release::<|projection|::DependencyRow>(move raw_rows);
+            release_translated_prefix(move items, move expressions, move expression_source_spans, move fields, move arguments, move statements);
             TranslatedBuildOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as accepted_calls } -> {
-            match |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u64>(move accepted_calls);
-                    |db|::release::<u64>(move accepted_sels);
-                    |db|::release::<u64>(move accepted_sources);
-                    |db|::release::<|projection|::DependencyRow>(move raw_rows);
-                    release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as accepted_calls } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move accepted_calls);
+                    |dynamic_buffer|::release::<u64>(move accepted_sels);
+                    |dynamic_buffer|::release::<u64>(move accepted_sources);
+                    |dynamic_buffer|::release::<|projection|::DependencyRow>(move raw_rows);
+                    release_translated_prefix(move items, move expressions, move expression_source_spans, move fields, move arguments, move statements);
                     TranslatedBuildOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as staged_rows } -> {
-                    match |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|projection|::ProjectedRow>(move staged_rows);
-                            |db|::release::<u64>(move accepted_calls);
-                            |db|::release::<u64>(move accepted_sels);
-                            |db|::release::<u64>(move accepted_sources);
-                            |db|::release::<|projection|::DependencyRow>(move raw_rows);
-                            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as staged_rows } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|projection|::ProjectedRow>(move staged_rows);
+                            |dynamic_buffer|::release::<u64>(move accepted_calls);
+                            |dynamic_buffer|::release::<u64>(move accepted_sels);
+                            |dynamic_buffer|::release::<u64>(move accepted_sources);
+                            |dynamic_buffer|::release::<|projection|::DependencyRow>(move raw_rows);
+                            release_translated_prefix(move items, move expressions, move expression_source_spans, move fields, move arguments, move statements);
                             TranslatedBuildOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as projected_rows } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as projected_rows } ->
                             TranslatedBuildOutcome::Ok {
                                 build: TranslatedBuild {
                                     pool_used: 0u64,
                                     items: move items,
                                     item_count: 0u64,
-                                    exprs: move exprs,
+                                    exprs: move expressions,
                                     expr_count: 0u64,
-                                    expr_source_spans: move expr_source_spans,
+                                    expr_source_spans: move expression_source_spans,
                                     fields: move fields,
                                     field_count: 0u64,
-                                    args: move args,
+                                    args: move arguments,
                                     arg_count: 0u64,
-                                    stmts: move stmts,
+                                    stmts: move statements,
                                     stmt_count: 0u64,
                                     alias_count: 0u64,
                                     raw_rows: move raw_rows,
@@ -369,7 +370,7 @@ machine allocate_translated_tail(
 
 machine allocate_edit_workspace(
 ) -> EditWorkspaceOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: EditWorkspaceOutcome = match allocate_translated_build() {
         TranslatedBuildOutcome::Failed -> EditWorkspaceOutcome::Failed,
@@ -390,12 +391,12 @@ machine allocate_edit_workspace(
 }
 
 data EditBuffers [linear] {
-    statement_scratch: |db|::DynamicBuffer<u8>;
-    inserted_scratch: |db|::DynamicBuffer<u8>;
-    replacement_buf: |db|::DynamicBuffer<u8>;
-    working_source: |db|::DynamicBuffer<u8>;
-    manual_current_buf: |db|::DynamicBuffer<u8>;
-    edges_pool: |db|::DynamicBuffer<u8>;
+    statement_scratch: |dynamic_buffer|::DynamicBuffer<u8>;
+    inserted_scratch: |dynamic_buffer|::DynamicBuffer<u8>;
+    replacement_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    working_source: |dynamic_buffer|::DynamicBuffer<u8>;
+    manual_current_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    edges_pool: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data EditBuffersOutcome {
@@ -404,11 +405,11 @@ data EditBuffersOutcome {
 }
 
 data EditPoolBuffers [linear] {
-    before_pool: |db|::DynamicBuffer<u8>;
-    after_pool: |db|::DynamicBuffer<u8>;
-    before_aliases: |db|::DynamicBuffer<|rendering|::AliasSpan>;
-    after_aliases: |db|::DynamicBuffer<|rendering|::AliasSpan>;
-    edges: |db|::DynamicBuffer<|accepted_graph|::RootGitEdge>;
+    before_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    after_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    before_aliases: |dynamic_buffer|::DynamicBuffer<|rendering|::AliasSpan>;
+    after_aliases: |dynamic_buffer|::DynamicBuffer<|rendering|::AliasSpan>;
+    edges: |dynamic_buffer|::DynamicBuffer<|accepted_graph|::RootGitEdge>;
 }
 
 data EditPoolBuffersOutcome {
@@ -419,7 +420,7 @@ data EditPoolBuffersOutcome {
 machine release_edit_pool_buffers(
     pools: EditPoolBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         before_pool,
@@ -428,26 +429,26 @@ machine release_edit_pool_buffers(
         after_aliases,
         edges
     } = move pools;
-    |db|::release::<|accepted_graph|::RootGitEdge>(move edges);
-    |db|::release::<|rendering|::AliasSpan>(move after_aliases);
-    |db|::release::<|rendering|::AliasSpan>(move before_aliases);
-    |db|::release::<u8>(move after_pool);
-    |db|::release::<u8>(move before_pool);
+    |dynamic_buffer|::release::<|accepted_graph|::RootGitEdge>(move edges);
+    |dynamic_buffer|::release::<|rendering|::AliasSpan>(move after_aliases);
+    |dynamic_buffer|::release::<|rendering|::AliasSpan>(move before_aliases);
+    |dynamic_buffer|::release::<u8>(move after_pool);
+    |dynamic_buffer|::release::<u8>(move before_pool);
 }
 
 machine allocate_alias_buffer(
     initial_length: u64
-) -> |db|::CreateOutcome<|rendering|::AliasSpan>
-    reaches |vm|::OsPageMemory
+) -> |dynamic_buffer|::CreateOutcome<|rendering|::AliasSpan>
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |db|::CreateOutcome<|rendering|::AliasSpan> = match |db|::allocate::<|rendering|::AliasSpan>(initial_length) {
-        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<|rendering|::AliasSpan>::Failed,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<|rendering|::AliasSpan>(move buffer, initial_length) {
-                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<|rendering|::AliasSpan>::Ok { buffer: move sized },
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<|rendering|::AliasSpan>(move unchanged);
-                    |db|::CreateOutcome::<|rendering|::AliasSpan>::Failed
+    let outcome: |dynamic_buffer|::CreateOutcome<|rendering|::AliasSpan> = match |dynamic_buffer|::allocate::<|rendering|::AliasSpan>(initial_length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::CreateOutcome::<|rendering|::AliasSpan>::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            match |dynamic_buffer|::resize_zeroed::<|rendering|::AliasSpan>(move buffer, initial_length) {
+                |dynamic_buffer|::GrowOutcome::Ok { buffer as sized } -> |dynamic_buffer|::CreateOutcome::<|rendering|::AliasSpan>::Ok { buffer: move sized },
+                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |dynamic_buffer|::release::<|rendering|::AliasSpan>(move unchanged);
+                    |dynamic_buffer|::CreateOutcome::<|rendering|::AliasSpan>::Failed
                 }
             }
     };
@@ -456,17 +457,18 @@ machine allocate_alias_buffer(
 
 machine allocate_edge_buffer(
     initial_length: u64
-) -> |db|::CreateOutcome<|accepted_graph|::RootGitEdge>
-    reaches |vm|::OsPageMemory
+) -> |dynamic_buffer|::CreateOutcome<|accepted_graph|::RootGitEdge>
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |db|::CreateOutcome<|accepted_graph|::RootGitEdge> = match |db|::allocate::<|accepted_graph|::RootGitEdge>(initial_length) {
-        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<|accepted_graph|::RootGitEdge>(move buffer, initial_length) {
-                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Ok { buffer: move sized },
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<|accepted_graph|::RootGitEdge>(move unchanged);
-                    |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed
+    let outcome: |dynamic_buffer|::CreateOutcome<|accepted_graph|::RootGitEdge> = match |dynamic_buffer|::allocate::<|accepted_graph|::RootGitEdge>(initial_length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            match |dynamic_buffer|::resize_zeroed::<|accepted_graph|::RootGitEdge>(move buffer, initial_length) {
+                |dynamic_buffer|::GrowOutcome::Ok { buffer as sized } ->
+                    |dynamic_buffer|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Ok { buffer: move sized },
+                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |dynamic_buffer|::release::<|accepted_graph|::RootGitEdge>(move unchanged);
+                    |dynamic_buffer|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed
                 }
             }
     };
@@ -475,17 +477,17 @@ machine allocate_edge_buffer(
 
 machine allocate_edit_pool_buffers(
 ) -> EditPoolBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: EditPoolBuffersOutcome = match allocate_bytes_buffer(MAX_POOL_BYTES) {
-        |db|::CreateOutcome::Failed -> EditPoolBuffersOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as before_pool } -> {
+        |dynamic_buffer|::CreateOutcome::Failed -> EditPoolBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as before_pool } -> {
             match allocate_bytes_buffer(MAX_POOL_BYTES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u8>(move before_pool);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move before_pool);
                     EditPoolBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as after_pool } -> allocate_edit_pool_extras(move before_pool, move after_pool)
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as after_pool } -> allocate_edit_pool_extras(move before_pool, move after_pool)
             }
         }
     };
@@ -493,35 +495,35 @@ machine allocate_edit_pool_buffers(
 }
 
 machine allocate_edit_pool_extras(
-    before_pool: |db|::DynamicBuffer<u8>,
-    after_pool: |db|::DynamicBuffer<u8>
+    before_pool: |dynamic_buffer|::DynamicBuffer<u8>,
+    after_pool: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> EditPoolBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: EditPoolBuffersOutcome = match allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<u8>(move after_pool);
-            |db|::release::<u8>(move before_pool);
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move after_pool);
+            |dynamic_buffer|::release::<u8>(move before_pool);
             EditPoolBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as before_aliases } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as before_aliases } -> {
             match allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|rendering|::AliasSpan>(move before_aliases);
-                    |db|::release::<u8>(move after_pool);
-                    |db|::release::<u8>(move before_pool);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|rendering|::AliasSpan>(move before_aliases);
+                    |dynamic_buffer|::release::<u8>(move after_pool);
+                    |dynamic_buffer|::release::<u8>(move before_pool);
                     EditPoolBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as after_aliases } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as after_aliases } -> {
                     match allocate_edge_buffer(INITIAL_ROOT_GIT_EDGES) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|rendering|::AliasSpan>(move after_aliases);
-                            |db|::release::<|rendering|::AliasSpan>(move before_aliases);
-                            |db|::release::<u8>(move after_pool);
-                            |db|::release::<u8>(move before_pool);
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|rendering|::AliasSpan>(move after_aliases);
+                            |dynamic_buffer|::release::<|rendering|::AliasSpan>(move before_aliases);
+                            |dynamic_buffer|::release::<u8>(move after_pool);
+                            |dynamic_buffer|::release::<u8>(move before_pool);
                             EditPoolBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as edges } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
                             EditPoolBuffersOutcome::Ok {
                                 pools: EditPoolBuffers {
                                     before_pool: move before_pool,
@@ -541,17 +543,17 @@ machine allocate_edit_pool_extras(
 
 machine allocate_bytes_buffer(
     initial_length: u64
-) -> |db|::CreateOutcome<u8>
-    reaches |vm|::OsPageMemory
+) -> |dynamic_buffer|::CreateOutcome<u8>
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |db|::CreateOutcome<u8> = match |db|::allocate::<u8>(initial_length) {
-        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
-                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |db|::CreateOutcome::<u8>::Failed
+    let outcome: |dynamic_buffer|::CreateOutcome<u8> = match |dynamic_buffer|::allocate::<u8>(initial_length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::CreateOutcome::<u8>::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            match |dynamic_buffer|::resize_zeroed::<u8>(move buffer, initial_length) {
+                |dynamic_buffer|::GrowOutcome::Ok { buffer as sized } -> |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer: move sized },
+                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |dynamic_buffer|::release::<u8>(move unchanged);
+                    |dynamic_buffer|::CreateOutcome::<u8>::Failed
                 }
             }
     };
@@ -561,7 +563,7 @@ machine allocate_bytes_buffer(
 machine release_edit_buffers(
     buffers: EditBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         statement_scratch,
@@ -571,27 +573,27 @@ machine release_edit_buffers(
         manual_current_buf,
         edges_pool
     } = move buffers;
-    |db|::release::<u8>(move edges_pool);
-    |db|::release::<u8>(move manual_current_buf);
-    |db|::release::<u8>(move working_source);
-    |db|::release::<u8>(move replacement_buf);
-    |db|::release::<u8>(move inserted_scratch);
-    |db|::release::<u8>(move statement_scratch);
+    |dynamic_buffer|::release::<u8>(move edges_pool);
+    |dynamic_buffer|::release::<u8>(move manual_current_buf);
+    |dynamic_buffer|::release::<u8>(move working_source);
+    |dynamic_buffer|::release::<u8>(move replacement_buf);
+    |dynamic_buffer|::release::<u8>(move inserted_scratch);
+    |dynamic_buffer|::release::<u8>(move statement_scratch);
 }
 
 machine allocate_edit_buffers(
 ) -> EditBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: EditBuffersOutcome = match allocate_bytes_buffer(STATEMENT_SCRATCH_BYTES) {
-        |db|::CreateOutcome::Failed -> EditBuffersOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as statement_scratch } -> {
+        |dynamic_buffer|::CreateOutcome::Failed -> EditBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as statement_scratch } -> {
             match allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u8>(move statement_scratch);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move statement_scratch);
                     EditBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as inserted_scratch } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as inserted_scratch } -> {
                     allocate_edit_buffers_mid(move statement_scratch, move inserted_scratch)
                 }
             }
@@ -601,26 +603,26 @@ machine allocate_edit_buffers(
 }
 
 machine allocate_edit_buffers_mid(
-    statement_scratch: |db|::DynamicBuffer<u8>,
-    inserted_scratch: |db|::DynamicBuffer<u8>
+    statement_scratch: |dynamic_buffer|::DynamicBuffer<u8>,
+    inserted_scratch: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> EditBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: EditBuffersOutcome = match allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<u8>(move inserted_scratch);
-            |db|::release::<u8>(move statement_scratch);
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move inserted_scratch);
+            |dynamic_buffer|::release::<u8>(move statement_scratch);
             EditBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as replacement_buf } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as replacement_buf } -> {
             match allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u8>(move replacement_buf);
-                    |db|::release::<u8>(move inserted_scratch);
-                    |db|::release::<u8>(move statement_scratch);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move replacement_buf);
+                    |dynamic_buffer|::release::<u8>(move inserted_scratch);
+                    |dynamic_buffer|::release::<u8>(move statement_scratch);
                     EditBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as working_source } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as working_source } -> {
                     allocate_edit_buffers_tail(move statement_scratch, move inserted_scratch, move replacement_buf, move working_source)
                 }
             }
@@ -630,37 +632,37 @@ machine allocate_edit_buffers_mid(
 }
 
 machine allocate_edit_buffers_tail(
-    statement_scratch: |db|::DynamicBuffer<u8>,
-    inserted_scratch: |db|::DynamicBuffer<u8>,
-    replacement_buf: |db|::DynamicBuffer<u8>,
-    working_source: |db|::DynamicBuffer<u8>
+    statement_scratch: |dynamic_buffer|::DynamicBuffer<u8>,
+    inserted_scratch: |dynamic_buffer|::DynamicBuffer<u8>,
+    replacement_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
+    working_source: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> EditBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: EditBuffersOutcome = match allocate_bytes_buffer(MANUAL_CURRENT_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<u8>(move working_source);
-            |db|::release::<u8>(move replacement_buf);
-            |db|::release::<u8>(move inserted_scratch);
-            |db|::release::<u8>(move statement_scratch);
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move working_source);
+            |dynamic_buffer|::release::<u8>(move replacement_buffer);
+            |dynamic_buffer|::release::<u8>(move inserted_scratch);
+            |dynamic_buffer|::release::<u8>(move statement_scratch);
             EditBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as manual_current_buf } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as manual_current_buf } -> {
             match allocate_bytes_buffer(EDGES_POOL_BYTES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u8>(move manual_current_buf);
-                    |db|::release::<u8>(move working_source);
-                    |db|::release::<u8>(move replacement_buf);
-                    |db|::release::<u8>(move inserted_scratch);
-                    |db|::release::<u8>(move statement_scratch);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move manual_current_buf);
+                    |dynamic_buffer|::release::<u8>(move working_source);
+                    |dynamic_buffer|::release::<u8>(move replacement_buffer);
+                    |dynamic_buffer|::release::<u8>(move inserted_scratch);
+                    |dynamic_buffer|::release::<u8>(move statement_scratch);
                     EditBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as edges_pool } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_pool } ->
                     EditBuffersOutcome::Ok {
                         buffers: EditBuffers {
                             statement_scratch: move statement_scratch,
                             inserted_scratch: move inserted_scratch,
-                            replacement_buf: move replacement_buf,
+                            replacement_buf: move replacement_buffer,
                             working_source: move working_source,
                             manual_current_buf: move manual_current_buf,
                             edges_pool: move edges_pool
@@ -687,7 +689,7 @@ machine copy_bytes_loop(
     requires source.length <= destination.length - destination_offset
     requires source_index <= source.length
 {
-    _ = |slice_ops|::copy_bytes_range(source, destination, source_index, destination_offset + source_index, source.length - source_index);
+    _ = |slice_operations|::copy_bytes_range(source, destination, source_index, destination_offset + source_index, source.length - source_index);
 }
 
 machine reset_translated(
@@ -735,11 +737,11 @@ machine append_identifier(
     let start: u64 = ident.source_span.span.start as u64;
     let end: u64 = ident.source_span.span.end as u64;
     let owned_start: u64 = ident.owned_start as u64;
-    let owned_len: u64 = ident.owned_len as u64;
+    let owned_length: u64 = ident.owned_len as u64;
     let outcome: |projection|::TextSpan = match {
         ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> pool_append(target, pool, @source[start..end]),
-        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && owned_start <= arena.owned_len && owned_len <= arena.owned_len - owned_start -> {
-            let owned_end: u64 = owned_start + owned_len;
+        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && owned_start <= arena.owned_len && owned_length <= arena.owned_len - owned_start -> {
+            let owned_end: u64 = owned_start + owned_length;
             match owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
                 true -> pool_append(target, pool, @arena.owned_bytes[owned_start..owned_end]),
                 false -> pool_append(target, pool, @"" [..])
@@ -815,13 +817,13 @@ machine append_static_name(
 // =========================================================================
 
 machine handle_to_expr_index(
-    handle: |rel|::PageHandle,
-    expr_count: u64
+    handle: |relocation|::PageHandle,
+    expression_count: u64
 ) -> u64 {
     let slot_one: u64 = handle.arena_index as u64;
-    transition slot_one > 0u64 && slot_one <= expr_count {
+    transition slot_one > 0u64 && slot_one <= expression_count {
         true -> slot_one - 1u64,
-        false -> expr_count
+        false -> expression_count
     }
 }
 
@@ -833,30 +835,30 @@ machine copy_struct_fields_loop(
     field_base: u64,
     field_count: u64,
     field_offset: u64,
-    expr_count: u64,
-    out_start: u64
+    expression_count: u64,
+    output_start: u64
 ) -> bool8
     requires field_base <= parsed.roots.tables.expressions.fields.length
     requires field_count <= parsed.roots.tables.expressions.fields.length - field_base
     requires field_offset <= field_count
-    requires out_start <= target.fields.length
-    requires field_count <= target.fields.length - out_start
+    requires output_start <= target.fields.length
+    requires field_count <= target.fields.length - output_start
     terminates by field_count - field_offset
 {
     let outcome: bool8 = match field_offset < field_count {
         false -> !target.overflowed,
         true -> {
-            let src_field: |values|::TableStructLiteralField = |values|::expr_fields_get(@parsed.roots.tables.expressions, field_base + field_offset);
-            let field_name: |projection|::TextSpan = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, src_field.name);
-            match out_start <= target.fields.length && field_count <= target.fields.length - out_start {
+            let source_field: |values|::TableStructLiteralField = |values|::expr_fields_get(@parsed.roots.tables.expressions, field_base + field_offset);
+            let field_name: |projection|::TextSpan = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, source_field.name);
+            match output_start <= target.fields.length && field_count <= target.fields.length - output_start {
                 false -> false,
                 true -> {
-                    let field_rows: @mutable [|projection|::StructFieldNode] = |db|::as_mut_slice::<|projection|::StructFieldNode>(@mutable target.fields);
-                    field_rows[out_start + field_offset] = |projection|::StructFieldNode {
+                    let field_rows: @mutable [|projection|::StructFieldNode] = |dynamic_buffer|::as_mut_slice::<|projection|::StructFieldNode>(@mutable target.fields);
+                    field_rows[output_start + field_offset] = |projection|::StructFieldNode {
                         name: field_name,
-                        value_expr: handle_to_expr_index(src_field.value, expr_count)
+                        value_expr: handle_to_expr_index(source_field.value, expression_count)
                     };
-                    copy_struct_fields_loop(source, parsed, target, pool, field_base, field_count, field_offset + 1u64, expr_count, out_start)
+                    copy_struct_fields_loop(source, parsed, target, pool, field_base, field_count, field_offset + 1u64, expression_count, output_start)
                 }
             }
         }
@@ -868,25 +870,28 @@ machine copy_call_args_loop(
     parsed: @|syntax|::ParsedText,
     target: @mutable TranslatedBuild,
     handle_base: u64,
-    arg_count: u64,
-    arg_offset: u64,
-    expr_count: u64,
-    out_start: u64
+    argument_count: u64,
+    argument_offset: u64,
+    expression_count: u64,
+    output_start: u64
 )
     requires handle_base <= parsed.roots.tables.expressions.expression_handles.length
-    requires arg_count <= parsed.roots.tables.expressions.expression_handles.length - handle_base
-    requires arg_offset <= arg_count
-    requires out_start <= target.args.length
-    requires arg_count <= target.args.length - out_start
-    terminates by arg_count - arg_offset
+    requires argument_count <= parsed.roots.tables.expressions.expression_handles.length - handle_base
+    requires argument_offset <= argument_count
+    requires output_start <= target.args.length
+    requires argument_count <= target.args.length - output_start
+    terminates by argument_count - argument_offset
 {
-    match arg_offset < arg_count {
+    match argument_offset < argument_count {
         false -> {},
         true -> {
-            let arg_handle: |rel|::PageHandle = |values|::expr_expression_handles_get(@parsed.roots.tables.expressions, handle_base + arg_offset);
-            let arg_rows: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable target.args);
-            arg_rows[out_start + arg_offset] = handle_to_expr_index(arg_handle, expr_count);
-            copy_call_args_loop(parsed, target, handle_base, arg_count, arg_offset + 1u64, expr_count, out_start)
+            let argument_handle: |relocation|::PageHandle = |values|::expr_expression_handles_get(
+                @parsed.roots.tables.expressions,
+                handle_base + argument_offset
+            );
+            let argument_rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable target.args);
+            argument_rows[output_start + argument_offset] = handle_to_expr_index(argument_handle, expression_count);
+            copy_call_args_loop(parsed, target, handle_base, argument_count, argument_offset + 1u64, expression_count, output_start)
         }
     };
 }
@@ -896,28 +901,28 @@ machine translate_all_exprs_loop(
     parsed: @|syntax|::ParsedText,
     target: @mutable TranslatedBuild,
     pool: @mutable [u8],
-    expr_count: u64,
-    expr_index: u64
+    expression_count: u64,
+    expression_index: u64
 ) -> bool8
-    requires expr_count <= parsed.roots.tables.expressions.nodes.length
-    requires expr_count <= parsed.roots.tables.expressions.spans.length
-    requires expr_index <= expr_count
-    reaches |vm|::OsPageMemory
-    terminates by expr_count - expr_index
+    requires expression_count <= parsed.roots.tables.expressions.nodes.length
+    requires expression_count <= parsed.roots.tables.expressions.spans.length
+    requires expression_index <= expression_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by expression_count - expression_index
 {
-    let outcome: bool8 = match expr_index < expr_count {
+    let outcome: bool8 = match expression_index < expression_count {
         false -> !target.overflowed,
         true -> {
-            let expr: |values|::ExpressionNode = |values|::expr_nodes_get(@parsed.roots.tables.expressions, expr_index);
-            let expr_span: |rel|::SyntaxSpan = |values|::expr_spans_get(@parsed.roots.tables.expressions, expr_index).span;
-            let span_length: u64 = match expr_span.end >= expr_span.start {
-                true -> (expr_span.end - expr_span.start) as u64,
+            let expr: |values|::ExpressionNode = |values|::expr_nodes_get(@parsed.roots.tables.expressions, expression_index);
+            let expression_span: |relocation|::SyntaxSpan = |values|::expr_spans_get(@parsed.roots.tables.expressions, expression_index).span;
+            let span_length: u64 = match expression_span.end >= expression_span.start {
+                true -> (expression_span.end - expression_span.start) as u64,
                 false -> 0u64
             };
-            let spans_mut: @mutable [|views|::FieldSpan] = |db|::as_mut_slice::<|views|::FieldSpan>(@mutable target.expr_source_spans);
-            match expr_index < spans_mut.length {
+            let mutable_spans: @mutable [|views|::FieldSpan] = |dynamic_buffer|::as_mut_slice::<|views|::FieldSpan>(@mutable target.expr_source_spans);
+            match expression_index < mutable_spans.length {
                 true -> {
-                    spans_mut[expr_index] = |views|::FieldSpan { offset: expr_span.start as u64, length: span_length };
+                    mutable_spans[expression_index] = |views|::FieldSpan { offset: expression_span.start as u64, length: span_length };
                 },
                 false -> {
                     target.overflowed = true;
@@ -928,7 +933,7 @@ machine translate_all_exprs_loop(
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let name: |ids|::Identifier = |values|::name_identifier(@parsed.roots.tables.expressions, members, extra);
                     let application: |values|::StaticSymbolApplication = |values|::name_application(@parsed.roots.tables.expressions, extra);
-                    let seg_count: u64 = match members.count > 0u32 {
+                    let segment_count: u64 = match members.count > 0u32 {
                         true -> members.count as u64,
                         false -> 1u64
                     };
@@ -938,7 +943,7 @@ machine translate_all_exprs_loop(
                         false -> name
                     };
                     node.kind = |projection|::EXPR_NAME;
-                    node.name_seg_count = seg_count;
+                    node.name_seg_count = segment_count;
                     node.name_first = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, first_ident);
                     node.has_application = |values|::has_application(application) == true;
                 },
@@ -955,32 +960,42 @@ machine translate_all_exprs_loop(
                     let value: |values|::TableStructLiteral = |values|::expr_struct_literals_get(@parsed.roots.tables.expressions, lit_slot as u64);
                     node.kind = |projection|::EXPR_STRUCT;
                     node.ctor_name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, value.constructor_name);
-                    let src_first: u64 = value.fields.start.arena_index as u64;
+                    let source_first: u64 = value.fields.start.arena_index as u64;
                     let fcount: u64 = value.fields.count as u64;
-                    let out_start: u64 = target.field_count;
+                    let output_start: u64 = target.field_count;
                     match fcount == 0u64 {
                         true -> {
-                            node.field_start = out_start;
+                            node.field_start = output_start;
                             node.field_len = 0u64;
                         },
                         false ->
-                            match src_first > 0u64 && src_first - 1u64 <= parsed.roots.tables.expressions.fields.length && fcount <= parsed.roots.tables.expressions.fields.length - (src_first - 1u64)
-                                    && out_start <= MAX_TRANSLATED_SLOTS && fcount <= MAX_TRANSLATED_SLOTS - out_start && |db|::ensure_len_zeroed_in_place::<|projection|::StructFieldNode>(
+                            match source_first > 0u64 && source_first - 1u64 <= parsed.roots.tables.expressions.fields.length && fcount <= parsed.roots.tables.expressions.fields.length - (source_first - 1u64)
+                                    && output_start <= MAX_TRANSLATED_SLOTS && fcount <= MAX_TRANSLATED_SLOTS - output_start && |dynamic_buffer|::ensure_len_zeroed_in_place::<|projection|::StructFieldNode>(
                                     @mutable target.fields,
-                                    out_start + fcount
+                                    output_start + fcount
                                 ) {
                                 false -> {
                                     target.overflowed = true;
                                 },
                                 true -> {
-                                    match out_start <= target.fields.length && fcount <= target.fields.length - out_start {
+                                    match output_start <= target.fields.length && fcount <= target.fields.length - output_start {
                                         false -> {
                                             target.overflowed = true;
                                         },
                                         true -> {
-                                            target.field_count = out_start + fcount;
-                                            _ = copy_struct_fields_loop(source, parsed, target, pool, src_first - 1u64, fcount, 0u64, expr_count, out_start);
-                                            node.field_start = out_start;
+                                            target.field_count = output_start + fcount;
+                                            _ = copy_struct_fields_loop(
+                                                source,
+                                                parsed,
+                                                target,
+                                                pool,
+                                                source_first - 1u64,
+                                                fcount,
+                                                0u64,
+                                                expression_count,
+                                                output_start
+                                            );
+                                            node.field_start = output_start;
                                             node.field_len = fcount;
                                         }
                                     }
@@ -994,7 +1009,7 @@ machine translate_all_exprs_loop(
                     let has_recv: bool8 = value.receiver.arena_index != 0u32;
                     node.receiver_valid = has_recv;
                     node.receiver_expr = match has_recv {
-                        true -> handle_to_expr_index(value.receiver, expr_count),
+                        true -> handle_to_expr_index(value.receiver, expression_count),
                         false -> 0u64
                     };
                     node.target = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, value.target);
@@ -1003,32 +1018,32 @@ machine translate_all_exprs_loop(
                     node.has_evidence_args = value.evidence_arguments.count > 0u32;
                     let ack: |semantics|::CallOperationalAcknowledgement = value.operational_acknowledgement;
                     node.has_op_ack = ack.suspend_modality != |semantics|::MODALITY_NEVER || ack.block_modality != |semantics|::MODALITY_NEVER;
-                    let src_first: u64 = value.arguments.start.arena_index as u64;
+                    let source_first: u64 = value.arguments.start.arena_index as u64;
                     let acount: u64 = value.arguments.count as u64;
-                    let out_start: u64 = target.arg_count;
+                    let output_start: u64 = target.arg_count;
                     match acount == 0u64 {
                         true -> {
-                            node.arg_start = out_start;
+                            node.arg_start = output_start;
                             node.arg_len = 0u64;
                         },
                         false ->
-                            match src_first > 0u64 && src_first - 1u64 <= parsed.roots.tables.expressions.expression_handles.length && acount <= parsed.roots.tables.expressions.expression_handles.length - (src_first - 1u64)
-                                    && out_start <= MAX_TRANSLATED_SLOTS && acount <= MAX_TRANSLATED_SLOTS - out_start && |db|::ensure_len_zeroed_in_place::<u64>(
+                            match source_first > 0u64 && source_first - 1u64 <= parsed.roots.tables.expressions.expression_handles.length && acount <= parsed.roots.tables.expressions.expression_handles.length - (source_first - 1u64)
+                                    && output_start <= MAX_TRANSLATED_SLOTS && acount <= MAX_TRANSLATED_SLOTS - output_start && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
                                     @mutable target.args,
-                                    out_start + acount
+                                    output_start + acount
                                 ) {
                                 false -> {
                                     target.overflowed = true;
                                 },
                                 true -> {
-                                    match out_start <= target.args.length && acount <= target.args.length - out_start {
+                                    match output_start <= target.args.length && acount <= target.args.length - output_start {
                                         false -> {
                                             target.overflowed = true;
                                         },
                                         true -> {
-                                            target.arg_count = out_start + acount;
-                                            copy_call_args_loop(parsed, target, src_first - 1u64, acount, 0u64, expr_count, out_start);
-                                            node.arg_start = out_start;
+                                            target.arg_count = output_start + acount;
+                                            copy_call_args_loop(parsed, target, source_first - 1u64, acount, 0u64, expression_count, output_start);
+                                            node.arg_start = output_start;
                                             node.arg_len = acount;
                                         }
                                     }
@@ -1039,14 +1054,14 @@ machine translate_all_exprs_loop(
                 |values|::ExpressionNode::Borrow { expression } -> {
                     node.kind = |projection|::EXPR_BORROW;
                     node.borrow_is_exclusive = |semantics|::ref_access_is_exclusive(expression.access);
-                    node.borrow_target = handle_to_expr_index(expression.target, expr_count);
+                    node.borrow_target = handle_to_expr_index(expression.target, expression_count);
                 },
                 _ -> {}
             };
-            let expr_rows: @mutable [|projection|::ExprNode] = |db|::as_mut_slice::<|projection|::ExprNode>(@mutable target.exprs);
-            match expr_index < expr_rows.length {
+            let expression_rows: @mutable [|projection|::ExprNode] = |dynamic_buffer|::as_mut_slice::<|projection|::ExprNode>(@mutable target.exprs);
+            match expression_index < expression_rows.length {
                 true -> {
-                    expr_rows[expr_index] = node;
+                    expression_rows[expression_index] = node;
                 },
                 false -> {
                     target.overflowed = true;
@@ -1054,7 +1069,7 @@ machine translate_all_exprs_loop(
             };
             match target.overflowed {
                 true -> false,
-                false -> translate_all_exprs_loop(source, parsed, target, pool, expr_count, expr_index + 1u64)
+                false -> translate_all_exprs_loop(source, parsed, target, pool, expression_count, expression_index + 1u64)
             }
         }
     };
@@ -1067,47 +1082,47 @@ machine translate_statements_loop(
     target: @mutable TranslatedBuild,
     pool: @mutable [u8],
     handle_base: u64,
-    stmt_count: u64,
-    stmt_offset: u64,
-    out_start: u64
+    statement_count: u64,
+    statement_offset: u64,
+    output_start: u64
 ) -> bool8
     requires handle_base <= parsed.roots.tables.statements.handles.length
-    requires stmt_count <= parsed.roots.tables.statements.handles.length - handle_base
-    requires stmt_offset <= stmt_count
-    requires out_start <= target.stmts.length
-    requires stmt_count <= target.stmts.length - out_start
-    terminates by stmt_count - stmt_offset
+    requires statement_count <= parsed.roots.tables.statements.handles.length - handle_base
+    requires statement_offset <= statement_count
+    requires output_start <= target.stmts.length
+    requires statement_count <= target.stmts.length - output_start
+    terminates by statement_count - statement_offset
 {
-    let outcome: bool8 = match stmt_offset < stmt_count {
+    let outcome: bool8 = match statement_offset < statement_count {
         false -> !target.overflowed,
         true -> {
-            let stmt_handle: |rel|::PageHandle = |flow|::stmt_handles_get(@parsed.roots.tables.statements, handle_base + stmt_offset);
-            let stmt_slot: u64 = stmt_handle.arena_index as u64;
-            mutable out_stmt: |projection|::StmtNode = |projection|::empty_stmt();
-            match stmt_slot > 0u64 && stmt_slot <= (parsed.roots.tables.statements.count as u64) && stmt_slot <= parsed.roots.tables.statements.statements.length {
+            let statement_handle: |relocation|::PageHandle = |flow|::stmt_handles_get(@parsed.roots.tables.statements, handle_base + statement_offset);
+            let statement_slot: u64 = statement_handle.arena_index as u64;
+            mutable output_statement: |projection|::StmtNode = |projection|::empty_stmt();
+            match statement_slot > 0u64 && statement_slot <= (parsed.roots.tables.statements.count as u64) && statement_slot <= parsed.roots.tables.statements.statements.length {
                 false -> {},
                 true -> {
-                    let node: |flow|::StatementNode = |flow|::stmt_statements_get(@parsed.roots.tables.statements, stmt_slot - 1u64);
-                    let expr_count: u64 = target.expr_count;
+                    let node: |flow|::StatementNode = |flow|::stmt_statements_get(@parsed.roots.tables.statements, statement_slot - 1u64);
+                    let expression_count: u64 = target.expr_count;
                     match node {
                         |flow|::StatementNode::Call { value } -> {
-                            let call_idx: u64 = handle_to_expr_index(value.expression, expr_count);
-                            out_stmt.kind = |projection|::STMT_CALL;
-                            out_stmt.expr_valid = call_idx < expr_count;
-                            out_stmt.expr = call_idx;
-                            out_stmt.discards_result = value.discards_result == true;
+                            let call_index: u64 = handle_to_expr_index(value.expression, expression_count);
+                            output_statement.kind = |projection|::STMT_CALL;
+                            output_statement.expr_valid = call_index < expression_count;
+                            output_statement.expr = call_index;
+                            output_statement.discards_result = value.discards_result == true;
                         },
                         |flow|::StatementNode::LocalData { slot as local_data_slot } if (local_data_slot as u64) < parsed.roots.tables.statements.local_data.length -> {
                             let value: |flow|::TableLocalData = |flow|::stmt_local_data_get(@parsed.roots.tables.statements, local_data_slot as u64);
-                            out_stmt.kind = |projection|::STMT_LOCAL;
-                            out_stmt.local_name = append_identifier(target, pool, source, @parsed.roots.tables.statements.generated_names, value.name);
-                            out_stmt.local_is_mutable = value.is_mutable == true;
+                            output_statement.kind = |projection|::STMT_LOCAL;
+                            output_statement.local_name = append_identifier(target, pool, source, @parsed.roots.tables.statements.generated_names, value.name);
+                            output_statement.local_is_mutable = value.is_mutable == true;
                             match value.initial_value.arena_index != 0u32 {
                                 false -> {},
                                 true -> {
-                                    let init_idx: u64 = handle_to_expr_index(value.initial_value, expr_count);
-                                    out_stmt.expr_valid = init_idx < expr_count;
-                                    out_stmt.expr = init_idx;
+                                    let initial_index: u64 = handle_to_expr_index(value.initial_value, expression_count);
+                                    output_statement.expr_valid = initial_index < expression_count;
+                                    output_statement.expr = initial_index;
                                 }
                             };
                         },
@@ -1118,12 +1133,12 @@ machine translate_statements_loop(
             match target.overflowed {
                 true -> false,
                 false -> {
-                    match out_start <= target.stmts.length && stmt_count <= target.stmts.length - out_start {
+                    match output_start <= target.stmts.length && statement_count <= target.stmts.length - output_start {
                         false -> false,
                         true -> {
-                            let stmt_rows: @mutable [|projection|::StmtNode] = |db|::as_mut_slice::<|projection|::StmtNode>(@mutable target.stmts);
-                            stmt_rows[out_start + stmt_offset] = out_stmt;
-                            translate_statements_loop(source, parsed, target, pool, handle_base, stmt_count, stmt_offset + 1u64, out_start)
+                            let statement_rows: @mutable [|projection|::StmtNode] = |dynamic_buffer|::as_mut_slice::<|projection|::StmtNode>(@mutable target.stmts);
+                            statement_rows[output_start + statement_offset] = output_statement;
+                            translate_statements_loop(source, parsed, target, pool, handle_base, statement_count, statement_offset + 1u64, output_start)
                         }
                     }
                 }
@@ -1138,20 +1153,20 @@ machine translate_machine_item(
     parsed: @|syntax|::ParsedText,
     target: @mutable TranslatedBuild,
     pool: @mutable [u8],
-    decl: |machine_decls|::Machine
+    declaration: |machine_decls|::Machine
 ) -> |projection|::RootItem
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable item: |projection|::RootItem = |projection|::empty_item();
     item.kind = |projection|::ITEM_MACHINE;
-    item.bodyless = decl.bodyless == true;
-    item.boundary = decl.boundary == true;
-    item.has_lifetime_params = decl.generics.lifetime_parameters.count > 0u32;
-    item.has_type_params = decl.generics.type_parameters.count > 0u32;
-    item.has_entry = !decl.bodyless;
+    item.bodyless = declaration.bodyless == true;
+    item.boundary = declaration.boundary == true;
+    item.has_lifetime_params = declaration.generics.lifetime_parameters.count > 0u32;
+    item.has_type_params = declaration.generics.type_parameters.count > 0u32;
+    item.has_entry = !declaration.bodyless;
 
-    let path_first: u64 = decl.path.start.arena_index as u64;
-    let path_count: u64 = decl.path.count as u64;
+    let path_first: u64 = declaration.path.start.arena_index as u64;
+    let path_count: u64 = declaration.path.count as u64;
     match path_first > 0u64 && path_count > 0u64 && path_first - 1u64 < parsed.roots.members.length && path_count <= parsed.roots.members.length - (path_first - 1u64) {
         false -> {},
         true -> {
@@ -1195,13 +1210,13 @@ machine translate_machine_item(
         }
     };
 
-    let param_count: u64 = decl.parameters.count as u64;
-    item.entry_param_count = param_count;
-    let param_first: u64 = decl.parameters.start.arena_index as u64;
-    match param_count >= 1u64 && param_first > 0u64 && param_first <= parsed.roots.parameters.items.length {
+    let parameter_count: u64 = declaration.parameters.count as u64;
+    item.entry_param_count = parameter_count;
+    let parameter_first: u64 = declaration.parameters.start.arena_index as u64;
+    match parameter_count >= 1u64 && parameter_first > 0u64 && parameter_first <= parsed.roots.parameters.items.length {
         false -> {},
         true -> {
-            let param0: |machine_decls|::StateParameterNode = |machine_decls|::param_items_get(@parsed.roots.parameters, param_first - 1u64);
+            let param0: |machine_decls|::StateParameterNode = |machine_decls|::param_items_get(@parsed.roots.parameters, parameter_first - 1u64);
             item.param_is_const = param0.is_const == true;
             item.param_name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, param0.name);
             let type_slot: u64 = param0.type_reference.arena_index as u64;
@@ -1243,30 +1258,30 @@ machine translate_machine_item(
         }
     };
 
-    let stmt_first: u64 = decl.statements.start.arena_index as u64;
-    let scount: u64 = decl.statements.count as u64;
-    let out_start: u64 = target.stmt_count;
+    let statement_first: u64 = declaration.statements.start.arena_index as u64;
+    let scount: u64 = declaration.statements.count as u64;
+    let output_start: u64 = target.stmt_count;
     match scount > 0u64 {
         false -> {},
         true ->
-            match stmt_first > 0u64 && stmt_first - 1u64 <= parsed.roots.tables.statements.handles.length && scount <= parsed.roots.tables.statements.handles.length - (stmt_first - 1u64)
-                    && out_start <= MAX_TRANSLATED_SLOTS && scount <= MAX_TRANSLATED_SLOTS - out_start && |db|::ensure_len_zeroed_in_place::<|projection|::StmtNode>(
+            match statement_first > 0u64 && statement_first - 1u64 <= parsed.roots.tables.statements.handles.length && scount <= parsed.roots.tables.statements.handles.length - (statement_first - 1u64)
+                    && output_start <= MAX_TRANSLATED_SLOTS && scount <= MAX_TRANSLATED_SLOTS - output_start && |dynamic_buffer|::ensure_len_zeroed_in_place::<|projection|::StmtNode>(
                     @mutable target.stmts,
-                    out_start + scount
+                    output_start + scount
                 ) {
                 false -> {
                     target.overflowed = true;
                 },
                 true -> {
-                    match out_start <= target.stmts.length && scount <= target.stmts.length - out_start {
+                    match output_start <= target.stmts.length && scount <= target.stmts.length - output_start {
                         false -> {
                             target.overflowed = true;
                         },
                         true -> {
-                            target.stmt_count = out_start + scount;
-                            item.stmt_start = out_start;
+                            target.stmt_count = output_start + scount;
+                            item.stmt_start = output_start;
                             item.stmt_len = scount;
-                            _ = translate_statements_loop(source, parsed, target, pool, stmt_first - 1u64, scount, 0u64, out_start);
+                            _ = translate_statements_loop(source, parsed, target, pool, statement_first - 1u64, scount, 0u64, output_start);
                         }
                     }
                 }
@@ -1289,7 +1304,7 @@ machine translate_use_item(
         false -> item,
         true -> {
             let declaration: |use_items|::Row = |parser|::root_imports_get(@parsed.roots, import_index);
-            let is_dep_module: bool8 = |layout|::dependency_import(source, parsed, import_index);
+            let is_dependency_module: bool8 = |layout|::dependency_import(source, parsed, import_index);
             let alias_span: |projection|::TextSpan = append_identifier(
                 target,
                 pool,
@@ -1297,14 +1312,14 @@ machine translate_use_item(
                 @parsed.roots.tables.expressions.path_text,
                 |use_items|::alias(declaration)
             );
-            item.import_is_dependency_module = is_dep_module;
+            item.import_is_dependency_module = is_dependency_module;
             item.import_alias = alias_span;
             match target.alias_count < aliases.length {
                 true -> {
                     aliases[target.alias_count] = |rendering|::AliasSpan {
                         start: alias_span.start,
                         len: alias_span.len,
-                        is_dependency_import: is_dep_module
+                        is_dependency_import: is_dependency_module
                     };
                     target.alias_count = target.alias_count + 1u64;
                 },
@@ -1328,7 +1343,7 @@ machine translate_roots_loop(
 ) -> bool8
     requires root_index <= parsed.roots.count
     requires parsed.roots.count <= parsed.roots.items.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by parsed.roots.count - root_index
 {
     let outcome: bool8 = match root_index < parsed.roots.count {
@@ -1363,7 +1378,7 @@ machine translate_roots_loop(
                 _ -> |projection|::empty_item()
             };
             let item_slot: u64 = target.item_count;
-            match target.overflowed || item_slot >= MAX_TRANSLATED_SLOTS || !|db|::ensure_len_zeroed_in_place::<|projection|::RootItem>(
+            match target.overflowed || item_slot >= MAX_TRANSLATED_SLOTS || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|projection|::RootItem>(
                     @mutable target.items,
                     item_slot + 1u64
                 ) {
@@ -1372,7 +1387,7 @@ machine translate_roots_loop(
                     false
                 },
                 false -> {
-                    let item_rows: @mutable [|projection|::RootItem] = |db|::as_mut_slice::<|projection|::RootItem>(@mutable target.items);
+                    let item_rows: @mutable [|projection|::RootItem] = |dynamic_buffer|::as_mut_slice::<|projection|::RootItem>(@mutable target.items);
                     match item_slot < item_rows.length {
                         false -> {
                             target.overflowed = true;
@@ -1395,30 +1410,30 @@ machine project_with_growing_rows(
     pool: @[u8],
     target: @mutable TranslatedBuild,
     item_count: u64,
-    expr_count: u64,
+    expression_count: u64,
     attempts: u64
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by attempts
 {
-    let outcome: u8 = match attempts == 0u64 || item_count > target.items.length || expr_count > target.exprs.length {
+    let outcome: u8 = match attempts == 0u64 || item_count > target.items.length || expression_count > target.exprs.length {
         true -> |projection|::ERR_CAPACITY_EXCEEDED,
         false -> {
             let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
                 pool,
-                |db|::as_slice::<|projection|::RootItem>(@target.items),
+                |dynamic_buffer|::as_slice::<|projection|::RootItem>(@target.items),
                 item_count,
-                |db|::as_slice::<|projection|::ExprNode>(@target.exprs),
-                expr_count,
-                |db|::as_slice::<|projection|::StructFieldNode>(@target.fields),
-                |db|::as_slice::<u64>(@target.args),
-                |db|::as_slice::<|projection|::StmtNode>(@target.stmts),
-                |db|::as_mut_slice::<|projection|::DependencyRow>(@mutable target.raw_rows),
-                |db|::as_mut_slice::<u64>(@mutable target.accepted_sources),
-                |db|::as_mut_slice::<u64>(@mutable target.accepted_sels),
-                |db|::as_mut_slice::<u64>(@mutable target.accepted_calls),
-                |db|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.staged_rows),
-                |db|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.projected_rows)
+                |dynamic_buffer|::as_slice::<|projection|::ExprNode>(@target.exprs),
+                expression_count,
+                |dynamic_buffer|::as_slice::<|projection|::StructFieldNode>(@target.fields),
+                |dynamic_buffer|::as_slice::<u64>(@target.args),
+                |dynamic_buffer|::as_slice::<|projection|::StmtNode>(@target.stmts),
+                |dynamic_buffer|::as_mut_slice::<|projection|::DependencyRow>(@mutable target.raw_rows),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable target.accepted_sources),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable target.accepted_sels),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable target.accepted_calls),
+                |dynamic_buffer|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.staged_rows),
+                |dynamic_buffer|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.projected_rows)
             );
             match summary.err == |projection|::ERR_CAPACITY_EXCEEDED {
                 false -> {
@@ -1426,27 +1441,27 @@ machine project_with_growing_rows(
                     summary.err
                 },
                 true -> {
-                    let cur_rows: u64 = target.raw_rows.length;
-                    let cur_calls: u64 = target.accepted_calls.length;
-                    let next_rows: u64 = match cur_rows >= INITIAL_DEP_ROWS_CAP && cur_rows <= 65536u64 {
-                        true -> cur_rows + cur_rows,
+                    let current_rows: u64 = target.raw_rows.length;
+                    let current_calls: u64 = target.accepted_calls.length;
+                    let next_rows: u64 = match current_rows >= INITIAL_DEP_ROWS_CAP && current_rows <= 65536u64 {
+                        true -> current_rows + current_rows,
                         false -> INITIAL_DEP_ROWS_CAP
                     };
-                    let next_calls: u64 = match cur_calls >= INITIAL_ACCEPTED_CALLS_CAP && cur_calls <= 196608u64 {
-                        true -> cur_calls + cur_calls,
+                    let next_calls: u64 = match current_calls >= INITIAL_ACCEPTED_CALLS_CAP && current_calls <= 196608u64 {
+                        true -> current_calls + current_calls,
                         false -> INITIAL_ACCEPTED_CALLS_CAP
                     };
-                    match next_rows > cur_rows && next_calls > cur_calls && |db|::resize_zeroed_in_place::<|projection|::DependencyRow>(
+                    match next_rows > current_rows && next_calls > current_calls && |dynamic_buffer|::resize_zeroed_in_place::<|projection|::DependencyRow>(
                             @mutable target.raw_rows,
                             next_rows
-                        ) && |db|::resize_zeroed_in_place::<u64>(@mutable target.accepted_sources, next_rows) && |db|::resize_zeroed_in_place::<u64>(
+                        ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable target.accepted_sources, next_rows) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
                             @mutable target.accepted_sels,
                             next_rows
-                        ) && |db|::resize_zeroed_in_place::<u64>(@mutable target.accepted_calls, next_calls) && |db|::resize_zeroed_in_place::<|projection|::ProjectedRow>(
+                        ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable target.accepted_calls, next_calls) && |dynamic_buffer|::resize_zeroed_in_place::<|projection|::ProjectedRow>(
                             @mutable target.staged_rows,
                             next_rows
-                        ) && |db|::resize_zeroed_in_place::<|projection|::ProjectedRow>(@mutable target.projected_rows, next_rows) {
-                        true -> project_with_growing_rows(pool, target, item_count, expr_count, attempts - 1u64),
+                        ) && |dynamic_buffer|::resize_zeroed_in_place::<|projection|::ProjectedRow>(@mutable target.projected_rows, next_rows) {
+                        true -> project_with_growing_rows(pool, target, item_count, expression_count, attempts - 1u64),
                         false -> |projection|::ERR_CAPACITY_EXCEEDED
                     }
                 }
@@ -1466,21 +1481,23 @@ machine parse_and_project(
     aliases: @mutable [|rendering|::AliasSpan],
     pool: @mutable [u8]
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     reset_translated(target);
     let outcome: u8 = match |syntax|::parse_text(source, parsed) {
         |syntax|::ParseResult::Complete -> {
-            let expr_count: u64 = parsed.roots.tables.expressions.count;
-            match parsed.roots.count <= parsed.roots.items.length && expr_count <= parsed.roots.tables.expressions.nodes.length && expr_count <= parsed.roots.tables.expressions.spans.length
-                    && expr_count <= MAX_TRANSLATED_SLOTS && |db|::ensure_len_zeroed_in_place::<|projection|::ExprNode>(@mutable target.exprs, expr_count)
-                    && |db|::ensure_len_zeroed_in_place::<|views|::FieldSpan>(@mutable target.expr_source_spans, expr_count) {
+            let expression_count: u64 = parsed.roots.tables.expressions.count;
+            match parsed.roots.count <= parsed.roots.items.length && expression_count <= parsed.roots.tables.expressions.nodes.length && expression_count <= parsed.roots.tables.expressions.spans.length
+                    && expression_count <= MAX_TRANSLATED_SLOTS && |dynamic_buffer|::ensure_len_zeroed_in_place::<|projection|::ExprNode>(
+                    @mutable target.exprs,
+                    expression_count
+                ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|views|::FieldSpan>(@mutable target.expr_source_spans, expression_count) {
                 false -> |projection|::ERR_CAPACITY_EXCEEDED,
                 true -> {
-                    target.expr_count = expr_count;
-                    let exprs_ok: bool8 = translate_all_exprs_loop(source, parsed, target, pool, expr_count, 0u64);
-                    let roots_ok: bool8 = match exprs_ok {
+                    target.expr_count = expression_count;
+                    let expressions_ok: bool8 = translate_all_exprs_loop(source, parsed, target, pool, expression_count, 0u64);
+                    let roots_ok: bool8 = match expressions_ok {
                         true -> translate_roots_loop(source, parsed, target, aliases, pool, 0u64),
                         false -> false
                     };
@@ -1493,11 +1510,11 @@ machine parse_and_project(
                                 true -> {
                                     let entry: |projection|::BuildEntryProjection = |projection|::project_build_entry_syntax(
                                         @pool[..],
-                                        |db|::as_slice::<|projection|::RootItem>(@target.items),
+                                        |dynamic_buffer|::as_slice::<|projection|::RootItem>(@target.items),
                                         item_count
                                     );
                                     target.receiver_span = entry.receiver_name;
-                                    project_with_growing_rows(@pool[..], target, item_count, expr_count, 8u64)
+                                    project_with_growing_rows(@pool[..], target, item_count, expression_count, 8u64)
                                 }
                             }
                         }
@@ -1540,27 +1557,27 @@ machine find_revision_field_span_loop(
     translated: @TranslatedBuild,
     pool: @[u8],
     field_start: u64,
-    field_len: u64,
+    field_length: u64,
     field_offset: u64
 ) -> SpanLookup
     requires field_start <= translated.fields.length
-    requires field_len <= translated.fields.length - field_start
-    requires field_offset <= field_len
-    terminates by field_len - field_offset
+    requires field_length <= translated.fields.length - field_start
+    requires field_offset <= field_length
+    terminates by field_length - field_offset
 {
-    let outcome: SpanLookup = match field_offset < field_len {
+    let outcome: SpanLookup = match field_offset < field_length {
         false -> SpanLookup {
                 found: false,
                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
             },
         true -> {
-            let fields_view: @[|projection|::StructFieldNode] = |db|::as_slice::<|projection|::StructFieldNode>(@translated.fields);
-            let spans_view: @[|views|::FieldSpan] = |db|::as_slice::<|views|::FieldSpan>(@translated.expr_source_spans);
+            let fields_view: @[|projection|::StructFieldNode] = |dynamic_buffer|::as_slice::<|projection|::StructFieldNode>(@translated.fields);
+            let spans_view: @[|views|::FieldSpan] = |dynamic_buffer|::as_slice::<|views|::FieldSpan>(@translated.expr_source_spans);
             let field: |projection|::StructFieldNode = fields_view[field_start + field_offset];
             let is_rev: bool8 = |projection|::span_eq_lit(pool, field.name, "revision");
             match is_rev && field.value_expr < translated.expr_count && field.value_expr < spans_view.length {
                 true -> SpanLookup { found: true, span: spans_view[field.value_expr] },
-                false -> find_revision_field_span_loop(translated, pool, field_start, field_len, field_offset + 1u64)
+                false -> find_revision_field_span_loop(translated, pool, field_start, field_length, field_offset + 1u64)
             }
         }
     };
@@ -1584,20 +1601,20 @@ machine find_matched_git_revision_span(
                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
             },
         true -> {
-            let proj_view: @[|projection|::ProjectedRow] = |db|::as_slice::<|projection|::ProjectedRow>(@translated.projected_rows);
-            let exprs_view: @[|projection|::ExprNode] = |db|::as_slice::<|projection|::ExprNode>(@translated.exprs);
+            let proj_view: @[|projection|::ProjectedRow] = |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@translated.projected_rows);
+            let expressions_view: @[|projection|::ExprNode] = |dynamic_buffer|::as_slice::<|projection|::ExprNode>(@translated.exprs);
             let row: |projection|::ProjectedRow = proj_view[row_index];
             match |edit|::projected_row_matches_request(pool, @row, request_bytes, accepted) {
                 false -> find_matched_git_revision_span(translated, pool, request_bytes, accepted, row_index + 1u64),
                 true -> {
-                    let src_expr: u64 = row.source_expr;
-                    match src_expr < translated.expr_count && src_expr < exprs_view.length {
+                    let source_expression: u64 = row.source_expr;
+                    match source_expression < translated.expr_count && source_expression < expressions_view.length {
                         false -> SpanLookup {
                                 found: false,
                                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
                             },
                         true -> {
-                            let expression: |projection|::ExprNode = exprs_view[src_expr];
+                            let expression: |projection|::ExprNode = expressions_view[source_expression];
                             match expression.kind == |projection|::EXPR_STRUCT && expression.field_start <= translated.fields.length && expression.field_len <= translated.fields.length - expression.field_start {
                                 true -> find_revision_field_span_loop(translated, pool, expression.field_start, expression.field_len, 0u64),
                                 false -> SpanLookup {
@@ -1650,11 +1667,11 @@ machine plan_install_in_workspace(
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
     work: @mutable EditWorkspace,
-    bufs: @mutable EditBuffers,
+    buffers: @mutable EditBuffers,
     pools: @mutable EditPoolBuffers,
     parsed: @mutable |syntax|::ParsedText,
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8]
 ) -> BuildEditResult
     crashes? Trap
 {
@@ -1662,7 +1679,7 @@ machine plan_install_in_workspace(
         true -> BuildEditResult::Unavailable,
         false -> {
             let needs_head_default: bool8 = request.source_kind == |rendering|::SRC_GIT && request.revision.length == 0u64;
-            mutable normalized_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
+            mutable normalized_request: |edit|::DependencyRequest = |edit|::DependencyRequest {
                 source_kind: request.source_kind,
                 has_alias: request.has_alias,
                 alias: request.alias,
@@ -1671,7 +1688,7 @@ machine plan_install_in_workspace(
                 selection_kind: request.selection_kind,
                 selection_package: request.selection_package
             };
-            let edges_pool_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.edges_pool);
+            let mutable_edges_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.edges_pool);
             let norm_ok: bool8 = match !needs_head_default {
                 true -> true,
                 false -> {
@@ -1679,20 +1696,20 @@ machine plan_install_in_workspace(
                     let primary_bytes: @[u8] = slice_arg(request_bytes, request.primary);
                     let selection_bytes: @[u8] = slice_arg(request_bytes, request.selection_package);
                     let revision_bytes: @[u8] = "HEAD";
-                    match alias_bytes.length <= 2048u64 && primary_bytes.length <= 4096u64 && selection_bytes.length <= 2048u64 && alias_bytes.length + primary_bytes.length + selection_bytes.length + revision_bytes.length <= edges_pool_mut.length {
+                    match alias_bytes.length <= 2048u64 && primary_bytes.length <= 4096u64 && selection_bytes.length <= 2048u64 && alias_bytes.length + primary_bytes.length + selection_bytes.length + revision_bytes.length <= mutable_edges_pool.length {
                         false -> false,
                         true -> {
-                            let alias_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, 0u64, alias_bytes);
+                            let alias_span: |views|::FieldSpan = append_to_edges_pool(mutable_edges_pool, 0u64, alias_bytes);
                             let primary_offset: u64 = alias_bytes.length;
-                            let primary_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, primary_offset, primary_bytes);
+                            let primary_span: |views|::FieldSpan = append_to_edges_pool(mutable_edges_pool, primary_offset, primary_bytes);
                             let revision_offset: u64 = primary_offset + primary_bytes.length;
-                            let revision_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, revision_offset, revision_bytes);
+                            let revision_span: |views|::FieldSpan = append_to_edges_pool(mutable_edges_pool, revision_offset, revision_bytes);
                             let selection_offset: u64 = revision_offset + revision_bytes.length;
-                            let selection_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, selection_offset, selection_bytes);
-                            normalized_req.alias = alias_span;
-                            normalized_req.primary = primary_span;
-                            normalized_req.revision = revision_span;
-                            normalized_req.selection_package = selection_span;
+                            let selection_span: |views|::FieldSpan = append_to_edges_pool(mutable_edges_pool, selection_offset, selection_bytes);
+                            normalized_request.alias = alias_span;
+                            normalized_request.primary = primary_span;
+                            normalized_request.revision = revision_span;
+                            normalized_request.selection_package = selection_span;
                             true
                         }
                     }
@@ -1705,30 +1722,30 @@ machine plan_install_in_workspace(
                         true ->
                             finish_plan_install(
                                 source,
-                                |db|::as_slice::<u8>(@bufs.edges_pool),
-                                @normalized_req,
+                                |dynamic_buffer|::as_slice::<u8>(@buffers.edges_pool),
+                                @normalized_request,
                                 work,
                                 pools,
                                 parsed,
-                                |db|::as_mut_slice::<u8>(@mutable bufs.statement_scratch),
-                                |db|::as_mut_slice::<u8>(@mutable bufs.inserted_scratch),
-                                |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf),
-                                manual_proposal_out,
-                                replacement_out
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.statement_scratch),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.inserted_scratch),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.replacement_buf),
+                                manual_proposal_output,
+                                replacement_output
                             ),
                         false ->
                             finish_plan_install(
                                 source,
                                 request_bytes,
-                                @normalized_req,
+                                @normalized_request,
                                 work,
                                 pools,
                                 parsed,
-                                |db|::as_mut_slice::<u8>(@mutable bufs.statement_scratch),
-                                |db|::as_mut_slice::<u8>(@mutable bufs.inserted_scratch),
-                                |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf),
-                                manual_proposal_out,
-                                replacement_out
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.statement_scratch),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.inserted_scratch),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.replacement_buf),
+                                manual_proposal_output,
+                                replacement_output
                             )
                     }
             }
@@ -1739,28 +1756,28 @@ machine plan_install_in_workspace(
 
 machine finish_plan_install(
     source: @[u8],
-    effective_req_bytes: @[u8],
-    normalized_req: @|edit|::DependencyRequest,
+    effective_request_bytes: @[u8],
+    normalized_request: @|edit|::DependencyRequest,
     work: @mutable EditWorkspace,
     pools: @mutable EditPoolBuffers,
     parsed: @mutable |syntax|::ParsedText,
     statement_scratch: @mutable [u8],
     inserted_scratch: @mutable [u8],
-    replacement_mut: @mutable [u8],
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8]
+    mutable_replacement: @mutable [u8],
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8]
 ) -> BuildEditResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let before_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.before_pool);
-    let after_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.after_pool);
-    let before_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases);
-    let after_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases);
-    let proj_err: u8 = parse_and_project(source, parsed, @mutable work.before, before_aliases, before_pool);
+    let before_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pools.before_pool);
+    let after_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pools.after_pool);
+    let before_aliases: @mutable [|rendering|::AliasSpan] = |dynamic_buffer|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases);
+    let after_aliases: @mutable [|rendering|::AliasSpan] = |dynamic_buffer|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases);
+    let projection_error: u8 = parse_and_project(source, parsed, @mutable work.before, before_aliases, before_pool);
     let selected_outcome: BuildEditResult = match {
-        proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
-        proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
+        projection_error == 255u8 -> BuildEditResult::InvalidBuildSyntax,
+        projection_error != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: projection_error },
         _ -> {
             let rstart: u64 = work.before.receiver_span.start;
             let rlen: u64 = work.before.receiver_span.len;
@@ -1772,25 +1789,25 @@ machine finish_plan_install(
                     let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
                         source,
                         @before_pool[..],
-                        |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
+                        |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                         work.before.projected_count,
                         receiver,
                         @before_aliases[0u64..work.before.alias_count],
                         @before_pool[..],
                         layout,
-                        effective_req_bytes,
-                        normalized_req,
+                        effective_request_bytes,
+                        normalized_request,
                         statement_scratch,
                         inserted_scratch,
-                        replacement_mut,
-                        manual_proposal_out
+                        mutable_replacement,
+                        manual_proposal_output
                     );
                     match outcome.status {
                         |edit|::EditPlanStatus::Unchanged -> {
-                            match source.length <= replacement_out.length {
+                            match source.length <= replacement_output.length {
                                 false -> BuildEditResult::Unavailable,
                                 true -> {
-                                    copy_bytes_loop(replacement_out, 0u64, source, 0u64);
+                                    copy_bytes_loop(replacement_output, 0u64, source, 0u64);
                                     BuildEditResult::Ready {
                                         changed: false,
                                         expected_sha256: outcome.expected_sha256,
@@ -1804,32 +1821,32 @@ machine finish_plan_install(
                                 proposal_length: outcome.manual_proposal_length
                             },
                         |edit|::EditPlanStatus::Automatic -> {
-                            match outcome.replacement_length <= replacement_mut.length {
+                            match outcome.replacement_length <= mutable_replacement.length {
                                 false -> BuildEditResult::Unavailable,
                                 true -> {
-                                    let after_err: u8 = parse_and_project(
-                                        @replacement_mut[0u64..outcome.replacement_length],
+                                    let after_error: u8 = parse_and_project(
+                                        @mutable_replacement[0u64..outcome.replacement_length],
                                         parsed,
                                         @mutable work.after,
                                         after_aliases,
                                         after_pool
                                     );
-                                    let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_dependency_addition_roundtrip(
+                                    let roundtrip_ok: bool8 = after_error == |projection|::PROJ_OK && |edit|::verify_dependency_addition_roundtrip(
                                         @before_pool[..],
-                                        |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
+                                        |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                                         work.before.projected_count,
-                                        effective_req_bytes,
-                                        normalized_req,
+                                        effective_request_bytes,
+                                        normalized_request,
                                         @after_pool[..],
-                                        |db|::as_slice::<|projection|::ProjectedRow>(@work.after.projected_rows),
+                                        |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@work.after.projected_rows),
                                         work.after.projected_count
                                     );
                                     match roundtrip_ok {
                                         true -> {
-                                            match outcome.replacement_length <= replacement_out.length {
+                                            match outcome.replacement_length <= replacement_output.length {
                                                 false -> BuildEditResult::Unavailable,
                                                 true -> {
-                                                    copy_bytes_loop(replacement_out, 0u64, @replacement_mut[0u64..outcome.replacement_length], 0u64);
+                                                    copy_bytes_loop(replacement_output, 0u64, @mutable_replacement[0u64..outcome.replacement_length], 0u64);
                                                     BuildEditResult::Ready {
                                                         changed: true,
                                                         expected_sha256: outcome.expected_sha256,
@@ -1860,47 +1877,47 @@ machine finish_plan_install(
 
 machine apply_root_git_edges_loop(
     work: @mutable EditWorkspace,
-    bufs: @mutable EditBuffers,
+    buffers: @mutable EditBuffers,
     pools: @mutable EditPoolBuffers,
     parsed: @mutable |syntax|::ParsedText,
     edge_count: u64,
     edge_index: u64,
-    current_source_len: u64,
+    current_source_length: u64,
     any_changed: bool8,
     initial_sha256: [u8; 32],
     next_revision: @[u8],
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8]
 ) -> BuildEditResult
     requires edge_index <= edge_count
-    requires current_source_len <= MAX_EDIT_SOURCE_BYTES
+    requires current_source_length <= MAX_EDIT_SOURCE_BYTES
     terminates by edge_count - edge_index
     crashes? Trap
 {
-    let working_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.working_source);
-    let replacement_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf);
-    let edges_pool_slice: @[u8] = |db|::as_slice::<u8>(@bufs.edges_pool);
-    let edges_slice: @[|accepted_graph|::RootGitEdge] = |db|::as_slice::<|accepted_graph|::RootGitEdge>(@pools.edges);
-    let selected_outcome: BuildEditResult = match current_source_len <= working_slice.length && edge_count <= edges_slice.length {
+    let working_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.working_source);
+    let replacement_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.replacement_buf);
+    let edges_pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.edges_pool);
+    let edges_slice: @[|accepted_graph|::RootGitEdge] = |dynamic_buffer|::as_slice::<|accepted_graph|::RootGitEdge>(@pools.edges);
+    let selected_outcome: BuildEditResult = match current_source_length <= working_slice.length && edge_count <= edges_slice.length {
         false -> BuildEditResult::Unavailable,
         true -> {
             match edge_index < edge_count {
                 false -> {
-                    match current_source_len <= replacement_out.length {
+                    match current_source_length <= replacement_output.length {
                         false -> BuildEditResult::Unavailable,
                         true -> {
-                            copy_bytes_loop(replacement_out, 0u64, @working_slice[0u64..current_source_len], 0u64);
+                            copy_bytes_loop(replacement_output, 0u64, @working_slice[0u64..current_source_length], 0u64);
                             BuildEditResult::Ready {
                                 changed: any_changed,
                                 expected_sha256: initial_sha256,
-                                replacement_length: current_source_len
+                                replacement_length: current_source_length
                             }
                         }
                     }
                 },
                 true -> {
                     let edge: |accepted_graph|::RootGitEdge = edges_slice[edge_index];
-                    let accepted_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
+                    let accepted_request: |edit|::DependencyRequest = |edit|::DependencyRequest {
                         source_kind: |rendering|::SRC_GIT,
                         has_alias: edge.has_alias,
                         alias: edge.alias,
@@ -1912,51 +1929,57 @@ machine apply_root_git_edges_loop(
                         },
                         selection_package: edge.selection_package
                     };
-                    let before_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.before_pool);
-                    let after_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.after_pool);
-                    let proj_err: u8 = parse_and_project(
-                        @working_slice[0u64..current_source_len],
+                    let before_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pools.before_pool);
+                    let after_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pools.after_pool);
+                    let projection_error: u8 = parse_and_project(
+                        @working_slice[0u64..current_source_length],
                         parsed,
                         @mutable work.before,
-                        |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases),
+                        |dynamic_buffer|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases),
                         before_pool
                     );
                     match {
-                        proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
-                        proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
+                        projection_error == 255u8 -> BuildEditResult::InvalidBuildSyntax,
+                        projection_error != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: projection_error },
                         work.before.projected_count > work.before.projected_rows.length -> BuildEditResult::Unavailable,
                         _ -> {
-                            let rev_lookup: SpanLookup = find_matched_git_revision_span(@work.before, @before_pool[..], edges_pool_slice, @accepted_req, 0u64);
-                            let outcome: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
-                                @working_slice[0u64..current_source_len],
+                            let rev_lookup: SpanLookup = find_matched_git_revision_span(
+                                @work.before,
                                 @before_pool[..],
-                                |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
+                                edges_pool_slice,
+                                @accepted_request,
+                                0u64
+                            );
+                            let outcome: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+                                @working_slice[0u64..current_source_length],
+                                @before_pool[..],
+                                |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                                 work.before.projected_count,
                                 edge.purpose_is_product,
                                 edges_pool_slice,
-                                @accepted_req,
+                                @accepted_request,
                                 next_revision,
                                 rev_lookup.found,
                                 rev_lookup.span,
                                 replacement_slice,
-                                |db|::as_mut_slice::<u8>(@mutable bufs.manual_current_buf),
-                                manual_proposal_out
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.manual_current_buf),
+                                manual_proposal_output
                             );
                             match outcome.status {
                                 |edit|::EditPlanStatus::Unchanged ->
                                     apply_root_git_edges_loop(
                                         work,
-                                        bufs,
+                                        buffers,
                                         pools,
                                         parsed,
                                         edge_count,
                                         edge_index + 1u64,
-                                        current_source_len,
+                                        current_source_length,
                                         any_changed,
                                         initial_sha256,
                                         next_revision,
-                                        manual_proposal_out,
-                                        replacement_out
+                                        manual_proposal_output,
+                                        replacement_output
                                     ),
                                 |edit|::EditPlanStatus::Manual { reason } ->
                                     BuildEditResult::Manual {
@@ -1969,23 +1992,23 @@ machine apply_root_git_edges_loop(
                                             && outcome.replacement_length <= MAX_EDIT_SOURCE_BYTES {
                                         false -> BuildEditResult::Unavailable,
                                         true -> {
-                                            let after_err: u8 = parse_and_project(
+                                            let after_error: u8 = parse_and_project(
                                                 @replacement_slice[0u64..outcome.replacement_length],
                                                 parsed,
                                                 @mutable work.after,
-                                                |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases),
+                                                |dynamic_buffer|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases),
                                                 after_pool
                                             );
-                                            let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_git_revision_roundtrip(
+                                            let roundtrip_ok: bool8 = after_error == |projection|::PROJ_OK && |edit|::verify_git_revision_roundtrip(
                                                 @before_pool[..],
-                                                |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
+                                                |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                                                 work.before.projected_count,
                                                 outcome.matched_row_index,
                                                 edges_pool_slice,
-                                                @accepted_req,
+                                                @accepted_request,
                                                 next_revision,
                                                 @after_pool[..],
-                                                |db|::as_slice::<|projection|::ProjectedRow>(@work.after.projected_rows),
+                                                |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@work.after.projected_rows),
                                                 work.after.projected_count
                                             );
                                             match !roundtrip_ok {
@@ -1998,7 +2021,7 @@ machine apply_root_git_edges_loop(
                                                     copy_bytes_loop(working_slice, 0u64, @replacement_slice[0u64..outcome.replacement_length], 0u64);
                                                     apply_root_git_edges_loop(
                                                         work,
-                                                        bufs,
+                                                        buffers,
                                                         pools,
                                                         parsed,
                                                         edge_count,
@@ -2007,8 +2030,8 @@ machine apply_root_git_edges_loop(
                                                         true,
                                                         initial_sha256,
                                                         next_revision,
-                                                        manual_proposal_out,
-                                                        replacement_out
+                                                        manual_proposal_output,
+                                                        replacement_output
                                                     )
                                                 }
                                             }
@@ -2034,16 +2057,16 @@ machine plan_update_revision_in_workspace(
     argument_bytes: @[u8],
     next_revision: @[u8],
     work: @mutable EditWorkspace,
-    bufs: @mutable EditBuffers,
+    buffers: @mutable EditBuffers,
     pools: @mutable EditPoolBuffers,
     parsed: @mutable |syntax|::ParsedText,
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8]
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8]
 ) -> BuildEditResult
     crashes? Trap
 {
-    let working_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.working_source);
-    let edges_pool_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.edges_pool);
+    let working_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.working_source);
+    let edges_pool_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.edges_pool);
     let outcome: BuildEditResult = match source.length > working_slice.length || source.length > MAX_EDIT_SOURCE_BYTES {
         true -> BuildEditResult::Unavailable,
         false -> {
@@ -2052,20 +2075,20 @@ machine plan_update_revision_in_workspace(
                 selection_span,
                 argument_bytes,
                 edges_pool_slice,
-                |db|::as_mut_slice::<|accepted_graph|::RootGitEdge>(@mutable pools.edges)
+                |dynamic_buffer|::as_mut_slice::<|accepted_graph|::RootGitEdge>(@mutable pools.edges)
             );
             match {
                 extracted.capacity_exceeded -> BuildEditResult::Unavailable,
                 extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection -> BuildEditResult::RevisionNeedsOneSelection,
                 extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency -> BuildEditResult::RevisionNeedsRootGitDependency,
-                !(extracted.status in |accepted_graph|::UpdateSelectionStatus::Selected) || extracted.edge_count == 0u64 || extracted.edge_count > |db|::len::<|accepted_graph|::RootGitEdge>(@pools.edges) ->
+                !(extracted.status in |accepted_graph|::UpdateSelectionStatus::Selected) || extracted.edge_count == 0u64 || extracted.edge_count > |dynamic_buffer|::len::<|accepted_graph|::RootGitEdge>(@pools.edges) ->
                     BuildEditResult::InvalidAcceptedGraph,
                 _ -> {
                     let initial_digest: [u8; 32] = |rendering|::source_digest(source);
                     copy_bytes_loop(working_slice, 0u64, source, 0u64);
                     apply_root_git_edges_loop(
                         work,
-                        bufs,
+                        buffers,
                         pools,
                         parsed,
                         extracted.edge_count,
@@ -2074,8 +2097,8 @@ machine plan_update_revision_in_workspace(
                         false,
                         initial_digest,
                         next_revision,
-                        manual_proposal_out,
-                        replacement_out
+                        manual_proposal_output,
+                        replacement_output
                     )
                 }
             }
@@ -2088,13 +2111,13 @@ machine run_install_with_bufs(
     source: @[u8],
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8],
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8],
     work: @mutable EditWorkspace,
-    bufs: @mutable EditBuffers,
+    buffers: @mutable EditBuffers,
     parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let selected_outcome: BuildEditResult = match allocate_edit_pool_buffers() {
@@ -2106,11 +2129,11 @@ machine run_install_with_bufs(
                 request_bytes,
                 request,
                 work,
-                bufs,
+                buffers,
                 @mutable pools,
                 parsed,
-                manual_proposal_out,
-                replacement_out
+                manual_proposal_output,
+                replacement_output
             );
             release_edit_pool_buffers(move pools);
             outcome
@@ -2125,13 +2148,13 @@ machine run_update_revision_with_bufs(
     selection_span: |views|::FieldSpan,
     argument_bytes: @[u8],
     next_revision: @[u8],
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8],
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8],
     work: @mutable EditWorkspace,
-    bufs: @mutable EditBuffers,
+    buffers: @mutable EditBuffers,
     parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let selected_outcome: BuildEditResult = match allocate_edit_pool_buffers() {
@@ -2145,11 +2168,11 @@ machine run_update_revision_with_bufs(
                 argument_bytes,
                 next_revision,
                 work,
-                bufs,
+                buffers,
                 @mutable pools,
                 parsed,
-                manual_proposal_out,
-                replacement_out
+                manual_proposal_output,
+                replacement_output
             );
             release_edit_pool_buffers(move pools);
             outcome
@@ -2162,12 +2185,12 @@ machine run_install_in_workspace(
     source: @[u8],
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8],
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8],
     work: @mutable EditWorkspace,
     parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: BuildEditResult = match allocate_edit_buffers() {
@@ -2178,8 +2201,8 @@ machine run_install_in_workspace(
                 source,
                 request_bytes,
                 request,
-                manual_proposal_out,
-                replacement_out,
+                manual_proposal_output,
+                replacement_output,
                 work,
                 @mutable bufs,
                 parsed
@@ -2197,12 +2220,12 @@ machine run_update_revision_in_workspace(
     selection_span: |views|::FieldSpan,
     argument_bytes: @[u8],
     next_revision: @[u8],
-    manual_proposal_out: @mutable [u8],
-    replacement_out: @mutable [u8],
+    manual_proposal_output: @mutable [u8],
+    replacement_output: @mutable [u8],
     work: @mutable EditWorkspace,
     parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: BuildEditResult = match allocate_edit_buffers() {
@@ -2215,8 +2238,8 @@ machine run_update_revision_in_workspace(
                 selection_span,
                 argument_bytes,
                 next_revision,
-                manual_proposal_out,
-                replacement_out,
+                manual_proposal_output,
+                replacement_output,
                 work,
                 @mutable bufs,
                 parsed
@@ -2235,7 +2258,7 @@ public machine plan_install_build_edit(
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -2278,7 +2301,7 @@ public machine plan_update_revision_build_edit(
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {

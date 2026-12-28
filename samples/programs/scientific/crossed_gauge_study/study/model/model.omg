@@ -73,11 +73,11 @@ public machine analyze(
         let part: i32 in |numeric_policy|::Wrapping = left + right - count - depth;
         let operator_effect: i32 in |numeric_policy|::Wrapping = left + count - right - depth;
         let interaction: i32 in |numeric_policy|::Wrapping = left - right - count + depth;
-        let e0: i32 in |numeric_policy|::Wrapping = study.values[0] - study.values[1];
-        let e1: i32 in |numeric_policy|::Wrapping = study.values[2] - study.values[3];
-        let e2: i32 in |numeric_policy|::Wrapping = study.values[4] - study.values[5];
-        let e3: i32 in |numeric_policy|::Wrapping = study.values[6] - study.values[7];
-        let error: i32 in |numeric_policy|::Wrapping = e0 * e0 + e1 * e1 + e2 * e2 + e3 * e3;
+        let first_pair_difference: i32 in |numeric_policy|::Wrapping = study.values[0] - study.values[1];
+        let second_pair_difference: i32 in |numeric_policy|::Wrapping = study.values[2] - study.values[3];
+        let third_pair_difference: i32 in |numeric_policy|::Wrapping = study.values[4] - study.values[5];
+        let fourth_pair_difference: i32 in |numeric_policy|::Wrapping = study.values[6] - study.values[7];
+        let error: i32 in |numeric_policy|::Wrapping = first_pair_difference * first_pair_difference + second_pair_difference * second_pair_difference + third_pair_difference * third_pair_difference + fourth_pair_difference * fourth_pair_difference;
         study.part = 4 * part * part;
         study.operator_effect = 4 * operator_effect * operator_effect;
         study.interaction = 4 * interaction * interaction;

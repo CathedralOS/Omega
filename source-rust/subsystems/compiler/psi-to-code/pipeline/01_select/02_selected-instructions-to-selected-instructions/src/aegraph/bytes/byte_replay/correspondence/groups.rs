@@ -118,10 +118,10 @@ fn condition(kind: &str) -> Option<&'static str> {
 }
 
 impl Terms {
-    fn operation(&mut self, target: Target, kind: &str, args: &[Word]) -> Check<(Word, u32)> {
+    fn operation(&mut self, target: Target, kind: &str, arguments: &[Word]) -> Check<(Word, u32)> {
         use Word::Bits;
         let unsupported = Invalid("operation outside shared literal proof");
-        match (kind, args) {
+        match (kind, arguments) {
             ("CopyI64", [source]) => Ok((*source, target.copy())),
             ("ZeroExtendU8" | "ZeroExtendU16", [source]) => {
                 let width = if kind == "ZeroExtendU8" { 8 } else { 16 };
@@ -203,12 +203,12 @@ impl Terms {
     ) -> Check<State> {
         let mut state = inputs.clone();
         for (instruction, record) in instructions.iter().zip(text.split_terminator(';')) {
-            let args = instruction
+            let arguments = instruction
                 .reads
                 .iter()
                 .map(|&source| lookup(&state, source))
                 .collect::<Check<Vec<_>>>()?;
-            let (word, price) = self.operation(target, instruction.kind, &args)?;
+            let (word, price) = self.operation(target, instruction.kind, &arguments)?;
             let clobbers = if target.x86 && instruction.kind.starts_with("ExactSubtractI64{") {
                 "[RegisterUnitId(160)]"
             } else {

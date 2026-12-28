@@ -73,7 +73,7 @@ public machine enforce_executed_service_exclusions(
     scratch: @mutable [|exclusions|::PublishedBehaviorExclusionSpan]
 ) -> |exclusions|::BehaviorExclusionCheckResult {
     let recorded: @[|paths|::PathSpan] = |tickets|::service_exclusion_paths_slice(buffers);
-    let pool_len: u64 = host.service_bytes;
+    let pool_length: u64 = host.service_bytes;
     let outcome: |exclusions|::BehaviorExclusionCheckResult = match {
         !host.returned || host.active ->
             |exclusions|::BehaviorExclusionCheckResult {
@@ -82,7 +82,7 @@ public machine enforce_executed_service_exclusions(
                 evidence_index: 0u64,
                 source_site_id: 0u32
             },
-        host.service_exclusions != recorded.length || pool_len > host.service_paths.length ->
+        host.service_exclusions != recorded.length || pool_length > host.service_paths.length ->
             |exclusions|::BehaviorExclusionCheckResult {
                 status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
                 exclusion_index: 0u64,
@@ -97,7 +97,7 @@ public machine enforce_executed_service_exclusions(
                 source_site_id: 0u32
             },
         _ -> {
-            let pool: @[u8] = @host.service_paths[..pool_len];
+            let pool: @[u8] = @host.service_paths[..pool_length];
             match build_service_exclusions(pool, recorded, scratch, 0u64) {
                 false ->
                     |exclusions|::BehaviorExclusionCheckResult {

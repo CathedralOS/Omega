@@ -79,8 +79,8 @@ machine access_covers(
     requested: u64
 ) -> bool8 {
     let valid_source: bool8 = source_access >= ACCESS_OWNED && source_access <= ACCESS_WRITE_ONLY;
-    let valid_req: bool8 = requested >= ACCESS_OWNED && requested <= ACCESS_WRITE_ONLY;
-    let outcome: bool8 = match (!valid_source || !valid_req) {
+    let valid_request: bool8 = requested >= ACCESS_OWNED && requested <= ACCESS_WRITE_ONLY;
+    let outcome: bool8 = match (!valid_source || !valid_request) {
         true -> false,
         false -> {
             match (source_access == requested) {

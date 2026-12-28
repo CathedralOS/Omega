@@ -33,14 +33,14 @@ use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
 use arguments/target.omg as target_option;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/process/process_exit.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/module_observation_profile.omg as mobs;
-use {psi_artifact_codec}/inspection/module_psi_report.omg as mrep;
+use {psi_artifact_codec}/inspection/module_psi_report.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acatalog;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_cat;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -50,12 +50,12 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_publication_records}/published_entry.omg as publication;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fshost;
-use {system}/console/stderr.omg as err;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/console/stderr.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/virtual_memory/virtual_memory.omg;
 use commands/inspect/inspection_error.omg;
 
 const REPORT_BUF_INITIAL_BYTES: u64 = 8388608u64;
@@ -76,13 +76,13 @@ public data InspectScratch {
 }
 
 data InspectCatalogBuffers [linear] {
-    structural_types: |db|::DynamicBuffer<|structural|::StructuralRow>;
-    boundary_machines: |db|::DynamicBuffer<|acatalog|::BoundaryMachineRow>;
-    calling_abi_signatures: |db|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>;
-    callable_descriptors: |db|::DynamicBuffer<|callable_cat|::MachineDescriptorRow>;
-    boundary_envelopes: |db|::DynamicBuffer<|callable_cat|::OptionalEnvelopeRow>;
-    machines: |db|::DynamicBuffer<|catalog|::MachineEntryRow>;
-    native_layouts: |db|::DynamicBuffer<|layouts|::NativeLayoutRecordRow>;
+    structural_types: |dynamic_buffer|::DynamicBuffer<|structural|::StructuralRow>;
+    boundary_machines: |dynamic_buffer|::DynamicBuffer<|acatalog|::BoundaryMachineRow>;
+    calling_abi_signatures: |dynamic_buffer|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>;
+    callable_descriptors: |dynamic_buffer|::DynamicBuffer<|callable_cat|::MachineDescriptorRow>;
+    boundary_envelopes: |dynamic_buffer|::DynamicBuffer<|callable_cat|::OptionalEnvelopeRow>;
+    machines: |dynamic_buffer|::DynamicBuffer<|catalog|::MachineEntryRow>;
+    native_layouts: |dynamic_buffer|::DynamicBuffer<|layouts|::NativeLayoutRecordRow>;
 }
 
 data InspectCatalogOutcome {
@@ -91,49 +91,49 @@ data InspectCatalogOutcome {
 }
 
 machine allocate_inspect_catalog_buffers_tail(
-    st_buf: |db|::DynamicBuffer<|structural|::StructuralRow>,
-    bm_buf: |db|::DynamicBuffer<|acatalog|::BoundaryMachineRow>,
-    abi_buf: |db|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>,
-    desc_buf: |db|::DynamicBuffer<|callable_cat|::MachineDescriptorRow>
+    structural_rows_buffer: |dynamic_buffer|::DynamicBuffer<|structural|::StructuralRow>,
+    boundary_machines_buffer: |dynamic_buffer|::DynamicBuffer<|acatalog|::BoundaryMachineRow>,
+    abi_buffer: |dynamic_buffer|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>,
+    descriptor_buffer: |dynamic_buffer|::DynamicBuffer<|callable_cat|::MachineDescriptorRow>
 ) -> InspectCatalogOutcome
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: InspectCatalogOutcome = match |db|::allocate_zeroed::<|callable_cat|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<|structural|::StructuralRow>(move st_buf);
-            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
-            |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
-            |db|::release::<|callable_cat|::MachineDescriptorRow>(move desc_buf);
+    let outcome: InspectCatalogOutcome = match |dynamic_buffer|::allocate_zeroed::<|callable_cat|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
+            |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
+            |dynamic_buffer|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buffer);
+            |dynamic_buffer|::release::<|callable_cat|::MachineDescriptorRow>(move descriptor_buffer);
             InspectCatalogOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as benv_buf } ->
-            match |db|::allocate_zeroed::<|catalog|::MachineEntryRow>(|catalog|::MAX_MACHINES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|structural|::StructuralRow>(move st_buf);
-                    |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
-                    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
-                    |db|::release::<|callable_cat|::MachineDescriptorRow>(move desc_buf);
-                    |db|::release::<|callable_cat|::OptionalEnvelopeRow>(move benv_buf);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as benv_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|catalog|::MachineEntryRow>(|catalog|::MAX_MACHINES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
+                    |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
+                    |dynamic_buffer|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buffer);
+                    |dynamic_buffer|::release::<|callable_cat|::MachineDescriptorRow>(move descriptor_buffer);
+                    |dynamic_buffer|::release::<|callable_cat|::OptionalEnvelopeRow>(move benv_buf);
                     InspectCatalogOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as mach_buf } ->
-                    match |db|::allocate_zeroed::<|layouts|::NativeLayoutRecordRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|structural|::StructuralRow>(move st_buf);
-                            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
-                            |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
-                            |db|::release::<|callable_cat|::MachineDescriptorRow>(move desc_buf);
-                            |db|::release::<|callable_cat|::OptionalEnvelopeRow>(move benv_buf);
-                            |db|::release::<|catalog|::MachineEntryRow>(move mach_buf);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as mach_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|layouts|::NativeLayoutRecordRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_rows_buffer);
+                            |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines_buffer);
+                            |dynamic_buffer|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buffer);
+                            |dynamic_buffer|::release::<|callable_cat|::MachineDescriptorRow>(move descriptor_buffer);
+                            |dynamic_buffer|::release::<|callable_cat|::OptionalEnvelopeRow>(move benv_buf);
+                            |dynamic_buffer|::release::<|catalog|::MachineEntryRow>(move mach_buf);
                             InspectCatalogOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as lay_buf } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lay_buf } ->
                             InspectCatalogOutcome::Ok {
                                 buffers: InspectCatalogBuffers {
-                                    structural_types: move st_buf,
-                                    boundary_machines: move bm_buf,
-                                    calling_abi_signatures: move abi_buf,
-                                    callable_descriptors: move desc_buf,
+                                    structural_types: move structural_rows_buffer,
+                                    boundary_machines: move boundary_machines_buffer,
+                                    calling_abi_signatures: move abi_buffer,
+                                    callable_descriptors: move descriptor_buffer,
                                     boundary_envelopes: move benv_buf,
                                     machines: move mach_buf,
                                     native_layouts: move lay_buf
@@ -147,32 +147,32 @@ machine allocate_inspect_catalog_buffers_tail(
 
 machine allocate_inspect_catalog_buffers(
 ) -> InspectCatalogOutcome
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: InspectCatalogOutcome = match |db|::allocate_zeroed::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
-        |db|::CreateOutcome::Failed -> InspectCatalogOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as st_buf } ->
-            match |db|::allocate_zeroed::<|acatalog|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|structural|::StructuralRow>(move st_buf);
+    let outcome: InspectCatalogOutcome = match |dynamic_buffer|::allocate_zeroed::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> InspectCatalogOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as st_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|acatalog|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
                     InspectCatalogOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as bm_buf } ->
-                    match |db|::allocate_zeroed::<|acatalog|::CallingAbiSignatureRow>(|catalog|::MAX_MACHINES) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|structural|::StructuralRow>(move st_buf);
-                            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bm_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|acatalog|::CallingAbiSignatureRow>(|catalog|::MAX_MACHINES) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
+                            |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
                             InspectCatalogOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as abi_buf } ->
-                            match |db|::allocate_zeroed::<|callable_cat|::MachineDescriptorRow>(|catalog|::MAX_MACHINES) {
-                                |db|::CreateOutcome::Failed -> {
-                                    |db|::release::<|structural|::StructuralRow>(move st_buf);
-                                    |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
-                                    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as abi_buf } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|callable_cat|::MachineDescriptorRow>(|catalog|::MAX_MACHINES) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|structural|::StructuralRow>(move st_buf);
+                                    |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                                    |dynamic_buffer|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
                                     InspectCatalogOutcome::Failed
                                 },
-                                |db|::CreateOutcome::Ok { buffer as desc_buf } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as desc_buf } ->
                                     allocate_inspect_catalog_buffers_tail(move st_buf, move bm_buf, move abi_buf, move desc_buf)
                             }
                     }
@@ -184,7 +184,7 @@ machine allocate_inspect_catalog_buffers(
 machine release_inspect_catalog_buffers(
     buffers: InspectCatalogBuffers
 )
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         structural_types,
@@ -195,21 +195,21 @@ machine release_inspect_catalog_buffers(
         machines,
         native_layouts
     } = move buffers;
-    |db|::release::<|structural|::StructuralRow>(move structural_types);
-    |db|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines);
-    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move calling_abi_signatures);
-    |db|::release::<|callable_cat|::MachineDescriptorRow>(move callable_descriptors);
-    |db|::release::<|callable_cat|::OptionalEnvelopeRow>(move boundary_envelopes);
-    |db|::release::<|catalog|::MachineEntryRow>(move machines);
-    |db|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+    |dynamic_buffer|::release::<|structural|::StructuralRow>(move structural_types);
+    |dynamic_buffer|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines);
+    |dynamic_buffer|::release::<|acatalog|::CallingAbiSignatureRow>(move calling_abi_signatures);
+    |dynamic_buffer|::release::<|callable_cat|::MachineDescriptorRow>(move callable_descriptors);
+    |dynamic_buffer|::release::<|callable_cat|::OptionalEnvelopeRow>(move boundary_envelopes);
+    |dynamic_buffer|::release::<|catalog|::MachineEntryRow>(move machines);
+    |dynamic_buffer|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
 }
 
 machine allocate_bytes_buffer(
     initial_length: u64
-) -> |db|::CreateOutcome<u8>
-    reaches |vmem|::OsPageMemory
+) -> |dynamic_buffer|::CreateOutcome<u8>
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::allocate_zeroed::<u8>(initial_length)
+    |dynamic_buffer|::allocate_zeroed::<u8>(initial_length)
 }
 
 data FileCreateOutcome [copy] {
@@ -237,22 +237,22 @@ machine open_and_write_output_file(
     path: @[u8],
     data: @[u8]
 ) -> FileCreateOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     requires |bytes|::no_nul(path)
 {
-    let outcome: FileCreateOutcome = match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
-        |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
-        |fs|::OpenResult::Ok { file } -> {
+    let outcome: FileCreateOutcome = match blocks? |filesystem|::Filesystem::create(path as + |fshost|::Path) {
+        |filesystem|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
+        |filesystem|::OpenResult::Ok { file } -> {
             let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, data);
-            let close_result: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+            let close_result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
             match written.status == |custody|::HOST_OK {
                 false -> FileCreateOutcome::WriteFailed,
                 true ->
                     match close_result {
-                        |fs|::UnitResult::Ok -> FileCreateOutcome::Ok,
-                        |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
+                        |filesystem|::UnitResult::Ok -> FileCreateOutcome::Ok,
+                        |filesystem|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
                     }
             }
         }
@@ -264,7 +264,7 @@ machine write_output_file(
     path: @[u8],
     data: @[u8]
 ) -> FileCreateOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -295,20 +295,20 @@ machine profile_status_message(
 
 machine handle_profile_action(
     artifact: @[u8],
-    ids: @[|prefix|::IdentitySlot],
+    identity_slots: @[|prefix|::IdentitySlot],
     semantic_section_offset: u64,
     semantic_section_byte_count: u64,
-    summary: @|mi|::ModuleSummary,
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    summary: @|module_inspection|::ModuleSummary,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch,
     boundary_machines: @[|acatalog|::BoundaryMachineRow],
     machines: @[|catalog|::MachineEntryRow],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     requires semantic_section_offset <= artifact.length, semantic_section_byte_count <= artifact.length - semantic_section_offset
@@ -316,35 +316,35 @@ machine handle_profile_action(
     let selected_outcome: bool8 = match profile {
         ProfileRequest::None -> true,
         ProfileRequest::Emit { arg_index } -> {
-            mutable path_buf: [u8; 4096];
-            match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buf[..]) {
+            mutable path_buffer: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buffer[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    match length <= path_buf.length {
+                    match length <= path_buffer.length {
                         false -> {
-                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
+                            |stderr|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
                             false
                         },
                         true -> {
                             let outcome: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
                                 |catalog|::semantic(@scratch.tables),
-                                ids,
+                                identity_slots,
                                 summary,
                                 @scratch.tables,
                                 boundary_machines,
                                 machines,
                                 false,
                                 @mutable scratch.obs_ws,
-                                obs_buf
+                                observation_buffer
                             );
-                            match outcome.ok && outcome.written <= obs_buf.length {
+                            match outcome.ok && outcome.written <= observation_buffer.length {
                                 false -> {
                                     |inspection_error|::report_safe_message("", profile_status_message(outcome.status));
                                     false
                                 },
                                 true -> {
                                     blocks? |new_file|::save(
-                                        @path_buf[0u64..length],
-                                        @obs_buf[0u64..outcome.written],
+                                        @path_buffer[0u64..length],
+                                        @observation_buffer[0u64..outcome.written],
                                         "cannot inspect Psi observation profile: cannot save observation profile: ",
                                         "cannot inspect Psi observation profile: missing profile output file name"
                                     )
@@ -354,53 +354,53 @@ machine handle_profile_action(
                     }
                 },
                 _ -> {
-                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not read output path argument");
+                    |stderr|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not read output path argument");
                     false
                 }
             }
         },
         ProfileRequest::Verify { arg_index } -> {
-            mutable path_buf: [u8; 4096];
-            match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buf[..]) {
+            mutable path_buffer: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buffer[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    match length <= path_buf.length {
+                    match length <= path_buffer.length {
                         false -> {
-                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
+                            |stderr|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
                             false
                         },
                         true -> {
                             // Read the supplied profile into `report_buf` before report formatting reuses it.
-                            match blocks? |saved|::read_artifact(@path_buf[0u64..length], report_buf, has_max_bytes, max_bytes) {
+                            match blocks? |saved|::read_artifact(@path_buffer[0u64..length], report_buffer, has_maximum_bytes, maximum_bytes) {
                                 |saved|::Result::Failed { reason } -> {
-                                    |err|::ErrorConsole::write("cannot inspect Psi observation profile: cannot read ");
-                                    |err|::ErrorConsole::write(@path_buf[0u64..length]);
-                                    |err|::ErrorConsole::write(": ");
+                                    |stderr|::ErrorConsole::write("cannot inspect Psi observation profile: cannot read ");
+                                    |stderr|::ErrorConsole::write(@path_buffer[0u64..length]);
+                                    |stderr|::ErrorConsole::write(": ");
                                     |saved|::report(reason);
                                     false
                                 },
                                 |saved|::Result::Ok { length as prof_len } -> {
-                                    match |report_metrics|::artifact_bytes_within_limit(prof_len, prof_len, true, report_buf.length) && |report_metrics|::artifact_bytes_within_limit(
+                                    match |report_metrics|::artifact_bytes_within_limit(prof_len, prof_len, true, report_buffer.length) && |report_metrics|::artifact_bytes_within_limit(
                                             prof_len,
                                             prof_len,
-                                            has_max_bytes,
-                                            max_bytes
-                                        ) && prof_len <= report_buf.length {
+                                            has_maximum_bytes,
+                                            maximum_bytes
+                                        ) && prof_len <= report_buffer.length {
                                         false -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: profile file exceeds buffer capacity");
+                                            |stderr|::ErrorConsole::write_line("cannot inspect Psi observation profile: profile file exceeds buffer capacity");
                                             false
                                         },
                                         true -> {
                                             let status: u8 = |mobs|::verify_module_observation_profile(
                                                 |catalog|::semantic(@scratch.tables),
-                                                ids,
+                                                identity_slots,
                                                 summary,
                                                 @scratch.tables,
                                                 boundary_machines,
                                                 machines,
                                                 false,
-                                                @report_buf[0u64..prof_len],
+                                                @report_buffer[0u64..prof_len],
                                                 @mutable scratch.obs_ws,
-                                                obs_buf
+                                                observation_buffer
                                             );
                                             match status == |mobs|::PROFILE_OK {
                                                 true -> true,
@@ -417,7 +417,7 @@ machine handle_profile_action(
                     }
                 },
                 _ -> {
-                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not read profile path argument");
+                    |stderr|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not read profile path argument");
                     false
                 }
             }
@@ -451,22 +451,22 @@ machine write_stdout_chunks(
 
 machine inspect_in_scratch(
     path: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch,
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let outcome: bool8 = match blocks? |saved|::snapshot(path, has_max_bytes, max_bytes) {
+    let outcome: bool8 = match blocks? |saved|::snapshot(path, has_maximum_bytes, maximum_bytes) {
         |saved|::Snapshot::Failed { reason } -> {
-            |err|::ErrorConsole::write("cannot read Psi artifact: ");
+            |stderr|::ErrorConsole::write("cannot read Psi artifact: ");
             |saved|::report(reason);
             false
         },
@@ -476,11 +476,21 @@ machine inspect_in_scratch(
                 true ->
                     match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
                         |index_pages|::Allocation::Failed -> {
-                            |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                            |stderr|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
                             false
                         },
                         |index_pages|::Allocation::Ready { index } -> {
-                            blocks? inspect_indexed(@storage[..length], move index, "artifact", has_max_bytes, max_bytes, profile, scratch, obs_buf, report_buf)
+                            blocks? inspect_indexed(
+                                @storage[..length],
+                                move index,
+                                "artifact",
+                                has_maximum_bytes,
+                                maximum_bytes,
+                                profile,
+                                scratch,
+                                observation_buffer,
+                                report_buffer
+                            )
                         }
                     },
                 false -> false
@@ -496,14 +506,14 @@ machine inspect_indexed(
     artifact: @[u8],
     index: |index_pages|::Index,
     selected_machine: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch,
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     crashes? Trap
@@ -511,52 +521,62 @@ machine inspect_indexed(
 {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |index_pages|::as_mut_slice(@mutable active);
-    let accepted: bool8 = blocks? inspect_bytes(artifact, index_slots, selected_machine, has_max_bytes, max_bytes, profile, scratch, obs_buf, report_buf);
+    let accepted: bool8 = blocks? inspect_bytes(
+        artifact,
+        index_slots,
+        selected_machine,
+        has_maximum_bytes,
+        maximum_bytes,
+        profile,
+        scratch,
+        observation_buffer,
+        report_buffer
+    );
     |index_pages|::release(move active);
     accepted
 }
 
 machine inspect_bytes(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     selected_machine: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch,
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     let outcome: bool8 = match allocate_inspect_catalog_buffers() {
         InspectCatalogOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
         },
         InspectCatalogOutcome::Ok { buffers as owned } -> {
-            mutable cat_bufs: InspectCatalogBuffers = move owned;
+            mutable catalog_buffers: InspectCatalogBuffers = move owned;
             let ok: bool8 = blocks? inspect_bytes_with_catalog(
                 artifact,
-                ids,
+                identity_slots,
                 selected_machine,
-                has_max_bytes,
-                max_bytes,
+                has_maximum_bytes,
+                maximum_bytes,
                 profile,
                 scratch,
-                |db|::as_mut_slice::<|structural|::StructuralRow>(@mutable cat_bufs.structural_types),
-                |db|::as_mut_slice::<|acatalog|::BoundaryMachineRow>(@mutable cat_bufs.boundary_machines),
-                |db|::as_mut_slice::<|acatalog|::CallingAbiSignatureRow>(@mutable cat_bufs.calling_abi_signatures),
-                |db|::as_mut_slice::<|callable_cat|::MachineDescriptorRow>(@mutable cat_bufs.callable_descriptors),
-                |db|::as_mut_slice::<|callable_cat|::OptionalEnvelopeRow>(@mutable cat_bufs.boundary_envelopes),
-                |db|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable cat_bufs.machines),
-                |db|::as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable cat_bufs.native_layouts),
-                obs_buf,
-                report_buf
+                |dynamic_buffer|::as_mut_slice::<|structural|::StructuralRow>(@mutable catalog_buffers.structural_types),
+                |dynamic_buffer|::as_mut_slice::<|acatalog|::BoundaryMachineRow>(@mutable catalog_buffers.boundary_machines),
+                |dynamic_buffer|::as_mut_slice::<|acatalog|::CallingAbiSignatureRow>(@mutable catalog_buffers.calling_abi_signatures),
+                |dynamic_buffer|::as_mut_slice::<|callable_cat|::MachineDescriptorRow>(@mutable catalog_buffers.callable_descriptors),
+                |dynamic_buffer|::as_mut_slice::<|callable_cat|::OptionalEnvelopeRow>(@mutable catalog_buffers.boundary_envelopes),
+                |dynamic_buffer|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable catalog_buffers.machines),
+                |dynamic_buffer|::as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable catalog_buffers.native_layouts),
+                observation_buffer,
+                report_buffer
             );
-            release_inspect_catalog_buffers(move cat_bufs);
+            release_inspect_catalog_buffers(move catalog_buffers);
             ok
         }
     };
@@ -565,10 +585,10 @@ machine inspect_bytes(
 
 machine inspect_bytes_with_catalog(
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     selected_machine: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch,
     structural_types: @mutable [|structural|::StructuralRow],
@@ -578,29 +598,29 @@ machine inspect_bytes_with_catalog(
     boundary_envelopes: @mutable [|callable_cat|::OptionalEnvelopeRow],
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     let length: u64 = artifact.length;
     let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-    let limits: |closed|::PsiLoadLimits = match has_max_bytes {
+    let limits: |closed|::PsiLoadLimits = match has_maximum_bytes {
         true -> |closed|::PsiLoadLimits {
                 has_max_input_bytes: true,
-                max_input_bytes: max_bytes,
+                max_input_bytes: maximum_bytes,
                 work_units: base_limits.work_units
             },
         false -> base_limits
     };
     // Declaration decoding finishes before profile verification or report formatting reuses `report_buf`.
-    let outcome: bool8 = match |mi|::read(
+    let outcome: bool8 = match |module_inspection|::read(
             @artifact[0u64..length],
             limits,
-            ids,
-            report_buf,
+            identity_slots,
+            report_buffer,
             @mutable scratch.metadata,
             @mutable scratch.tables,
             structural_types,
@@ -611,7 +631,7 @@ machine inspect_bytes_with_catalog(
             machines,
             native_layouts
         ) {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let semantic_section_offset: u64 = summary.sections.semantic_start;
             let semantic_section_byte_count: u64 = summary.sections.semantic_len;
             match |diag_policy|::validate_semantic_section_bounds(
@@ -623,31 +643,31 @@ machine inspect_bytes_with_catalog(
                     artifact.length
                 ) && semantic_section_offset <= artifact.length && semantic_section_byte_count <= artifact.length - semantic_section_offset {
                 false -> {
-                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
+                    |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
                     false
                 },
                 true -> {
                     let profile_ok: bool8 = blocks? handle_profile_action(
                         artifact,
-                        ids,
+                        identity_slots,
                         semantic_section_offset,
                         semantic_section_byte_count,
                         @summary,
-                        has_max_bytes,
-                        max_bytes,
+                        has_maximum_bytes,
+                        maximum_bytes,
                         profile,
                         scratch,
                         boundary_machines,
                         machines,
-                        obs_buf,
-                        report_buf
+                        observation_buffer,
+                        report_buffer
                     );
                     match profile_ok {
                         false -> false,
                         true -> {
-                            let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
+                            let rep: |module_psi_report|::ReportWriteResult = |module_psi_report|::format_module_summary_selected(
                                 |catalog|::semantic(@scratch.tables),
-                                ids,
+                                identity_slots,
                                 @summary,
                                 @scratch.tables,
                                 structural_types,
@@ -655,15 +675,15 @@ machine inspect_bytes_with_catalog(
                                 callable_descriptors,
                                 machines,
                                 selected_machine,
-                                report_buf
+                                report_buffer
                             );
-                            match rep.ok && rep.written <= report_buf.length {
+                            match rep.ok && rep.written <= report_buffer.length {
                                 false -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: report formatting failed or exceeded buffer");
+                                    |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: report formatting failed or exceeded buffer");
                                     false
                                 },
                                 true -> {
-                                    write_stdout_chunks(@report_buf[0u64..rep.written], 0u64);
+                                    write_stdout_chunks(@report_buffer[0u64..rep.written], 0u64);
                                     true
                                 }
                             }
@@ -682,14 +702,14 @@ machine inspect_bytes_with_catalog(
 
 machine inspect_in_scratch_slots(
     path: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     slots: @mutable [InspectScratch],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -697,45 +717,45 @@ machine inspect_in_scratch_slots(
 {
     let outcome: bool8 = match slots.length > 0u64 {
         false -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: inspection workspace initialization failed");
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: inspection workspace initialization failed");
             false
         },
-        true -> blocks? inspect_in_scratch(path, has_max_bytes, max_bytes, profile, @mutable slots[0u64], obs_buf, report_buf)
+        true -> blocks? inspect_in_scratch(path, has_maximum_bytes, maximum_bytes, profile, @mutable slots[0u64], observation_buffer, report_buffer)
     };
     outcome
 }
 
 machine run_artifact_with_rep_buf(
     path: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     slots: @mutable [InspectScratch],
-    obs_buf: @mutable [u8]
+    observation_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: bool8 = match allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
         },
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
             let ran: bool8 = blocks? inspect_in_scratch_slots(
                 path,
-                has_max_bytes,
-                max_bytes,
+                has_maximum_bytes,
+                maximum_bytes,
                 profile,
                 slots,
-                obs_buf,
-                |db|::as_mut_slice::<u8>(@mutable active)
+                observation_buffer,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable active)
             );
-            |db|::release::<u8>(move active);
+            |dynamic_buffer|::release::<u8>(move active);
             ran
         }
     };
@@ -744,26 +764,33 @@ machine run_artifact_with_rep_buf(
 
 machine run_artifact_with_obs_buf(
     path: @[u8],
-    has_max_bytes: bool8,
-    max_bytes: u64,
+    has_maximum_bytes: bool8,
+    maximum_bytes: u64,
     profile: ProfileRequest,
     slots: @mutable [InspectScratch]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: bool8 = match allocate_bytes_buffer(OBS_BUF_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
         },
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let ran: bool8 = blocks? run_artifact_with_rep_buf(path, has_max_bytes, max_bytes, profile, slots, |db|::as_mut_slice::<u8>(@mutable active));
-            |db|::release::<u8>(move active);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let ran: bool8 = blocks? run_artifact_with_rep_buf(
+                path,
+                has_maximum_bytes,
+                maximum_bytes,
+                profile,
+                slots,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable active)
+            );
+            |dynamic_buffer|::release::<u8>(move active);
             ran
         }
     };
@@ -776,7 +803,7 @@ public machine run_artifact(
     max_bytes: u64,
     profile: ProfileRequest
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -805,7 +832,7 @@ public machine run_artifact(
             };
         },
         |vm_pages|::ZeroedAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(failure_exit);
         }
     };
@@ -824,45 +851,45 @@ data SourceInspectScratch {
 }
 
 machine write_inspected_output_argument(
-    output_arg_index: u64,
+    output_argument_index: u64,
     artifact: @[u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     mutable output_path: [u8; 4096];
-    let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(output_arg_index, @mutable output_path[..]) {
+    let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(output_argument_index, @mutable output_path[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= output_path.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("cannot write Psi artifact: output path exceeds buffer");
+                    |stderr|::ErrorConsole::write_line("cannot write Psi artifact: output path exceeds buffer");
                     false
                 },
                 true ->
                     match blocks? write_output_file(@output_path[..length], artifact) {
                         FileCreateOutcome::Ok -> true,
                         FileCreateOutcome::InvalidPath -> {
-                            |err|::ErrorConsole::write_line("cannot write Psi artifact: output path contains a NUL byte");
+                            |stderr|::ErrorConsole::write_line("cannot write Psi artifact: output path contains a NUL byte");
                             false
                         },
                         FileCreateOutcome::OpenFailed -> {
-                            |err|::ErrorConsole::write_line("cannot write Psi artifact: could not create output file");
+                            |stderr|::ErrorConsole::write_line("cannot write Psi artifact: could not create output file");
                             false
                         },
                         FileCreateOutcome::WriteFailed -> {
-                            |err|::ErrorConsole::write_line("cannot write Psi artifact: failed to write output file");
+                            |stderr|::ErrorConsole::write_line("cannot write Psi artifact: failed to write output file");
                             false
                         },
                         FileCreateOutcome::CloseFailed -> {
-                            |err|::ErrorConsole::write_line("cannot write Psi artifact: failed to close output file");
+                            |stderr|::ErrorConsole::write_line("cannot write Psi artifact: failed to close output file");
                             false
                         }
                     }
             }
         },
         _ -> {
-            |err|::ErrorConsole::write_line("cannot write Psi artifact: could not read output path argument");
+            |stderr|::ErrorConsole::write_line("cannot write Psi artifact: could not read output path argument");
             false
         }
     };
@@ -884,12 +911,12 @@ machine inspect_build_with_slabs(
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
     artifact_bytes: @mutable [u8],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8],
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -909,9 +936,9 @@ machine inspect_build_with_slabs(
         false -> false,
         true -> {
             match allocate_bytes_buffer(0u64) {
-                |db|::CreateOutcome::Failed -> false,
-                |db|::CreateOutcome::Ok { buffer } -> {
-                    mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable library_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
                     let ok: bool8 = blocks? inspect_build_with_library_bytes(
                         command,
                         display_path,
@@ -926,13 +953,13 @@ machine inspect_build_with_slabs(
                         request,
                         scratch,
                         artifact_bytes,
-                        obs_buf,
-                        report_buf,
+                        observation_buffer,
+                        report_buffer,
                         frontend_workspace,
                         slabs,
                         @mutable library_bytes
                     );
-                    |db|::release::<u8>(move library_bytes);
+                    |dynamic_buffer|::release::<u8>(move library_bytes);
                     ok
                 }
             }
@@ -955,13 +982,13 @@ machine inspect_build_with_library_bytes(
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
     artifact_bytes: @mutable [u8],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8],
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1028,8 +1055,8 @@ machine inspect_build_with_library_bytes(
                         @mutable scratch.publication_workspace,
                         artifact_bytes,
                         @mutable scratch.inspect,
-                        obs_buf,
-                        report_buf
+                        observation_buffer,
+                        report_buffer
                     )
             }
         }
@@ -1045,10 +1072,10 @@ machine publish_and_inspect_checked(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_bytes: @mutable [u8],
     inspect: @mutable InspectScratch,
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     crashes? Trap
@@ -1088,11 +1115,21 @@ machine publish_and_inspect_checked(
                         true ->
                             match |index_pages|::allocate(|index_pages|::required(artifact)) {
                                 |index_pages|::Allocation::Failed -> {
-                                    |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                                    |stderr|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
                                     false
                                 },
                                 |index_pages|::Allocation::Ready { index } ->
-                                    blocks? inspect_indexed(artifact, move index, machine_name, false, 0u64, ProfileRequest::None, inspect, obs_buf, report_buf)
+                                    blocks? inspect_indexed(
+                                        artifact,
+                                        move index,
+                                        machine_name,
+                                        false,
+                                        0u64,
+                                        ProfileRequest::None,
+                                        inspect,
+                                        observation_buffer,
+                                        report_buffer
+                                    )
                             }
                     }
                 }
@@ -1115,11 +1152,11 @@ machine compile_and_inspect_source(
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
     artifact_bytes: @mutable [u8],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8],
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1158,8 +1195,8 @@ machine compile_and_inspect_source(
                                 request,
                                 scratch,
                                 artifact_bytes,
-                                obs_buf,
-                                report_buf,
+                                observation_buffer,
+                                report_buffer,
                                 frontend_workspace,
                                 @mutable owned_pages
                             );
@@ -1207,8 +1244,8 @@ machine compile_and_inspect_source(
                                                 @mutable scratch.publication_workspace,
                                                 artifact_bytes,
                                                 @mutable scratch.inspect,
-                                                obs_buf,
-                                                report_buf
+                                                observation_buffer,
+                                                report_buffer
                                             )
                                     }
                                 }
@@ -1229,11 +1266,11 @@ machine inspect_source_with_workspaces(
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
     artifact_bytes: @mutable [u8],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8],
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1243,20 +1280,20 @@ machine inspect_source_with_workspaces(
     let outcome: bool8 = match target == |targets|::PROFILE_NONE {
         true -> false,
         false -> {
-            mutable root_path_buf: [u8; 4096];
-            mutable machine_name_buf: [u8; 4096];
-            match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable root_path_buf[..]) {
+            mutable root_path_buffer: [u8; 4096];
+            mutable machine_name_buffer: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable root_path_buffer[..]) {
                 |argv|::ArgumentRead::Ok { length as root_length } -> {
-                    match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_buf[..]) {
+                    match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_buffer[..]) {
                         |argv|::ArgumentRead::Ok { length as machine_length } -> {
-                            match root_length <= root_path_buf.length && machine_length <= machine_name_buf.length {
+                            match root_length <= root_path_buffer.length && machine_length <= machine_name_buffer.length {
                                 false -> {
                                     |diagnostics|::report_error("inspect source argument exceeds buffer", request.verbose);
                                     false
                                 },
                                 true -> {
-                                    let root_path: @[u8] = @root_path_buf[..root_length];
-                                    let machine_name: @[u8] = @machine_name_buf[..machine_length];
+                                    let root_path: @[u8] = @root_path_buffer[..root_length];
+                                    let machine_name: @[u8] = @machine_name_buffer[..machine_length];
                                     mutable resolved_path: [u8; 8192];
                                     match blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
                                         |source_path|::Result::Refused -> false,
@@ -1286,8 +1323,8 @@ machine inspect_source_with_workspaces(
                                                                         request,
                                                                         scratch,
                                                                         artifact_bytes,
-                                                                        obs_buf,
-                                                                        report_buf,
+                                                                        observation_buffer,
+                                                                        report_buffer,
                                                                         frontend_workspace
                                                                     ),
                                                                 false -> {
@@ -1335,10 +1372,10 @@ machine inspect_source_in_slots(
     request: |invocation|::InspectSourceRequest,
     slots: @mutable [SourceInspectScratch],
     artifact_bytes: @mutable [u8],
-    obs_buf: @mutable [u8],
-    report_buf: @mutable [u8]
+    observation_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1349,7 +1386,7 @@ machine inspect_source_in_slots(
         false -> {
             match |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
-                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+                    |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
                     false
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
@@ -1359,8 +1396,8 @@ machine inspect_source_in_slots(
                         request,
                         @mutable slots[0u64],
                         artifact_bytes,
-                        obs_buf,
-                        report_buf,
+                        observation_buffer,
+                        report_buffer,
                         @mutable stage06
                     );
                     |frontend|::stage06_workspace_release(move stage06);
@@ -1377,23 +1414,30 @@ machine run_source_with_rep_buf(
     request: |invocation|::InspectSourceRequest,
     slots: @mutable [SourceInspectScratch],
     artifact_bytes: @mutable [u8],
-    obs_buf: @mutable [u8]
+    observation_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: bool8 = match allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
         },
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let ran: bool8 = blocks? inspect_source_in_slots(inventory, request, slots, artifact_bytes, obs_buf, |db|::as_mut_slice::<u8>(@mutable active));
-            |db|::release::<u8>(move active);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let ran: bool8 = blocks? inspect_source_in_slots(
+                inventory,
+                request,
+                slots,
+                artifact_bytes,
+                observation_buffer,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable active)
+            );
+            |dynamic_buffer|::release::<u8>(move active);
             ran
         }
     };
@@ -1406,21 +1450,21 @@ machine run_source_with_obs_buf(
     slots: @mutable [SourceInspectScratch],
     artifact_bytes: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: bool8 = match allocate_bytes_buffer(OBS_BUF_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
         },
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let ran: bool8 = blocks? run_source_with_rep_buf(inventory, request, slots, artifact_bytes, |db|::as_mut_slice::<u8>(@mutable active));
-            |db|::release::<u8>(move active);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let ran: bool8 = blocks? run_source_with_rep_buf(inventory, request, slots, artifact_bytes, |dynamic_buffer|::as_mut_slice::<u8>(@mutable active));
+            |dynamic_buffer|::release::<u8>(move active);
             ran
         }
     };
@@ -1432,21 +1476,21 @@ machine run_source_with_art_buf(
     request: |invocation|::InspectSourceRequest,
     slots: @mutable [SourceInspectScratch]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: bool8 = match allocate_bytes_buffer(SOURCE_ARTIFACT_BUF_INITIAL_BYTES) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
         },
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let ran: bool8 = blocks? run_source_with_obs_buf(inventory, request, slots, |db|::as_mut_slice::<u8>(@mutable active));
-            |db|::release::<u8>(move active);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let ran: bool8 = blocks? run_source_with_obs_buf(inventory, request, slots, |dynamic_buffer|::as_mut_slice::<u8>(@mutable active));
+            |dynamic_buffer|::release::<u8>(move active);
             ran
         }
     };
@@ -1457,7 +1501,7 @@ public machine run_source(
     inventory: @|capture|::Inventory,
     request: |invocation|::InspectSourceRequest
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1480,7 +1524,7 @@ public machine run_source(
             };
         },
         |vm_pages|::ZeroedAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+            |stderr|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(failure_exit);
         }
     };

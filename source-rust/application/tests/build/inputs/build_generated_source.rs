@@ -51,7 +51,7 @@ fn handwritten_product_calls_a_generated_file() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let main = r#"use generated.omg;
+    let main_source = r#"use generated.omg;
 use unused.omg;
 public machine preparing() -> u8 { 1u8 }
 public machine launch() crashes? Trap {
@@ -69,7 +69,7 @@ machine build(plan: @mutable BuildPlan) {{
     );
     let project = project::stage(
         "handwritten-import-of-generated-file",
-        &[("main.omg", main), ("next.template", &entry)],
+        &[("main.omg", main_source), ("next.template", &entry)],
     );
     for (body, valid) in [
         ("public machine read() -> u8 { 17u8 }", true),
@@ -98,7 +98,7 @@ machine copy<const N: u64>(source: @[u8], destination: @[u8]) blocks? {{
     _ = blocks? |fs|::read_all(source, @mutable bytes[..], N);
     _ = blocks? |fs|::write_all(destination, @bytes[..]);
 }}"#,
-            main_length = main.len(),
+            main_length = main_source.len(),
             asset_length = body.len(),
             entry_length = entry.len(),
         );

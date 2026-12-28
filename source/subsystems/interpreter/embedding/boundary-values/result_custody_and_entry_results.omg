@@ -526,30 +526,31 @@ machine backing_slot_insert_if_new(
     seen_slots: @mutable [u16],
     entry_index: u64,
     backing_identity: u64,
-    slot_pos: u64,
+    slot_position: u64,
     step: u64
 ) -> bool8
     requires entry_index < rows.length
         && entry_index < CUSTODY_HASH_LIMIT
         && seen_slots.length >= CUSTODY_HASH_SLOTS
-        && slot_pos < CUSTODY_HASH_SLOTS
+        && slot_position < CUSTODY_HASH_SLOTS
         && step <= CUSTODY_HASH_SLOTS
     terminates by CUSTODY_HASH_SLOTS - step
 {
     let outcome: bool8 = match step == CUSTODY_HASH_SLOTS {
         true -> false,
         false -> {
-            let encoded: u64 = seen_slots[slot_pos] as u64;
+            let encoded: u64 = seen_slots[slot_position] as u64;
             match encoded == 0u64 {
                 true -> {
-                    seen_slots[slot_pos] = (entry_index + 1u64) as u16;
+                    seen_slots[slot_position] = (entry_index + 1u64) as u16;
                     false
                 },
                 false -> {
                     let stored: u64 = encoded - 1u64;
                     match stored < entry_index && rows[stored].has_retained_backing && rows[stored].backing_identity == backing_identity {
                         true -> true,
-                        false -> backing_slot_insert_if_new(rows, seen_slots, entry_index, backing_identity, (slot_pos + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
+                        false ->
+                            backing_slot_insert_if_new(rows, seen_slots, entry_index, backing_identity, (slot_position + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
                     }
                 }
             }
@@ -968,19 +969,19 @@ public data EntryTableBuildResult [copy] {
 
 machine entry_slot_sift_down(
     slots: @mutable [EntryResultSlot],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= slots.length && heap_len <= CUSTODY_HASH_LIMIT
-    requires root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= slots.length && heap_length <= CUSTODY_HASH_LIMIT
+    requires root_index < heap_length
+    terminates by heap_length - root_index
 {
     let left_index: u64 = (root_index * 2u64) + 1u64;
-    match left_index < heap_len {
+    match left_index < heap_length {
         false -> {},
         true -> {
             let right_index: u64 = left_index + 1u64;
-            let largest_child: u64 = match right_index < heap_len {
+            let largest_child: u64 = match right_index < heap_length {
                 true ->
                     match slots[right_index].value_id > slots[left_index].value_id {
                         true -> right_index,
@@ -988,13 +989,13 @@ machine entry_slot_sift_down(
                     },
                 false -> left_index
             };
-            match largest_child > root_index && largest_child < heap_len && slots[largest_child].value_id > slots[root_index].value_id {
+            match largest_child > root_index && largest_child < heap_length && slots[largest_child].value_id > slots[root_index].value_id {
                 false -> {},
                 true -> {
                     let temp: EntryResultSlot = slots[root_index];
                     slots[root_index] = slots[largest_child];
                     slots[largest_child] = temp;
-                    entry_slot_sift_down(slots, heap_len, largest_child)
+                    entry_slot_sift_down(slots, heap_length, largest_child)
                 }
             }
         }
@@ -1021,18 +1022,18 @@ machine entry_slot_build_heap_loop(
 
 machine entry_slot_extract_heap_loop(
     slots: @mutable [EntryResultSlot],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= slots.length && heap_len <= CUSTODY_HASH_LIMIT
-    terminates by heap_len
+    requires heap_length <= slots.length && heap_length <= CUSTODY_HASH_LIMIT
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
-            let max_slot: EntryResultSlot = slots[0u64];
+            let last_index: u64 = heap_length - 1u64;
+            let maximum_slot: EntryResultSlot = slots[0u64];
             slots[0u64] = slots[last_index];
-            slots[last_index] = max_slot;
+            slots[last_index] = maximum_slot;
             entry_slot_sift_down(slots, last_index, 0u64);
             entry_slot_extract_heap_loop(slots, last_index)
         }
@@ -1059,13 +1060,13 @@ machine entry_slot_probe_loop(
     slot_count: u64,
     seen_slots: @[u16],
     value_id: u32,
-    slot_pos: u64,
+    slot_position: u64,
     step: u64
 ) -> EntrySlotProbe
     requires slot_count <= slots.length
         && slot_count <= CUSTODY_HASH_LIMIT
         && seen_slots.length >= CUSTODY_HASH_SLOTS
-        && slot_pos < CUSTODY_HASH_SLOTS
+        && slot_position < CUSTODY_HASH_SLOTS
         && step <= CUSTODY_HASH_SLOTS
     ensures result.slot_index < CUSTODY_HASH_SLOTS
     ensures !result.found || result.slot_index < slot_count
@@ -1074,14 +1075,14 @@ machine entry_slot_probe_loop(
     let outcome: EntrySlotProbe = match step == CUSTODY_HASH_SLOTS {
         true -> EntrySlotProbe { found: false, slot_index: 0u64 },
         false -> {
-            let encoded: u64 = seen_slots[slot_pos] as u64;
+            let encoded: u64 = seen_slots[slot_position] as u64;
             match encoded > 0u64 {
-                false -> EntrySlotProbe { found: false, slot_index: slot_pos },
+                false -> EntrySlotProbe { found: false, slot_index: slot_position },
                 true -> {
                     let stored: u64 = encoded - 1u64;
                     match stored < slot_count && stored < CUSTODY_HASH_LIMIT && slots[stored].value_id == value_id {
                         true -> EntrySlotProbe { found: true, slot_index: stored },
-                        false -> entry_slot_probe_loop(slots, slot_count, seen_slots, value_id, (slot_pos + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
+                        false -> entry_slot_probe_loop(slots, slot_count, seen_slots, value_id, (slot_position + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
                     }
                 }
             }
@@ -1093,20 +1094,20 @@ machine entry_slot_probe_loop(
 machine entry_slot_place_loop(
     seen_slots: @mutable [u16],
     entry_index: u64,
-    slot_pos: u64,
+    slot_position: u64,
     step: u64
 )
-    requires entry_index < CUSTODY_HASH_LIMIT && seen_slots.length >= CUSTODY_HASH_SLOTS && slot_pos < CUSTODY_HASH_SLOTS && step <= CUSTODY_HASH_SLOTS
+    requires entry_index < CUSTODY_HASH_LIMIT && seen_slots.length >= CUSTODY_HASH_SLOTS && slot_position < CUSTODY_HASH_SLOTS && step <= CUSTODY_HASH_SLOTS
     terminates by CUSTODY_HASH_SLOTS - step
 {
     match step == CUSTODY_HASH_SLOTS {
         true -> {},
         false ->
-            match seen_slots[slot_pos] == 0u16 {
+            match seen_slots[slot_position] == 0u16 {
                 true -> {
-                    seen_slots[slot_pos] = (entry_index + 1u64) as u16;
+                    seen_slots[slot_position] = (entry_index + 1u64) as u16;
                 },
-                false -> entry_slot_place_loop(seen_slots, entry_index, (slot_pos + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
+                false -> entry_slot_place_loop(seen_slots, entry_index, (slot_position + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
             }
     };
 }

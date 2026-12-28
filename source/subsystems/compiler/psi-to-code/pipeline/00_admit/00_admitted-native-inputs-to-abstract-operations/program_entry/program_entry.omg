@@ -277,10 +277,10 @@ machine has_adjacent_duplicate_u32(
 machine binary_search_u32_span(
     buffer: @[u32],
     target: u32,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires lo <= buffer.length && span <= buffer.length - lo
+    requires lower_bound <= buffer.length && span <= buffer.length - lower_bound
     terminates by span
 {
     let outcome: u64 = match span == 0u64 {
@@ -288,17 +288,17 @@ machine binary_search_u32_span(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < buffer.length - lo {
+            match half <= span_m1 && half < buffer.length - lower_bound {
                 false -> buffer.length,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: u32 = buffer[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let current: u32 = buffer[midpoint];
                     match current == target {
-                        true -> mid,
+                        true -> midpoint,
                         false -> {
                             match current < target {
-                                true -> binary_search_u32_span(buffer, target, mid + 1u64, span_m1 - half),
-                                false -> binary_search_u32_span(buffer, target, lo, half)
+                                true -> binary_search_u32_span(buffer, target, midpoint + 1u64, span_m1 - half),
+                                false -> binary_search_u32_span(buffer, target, lower_bound, half)
                             }
                         }
                     }
@@ -343,30 +343,30 @@ public machine validate_entry_result(
 }
 
 machine validate_uefi_params_loop(
-    slot_args: @[EntrySlotArg],
-    params: @[EntryStructuralParam],
+    slot_arguments: @[EntrySlotArg],
+    parameters: @[EntryStructuralParam],
     index: u64
 ) -> u32
-    requires slot_args.length == params.length && index <= slot_args.length
-    terminates by slot_args.length - index
+    requires slot_arguments.length == parameters.length && index <= slot_arguments.length
+    terminates by slot_arguments.length - index
 {
-    let outcome: u32 = match index < slot_args.length {
+    let outcome: u32 = match index < slot_arguments.length {
         false -> VERDICT_OK,
         true -> {
-            let arg: EntrySlotArg = slot_args[index];
-            let param: EntryStructuralParam = params[index];
-            match arg.role == ROLE_EFI_BOOT_SESSION {
+            let argument: EntrySlotArg = slot_arguments[index];
+            let parameter: EntryStructuralParam = parameters[index];
+            match argument.role == ROLE_EFI_BOOT_SESSION {
                 true -> {
-                    match param.access == ACCESS_OWNED && param.byte_size == 8u64 && param.alignment == 8u64 {
-                        true -> validate_uefi_params_loop(slot_args, params, index + 1u64),
+                    match parameter.access == ACCESS_OWNED && parameter.byte_size == 8u64 && parameter.alignment == 8u64 {
+                        true -> validate_uefi_params_loop(slot_arguments, parameters, index + 1u64),
                         false -> VERDICT_UEFI_ROLE
                     }
                 },
                 false -> {
-                    match arg.role == ROLE_EFI_SYSTEM_TABLE {
+                    match argument.role == ROLE_EFI_SYSTEM_TABLE {
                         true -> {
-                            match param.access == ACCESS_SHARED_BORROW {
-                                true -> validate_uefi_params_loop(slot_args, params, index + 1u64),
+                            match parameter.access == ACCESS_SHARED_BORROW {
+                                true -> validate_uefi_params_loop(slot_arguments, parameters, index + 1u64),
                                 false -> VERDICT_UEFI_ROLE
                             }
                         },
@@ -453,66 +453,79 @@ machine is_storage_slot_role(
 }
 
 machine validate_storage_params_loop(
-    slot_args: @[EntrySlotArg],
-    params: @[EntryStructuralParam],
+    slot_arguments: @[EntrySlotArg],
+    parameters: @[EntryStructuralParam],
     sorted_places: @[u32],
-    places_len: u64,
+    places_length: u64,
     matched_places: @mutable [bool8],
-    param_index: u64,
+    parameter_index: u64,
     acc_bytes: u64
 ) -> VisibleParameterSummary
-    requires slot_args.length == params.length && places_len <= sorted_places.length && places_len <= matched_places.length && param_index <= slot_args.length
-    terminates by slot_args.length - param_index
+    requires slot_arguments.length == parameters.length
+        && places_length <= sorted_places.length
+        && places_length <= matched_places.length
+        && parameter_index <= slot_arguments.length
+    terminates by slot_arguments.length - parameter_index
 {
-    let outcome: VisibleParameterSummary = match param_index < slot_args.length {
+    let outcome: VisibleParameterSummary = match parameter_index < slot_arguments.length {
         false -> VisibleParameterSummary {
                 verdict: VERDICT_OK,
-                accepted_count: slot_args.length,
+                accepted_count: slot_arguments.length,
                 total_extent_bytes: acc_bytes
             },
         true -> {
-            let slot_arg: EntrySlotArg = slot_args[param_index];
-            let param: EntryStructuralParam = params[param_index];
-            let place_pos: u64 = lookup_u32_index(sorted_places, places_len, param.place_id);
-            let place_available: bool8 = match place_pos < places_len {
-                true -> !matched_places[place_pos],
+            let slot_argument: EntrySlotArg = slot_arguments[parameter_index];
+            let parameter: EntryStructuralParam = parameters[parameter_index];
+            let place_position: u64 = lookup_u32_index(sorted_places, places_length, parameter.place_id);
+            let place_available: bool8 = match place_position < places_length {
+                true -> !matched_places[place_position],
                 false -> false
             };
-            let carrier_linear_ok: bool8 = (param.position as u64) == param_index && param.access == ACCESS_OWNED && param.param_is_linear && param.carrier_is_linear;
-            let region_verdict: u32 = validate_acquired_region_layout(param);
+            let carrier_linear_ok: bool8 = (parameter.position as u64) == parameter_index && parameter.access == ACCESS_OWNED && parameter.param_is_linear
+                && parameter.carrier_is_linear;
+            let region_verdict: u32 = validate_acquired_region_layout(parameter);
             match {
-                !is_storage_slot_role(slot_arg.role) ->
+                !is_storage_slot_role(slot_argument.role) ->
                     VisibleParameterSummary {
                         verdict: VERDICT_STORAGE_SHAPE,
-                        accepted_count: param_index,
+                        accepted_count: parameter_index,
                         total_extent_bytes: acc_bytes
                     },
                 !place_available ->
                     VisibleParameterSummary {
                         verdict: VERDICT_STORAGE_PARAM_MISSING_CLAIM,
-                        accepted_count: param_index,
+                        accepted_count: parameter_index,
                         total_extent_bytes: acc_bytes
                     },
                 !carrier_linear_ok ->
                     VisibleParameterSummary {
                         verdict: VERDICT_STORAGE_NON_LINEAR_CARRIER,
-                        accepted_count: param_index,
+                        accepted_count: parameter_index,
                         total_extent_bytes: acc_bytes
                     },
-                region_verdict != VERDICT_OK -> VisibleParameterSummary {
+                region_verdict != VERDICT_OK ->
+                    VisibleParameterSummary {
                         verdict: region_verdict,
-                        accepted_count: param_index,
+                        accepted_count: parameter_index,
                         total_extent_bytes: acc_bytes
                     },
-                param.byte_size > 18446744073709551615u64 - acc_bytes ->
+                parameter.byte_size > 18446744073709551615u64 - acc_bytes ->
                     VisibleParameterSummary {
                         verdict: VERDICT_EXTENT_LAYOUT_OVERFLOW,
-                        accepted_count: param_index,
+                        accepted_count: parameter_index,
                         total_extent_bytes: acc_bytes
                     },
                 _ -> {
-                    matched_places[place_pos] = true;
-                    validate_storage_params_loop(slot_args, params, sorted_places, places_len, matched_places, param_index + 1u64, acc_bytes + param.byte_size)
+                    matched_places[place_position] = true;
+                    validate_storage_params_loop(
+                        slot_arguments,
+                        parameters,
+                        sorted_places,
+                        places_length,
+                        matched_places,
+                        parameter_index + 1u64,
+                        acc_bytes + parameter.byte_size
+                    )
                 }
             }
         }
@@ -609,8 +622,8 @@ public machine validate_visible_parameters(
                             },
                         true -> {
                             let session_claim: MachineEntryClaim = machine_claims[0u64];
-                            let session_param: EntryStructuralParam = params[0u64];
-                            match session_claim.path_len == 0u32 && session_claim.input_place == session_param.place_id {
+                            let session_parameter: EntryStructuralParam = params[0u64];
+                            match session_claim.path_len == 0u32 && session_claim.input_place == session_parameter.place_id {
                                 false -> VisibleParameterSummary {
                                         verdict: VERDICT_UEFI_CLAIM,
                                         accepted_count: 0u64,

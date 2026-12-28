@@ -397,7 +397,7 @@ mod machine_group_lookup_tests {
         assert_eq!(small_lookup.unique(m(3), row_machine), None);
         assert_eq!(small_lookup.unique(m(9), row_machine), None);
         assert_eq!(
-            small_lookup.collect_mapped(m(3), row_machine, |r| r.1),
+            small_lookup.collect_mapped(m(3), row_machine, |row| row.1),
             vec![30, 31]
         );
 
@@ -413,7 +413,7 @@ mod machine_group_lookup_tests {
         );
         assert_eq!(sorted_lookup.unique(m(8), row_machine), None);
         assert_eq!(sorted_lookup.unique(m(7), row_machine), None);
-        let mut group = sorted_lookup.collect_mapped(m(8), row_machine, |r| r.1);
+        let mut group = sorted_lookup.collect_mapped(m(8), row_machine, |row| row.1);
         group.sort_unstable();
         assert_eq!(group, vec![400, 401]);
 
@@ -434,7 +434,7 @@ mod machine_group_lookup_tests {
         );
         assert_eq!(unsorted_lookup.unique(m(8), row_machine), None);
         assert_eq!(unsorted_lookup.unique(m(7), row_machine), None);
-        let mut ugroup = unsorted_lookup.collect_mapped(m(8), row_machine, |r| r.1);
+        let mut ugroup = unsorted_lookup.collect_mapped(m(8), row_machine, |row| row.1);
         ugroup.sort_unstable();
         assert_eq!(ugroup, vec![400, 401]);
     }

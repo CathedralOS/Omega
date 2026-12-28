@@ -232,7 +232,7 @@ machine flow_reaches_dfs_loop(
     avoid_block: u64,
     seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
-    stack_len: @mutable u64,
+    stack_length: @mutable u64,
     steps_left: u64
 ) -> bool8
     requires block_count <=
@@ -240,33 +240,33 @@ machine flow_reaches_dfs_loop(
     requires block_count <= seen.length
     terminates by steps_left
 {
-    let outcome: bool8 = match steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= dfs_stack.length {
+    let outcome: bool8 = match steps_left > 0u64 && $stack_length > 0u64 && $stack_length <= dfs_stack.length {
         true -> {
-            $stack_len = $stack_len - 1u64;
-            let block: u64 = dfs_stack[$stack_len];
+            $stack_length = $stack_length - 1u64;
+            let block: u64 = dfs_stack[$stack_length];
             match block >= block_count || seen[block] || (has_avoid && block == avoid_block) {
-                true -> flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, stack_len, steps_left - 1u64),
+                true -> flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, stack_length, steps_left - 1u64),
                 false ->
                     match block == consumer {
                         true -> true,
                         false -> {
                             seen[block] = true;
                             let block_id: FlowBlockSpec = blocks[block];
-                            match block_id.succ_count >= 1u8 && $stack_len < dfs_stack.length {
+                            match block_id.succ_count >= 1u8 && $stack_length < dfs_stack.length {
                                 true -> {
-                                    dfs_stack[$stack_len] = block_id.succ0;
-                                    $stack_len = $stack_len + 1u64;
+                                    dfs_stack[$stack_length] = block_id.succ0;
+                                    $stack_length = $stack_length + 1u64;
                                 },
                                 false -> {}
                             };
-                            match block_id.succ_count >= 2u8 && $stack_len < dfs_stack.length {
+                            match block_id.succ_count >= 2u8 && $stack_length < dfs_stack.length {
                                 true -> {
-                                    dfs_stack[$stack_len] = block_id.succ1;
-                                    $stack_len = $stack_len + 1u64;
+                                    dfs_stack[$stack_length] = block_id.succ1;
+                                    $stack_length = $stack_length + 1u64;
                                 },
                                 false -> {}
                             };
-                            flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, stack_len, steps_left - 1u64)
+                            flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, stack_length, steps_left - 1u64)
                         }
                     }
             }
@@ -294,8 +294,8 @@ machine flow_reaches_into(
 {
     clear_flow_seen_loop(block_count, seen, 0u64);
     dfs_stack[0u64] = entry;
-    mutable stack_len: u64 = 1u64;
-    flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, @mutable stack_len, 2u64 * block_count + 1u64)
+    mutable stack_length: u64 = 1u64;
+    flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, @mutable stack_length, 2u64 * block_count + 1u64)
 }
 
 // Mirrors `Flow::dominates` (`#15766`) 1:1 over caller-owned scratch slices
@@ -374,7 +374,7 @@ machine flow_bounds_walk_loop(
     blocks: @[FlowBlockSpec],
     source: u64,
     flags: u32,
-    def_pos: u64,
+    definition_position: u64,
     preds: @[Predecessor],
     block: u64,
     low: i64,
@@ -431,7 +431,7 @@ machine flow_bounds_walk_loop(
                                                 blocks,
                                                 source,
                                                 flags,
-                                                def_pos,
+                                                definition_position,
                                                 preds,
                                                 parent,
                                                 low,
@@ -442,17 +442,17 @@ machine flow_bounds_walk_loop(
                                                 steps_left - 1u64
                                             ),
                                         true ->
-                                            match parent == entry && (def_pos > FLOW_U64_MAX - 2u64 || def_pos + 2u64 >= entry_end) {
+                                            match parent == entry && (definition_position > FLOW_U64_MAX - 2u64 || definition_position + 2u64 >= entry_end) {
                                                 true -> invalid,
                                                 _ -> {
                                                     let is_upper: bool8 = (ordinal == 0u8) == pblk.test_taken_less;
-                                                    let lim_i64: i64 = pblk.test_limit as i64;
-                                                    let lim_u64: u64 = pblk.test_limit as u64;
+                                                    let limit_i64: i64 = pblk.test_limit as i64;
+                                                    let limit_u64: u64 = pblk.test_limit as u64;
                                                     match pblk.test_unsigned {
                                                         true ->
                                                             match is_upper {
                                                                 true ->
-                                                                    match lim_u64 == 0u64 {
+                                                                    match limit_u64 == 0u64 {
                                                                         true -> invalid,
                                                                         _ ->
                                                                             flow_bounds_walk_loop(
@@ -462,13 +462,13 @@ machine flow_bounds_walk_loop(
                                                                                 blocks,
                                                                                 source,
                                                                                 flags,
-                                                                                def_pos,
+                                                                                definition_position,
                                                                                 preds,
                                                                                 parent,
                                                                                 low,
                                                                                 high,
                                                                                 u_low,
-                                                                                u64_min(u_high, lim_u64 - 1u64),
+                                                                                u64_min(u_high, limit_u64 - 1u64),
                                                                                 constrained,
                                                                                 steps_left - 1u64
                                                                             )
@@ -481,12 +481,12 @@ machine flow_bounds_walk_loop(
                                                                         blocks,
                                                                         source,
                                                                         flags,
-                                                                        def_pos,
+                                                                        definition_position,
                                                                         preds,
                                                                         parent,
                                                                         low,
                                                                         high,
-                                                                        u64_max(u_low, lim_u64),
+                                                                        u64_max(u_low, limit_u64),
                                                                         u_high,
                                                                         constrained,
                                                                         steps_left - 1u64
@@ -502,11 +502,11 @@ machine flow_bounds_walk_loop(
                                                                         blocks,
                                                                         source,
                                                                         flags,
-                                                                        def_pos,
+                                                                        definition_position,
                                                                         preds,
                                                                         parent,
                                                                         low,
-                                                                        i64_min(high, lim_i64 - 1i64),
+                                                                        i64_min(high, limit_i64 - 1i64),
                                                                         u_low,
                                                                         u_high,
                                                                         true,
@@ -520,10 +520,10 @@ machine flow_bounds_walk_loop(
                                                                         blocks,
                                                                         source,
                                                                         flags,
-                                                                        def_pos,
+                                                                        definition_position,
                                                                         preds,
                                                                         parent,
-                                                                        i64_max(low, lim_i64),
+                                                                        i64_max(low, limit_i64),
                                                                         high,
                                                                         u_low,
                                                                         u_high,
@@ -756,12 +756,12 @@ machine find_block_of_pos_loop(
         block_starts: @[u64],
         block_count: u64,
         position: u64,
-        lo: u64,
+        lower_bound: u64,
         span: u64
     ) -> BlockOfPosResult
         requires block_count <= 4294967295u64
         requires block_count + 1u64 <= block_starts.length
-        requires lo <= block_count && span <= block_count - lo
+        requires lower_bound <= block_count && span <= block_count - lower_bound
         ensures !result.valid || result.block < block_count
         terminates by span
     {
@@ -770,17 +770,17 @@ machine find_block_of_pos_loop(
             false -> {
                 let last: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= last && half < block_count - lo {
+                match half <= last && half < block_count - lower_bound {
                     false -> BlockOfPosResult { valid: false, block: 0u64 },
                     true -> {
-                        let mid: u64 = lo + half;
-                        match mid + 1u64 < block_starts.length {
+                        let midpoint: u64 = lower_bound + half;
+                        match midpoint + 1u64 < block_starts.length {
                             false -> BlockOfPosResult { valid: false, block: 0u64 },
                             true -> {
                                 match {
-                                    position < block_starts[mid] -> bsearch(block_starts, block_count, position, lo, half),
-                                    position < block_starts[mid + 1u64] -> BlockOfPosResult { valid: true, block: mid },
-                                    _ -> bsearch(block_starts, block_count, position, mid + 1u64, last - half)
+                                    position < block_starts[midpoint] -> bsearch(block_starts, block_count, position, lower_bound, half),
+                                    position < block_starts[midpoint + 1u64] -> BlockOfPosResult { valid: true, block: midpoint },
+                                    _ -> bsearch(block_starts, block_count, position, midpoint + 1u64, last - half)
                                 }
                             }
                         }

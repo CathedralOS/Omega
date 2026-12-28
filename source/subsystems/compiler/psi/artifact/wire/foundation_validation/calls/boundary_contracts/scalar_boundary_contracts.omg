@@ -95,9 +95,9 @@ public machine validate_declarations(
     sets: @[QualSetRow],
     set_dom_pool: @[u64]
 ) -> u32 {
-    let res1: u32 = check_results(boundaries, domains, sets, set_dom_pool, 0u64);
-    transition res1 != ERR_OK {
-        true -> res1,
+    let check_results_result: u32 = check_results(boundaries, domains, sets, set_dom_pool, 0u64);
+    transition check_results_result != ERR_OK {
+        true -> check_results_result,
         false -> check_all_reqs(boundaries, param_types, reqs, domains, 0u64)
     }
 
@@ -194,8 +194,8 @@ public machine validate_declarations(
         let outcome: u32 = match index >= r_count {
             true -> ERR_OK,
             false -> {
-                let req: ScalarReqRow = reqs[r_start + index];
-                let arg_idx: u64 = req.argument_index as u64;
+                let scalar_requirement: ScalarReqRow = reqs[r_start + index];
+                let arg_idx: u64 = scalar_requirement.argument_index as u64;
                 match arg_idx >= p_count {
                     true -> ERR_REQ_NO_PARAM,
                     false -> {
@@ -204,7 +204,7 @@ public machine validate_declarations(
                             true -> ERR_REQ_NO_PARAM,
                             false -> {
                                 let carrier: u64 = param_types[p_pos];
-                                let d_idx: u64 = find_domain(domains, req.domain_id, 0u64);
+                                let d_idx: u64 = find_domain(domains, scalar_requirement.domain_id, 0u64);
                                 match d_idx >= domains.length {
                                     true -> ERR_REQ_ABSENT_DOMAIN,
                                     false ->
@@ -337,13 +337,13 @@ public machine validate_arguments(
         let outcome: u32 = match index >= reqs.length {
             true -> ERR_OK,
             false -> {
-                let req: ScalarReqRow = reqs[index];
-                let arg_pos: u64 = req.argument_index as u64;
-                match arg_pos >= arguments.length {
+                let scalar_requirement: ScalarReqRow = reqs[index];
+                let argument_position: u64 = scalar_requirement.argument_index as u64;
+                match argument_position >= arguments.length {
                     true -> ERR_ARG_MISSING_ACTUAL,
                     false -> {
-                        let arg_id: u64 = arguments[arg_pos];
-                        let v_idx: u64 = find_val(values, arg_id, 0u64);
+                        let argument_id: u64 = arguments[argument_position];
+                        let v_idx: u64 = find_val(values, argument_id, 0u64);
                         match v_idx >= values.length {
                             true -> ERR_ARG_NO_VALUE_DECL,
                             false -> {
@@ -359,7 +359,7 @@ public machine validate_arguments(
                                                 match row.dom_start <= pool.length && row.dom_count <= pool.length - row.dom_start {
                                                     false -> ERR_INVALID_SPAN,
                                                     true ->
-                                                        match !pool_contains(pool, row.dom_start, row.dom_count, req.domain_id, 0u64) {
+                                                        match !pool_contains(pool, row.dom_start, row.dom_count, scalar_requirement.domain_id, 0u64) {
                                                             true -> ERR_ARG_LACKS_DOMAIN,
                                                             false -> walk(reqs, arguments, values, sets, pool, index + 1u64)
                                                         }

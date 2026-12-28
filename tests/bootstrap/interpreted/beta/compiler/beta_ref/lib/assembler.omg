@@ -9,7 +9,7 @@
 // - `dw 0xH...` emits an 8-byte little-endian data word
 // - `;` starts a line comment; commas are whitespace.
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public data AssembleOutcome [copy] {
     case Ok(written: u64);
@@ -54,7 +54,8 @@ const KIND_WORD: u8 = 2u8;
 machine is_allowed_source_byte(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || (byte_value >= 32u8 && byte_value <= 126u8)
 }
 
@@ -64,29 +65,35 @@ machine find_invalid_source_byte(
 ) -> u64
     requires offset <= source.length
     reaches none
-    terminates by source.length - offset {
+    terminates by source.length - offset
+{
     transition offset >= source.length {
         true -> source.length,
         false -> find_invalid_source_byte_advance(source, offset)
     }
 
-    machine find_invalid_source_byte_advance(source: @[u8], offset: u64) -> u64
-    requires offset <= source.length
-    reaches none
-    terminates by source.length - offset
-        requires offset < source.length {
-            let selected_branch: bool8 = is_allowed_source_byte(source[offset]);
-            transition selected_branch {
-                false -> offset,
-                true -> find_invalid_source_byte(source, offset + 1u64)
-            }
+    machine find_invalid_source_byte_advance(
+        source: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= source.length
+        reaches none
+        terminates by source.length - offset
+        requires offset < source.length
+    {
+        let selected_branch: bool8 = is_allowed_source_byte(source[offset]);
+        transition selected_branch {
+            false -> offset,
+            true -> find_invalid_source_byte(source, offset + 1u64)
         }
+    }
 }
 
 machine is_delimiter_byte(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8 || byte_value == 10u8 || byte_value == 44u8
 }
 
@@ -96,24 +103,29 @@ machine scan_token_end(
 ) -> u64
     requires cursor <= source.length
     reaches none
-    terminates by source.length - cursor {
+    terminates by source.length - cursor
+{
     transition cursor >= source.length {
         true -> cursor,
         false -> scan_token_end_advance(source, cursor)
     }
 
-    machine scan_token_end_advance(source: @[u8], cursor: u64) -> u64
-    requires cursor <= source.length
-    reaches none
-    terminates by source.length - cursor
-        requires cursor < source.length {
-            let byte_value: u8 = source[cursor];
-            let selected_branch: bool8 = is_delimiter_byte(byte_value) || byte_value == 59u8;
-            transition selected_branch {
-                true -> cursor,
-                false -> scan_token_end(source, cursor + 1u64)
-            }
+    machine scan_token_end_advance(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        reaches none
+        terminates by source.length - cursor
+        requires cursor < source.length
+    {
+        let byte_value: u8 = source[cursor];
+        let selected_branch: bool8 = is_delimiter_byte(byte_value) || byte_value == 59u8;
+        transition selected_branch {
+            true -> cursor,
+            false -> scan_token_end(source, cursor + 1u64)
         }
+    }
 }
 
 machine next_token(
@@ -121,7 +133,8 @@ machine next_token(
     cursor: u64
 ) -> Span
     requires cursor <= source.length
-    reaches none {
+    reaches none
+{
     scan(source, cursor, false)
 
     machine scan(
@@ -131,40 +144,50 @@ machine next_token(
     ) -> Span
         requires cursor <= source.length
         reaches none
-        terminates by source.length - cursor {
+        terminates by source.length - cursor
+    {
         transition cursor == source.length {
             true -> Span::Done,
             false -> scan_advance(source, cursor, in_comment)
         }
 
-        machine scan_advance(source: @[u8], cursor: u64, in_comment: bool8) -> Span
-        requires cursor <= source.length
-        reaches none
-        terminates by source.length - cursor
-            requires cursor != source.length {
-                let byte_value: u8 = source[cursor];
-                let chosen_arm: u32 = match {
-                    in_comment -> 0u32,
-                    byte_value == 59u8 -> 1u32,
-                    is_delimiter_byte(byte_value) -> 2u32,
-                    _ -> 3u32,
-                };
-                transition chosen_arm {
-                    0u32 -> scan(source, cursor + 1u64, byte_value != 10u8 && byte_value != 13u8),
-                    1u32 -> scan(source, cursor + 1u64, true),
-                    2u32 -> scan(source, cursor + 1u64, false),
-                    _ -> scan_step_2(source, cursor)
-                }
-
-                machine scan_step_2(source: @[u8], cursor: u64) -> Span
-        requires cursor <= source.length
-        reaches none
-        terminates by source.length - cursor
-            requires cursor != source.length {
-                        let token_end: u64 = scan_token_end(source, cursor);
-                        Span::Token { start: cursor, end: token_end, next_cursor: token_end }
-                    }
+        machine scan_advance(
+            source: @[u8],
+            cursor: u64,
+            in_comment: bool8
+        ) -> Span
+            requires cursor <= source.length
+            reaches none
+            terminates by source.length - cursor
+            requires cursor != source.length
+        {
+            let byte_value: u8 = source[cursor];
+            let chosen_arm: u32 = match {
+                in_comment -> 0u32,
+                byte_value == 59u8 -> 1u32,
+                is_delimiter_byte(byte_value) -> 2u32,
+                _ -> 3u32
+            };
+            transition chosen_arm {
+                0u32 -> scan(source, cursor + 1u64, byte_value != 10u8 && byte_value != 13u8),
+                1u32 -> scan(source, cursor + 1u64, true),
+                2u32 -> scan(source, cursor + 1u64, false),
+                _ -> scan_step_2(source, cursor)
             }
+
+            machine scan_step_2(
+                source: @[u8],
+                cursor: u64
+            ) -> Span
+                requires cursor <= source.length
+                reaches none
+                terminates by source.length - cursor
+                requires cursor != source.length
+            {
+                let token_end: u64 = scan_token_end(source, cursor);
+                Span::Token { start: cursor, end: token_end, next_cursor: token_end }
+            }
+        }
     }
 }
 
@@ -175,29 +198,36 @@ machine bytes_eq_loop(
 ) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition index >= left.length {
         true -> true,
         false -> bytes_eq_loop_advance(left, right, index)
     }
 
-    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
-    requires left.length == right.length, index <= left.length
-    reaches none
-    terminates by left.length - index
-        requires index < left.length {
-            transition left[index] == right[index] {
-                true -> bytes_eq_loop(left, right, index + 1u64),
-                false -> false
-            }
+    machine bytes_eq_loop_advance(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length, index <= left.length
+        reaches none
+        terminates by left.length - index
+        requires index < left.length
+    {
+        transition left[index] == right[index] {
+            true -> bytes_eq_loop(left, right, index + 1u64),
+            false -> false
         }
+    }
 }
 
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length == right.length {
         false -> false,
         true -> bytes_eq_loop(left, right, 0u64)
@@ -207,7 +237,8 @@ machine bytes_eq(
 machine decode_lower_hex_nibble(
     byte_value: u8
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match byte_value >= 48u8 && byte_value <= 57u8 {
         true -> (byte_value - 48u8) as u64,
         false -> {
@@ -227,29 +258,36 @@ machine parse_hex_digits(
 ) -> WordParse
     requires index <= digits.length
     reaches none
-    terminates by digits.length - index {
+    terminates by digits.length - index
+{
     transition index >= digits.length {
         true -> WordParse::Ok { value: accumulated },
         false -> parse_hex_digits_advance(digits, index, accumulated)
     }
 
-    machine parse_hex_digits_advance(digits: @[u8], index: u64, accumulated: u64) -> WordParse
-    requires index <= digits.length
-    reaches none
-    terminates by digits.length - index
-        requires index < digits.length {
-            let nibble: u64 = decode_lower_hex_nibble(digits[index]);
-            transition nibble > 15u64 {
-                true -> WordParse::Invalid,
-                false -> parse_hex_digits(digits, index + 1u64, (accumulated *% 16u64) | nibble)
-            }
+    machine parse_hex_digits_advance(
+        digits: @[u8],
+        index: u64,
+        accumulated: u64
+    ) -> WordParse
+        requires index <= digits.length
+        reaches none
+        terminates by digits.length - index
+        requires index < digits.length
+    {
+        let nibble: u64 = decode_lower_hex_nibble(digits[index]);
+        transition nibble > 15u64 {
+            true -> WordParse::Invalid,
+            false -> parse_hex_digits(digits, index + 1u64, (accumulated *% 16u64) | nibble)
         }
+    }
 }
 
 machine parse_hex_word(
     token: @[u8]
 ) -> WordParse
-    reaches none {
+    reaches none
+{
     let outcome: WordParse = match token.length < 3u64 || token.length > 18u64 {
         true -> WordParse::Invalid,
         false -> {
@@ -265,7 +303,8 @@ machine parse_hex_word(
 machine parse_register(
     token: @[u8]
 ) -> RegParse
-    reaches none {
+    reaches none
+{
     let outcome: RegParse = match token.length < 2u64 || token.length > 3u64 {
         true -> RegParse::Invalid,
         false -> {
@@ -286,7 +325,8 @@ machine parse_register(
 machine lookup_opcode(
     mnemonic: @[u8]
 ) -> OpcodeSpec
-    reaches none {
+    reaches none
+{
     let outcome: OpcodeSpec = match bytes_eq(mnemonic, "halt") {
         true -> OpcodeSpec::Spec {
                 opcode: 0x00u8,
@@ -362,7 +402,8 @@ machine lookup_opcode(
 machine lookup_opcode_tier_two(
     mnemonic: @[u8]
 ) -> OpcodeSpec
-    reaches none {
+    reaches none
+{
     let outcome: OpcodeSpec = match bytes_eq(mnemonic, "div") {
         true -> OpcodeSpec::Spec {
                 opcode: 0x06u8,
@@ -438,7 +479,8 @@ machine lookup_opcode_tier_two(
 machine lookup_opcode_tier_three(
     mnemonic: @[u8]
 ) -> OpcodeSpec
-    reaches none {
+    reaches none
+{
     let outcome: OpcodeSpec = match bytes_eq(mnemonic, "jmp") {
         true -> OpcodeSpec::Spec {
                 opcode: 0x0Cu8,
@@ -502,7 +544,8 @@ machine lookup_opcode_tier_three(
 machine lookup_opcode_tier_four(
     mnemonic: @[u8]
 ) -> OpcodeSpec
-    reaches none {
+    reaches none
+{
     let outcome: OpcodeSpec = match bytes_eq(mnemonic, "read") {
         true -> OpcodeSpec::Spec {
                 opcode: 0x11u8,
@@ -556,7 +599,8 @@ machine emit_byte(
     write_pos: u64,
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match write_pos >= output.length {
         true -> false,
         false -> {
@@ -572,11 +616,12 @@ machine emit_word_le(
     write_pos: u64,
     word: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match output.length >= 8u64 && write_pos <= output.length - 8u64 {
         false -> false,
         true -> {
-            |byte_obs|::store_u64_le(output, write_pos, word);
+            |byte_observation|::store_u64_le(output, write_pos, word);
             true
         }
     };
@@ -589,7 +634,8 @@ machine emit_operand(
     output: @mutable [u8],
     write_pos: u64
 ) -> AssembleOutcome
-    reaches none {
+    reaches none
+{
     let outcome: AssembleOutcome = match kind == KIND_REG {
         true -> {
             match parse_register(token) {
@@ -628,72 +674,157 @@ machine assemble_operands(
 ) -> AssembleOutcome
     requires cursor <= source.length, operand_index <= 4u64
     reaches none
-    terminates by 4u64 - operand_index {
+    terminates by 4u64 - operand_index
+{
     transition spec {
         OpcodeSpec::Unknown -> AssembleOutcome::UnknownMnemonic,
-        OpcodeSpec::Spec { operand_kind_0, operand_kind_1, operand_kind_2, operand_count,.. } -> assemble_operands_advance(source, cursor, spec, operand_index, output, write_pos, next_cursor_out, operand_count, operand_kind_2, operand_kind_1, operand_kind_0)
+        OpcodeSpec::Spec { operand_kind_0, operand_kind_1, operand_kind_2, operand_count,.. } ->
+            assemble_operands_advance(
+                source,
+                cursor,
+                spec,
+                operand_index,
+                output,
+                write_pos,
+                next_cursor_out,
+                operand_count,
+                operand_kind_2,
+                operand_kind_1,
+                operand_kind_0
+            )
     }
 
-    machine assemble_operands_advance(source: @[u8], cursor: u64, spec: OpcodeSpec, operand_index: u64, output: @mutable [u8], write_pos: u64, next_cursor_out: @mutable [u64; 1], operand_count: u64, operand_kind_2: u8, operand_kind_1: u8, operand_kind_0: u8) -> AssembleOutcome
-    requires cursor <= source.length, operand_index <= 4u64
-    reaches none
-    terminates by 4u64 - operand_index {
-            transition operand_index >= operand_count || operand_index >= 3u64 {
-                true -> assemble_operands_step_2(source, cursor, operand_index, write_pos, next_cursor_out),
-                false -> assemble_operands_step_3(source, cursor, spec, operand_index, output, write_pos, next_cursor_out, operand_kind_2, operand_kind_1, operand_kind_0)
+    machine assemble_operands_advance(
+        source: @[u8],
+        cursor: u64,
+        spec: OpcodeSpec,
+        operand_index: u64,
+        output: @mutable [u8],
+        write_pos: u64,
+        next_cursor_out: @mutable [u64; 1],
+        operand_count: u64,
+        operand_kind_2: u8,
+        operand_kind_1: u8,
+        operand_kind_0: u8
+    ) -> AssembleOutcome
+        requires cursor <= source.length, operand_index <= 4u64
+        reaches none
+        terminates by 4u64 - operand_index
+    {
+        transition operand_index >= operand_count || operand_index >= 3u64 {
+            true -> assemble_operands_step_2(source, cursor, operand_index, write_pos, next_cursor_out),
+            false ->
+                assemble_operands_step_3(
+                    source,
+                    cursor,
+                    spec,
+                    operand_index,
+                    output,
+                    write_pos,
+                    next_cursor_out,
+                    operand_kind_2,
+                    operand_kind_1,
+                    operand_kind_0
+                )
+        }
+
+        machine assemble_operands_step_2(
+            source: @[u8],
+            cursor: u64,
+            operand_index: u64,
+            write_pos: u64,
+            next_cursor_out: @mutable [u64; 1]
+        ) -> AssembleOutcome
+            requires cursor <= source.length, operand_index <= 4u64
+            reaches none
+            terminates by 4u64 - operand_index
+        {
+            next_cursor_out[0] = cursor;
+            AssembleOutcome::Ok { written: write_pos }
+        }
+
+        machine assemble_operands_step_3(
+            source: @[u8],
+            cursor: u64,
+            spec: OpcodeSpec,
+            operand_index: u64,
+            output: @mutable [u8],
+            write_pos: u64,
+            next_cursor_out: @mutable [u64; 1],
+            operand_kind_2: u8,
+            operand_kind_1: u8,
+            operand_kind_0: u8
+        ) -> AssembleOutcome
+            requires cursor <= source.length, operand_index <= 4u64
+            reaches none
+            terminates by 4u64 - operand_index
+        {
+            let kind: u8 = match operand_index == 0u64 {
+                true -> operand_kind_0,
+                false -> {
+                    match operand_index == 1u64 {
+                        true -> operand_kind_1,
+                        false -> operand_kind_2
+                    }
+                }
+            };
+            let selected_branch: Span = next_token(source, cursor);
+            transition selected_branch {
+                Span::Done -> AssembleOutcome::MissingOperand,
+                Span::Token { start, end, next_cursor } ->
+                    assemble_operands_step_4(source, cursor, spec, operand_index, output, write_pos, next_cursor_out, next_cursor, end, start, kind)
             }
 
-            machine assemble_operands_step_2(source: @[u8], cursor: u64, operand_index: u64, write_pos: u64, next_cursor_out: @mutable [u64; 1]) -> AssembleOutcome
-    requires cursor <= source.length, operand_index <= 4u64
-    reaches none
-    terminates by 4u64 - operand_index {
-                    next_cursor_out[0] = cursor;
-                    AssembleOutcome::Ok { written: write_pos }
+            machine assemble_operands_step_4(
+                source: @[u8],
+                cursor: u64,
+                spec: OpcodeSpec,
+                operand_index: u64,
+                output: @mutable [u8],
+                write_pos: u64,
+                next_cursor_out: @mutable [u64; 1],
+                next_cursor: u64,
+                end: u64,
+                start: u64,
+                kind: u8
+            ) -> AssembleOutcome
+                requires cursor <= source.length, operand_index <= 4u64
+                reaches none
+                terminates by 4u64 - operand_index
+            {
+                transition start <= end && end <= source.length && next_cursor > cursor && next_cursor <= source.length {
+                    false -> AssembleOutcome::MissingOperand,
+                    true -> assemble_operands_step_5(source, cursor, spec, operand_index, output, write_pos, next_cursor_out, next_cursor, end, start, kind)
                 }
 
-            machine assemble_operands_step_3(source: @[u8], cursor: u64, spec: OpcodeSpec, operand_index: u64, output: @mutable [u8], write_pos: u64, next_cursor_out: @mutable [u64; 1], operand_kind_2: u8, operand_kind_1: u8, operand_kind_0: u8) -> AssembleOutcome
-    requires cursor <= source.length, operand_index <= 4u64
-    reaches none
-    terminates by 4u64 - operand_index {
-                    let kind: u8 = match operand_index == 0u64 {
-                        true -> operand_kind_0,
-                        false -> {
-                            match operand_index == 1u64 {
-                                true -> operand_kind_1,
-                                false -> operand_kind_2
-                            }
-                        }
-                    };
-                    let selected_branch: Span = next_token(source, cursor);
+                machine assemble_operands_step_5(
+                    source: @[u8],
+                    cursor: u64,
+                    spec: OpcodeSpec,
+                    operand_index: u64,
+                    output: @mutable [u8],
+                    write_pos: u64,
+                    next_cursor_out: @mutable [u64; 1],
+                    next_cursor: u64,
+                    end: u64,
+                    start: u64,
+                    kind: u8
+                ) -> AssembleOutcome
+                    requires cursor <= source.length, operand_index <= 4u64
+                    reaches none
+                    terminates by 4u64 - operand_index
+                    requires start <= end && end <= source.length && next_cursor > cursor && next_cursor <= source.length
+                {
+                    let selected_branch: AssembleOutcome = emit_operand(@source[start..end], kind, output, write_pos);
                     transition selected_branch {
-                        Span::Done -> AssembleOutcome::MissingOperand,
-                        Span::Token { start, end, next_cursor } -> assemble_operands_step_4(source, cursor, spec, operand_index, output, write_pos, next_cursor_out, next_cursor, end, start, kind)
+                        AssembleOutcome::Ok { written as next_pos } ->
+                            assemble_operands(source, next_cursor, spec, operand_index + 1u64, output, next_pos, next_cursor_out),
+                        other -> other
                     }
-
-                    machine assemble_operands_step_4(source: @[u8], cursor: u64, spec: OpcodeSpec, operand_index: u64, output: @mutable [u8], write_pos: u64, next_cursor_out: @mutable [u64; 1], next_cursor: u64, end: u64, start: u64, kind: u8) -> AssembleOutcome
-    requires cursor <= source.length, operand_index <= 4u64
-    reaches none
-    terminates by 4u64 - operand_index {
-                            transition start <= end && end <= source.length && next_cursor > cursor && next_cursor <= source.length {
-                                false -> AssembleOutcome::MissingOperand,
-                                true -> assemble_operands_step_5(source, cursor, spec, operand_index, output, write_pos, next_cursor_out, next_cursor, end, start, kind)
-                            }
-
-                            machine assemble_operands_step_5(source: @[u8], cursor: u64, spec: OpcodeSpec, operand_index: u64, output: @mutable [u8], write_pos: u64, next_cursor_out: @mutable [u64; 1], next_cursor: u64, end: u64, start: u64, kind: u8) -> AssembleOutcome
-    requires cursor <= source.length, operand_index <= 4u64
-    reaches none
-    terminates by 4u64 - operand_index
-                                requires start <= end && end <= source.length && next_cursor > cursor && next_cursor <= source.length {
-                                    let selected_branch: AssembleOutcome = emit_operand(@source[start..end], kind, output, write_pos);
-                                    transition selected_branch {
-                                        AssembleOutcome::Ok { written as next_pos } ->
-                                            assemble_operands(source, next_cursor, spec, operand_index + 1u64, output, next_pos, next_cursor_out),
-                                        other -> other
-                                    }
-                                }
-                        }
                 }
+            }
         }
+    }
 }
 
 machine assemble_loop(
@@ -706,262 +837,592 @@ machine assemble_loop(
 ) -> AssembleOutcome
     requires cursor <= source.length
     reaches none
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     transition remaining_steps == 0u64 {
         true -> AssembleOutcome::OutputTooSmall,
         false -> assemble_loop_advance(source, cursor, output, write_pos, counts, remaining_steps)
     }
 
-    machine assemble_loop_advance(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64 {
-            let selected_branch: Span = next_token(source, cursor);
-            transition selected_branch {
-                Span::Done -> AssembleOutcome::Ok { written: write_pos },
-                Span::Token { start, end, next_cursor } -> assemble_loop_step_2(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start)
+    machine assemble_loop_advance(
+        source: @[u8],
+        cursor: u64,
+        output: @mutable [u8],
+        write_pos: u64,
+        counts: @mutable [u64; 3],
+        remaining_steps: u64
+    ) -> AssembleOutcome
+        requires cursor <= source.length
+        reaches none
+        terminates by remaining_steps
+        requires remaining_steps > 0u64
+    {
+        let selected_branch: Span = next_token(source, cursor);
+        transition selected_branch {
+            Span::Done -> AssembleOutcome::Ok { written: write_pos },
+            Span::Token { start, end, next_cursor } -> assemble_loop_step_2(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start)
+        }
+
+        machine assemble_loop_step_2(
+            source: @[u8],
+            cursor: u64,
+            output: @mutable [u8],
+            write_pos: u64,
+            counts: @mutable [u64; 3],
+            remaining_steps: u64,
+            next_cursor: u64,
+            end: u64,
+            start: u64
+        ) -> AssembleOutcome
+            requires cursor <= source.length
+            reaches none
+            terminates by remaining_steps
+            requires remaining_steps > 0u64
+        {
+            transition start < end && end <= source.length && next_cursor <= source.length {
+                false -> AssembleOutcome::UnknownMnemonic,
+                true -> assemble_loop_step_3(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start)
             }
 
-            machine assemble_loop_step_2(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64 {
-                    transition start < end && end <= source.length && next_cursor <= source.length {
-                        false -> AssembleOutcome::UnknownMnemonic,
-                        true -> assemble_loop_step_3(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start)
+            machine assemble_loop_step_3(
+                source: @[u8],
+                cursor: u64,
+                output: @mutable [u8],
+                write_pos: u64,
+                counts: @mutable [u64; 3],
+                remaining_steps: u64,
+                next_cursor: u64,
+                end: u64,
+                start: u64
+            ) -> AssembleOutcome
+                requires cursor <= source.length
+                reaches none
+                terminates by remaining_steps
+                requires remaining_steps > 0u64
+                requires start < end && end <= source.length && next_cursor <= source.length
+            {
+                let token: @[u8] = @source[start..end];
+                transition token[token.length - 1u64] == 58u8 {
+                    true -> assemble_loop_step_4(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token),
+                    false -> assemble_loop_step_5(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token)
+                }
+
+                machine assemble_loop_step_4(
+                    source: @[u8],
+                    cursor: u64,
+                    output: @mutable [u8],
+                    write_pos: u64,
+                    counts: @mutable [u64; 3],
+                    remaining_steps: u64,
+                    next_cursor: u64,
+                    end: u64,
+                    start: u64,
+                    token: @[u8]
+                ) -> AssembleOutcome
+                    requires cursor <= source.length
+                    reaches none
+                    terminates by remaining_steps
+                    requires remaining_steps > 0u64
+                    requires start < end && end <= source.length && next_cursor <= source.length
+                    requires token[token.length - 1u64] == 58u8
+                {
+                    let selected_branch: WordParse = parse_hex_word(@token[0..token.length - 1u64]);
+                    transition selected_branch {
+                        WordParse::Invalid -> AssembleOutcome::MalformedAssertion,
+                        WordParse::Ok { value as expected_offset } ->
+                            assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, expected_offset)
                     }
 
-                    machine assemble_loop_step_3(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length {
-                            let token: @[u8] = @source[start..end];
-                            transition token[token.length - 1u64] == 58u8 {
-                                true -> assemble_loop_step_4(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token),
-                                false -> assemble_loop_step_5(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token)
+                    machine assemble_loop_step_6(
+                        source: @[u8],
+                        cursor: u64,
+                        output: @mutable [u8],
+                        write_pos: u64,
+                        counts: @mutable [u64; 3],
+                        remaining_steps: u64,
+                        next_cursor: u64,
+                        end: u64,
+                        start: u64,
+                        token: @[u8],
+                        expected_offset: u64
+                    ) -> AssembleOutcome
+                        requires cursor <= source.length
+                        reaches none
+                        terminates by remaining_steps
+                        requires remaining_steps > 0u64
+                        requires start < end && end <= source.length && next_cursor <= source.length
+                        requires token[token.length - 1u64] == 58u8
+                    {
+                        transition expected_offset == write_pos {
+                            false -> AssembleOutcome::AddressMismatch,
+                            true ->
+                                assemble_loop_step_8(
+                                    source,
+                                    cursor,
+                                    output,
+                                    write_pos,
+                                    counts,
+                                    remaining_steps,
+                                    next_cursor,
+                                    end,
+                                    start,
+                                    token,
+                                    expected_offset
+                                )
+                        }
+
+                        machine assemble_loop_step_8(
+                            source: @[u8],
+                            cursor: u64,
+                            output: @mutable [u8],
+                            write_pos: u64,
+                            counts: @mutable [u64; 3],
+                            remaining_steps: u64,
+                            next_cursor: u64,
+                            end: u64,
+                            start: u64,
+                            token: @[u8],
+                            expected_offset: u64
+                        ) -> AssembleOutcome
+                            requires cursor <= source.length
+                            reaches none
+                            terminates by remaining_steps
+                            requires remaining_steps > 0u64
+                            requires start < end && end <= source.length && next_cursor <= source.length
+                            requires token[token.length - 1u64] == 58u8
+                            requires expected_offset == write_pos
+                        {
+                            counts[0] = counts[0] +% 1u64;
+                            assemble_loop(source, next_cursor, output, write_pos, counts, remaining_steps - 1u64)
+                        }
+                    }
+                }
+
+                machine assemble_loop_step_5(
+                    source: @[u8],
+                    cursor: u64,
+                    output: @mutable [u8],
+                    write_pos: u64,
+                    counts: @mutable [u64; 3],
+                    remaining_steps: u64,
+                    next_cursor: u64,
+                    end: u64,
+                    start: u64,
+                    token: @[u8]
+                ) -> AssembleOutcome
+                    requires cursor <= source.length
+                    reaches none
+                    terminates by remaining_steps
+                    requires remaining_steps > 0u64
+                    requires start < end && end <= source.length && next_cursor <= source.length
+                    requires token[token.length - 1u64] != 58u8
+                {
+                    let selected_branch: bool8 = bytes_eq(token, "dw");
+                    transition selected_branch {
+                        true ->
+                            assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch),
+                        false ->
+                            assemble_loop_step_7(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch)
+                    }
+
+                    machine assemble_loop_step_6(
+                        source: @[u8],
+                        cursor: u64,
+                        output: @mutable [u8],
+                        write_pos: u64,
+                        counts: @mutable [u64; 3],
+                        remaining_steps: u64,
+                        next_cursor: u64,
+                        end: u64,
+                        start: u64,
+                        token: @[u8],
+                        selected_branch: bool8
+                    ) -> AssembleOutcome
+                        requires cursor <= source.length
+                        reaches none
+                        terminates by remaining_steps
+                        requires remaining_steps > 0u64
+                        requires start < end && end <= source.length && next_cursor <= source.length
+                        requires token[token.length - 1u64] != 58u8
+                        requires selected_branch
+                    {
+                        let selected_branch_next: Span = next_token(source, next_cursor);
+                        transition selected_branch_next {
+                            Span::Done -> AssembleOutcome::MissingDwOperand,
+                            Span::Token { start as w_start, end as w_end, next_cursor as after_word } ->
+                                assemble_loop_step_9(
+                                    source,
+                                    cursor,
+                                    output,
+                                    write_pos,
+                                    counts,
+                                    remaining_steps,
+                                    next_cursor,
+                                    end,
+                                    start,
+                                    token,
+                                    selected_branch,
+                                    after_word,
+                                    w_end,
+                                    w_start
+                                )
+                        }
+
+                        machine assemble_loop_step_9(
+                            source: @[u8],
+                            cursor: u64,
+                            output: @mutable [u8],
+                            write_pos: u64,
+                            counts: @mutable [u64; 3],
+                            remaining_steps: u64,
+                            next_cursor: u64,
+                            end: u64,
+                            start: u64,
+                            token: @[u8],
+                            selected_branch: bool8,
+                            after_word: u64,
+                            w_end: u64,
+                            w_start: u64
+                        ) -> AssembleOutcome
+                            requires cursor <= source.length
+                            reaches none
+                            terminates by remaining_steps
+                            requires remaining_steps > 0u64
+                            requires start < end && end <= source.length && next_cursor <= source.length
+                            requires token[token.length - 1u64] != 58u8
+                            requires selected_branch
+                        {
+                            transition w_start <= w_end && w_end <= source.length && after_word <= source.length {
+                                false -> AssembleOutcome::MalformedDwOperand,
+                                true ->
+                                    assemble_loop_step_10(
+                                        source,
+                                        cursor,
+                                        output,
+                                        write_pos,
+                                        counts,
+                                        remaining_steps,
+                                        next_cursor,
+                                        end,
+                                        start,
+                                        token,
+                                        selected_branch,
+                                        after_word,
+                                        w_end,
+                                        w_start
+                                    )
                             }
 
-                            machine assemble_loop_step_4(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8]) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] == 58u8 {
-                                    let selected_branch: WordParse = parse_hex_word(@token[0..token.length - 1u64]);
-                                    transition selected_branch {
-                                        WordParse::Invalid -> AssembleOutcome::MalformedAssertion,
-                                        WordParse::Ok { value as expected_offset } -> assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, expected_offset)
-                                    }
-
-                                    machine assemble_loop_step_6(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], expected_offset: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] == 58u8 {
-                                            transition expected_offset == write_pos {
-                                                false -> AssembleOutcome::AddressMismatch,
-                                                true -> assemble_loop_step_8(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, expected_offset)
-                                            }
-
-                                            machine assemble_loop_step_8(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], expected_offset: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] == 58u8
-                                                requires expected_offset == write_pos {
-                                                    counts[0] = counts[0] +% 1u64;
-                                                    assemble_loop(source, next_cursor, output, write_pos, counts, remaining_steps - 1u64)
-                                                }
-                                        }
+                            machine assemble_loop_step_10(
+                                source: @[u8],
+                                cursor: u64,
+                                output: @mutable [u8],
+                                write_pos: u64,
+                                counts: @mutable [u64; 3],
+                                remaining_steps: u64,
+                                next_cursor: u64,
+                                end: u64,
+                                start: u64,
+                                token: @[u8],
+                                selected_branch: bool8,
+                                after_word: u64,
+                                w_end: u64,
+                                w_start: u64
+                            ) -> AssembleOutcome
+                                requires cursor <= source.length
+                                reaches none
+                                terminates by remaining_steps
+                                requires remaining_steps > 0u64
+                                requires start < end && end <= source.length && next_cursor <= source.length
+                                requires token[token.length - 1u64] != 58u8
+                                requires selected_branch
+                                requires w_start <= w_end && w_end <= source.length && after_word <= source.length
+                            {
+                                let selected_branch_next: WordParse = parse_hex_word(@source[w_start..w_end]);
+                                transition selected_branch_next {
+                                    WordParse::Invalid -> AssembleOutcome::MalformedDwOperand,
+                                    WordParse::Ok { value as word_value } ->
+                                        assemble_loop_step_12(
+                                            source,
+                                            cursor,
+                                            output,
+                                            write_pos,
+                                            counts,
+                                            remaining_steps,
+                                            next_cursor,
+                                            end,
+                                            start,
+                                            token,
+                                            selected_branch,
+                                            after_word,
+                                            w_end,
+                                            w_start,
+                                            word_value
+                                        )
                                 }
 
-                            machine assemble_loop_step_5(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8]) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8 {
-                                    let selected_branch: bool8 = bytes_eq(token, "dw");
-                                    transition selected_branch {
-                                        true -> assemble_loop_step_6(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch),
-                                        false -> assemble_loop_step_7(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch)
+                                machine assemble_loop_step_12(
+                                    source: @[u8],
+                                    cursor: u64,
+                                    output: @mutable [u8],
+                                    write_pos: u64,
+                                    counts: @mutable [u64; 3],
+                                    remaining_steps: u64,
+                                    next_cursor: u64,
+                                    end: u64,
+                                    start: u64,
+                                    token: @[u8],
+                                    selected_branch: bool8,
+                                    after_word: u64,
+                                    w_end: u64,
+                                    w_start: u64,
+                                    word_value: u64
+                                ) -> AssembleOutcome
+                                    requires cursor <= source.length
+                                    reaches none
+                                    terminates by remaining_steps
+                                    requires remaining_steps > 0u64
+                                    requires start < end && end <= source.length && next_cursor <= source.length
+                                    requires token[token.length - 1u64] != 58u8
+                                    requires selected_branch
+                                    requires w_start <= w_end && w_end <= source.length && after_word <= source.length
+                                {
+                                    let selected_branch_next: bool8 = emit_word_le(output, write_pos, word_value);
+                                    transition selected_branch_next {
+                                        false -> AssembleOutcome::OutputTooSmall,
+                                        true ->
+                                            assemble_loop_step_13(
+                                                source,
+                                                cursor,
+                                                output,
+                                                write_pos,
+                                                counts,
+                                                remaining_steps,
+                                                next_cursor,
+                                                end,
+                                                start,
+                                                token,
+                                                selected_branch,
+                                                after_word,
+                                                w_end,
+                                                w_start,
+                                                selected_branch_next
+                                            )
                                     }
 
-                                    machine assemble_loop_step_6(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires selected_branch {
-                                            let selected_branch_next: Span = next_token(source, next_cursor);
-                                            transition selected_branch_next {
-                                                Span::Done -> AssembleOutcome::MissingDwOperand,
-                                                Span::Token { start as w_start, end as w_end, next_cursor as after_word } -> assemble_loop_step_9(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch, after_word, w_end, w_start)
-                                            }
-
-                                            machine assemble_loop_step_9(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8, after_word: u64, w_end: u64, w_start: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires selected_branch {
-                                                    transition w_start <= w_end && w_end <= source.length && after_word <= source.length {
-                                                        false -> AssembleOutcome::MalformedDwOperand,
-                                                        true -> assemble_loop_step_10(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch, after_word, w_end, w_start)
-                                                    }
-
-                                                    machine assemble_loop_step_10(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8, after_word: u64, w_end: u64, w_start: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
+                                    machine assemble_loop_step_13(
+                                        source: @[u8],
+                                        cursor: u64,
+                                        output: @mutable [u8],
+                                        write_pos: u64,
+                                        counts: @mutable [u64; 3],
+                                        remaining_steps: u64,
+                                        next_cursor: u64,
+                                        end: u64,
+                                        start: u64,
+                                        token: @[u8],
+                                        selected_branch: bool8,
+                                        after_word: u64,
+                                        w_end: u64,
+                                        w_start: u64,
+                                        selected_branch_next: bool8
+                                    ) -> AssembleOutcome
+                                        requires cursor <= source.length
+                                        reaches none
+                                        terminates by remaining_steps
+                                        requires remaining_steps > 0u64
+                                        requires start < end && end <= source.length && next_cursor <= source.length
+                                        requires token[token.length - 1u64] != 58u8
                                         requires selected_branch
-                                                        requires w_start <= w_end && w_end <= source.length && after_word <= source.length {
-                                                            let selected_branch_next: WordParse = parse_hex_word(@source[w_start..w_end]);
-                                                            transition selected_branch_next {
-                                                                WordParse::Invalid -> AssembleOutcome::MalformedDwOperand,
-                                                                WordParse::Ok { value as word_value } -> assemble_loop_step_12(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch, after_word, w_end, w_start, word_value)
-                                                            }
-
-                                                            machine assemble_loop_step_12(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8, after_word: u64, w_end: u64, w_start: u64, word_value: u64) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires selected_branch
-                                                        requires w_start <= w_end && w_end <= source.length && after_word <= source.length {
-                                                                    let selected_branch_next: bool8 = emit_word_le(output, write_pos, word_value);
-                                                                    transition selected_branch_next {
-                                                                        false -> AssembleOutcome::OutputTooSmall,
-                                                                        true -> assemble_loop_step_13(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch, after_word, w_end, w_start, selected_branch_next)
-                                                                    }
-
-                                                                    machine assemble_loop_step_13(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8, after_word: u64, w_end: u64, w_start: u64, selected_branch_next: bool8) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires selected_branch
-                                                        requires w_start <= w_end && w_end <= source.length && after_word <= source.length
-                                                                        requires selected_branch_next {
-                                                                            counts[2] = counts[2] +% 1u64;
-                                                                            assemble_loop(
-                                                                                source,
-                                                                                after_word,
-                                                                                output,
-                                                                                write_pos +% 8u64,
-                                                                                counts,
-                                                                                remaining_steps - 1u64
-                                                                            )
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-
-                                    machine assemble_loop_step_7(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires !(selected_branch) {
-                                            let spec: OpcodeSpec = lookup_opcode(token);
-                                            transition spec {
-                                                OpcodeSpec::Unknown -> AssembleOutcome::UnknownMnemonic,
-                                                OpcodeSpec::Spec { opcode,.. } -> assemble_loop_step_8(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch, opcode, spec)
-                                            }
-
-                                            machine assemble_loop_step_8(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8, opcode: u8, spec: OpcodeSpec) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires !(selected_branch) {
-                                                    let selected_branch_next: bool8 = emit_byte(output, write_pos, opcode);
-                                                    transition selected_branch_next {
-                                                        false -> AssembleOutcome::OutputTooSmall,
-                                                        true -> assemble_loop_step_10(source, cursor, output, write_pos, counts, remaining_steps, next_cursor, end, start, token, selected_branch, spec, selected_branch_next)
-                                                    }
-
-                                                    machine assemble_loop_step_10(source: @[u8], cursor: u64, output: @mutable [u8], write_pos: u64, counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8, spec: OpcodeSpec, selected_branch_next: bool8) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires !(selected_branch)
-                                                        requires selected_branch_next {
-                                                            let next_cursor_box: [u64; 1] = [next_cursor];
-                                                            let op_res: AssembleOutcome = assemble_operands(
-                                                                source,
-                                                                next_cursor,
-                                                                spec,
-                                                                0u64,
-                                                                output,
-                                                                write_pos +% 1u64,
-                                                                @mutable next_cursor_box
-                                                            );
-                                                            transition op_res {
-                                                                AssembleOutcome::Ok { written as end_pos } -> assemble_loop_step_11(source, cursor, output, counts, remaining_steps, next_cursor, end, start, token, selected_branch, selected_branch_next, end_pos, next_cursor_box),
-                                                                other -> other
-                                                            }
-
-                                                            machine assemble_loop_step_11(source: @[u8], cursor: u64, output: @mutable [u8], counts: @mutable [u64; 3], remaining_steps: u64, next_cursor: u64, end: u64, start: u64, token: @[u8], selected_branch: bool8, selected_branch_next: bool8, end_pos: u64, next_cursor_box: [u64; 1]) -> AssembleOutcome
-    requires cursor <= source.length
-    reaches none
-    terminates by remaining_steps
-        requires remaining_steps > 0u64
-                        requires start < end && end <= source.length && next_cursor <= source.length
-                                requires token[token.length - 1u64] != 58u8
-                                        requires !(selected_branch)
-                                                        requires selected_branch_next {
-                                                                    counts[1] = counts[1] +% 1u64;
-                                                                    let resume_cursor: u64 = next_cursor_box[0];
-                                                                    transition resume_cursor <= source.length {
-                                                                        false -> AssembleOutcome::MissingOperand,
-                                                                        true ->
-                                                                            assemble_loop(
-                                                                                source,
-                                                                                resume_cursor,
-                                                                                output,
-                                                                                end_pos,
-                                                                                counts,
-                                                                                remaining_steps - 1u64
-                                                                            )
-                                                                    }
-                                                                }
-                                                        }
-                                                }
-                                        }
+                                        requires w_start <= w_end && w_end <= source.length && after_word <= source.length
+                                        requires selected_branch_next
+                                    {
+                                        counts[2] = counts[2] +% 1u64;
+                                        assemble_loop(source, after_word, output, write_pos +% 8u64, counts, remaining_steps - 1u64)
+                                    }
                                 }
+                            }
                         }
+                    }
+
+                    machine assemble_loop_step_7(
+                        source: @[u8],
+                        cursor: u64,
+                        output: @mutable [u8],
+                        write_pos: u64,
+                        counts: @mutable [u64; 3],
+                        remaining_steps: u64,
+                        next_cursor: u64,
+                        end: u64,
+                        start: u64,
+                        token: @[u8],
+                        selected_branch: bool8
+                    ) -> AssembleOutcome
+                        requires cursor <= source.length
+                        reaches none
+                        terminates by remaining_steps
+                        requires remaining_steps > 0u64
+                        requires start < end && end <= source.length && next_cursor <= source.length
+                        requires token[token.length - 1u64] != 58u8
+                        requires !(selected_branch)
+                    {
+                        let spec: OpcodeSpec = lookup_opcode(token);
+                        transition spec {
+                            OpcodeSpec::Unknown -> AssembleOutcome::UnknownMnemonic,
+                            OpcodeSpec::Spec { opcode,.. } ->
+                                assemble_loop_step_8(
+                                    source,
+                                    cursor,
+                                    output,
+                                    write_pos,
+                                    counts,
+                                    remaining_steps,
+                                    next_cursor,
+                                    end,
+                                    start,
+                                    token,
+                                    selected_branch,
+                                    opcode,
+                                    spec
+                                )
+                        }
+
+                        machine assemble_loop_step_8(
+                            source: @[u8],
+                            cursor: u64,
+                            output: @mutable [u8],
+                            write_pos: u64,
+                            counts: @mutable [u64; 3],
+                            remaining_steps: u64,
+                            next_cursor: u64,
+                            end: u64,
+                            start: u64,
+                            token: @[u8],
+                            selected_branch: bool8,
+                            opcode: u8,
+                            spec: OpcodeSpec
+                        ) -> AssembleOutcome
+                            requires cursor <= source.length
+                            reaches none
+                            terminates by remaining_steps
+                            requires remaining_steps > 0u64
+                            requires start < end && end <= source.length && next_cursor <= source.length
+                            requires token[token.length - 1u64] != 58u8
+                            requires !(selected_branch)
+                        {
+                            let selected_branch_next: bool8 = emit_byte(output, write_pos, opcode);
+                            transition selected_branch_next {
+                                false -> AssembleOutcome::OutputTooSmall,
+                                true ->
+                                    assemble_loop_step_10(
+                                        source,
+                                        cursor,
+                                        output,
+                                        write_pos,
+                                        counts,
+                                        remaining_steps,
+                                        next_cursor,
+                                        end,
+                                        start,
+                                        token,
+                                        selected_branch,
+                                        spec,
+                                        selected_branch_next
+                                    )
+                            }
+
+                            machine assemble_loop_step_10(
+                                source: @[u8],
+                                cursor: u64,
+                                output: @mutable [u8],
+                                write_pos: u64,
+                                counts: @mutable [u64; 3],
+                                remaining_steps: u64,
+                                next_cursor: u64,
+                                end: u64,
+                                start: u64,
+                                token: @[u8],
+                                selected_branch: bool8,
+                                spec: OpcodeSpec,
+                                selected_branch_next: bool8
+                            ) -> AssembleOutcome
+                                requires cursor <= source.length
+                                reaches none
+                                terminates by remaining_steps
+                                requires remaining_steps > 0u64
+                                requires start < end && end <= source.length && next_cursor <= source.length
+                                requires token[token.length - 1u64] != 58u8
+                                requires !(selected_branch)
+                                requires selected_branch_next
+                            {
+                                let next_cursor_box: [u64; 1] = [next_cursor];
+                                let op_res: AssembleOutcome = assemble_operands(
+                                    source,
+                                    next_cursor,
+                                    spec,
+                                    0u64,
+                                    output,
+                                    write_pos +% 1u64,
+                                    @mutable next_cursor_box
+                                );
+                                transition op_res {
+                                    AssembleOutcome::Ok { written as end_pos } ->
+                                        assemble_loop_step_11(
+                                            source,
+                                            cursor,
+                                            output,
+                                            counts,
+                                            remaining_steps,
+                                            next_cursor,
+                                            end,
+                                            start,
+                                            token,
+                                            selected_branch,
+                                            selected_branch_next,
+                                            end_pos,
+                                            next_cursor_box
+                                        ),
+                                    other -> other
+                                }
+
+                                machine assemble_loop_step_11(
+                                    source: @[u8],
+                                    cursor: u64,
+                                    output: @mutable [u8],
+                                    counts: @mutable [u64; 3],
+                                    remaining_steps: u64,
+                                    next_cursor: u64,
+                                    end: u64,
+                                    start: u64,
+                                    token: @[u8],
+                                    selected_branch: bool8,
+                                    selected_branch_next: bool8,
+                                    end_pos: u64,
+                                    next_cursor_box: [u64; 1]
+                                ) -> AssembleOutcome
+                                    requires cursor <= source.length
+                                    reaches none
+                                    terminates by remaining_steps
+                                    requires remaining_steps > 0u64
+                                    requires start < end && end <= source.length && next_cursor <= source.length
+                                    requires token[token.length - 1u64] != 58u8
+                                    requires !(selected_branch)
+                                    requires selected_branch_next
+                                {
+                                    counts[1] = counts[1] +% 1u64;
+                                    let resume_cursor: u64 = next_cursor_box[0];
+                                    transition resume_cursor <= source.length {
+                                        false -> AssembleOutcome::MissingOperand,
+                                        true -> assemble_loop(source, resume_cursor, output, end_pos, counts, remaining_steps - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
         }
+    }
 }
 
 public machine assemble(
@@ -969,7 +1430,8 @@ public machine assemble(
     output: @mutable [u8],
     counts: @mutable [u64; 3]
 ) -> AssembleOutcome
-    reaches none {
+    reaches none
+{
     counts[0] = 0u64;
     counts[1] = 0u64;
     counts[2] = 0u64;

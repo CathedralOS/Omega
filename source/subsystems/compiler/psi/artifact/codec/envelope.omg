@@ -1,8 +1,8 @@
 // Canonical Terminal artifact envelope (PSIART v4). The wire package owns the manifest.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/cursor.omg as cur;
-use publication/closed_module.omg as cm;
+use {wire}/codec_bytes.omg;
+use {wire}/cursor.omg;
+use publication/closed_module.omg;
 use proof_ledger.omg as ledger;
 
 public const ARTIFACT_FORMAT_MARKER: u16 = 4u16;
@@ -47,7 +47,7 @@ public data EnvelopeDecodeResult [copy] {
     unsupported_marker: u16;
     invalid_debug_tag: u8;
     trailing_bytes: u64;
-    account: |cm|::LoadAccount;
+    account: |closed_module|::LoadAccount;
     slices: EnvelopeSlices;
 }
 
@@ -85,14 +85,14 @@ machine empty_slices(
 }
 
 machine snap_acct(
-    acct: @|cm|::LoadAccount
-) -> |cm|::LoadAccount {
-    |cm|::LoadAccount { limit: acct.limit, used: acct.used }
+    acct: @|closed_module|::LoadAccount
+) -> |closed_module|::LoadAccount {
+    |closed_module|::LoadAccount { limit: acct.limit, used: acct.used }
 }
 
 machine decode_err(
     status: u8,
-    account: |cm|::LoadAccount
+    account: |closed_module|::LoadAccount
 ) -> EnvelopeDecodeResult {
     EnvelopeDecodeResult {
         status: status,
@@ -116,12 +116,12 @@ machine check_artifact_magic(
 }
 
 public machine envelope_encoded_len(
-    semantic_len: u64,
-    optimization_len: u64,
+    semantic_length: u64,
+    optimization_length: u64,
     has_debug: bool8,
-    debug_len: u64,
+    debug_length: u64,
     has_publication: bool8,
-    publication_len: u64
+    publication_length: u64
 ) -> u64 {
     let debug_header: u64 = match has_debug {
         true -> 9u64,
@@ -129,18 +129,18 @@ public machine envelope_encoded_len(
     };
     let pub_header: u64 = 8u64;
     let dlen: u64 = match has_debug {
-        true -> debug_len,
+        true -> debug_length,
         _ -> 0u64
     };
     let plen: u64 = match has_publication {
-        true -> publication_len,
+        true -> publication_length,
         _ -> 0u64
     };
     let h0: u64 = 8u64 + 2u64 + 16u64 + debug_header + pub_header;
-    let s0: u64 = saturating_add_u64(h0, semantic_len);
-    let s1: u64 = saturating_add_u64(s0, optimization_len);
-    let s2: u64 = saturating_add_u64(s1, dlen);
-    saturating_add_u64(s2, plen)
+    let total_with_semantic_length: u64 = saturating_add_u64(h0, semantic_length);
+    let total_with_optimization_length: u64 = saturating_add_u64(total_with_semantic_length, optimization_length);
+    let total_with_dlen: u64 = saturating_add_u64(total_with_optimization_length, dlen);
+    saturating_add_u64(total_with_dlen, plen)
 }
 
 machine saturating_add_u64(
@@ -157,25 +157,39 @@ public machine encode_publication_section(
     metadata_bytes: @[u8],
     has_evidence: bool8,
     evidence_bytes: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> EnvelopeEncodeResult {
-    let w0: |cb|::WriteResult = |cb|::write_u64(out, 0u64, metadata_bytes.length);
-    let outcome: EnvelopeEncodeResult = match w0.ok {
+    let metadata_bytes_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, 0u64, metadata_bytes.length);
+    let outcome: EnvelopeEncodeResult = match metadata_bytes_length_write_result.ok {
         false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_bytes(out, w0.next_pos, metadata_bytes);
-            match w1.ok {
+            let metadata_bytes_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                output_bytes,
+                metadata_bytes_length_write_result.next_pos,
+                metadata_bytes
+            );
+            match metadata_bytes_write_result.ok {
                 false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
                 _ ->
                     match has_evidence {
                         true -> {
-                            let w2: |cb|::WriteResult = |cb|::write_bytes(out, w1.next_pos, evidence_bytes);
-                            match w2.ok {
-                                true -> EnvelopeEncodeResult { status: ENV_OK, written: w2.next_pos },
+                            let evidence_bytes_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                                output_bytes,
+                                metadata_bytes_write_result.next_pos,
+                                evidence_bytes
+                            );
+                            match evidence_bytes_write_result.ok {
+                                true -> EnvelopeEncodeResult {
+                                        status: ENV_OK,
+                                        written: evidence_bytes_write_result.next_pos
+                                    },
                                 _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
                             }
                         },
-                        _ -> EnvelopeEncodeResult { status: ENV_OK, written: w1.next_pos }
+                        _ -> EnvelopeEncodeResult {
+                                status: ENV_OK,
+                                written: metadata_bytes_write_result.next_pos
+                            }
                     }
             }
         }
@@ -193,19 +207,19 @@ public machine envelope_encode(
     out: @mutable [u8]
 ) -> EnvelopeEncodeResult {
     let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
-    let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @magic[..]);
+    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, 0u64, @magic[..]);
     let outcome: EnvelopeEncodeResult = match w0.ok {
         false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_u16(out, w0.next_pos, ARTIFACT_FORMAT_MARKER);
+            let w1: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(out, w0.next_pos, ARTIFACT_FORMAT_MARKER);
             match w1.ok {
                 false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
                 _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, semantic_bytes.length);
+                    let w2: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, w1.next_pos, semantic_bytes.length);
                     match w2.ok {
                         false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
                         _ -> {
-                            let w3: |cb|::WriteResult = |cb|::write_u64(out, w2.next_pos, optimization_bytes.length);
+                            let w3: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, w2.next_pos, optimization_bytes.length);
                             match w3.ok {
                                 false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
                                 _ ->
@@ -238,22 +252,22 @@ public machine envelope_encode(
         out: @mutable [u8],
         position: u64
     ) -> EnvelopeEncodeResult {
-        let w_dbg: |cb|::WriteResult = match has_debug {
+        let w_dbg: |codec_bytes|::WriteResult = match has_debug {
             true -> {
-                let wt: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
+                let wt: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, 1u8);
                 match wt.ok {
-                    true -> |cb|::write_u64(out, wt.next_pos, debug_bytes.length),
+                    true -> |codec_bytes|::write_u64(out, wt.next_pos, debug_bytes.length),
                     _ -> wt
                 }
             },
-            _ -> |cb|::write_byte(out, position, 0u8)
+            _ -> |codec_bytes|::write_byte(out, position, 0u8)
         };
         let outcome: EnvelopeEncodeResult = match w_dbg.ok {
             false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
             _ -> {
-                let w_pub: |cb|::WriteResult = match has_publication {
-                    true -> |cb|::write_u64(out, w_dbg.next_pos, publication_bytes.length),
-                    false -> |cb|::write_u64(out, w_dbg.next_pos, 0u64)
+                let w_pub: |codec_bytes|::WriteResult = match has_publication {
+                    true -> |codec_bytes|::write_u64(out, w_dbg.next_pos, publication_bytes.length),
+                    false -> |codec_bytes|::write_u64(out, w_dbg.next_pos, 0u64)
                 };
                 match w_pub.ok {
                     false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
@@ -274,23 +288,23 @@ public machine envelope_encode(
         out: @mutable [u8],
         position: u64
     ) -> EnvelopeEncodeResult {
-        let w0: |cb|::WriteResult = |cb|::write_bytes(out, position, semantic_bytes);
+        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, position, semantic_bytes);
         let outcome: EnvelopeEncodeResult = match w0.ok {
             false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
             _ -> {
-                let w1: |cb|::WriteResult = |cb|::write_bytes(out, w0.next_pos, optimization_bytes);
+                let w1: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, w0.next_pos, optimization_bytes);
                 match w1.ok {
                     false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
                     _ -> {
-                        let w2: |cb|::WriteResult = match has_debug {
-                            true -> |cb|::write_bytes(out, w1.next_pos, debug_bytes),
+                        let w2: |codec_bytes|::WriteResult = match has_debug {
+                            true -> |codec_bytes|::write_bytes(out, w1.next_pos, debug_bytes),
                             _ -> w1
                         };
                         match w2.ok {
                             false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
                             _ -> {
-                                let w3: |cb|::WriteResult = match has_publication {
-                                    true -> |cb|::write_bytes(out, w2.next_pos, publication_bytes),
+                                let w3: |codec_bytes|::WriteResult = match has_publication {
+                                    true -> |codec_bytes|::write_bytes(out, w2.next_pos, publication_bytes),
                                     _ -> w2
                                 };
                                 match w3.ok {
@@ -310,47 +324,50 @@ public machine envelope_encode(
 // Seals a PSIART v4 envelope in place when semantic_len bytes have already been
 // written into out[ENVELOPE_HEADER_BYTES_NO_DEBUG..ENVELOPE_HEADER_BYTES_NO_DEBUG + semantic_len].
 public machine envelope_seal_no_debug(
-    semantic_len: u64,
+    semantic_length: u64,
     optimization_bytes: @[u8],
     publication_bytes: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> EnvelopeEncodeResult {
-    let outcome: EnvelopeEncodeResult = match out.length < ENVELOPE_HEADER_BYTES_NO_DEBUG || semantic_len > out.length - ENVELOPE_HEADER_BYTES_NO_DEBUG {
+    let outcome: EnvelopeEncodeResult = match output_bytes.length < ENVELOPE_HEADER_BYTES_NO_DEBUG || semantic_length > output_bytes.length - ENVELOPE_HEADER_BYTES_NO_DEBUG {
         true -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
         _ -> {
             let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
-            let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @magic[..]);
-            let w1: |cb|::WriteResult = match w0.ok {
-                true -> |cb|::write_u16(out, w0.next_pos, ARTIFACT_FORMAT_MARKER),
-                _ -> w0
+            let magic_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, @magic[..]);
+            let artifact_format_marker_write_result: |codec_bytes|::WriteResult = match magic_write_result.ok {
+                true -> |codec_bytes|::write_u16(output_bytes, magic_write_result.next_pos, ARTIFACT_FORMAT_MARKER),
+                _ -> magic_write_result
             };
-            let w2: |cb|::WriteResult = match w1.ok {
-                true -> |cb|::write_u64(out, w1.next_pos, semantic_len),
-                _ -> w1
+            let semantic_length_write_result: |codec_bytes|::WriteResult = match artifact_format_marker_write_result.ok {
+                true -> |codec_bytes|::write_u64(output_bytes, artifact_format_marker_write_result.next_pos, semantic_length),
+                _ -> artifact_format_marker_write_result
             };
-            let w3: |cb|::WriteResult = match w2.ok {
-                true -> |cb|::write_u64(out, w2.next_pos, optimization_bytes.length),
-                _ -> w2
+            let optimization_bytes_length_write_result: |codec_bytes|::WriteResult = match semantic_length_write_result.ok {
+                true -> |codec_bytes|::write_u64(output_bytes, semantic_length_write_result.next_pos, optimization_bytes.length),
+                _ -> semantic_length_write_result
             };
-            let w4: |cb|::WriteResult = match w3.ok {
-                true -> |cb|::write_byte(out, w3.next_pos, 0u8),
-                _ -> w3
+            let byte_0_write_result: |codec_bytes|::WriteResult = match optimization_bytes_length_write_result.ok {
+                true -> |codec_bytes|::write_byte(output_bytes, optimization_bytes_length_write_result.next_pos, 0u8),
+                _ -> optimization_bytes_length_write_result
             };
-            let w5: |cb|::WriteResult = match w4.ok {
-                true -> |cb|::write_u64(out, w4.next_pos, publication_bytes.length),
-                _ -> w4
+            let publication_bytes_length_write_result: |codec_bytes|::WriteResult = match byte_0_write_result.ok {
+                true -> |codec_bytes|::write_u64(output_bytes, byte_0_write_result.next_pos, publication_bytes.length),
+                _ -> byte_0_write_result
             };
-            let tail_start: u64 = ENVELOPE_HEADER_BYTES_NO_DEBUG + semantic_len;
-            let w6: |cb|::WriteResult = match w5.ok && w5.next_pos == ENVELOPE_HEADER_BYTES_NO_DEBUG {
-                true -> |cb|::write_bytes(out, tail_start, optimization_bytes),
-                _ -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+            let tail_start: u64 = ENVELOPE_HEADER_BYTES_NO_DEBUG + semantic_length;
+            let optimization_bytes_write_result: |codec_bytes|::WriteResult = match publication_bytes_length_write_result.ok && publication_bytes_length_write_result.next_pos == ENVELOPE_HEADER_BYTES_NO_DEBUG {
+                true -> |codec_bytes|::write_bytes(output_bytes, tail_start, optimization_bytes),
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
             };
-            let w7: |cb|::WriteResult = match w6.ok {
-                true -> |cb|::write_bytes(out, w6.next_pos, publication_bytes),
-                _ -> w6
+            let publication_bytes_write_result: |codec_bytes|::WriteResult = match optimization_bytes_write_result.ok {
+                true -> |codec_bytes|::write_bytes(output_bytes, optimization_bytes_write_result.next_pos, publication_bytes),
+                _ -> optimization_bytes_write_result
             };
-            match w7.ok {
-                true -> EnvelopeEncodeResult { status: ENV_OK, written: w7.next_pos },
+            match publication_bytes_write_result.ok {
+                true -> EnvelopeEncodeResult {
+                        status: ENV_OK,
+                        written: publication_bytes_write_result.next_pos
+                    },
                 _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
             }
         }
@@ -360,15 +377,15 @@ public machine envelope_seal_no_debug(
 
 public machine envelope_decode_within(
     encoded: @[u8],
-    limits: |cm|::PsiLoadLimits
+    limits: |closed_module|::PsiLoadLimits
 ) -> EnvelopeDecodeResult {
-    let opened: |cm|::LoadOpenResult = |cm|::load_account_open(limits, encoded.length);
-    let outcome: EnvelopeDecodeResult = match opened.status != |cm|::LOAD_OK {
+    let opened: |closed_module|::LoadOpenResult = |closed_module|::load_account_open(limits, encoded.length);
+    let outcome: EnvelopeDecodeResult = match opened.status != |closed_module|::LOAD_OK {
         true -> decode_err(ENV_INPUT_TOO_LARGE, opened.account),
         _ -> {
-            mutable acct: |cm|::LoadAccount = opened.account;
-            mutable cursor: |cur|::Cursor = |cur|::cursor_new();
-            let magic_tk: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, @mutable cursor, 8u64);
+            mutable acct: |closed_module|::LoadAccount = opened.account;
+            mutable cursor: |cursor|::Cursor = |cursor|::cursor_new();
+            let magic_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, @mutable cursor, 8u64);
             match !magic_tk.ok {
                 true -> decode_err(ENV_UNEXPECTED_END, acct),
                 _ ->
@@ -387,14 +404,14 @@ public machine envelope_decode_within(
 
     machine decode_after_magic(
         encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        acct: @mutable |cm|::LoadAccount
+        cursor: @mutable |cursor|::Cursor,
+        acct: @mutable |closed_module|::LoadAccount
     ) -> EnvelopeDecodeResult {
-        let marker_res: |cur|::ReadU16Result = |cur|::cursor_u16(encoded, cursor);
-        let outcome: EnvelopeDecodeResult = match !marker_res.ok {
+        let marker_result: |cursor|::ReadU16Result = |cursor|::cursor_u16(encoded, cursor);
+        let outcome: EnvelopeDecodeResult = match !marker_result.ok {
             true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
             _ -> {
-                let marker: u16 = marker_res.value;
+                let marker: u16 = marker_result.value;
                 match marker != ARTIFACT_FORMAT_MARKER {
                     true ->
                         EnvelopeDecodeResult {
@@ -414,29 +431,38 @@ public machine envelope_decode_within(
 
     machine decode_lengths(
         encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        acct: @mutable |cm|::LoadAccount,
+        cursor: @mutable |cursor|::Cursor,
+        acct: @mutable |closed_module|::LoadAccount,
         marker: u16
     ) -> EnvelopeDecodeResult {
-        let sem_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-        let outcome: EnvelopeDecodeResult = match !sem_len_res.ok {
+        let semantic_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
+        let outcome: EnvelopeDecodeResult = match !semantic_length_result.ok {
             true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
             _ -> {
-                let opt_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-                match !opt_len_res.ok {
+                let opt_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
+                match !opt_length_result.ok {
                     true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
                     _ -> {
-                        let dbg_tag_res: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
-                        match !dbg_tag_res.ok {
+                        let debug_tag_result: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor);
+                        match !debug_tag_result.ok {
                             true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
                             _ ->
-                                match dbg_tag_res.value {
-                                    0u8 -> decode_pub_header(encoded, cursor, acct, marker, sem_len_res.value, opt_len_res.value, false, 0u64),
+                                match debug_tag_result.value {
+                                    0u8 -> decode_pub_header(encoded, cursor, acct, marker, semantic_length_result.value, opt_length_result.value, false, 0u64),
                                     1u8 -> {
-                                        let dbg_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-                                        match dbg_len_res.ok {
+                                        let debug_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
+                                        match debug_length_result.ok {
                                             true ->
-                                                decode_pub_header(encoded, cursor, acct, marker, sem_len_res.value, opt_len_res.value, true, dbg_len_res.value),
+                                                decode_pub_header(
+                                                    encoded,
+                                                    cursor,
+                                                    acct,
+                                                    marker,
+                                                    semantic_length_result.value,
+                                                    opt_length_result.value,
+                                                    true,
+                                                    debug_length_result.value
+                                                ),
                                             _ -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
                                         }
                                     },
@@ -444,7 +470,7 @@ public machine envelope_decode_within(
                                         EnvelopeDecodeResult {
                                             status: ENV_INVALID_DEBUG_TAG,
                                             unsupported_marker: 0u16,
-                                            invalid_debug_tag: dbg_tag_res.value,
+                                            invalid_debug_tag: debug_tag_result.value,
                                             trailing_bytes: 0u64,
                                             account: snap_acct(acct),
                                             slices: empty_slices()
@@ -460,15 +486,15 @@ public machine envelope_decode_within(
 
     machine decode_pub_header(
         encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        acct: @mutable |cm|::LoadAccount,
+        cursor: @mutable |cursor|::Cursor,
+        acct: @mutable |closed_module|::LoadAccount,
         marker: u16,
         sem_len: u64,
         opt_len: u64,
         has_debug: bool8,
         dbg_len: u64
     ) -> EnvelopeDecodeResult {
-        let publication_length: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+        let publication_length: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
         let outcome: EnvelopeDecodeResult = match publication_length.ok {
             true ->
                 take_sections(encoded, cursor, acct, marker, sem_len, opt_len, has_debug, dbg_len, publication_length.value != 0u64, publication_length.value),
@@ -479,8 +505,8 @@ public machine envelope_decode_within(
 
     machine take_sections(
         encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        acct: @mutable |cm|::LoadAccount,
+        cursor: @mutable |cursor|::Cursor,
+        acct: @mutable |closed_module|::LoadAccount,
         marker: u16,
         sem_len: u64,
         opt_len: u64,
@@ -489,24 +515,24 @@ public machine envelope_decode_within(
         has_pub: bool8,
         pub_len: u64
     ) -> EnvelopeDecodeResult {
-        let sem_tk: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, cursor, sem_len);
+        let sem_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, sem_len);
         let outcome: EnvelopeDecodeResult = match !sem_tk.ok {
             true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
             _ -> {
-                let opt_tk: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, cursor, opt_len);
+                let opt_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, opt_len);
                 match !opt_tk.ok {
                     true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
                     _ -> {
-                        let dbg_tk: |cur|::TakeRangeResult = match has_debug {
-                            true -> |cur|::cursor_take(encoded, cursor, dbg_len),
-                            _ -> |cur|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                        let dbg_tk: |cursor|::TakeRangeResult = match has_debug {
+                            true -> |cursor|::cursor_take(encoded, cursor, dbg_len),
+                            _ -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
                         };
                         match !dbg_tk.ok {
                             true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
                             _ -> {
-                                let pub_tk: |cur|::TakeRangeResult = match has_pub {
-                                    true -> |cur|::cursor_take(encoded, cursor, pub_len),
-                                    _ -> |cur|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                                let pub_tk: |cursor|::TakeRangeResult = match has_pub {
+                                    true -> |cursor|::cursor_take(encoded, cursor, pub_len),
+                                    _ -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
                                 };
                                 match !pub_tk.ok {
                                     true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
@@ -539,8 +565,8 @@ public machine envelope_decode_within(
 
     machine finish_sections(
         encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        acct: @mutable |cm|::LoadAccount,
+        cursor: @mutable |cursor|::Cursor,
+        acct: @mutable |closed_module|::LoadAccount,
         marker: u16,
         sem_start: u64,
         sem_len: u64,
@@ -553,7 +579,7 @@ public machine envelope_decode_within(
         pub_start: u64,
         pub_len: u64
     ) -> EnvelopeDecodeResult {
-        let remaining: u64 = |cur|::cursor_remaining(encoded, cursor);
+        let remaining: u64 = |cursor|::cursor_remaining(encoded, cursor);
         let suffix: |ledger|::Status = match {
             remaining == 0 -> |ledger|::Status::Valid,
             remaining > encoded.length || sem_start > encoded.length || sem_len > encoded.length - sem_start -> |ledger|::Status::Invalid,
@@ -573,14 +599,14 @@ public machine envelope_decode_within(
             |ledger|::Status::Valid -> {
                 // Pay for parsing and canonical re-encoding of companion sections
                 // before reading them (`2 * companion_bytes`).
-                let c0: u64 = saturating_add_u64(opt_len, dbg_len);
-                let companion_bytes: u64 = saturating_add_u64(c0, pub_len);
+                let total_with_debug_length: u64 = saturating_add_u64(opt_len, dbg_len);
+                let companion_bytes: u64 = saturating_add_u64(total_with_debug_length, pub_len);
                 let companion_cost: u64 = match companion_bytes <= 9223372036854775807u64 {
                     true -> companion_bytes * 2u64,
                     _ -> 18446744073709551615u64
                 };
-                let charge_st: u8 = |cm|::load_account_charge(acct, companion_cost);
-                match charge_st != |cm|::LOAD_OK {
+                let charge_st: u8 = |closed_module|::load_account_charge(acct, companion_cost);
+                match charge_st != |closed_module|::LOAD_OK {
                     true -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
                     _ ->
                         parse_publication_subsections(
@@ -606,7 +632,7 @@ public machine envelope_decode_within(
 
     machine parse_publication_subsections(
         encoded: @[u8],
-        acct: @mutable |cm|::LoadAccount,
+        acct: @mutable |closed_module|::LoadAccount,
         marker: u16,
         sem_start: u64,
         sem_len: u64,
@@ -650,19 +676,19 @@ public machine envelope_decode_within(
                 match pub_start <= encoded.length && pub_len <= encoded.length - pub_start {
                     true -> {
                         let pub_slice: @[u8] = @encoded[pub_start..pub_start + pub_len];
-                        mutable fcur: |cur|::Cursor = |cur|::cursor_new();
-                        let meta_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(pub_slice, @mutable fcur);
-                        match !meta_len_res.ok {
+                        mutable fcur: |cursor|::Cursor = |cursor|::cursor_new();
+                        let metadata_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(pub_slice, @mutable fcur);
+                        match !metadata_length_result.ok {
                             true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
                             _ -> {
-                                let meta_tk: |cur|::TakeRangeResult = |cur|::cursor_take(pub_slice, @mutable fcur, meta_len_res.value);
+                                let meta_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(pub_slice, @mutable fcur, metadata_length_result.value);
                                 match !meta_tk.ok {
                                     true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
                                     _ ->
                                         match meta_tk.start <= pub_len && fcur.offset <= pub_len {
                                             true -> {
-                                                let ev_rem: u64 = |cur|::cursor_remaining(pub_slice, @fcur);
-                                                let has_ev: bool8 = ev_rem > 0u64;
+                                                let ev_remaining: u64 = |cursor|::cursor_remaining(pub_slice, @fcur);
+                                                let has_ev: bool8 = ev_remaining > 0u64;
                                                 let ev_start: u64 = match has_ev {
                                                     true -> pub_start + fcur.offset,
                                                     _ -> 0u64
@@ -686,10 +712,10 @@ public machine envelope_decode_within(
                                                         publication_start: pub_start,
                                                         publication_len: pub_len,
                                                         pub_metadata_start: pub_start + meta_tk.start,
-                                                        pub_metadata_len: meta_len_res.value,
+                                                        pub_metadata_len: metadata_length_result.value,
                                                         has_pub_evidence: has_ev,
                                                         pub_evidence_start: ev_start,
-                                                        pub_evidence_len: ev_rem
+                                                        pub_evidence_len: ev_remaining
                                                     }
                                                 }
                                             },

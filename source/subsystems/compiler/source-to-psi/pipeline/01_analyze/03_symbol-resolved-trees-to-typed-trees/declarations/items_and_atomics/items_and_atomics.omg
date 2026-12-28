@@ -7,20 +7,20 @@
 // - `machine_and_data_lowering.omg`: machine and data declaration lowering.
 // - `items_and_atomics_test.omg`: Psi + native verification suite.
 
-use atomic_calls.omg as ac;
-use items.omg as it;
-use machine_and_data_lowering.omg as mdl;
+use atomic_calls.omg;
+use items.omg;
+use machine_and_data_lowering.omg;
 
 public machine items_and_atomics_ordering_valid_for_load(
     order: u8
 ) -> bool8 {
-    |ac|::ordering_valid_for_load(order)
+    |atomic_calls|::ordering_valid_for_load(order)
 }
 
 public machine items_and_atomics_validate_progress_profile_domain(
-    domain: |it|::DomainHeaderRow
+    domain: |items|::DomainHeaderRow
 ) -> u8 {
-    |it|::validate_progress_profile_domain(domain)
+    |items|::validate_progress_profile_domain(domain)
 }
 
 public machine items_and_atomics_proof_output_call_requires_execution(
@@ -31,5 +31,12 @@ public machine items_and_atomics_proof_output_call_requires_execution(
     state_count: u32,
     statement_count: u32
 ) -> bool8 {
-    |mdl|::proof_output_call_requires_execution(is_direct_call, target_found, return_type_is_none, is_checked_body, state_count, statement_count)
+    |machine_and_data_lowering|::proof_output_call_requires_execution(
+        is_direct_call,
+        target_found,
+        return_type_is_none,
+        is_checked_body,
+        state_count,
+        statement_count
+    )
 }

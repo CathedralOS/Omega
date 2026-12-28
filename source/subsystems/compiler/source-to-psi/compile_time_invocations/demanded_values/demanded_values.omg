@@ -255,18 +255,18 @@ machine bsearch_sym_loop(
     let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < array.length - lo {
+            match half <= span_minus_one && half < array.length - lo {
                 false -> false,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: |order|::SymbolKey = array[mid];
+                    let midpoint: u64 = lo + half;
+                    let current: |order|::SymbolKey = array[midpoint];
                     match sym_eq(current, target) {
                         true -> true,
                         false ->
                             match sym_lt(current, target) {
-                                true -> bsearch_sym_loop(array, mid + 1u64, span_m1 - half, target),
+                                true -> bsearch_sym_loop(array, midpoint + 1u64, span_minus_one - half, target),
                                 false -> bsearch_sym_loop(array, lo, half, target)
                             }
                     }
@@ -449,8 +449,8 @@ machine visit_one_reach_node(
         && result.next_exec <= exec_cap
     reaches none
 {
-    let raw_idx: u64 = raw_sym.arena_index as u64;
-    let outcome: VisitStep = match raw_idx >= rows.length || !rows[raw_idx].valid {
+    let raw_index: u64 = raw_sym.arena_index as u64;
+    let outcome: VisitStep = match raw_index >= rows.length || !rows[raw_index].valid {
         true ->
             VisitStep {
                 overflow: false,
@@ -461,8 +461,8 @@ machine visit_one_reach_node(
                 next_exec: exec_len
             },
         false -> {
-            let sym: |order|::SymbolKey = rows[raw_idx].refusal_target;
-            let index: u64 = sym.arena_index as u64;
+            let symbol_id: |order|::SymbolKey = rows[raw_index].refusal_target;
+            let index: u64 = symbol_id.arena_index as u64;
             match index >= rows.length || !rows[index].valid || visited[index] {
                 true ->
                     VisitStep {
@@ -486,11 +486,11 @@ machine visit_one_reach_node(
                             },
                         false -> {
                             visited[index] = true;
-                            out_source[src_len] = sym;
-                            let next_src: u64 = src_len + 1u64;
+                            out_source[src_len] = symbol_id;
+                            let next_source: u64 = src_len + 1u64;
                             let next_exec: u64 = match executes {
                                 true -> {
-                                    out_executed[exec_len] = sym;
+                                    out_executed[exec_len] = symbol_id;
                                     exec_len + 1u64
                                 },
                                 false -> exec_len
@@ -508,11 +508,11 @@ machine visit_one_reach_node(
                                         visited_new: false,
                                         next_pending: pop_pending,
                                         next_described: pop_described,
-                                        next_src: next_src,
+                                        next_src: next_source,
                                         next_exec: exec_len
                                     },
                                 true -> {
-                                    let pe: PushEdgesResult = push_reach_edges_loop(
+                                    let push_edges_result: PushEdgesResult = push_reach_edges_loop(
                                         edges,
                                         es,
                                         es + element,
@@ -526,11 +526,11 @@ machine visit_one_reach_node(
                                         pop_described
                                     );
                                     VisitStep {
-                                        overflow: pe.overflow,
+                                        overflow: push_edges_result.overflow,
                                         visited_new: true,
-                                        next_pending: pe.next_pending,
-                                        next_described: pe.next_described,
-                                        next_src: next_src,
+                                        next_pending: push_edges_result.next_pending,
+                                        next_described: push_edges_result.next_described,
+                                        next_src: next_source,
                                         next_exec: next_exec
                                     }
                                 }
@@ -578,12 +578,12 @@ machine computation_reach_loop(
     let outcome: ReachSummary = match pending_len > 0u64 {
         true -> {
             let pop_p: u64 = pending_len - 1u64;
-            let raw_sym: |order|::SymbolKey = pending[pop_p];
+            let raw_symbol: |order|::SymbolKey = pending[pop_p];
             let step: VisitStep = visit_one_reach_node(
                 rows,
                 edges,
                 only_described,
-                raw_sym,
+                raw_symbol,
                 true,
                 pending,
                 pop_p,
@@ -661,12 +661,12 @@ machine computation_reach_loop(
                 true -> ReachSummary { source_len: src_len, executed_len: exec_len, overflow: false },
                 false -> {
                     let pop_d: u64 = described_len - 1u64;
-                    let raw_sym: |order|::SymbolKey = described[pop_d];
+                    let raw_symbol: |order|::SymbolKey = described[pop_d];
                     let step: VisitStep = visit_one_reach_node(
                         rows,
                         edges,
                         only_described,
-                        raw_sym,
+                        raw_symbol,
                         false,
                         pending,
                         pending_len,
@@ -784,7 +784,7 @@ public machine computation_reach(
         false -> {
             zero_visited_bools(visited, 0u64, rows.length);
             let init_pending: u64 = copy_start_to_pending_loop(start, 0u64, pending);
-            let src_cap: u64 = out_source.length;
+            let source_capacity: u64 = out_source.length;
             let exec_cap: u64 = out_executed.length;
             let outcome: ReachSummary = computation_reach_loop(
                 rows,
@@ -797,7 +797,7 @@ public machine computation_reach(
                 visited,
                 rows.length,
                 out_source,
-                src_cap,
+                source_capacity,
                 0u64,
                 out_executed,
                 exec_cap,
@@ -856,8 +856,8 @@ machine flatten_kinds_loop(
             match value_count > MAX_SETTLE_VALUES {
                 true -> slot_len,
                 false -> {
-                    let next_len: u64 = push_kind_slots_loop(kind_index as u8, 0u64, value_count, slots, slot_len);
-                    flatten_kinds_loop(kinds, kind_index + 1u64, slots, next_len)
+                    let next_length: u64 = push_kind_slots_loop(kind_index as u8, 0u64, value_count, slots, slot_len);
+                    flatten_kinds_loop(kinds, kind_index + 1u64, slots, next_length)
                 }
             }
         }
@@ -940,8 +940,8 @@ machine build_reach_all_with_scratch(
             let spec: DemandedValueSpec = specs[slot_index];
             let kind_index: u64 = slot.kind as u64;
             let root_start: u64 = spec.root_start;
-            let root_len: u64 = spec.root_len;
-            match kind_index >= kinds.length || root_start > root_syms.length || root_len > root_syms.length - root_start {
+            let root_length: u64 = spec.root_len;
+            match kind_index >= kinds.length || root_start > root_syms.length || root_length > root_syms.length - root_start {
                 true -> BuildReachAllResult {
                         ok: false,
                         total_source_len: src_off,
@@ -950,26 +950,26 @@ machine build_reach_all_with_scratch(
                 false -> {
                     holder_spans[slot_index] = |order|::SliceSpan { start: spec.holder_start, len: spec.holder_len };
                     waits_self[slot_index] = kinds[kind_index].waits_for_itself;
-                    let reach_res: ReachSummary = computation_reach(
+                    let reach_result: ReachSummary = computation_reach(
                         rows,
                         edges,
                         only_described,
-                        @root_syms[root_start..root_start + root_len],
+                        @root_syms[root_start..root_start + root_length],
                         reach_pending,
                         reach_described,
                         reach_visited,
                         @mutable source_buf[src_off..source_buf.length],
                         @mutable exec_buf[exec_off..exec_buf.length]
                     );
-                    match reach_res.overflow || reach_res.source_len > source_buf.length - src_off || reach_res.executed_len > exec_buf.length - exec_off {
+                    match reach_result.overflow || reach_result.source_len > source_buf.length - src_off || reach_result.executed_len > exec_buf.length - exec_off {
                         true -> BuildReachAllResult {
                                 ok: false,
                                 total_source_len: src_off,
                                 total_exec_len: exec_off
                             },
                         false -> {
-                            source_spans[slot_index] = |order|::SliceSpan { start: src_off, len: reach_res.source_len };
-                            exec_spans[slot_index] = |order|::SliceSpan { start: exec_off, len: reach_res.executed_len };
+                            source_spans[slot_index] = |order|::SliceSpan { start: src_off, len: reach_result.source_len };
+                            exec_spans[slot_index] = |order|::SliceSpan { start: exec_off, len: reach_result.executed_len };
                             build_reach_all_with_scratch(
                                 rows,
                                 edges,
@@ -986,10 +986,10 @@ machine build_reach_all_with_scratch(
                                 holder_spans,
                                 source_spans,
                                 source_buf,
-                                src_off + reach_res.source_len,
+                                src_off + reach_result.source_len,
                                 exec_spans,
                                 exec_buf,
-                                exec_off + reach_res.executed_len,
+                                exec_off + reach_result.executed_len,
                                 waits_self
                             )
                         }
@@ -1094,16 +1094,16 @@ machine settle_round_items_with_scratch(
         true -> SettleRoundItemsResult { ok: true, settled_len: settled_len, served: served },
         false -> {
             let position: u32 = items[item_index];
-            let pos_u64: u64 = position as u64;
-            match pos_u64 >= slots.length || settled_len >= out_settled.length {
+            let position_u64: u64 = position as u64;
+            match position_u64 >= slots.length || settled_len >= out_settled.length {
                 true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
                 false -> {
-                    let kind_index: u64 = slots[pos_u64].kind as u64;
+                    let kind_index: u64 = slots[position_u64].kind as u64;
                     let kind_serves: bool8 = match kind_index < kinds.length {
                         true -> kinds[kind_index].serves_recorded_requests,
                         false -> false
                     };
-                    match !|order|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, pos_u64) {
+                    match !|order|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, position_u64) {
                         true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
                         false -> {
                             out_settled[settled_len] = position;
@@ -1429,12 +1429,12 @@ public machine settle_in_demand_order(
                         cycle: empty_cycle_summary()
                     },
                 false -> {
-                    let flat_len: u64 = flatten_kinds_loop(kinds, 0u64, out_slots, 0u64);
-                    match flat_len != total {
+                    let flat_length: u64 = flatten_kinds_loop(kinds, 0u64, out_slots, 0u64);
+                    match flat_length != total {
                         true ->
                             SettlementOutcome {
                                 status: SETTLE_ERR_CAPACITY,
-                                slot_count: flat_len,
+                                slot_count: flat_length,
                                 round_count: 0u64,
                                 settled_count: 0u64,
                                 refresh_count: 0u64,
@@ -1477,7 +1477,7 @@ public machine settle_in_demand_order(
                                     },
                                 false -> {
                                     mutable header: |order|::DemandOrderHeader = zero_value::<|order|::DemandOrderHeader>();
-                                    let ok: bool8 = |order|::demand_order_build(
+                                    let demand_order_build_succeeded: bool8 = |order|::demand_order_build(
                                         @holder_spans[0u64..total],
                                         holder_syms,
                                         @exec_spans[0u64..total],
@@ -1495,7 +1495,7 @@ public machine settle_in_demand_order(
                                         reader_counts_scratch,
                                         next_cursor_scratch
                                     );
-                                    match !ok {
+                                    match !demand_order_build_succeeded {
                                         true ->
                                             SettlementOutcome {
                                                 status: SETTLE_ERR_CAPACITY,

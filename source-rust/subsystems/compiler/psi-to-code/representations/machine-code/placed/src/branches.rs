@@ -113,22 +113,22 @@ mod tests {
 
     #[test]
     fn checked_branches_sorts_unsorted_rows_and_verifies_bytes() {
-        let i0 = SelectedInstructionId(0);
-        let i1 = SelectedInstructionId(1);
-        let i5 = SelectedInstructionId(5);
-        let i9 = SelectedInstructionId(9);
+        let instruction_0 = SelectedInstructionId(0);
+        let instruction_1 = SelectedInstructionId(1);
+        let instruction_5 = SelectedInstructionId(5);
+        let instruction_9 = SelectedInstructionId(9);
 
         let dense = CheckedFunctionBranches::from_placement(
             PLACER,
             8,
             vec![
                 CheckedBranchSpan {
-                    instruction: i0,
+                    instruction: instruction_0,
                     offset: 0,
                     checked_bytes: 0..2,
                 },
                 CheckedBranchSpan {
-                    instruction: i1,
+                    instruction: instruction_1,
                     offset: 4,
                     checked_bytes: 2..4,
                 },
@@ -136,9 +136,9 @@ mod tests {
             vec![0xeb, 0x02, 0x74, 0x04],
             4,
         );
-        assert!(dense.contains(i0));
-        assert!(dense.contains(i1));
-        assert!(!dense.contains(i9));
+        assert!(dense.contains(instruction_0));
+        assert!(dense.contains(instruction_1));
+        assert!(!dense.contains(instruction_9));
         assert!(
             dense
                 .verify_bytes(&[0xeb, 0x02, 0x90, 0x90, 0x74, 0x04, 0xc3, 0x90])
@@ -156,12 +156,12 @@ mod tests {
             6,
             vec![
                 CheckedBranchSpan {
-                    instruction: i5,
+                    instruction: instruction_5,
                     offset: 2,
                     checked_bytes: 2..4,
                 },
                 CheckedBranchSpan {
-                    instruction: i1,
+                    instruction: instruction_1,
                     offset: 0,
                     checked_bytes: 0..2,
                 },
@@ -169,9 +169,9 @@ mod tests {
             vec![0xeb, 0x00, 0x75, 0x02],
             4,
         );
-        assert!(sparse.contains(i1));
-        assert!(sparse.contains(i5));
-        assert!(!sparse.contains(i0));
+        assert!(sparse.contains(instruction_1));
+        assert!(sparse.contains(instruction_5));
+        assert!(!sparse.contains(instruction_0));
         assert!(
             sparse
                 .verify_bytes(&[0xeb, 0x00, 0x75, 0x02, 0xc3, 0x90])

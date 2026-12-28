@@ -113,19 +113,19 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn is_obligation_mem
 }
 
 pub(in crate::selected_rewrites::vector_promotion::cleanup) fn can_transfer_work_between(
-    insts: &[SelectedInstruction],
-    src_pos: usize,
-    dst_pos: usize,
+    instructions: &[SelectedInstruction],
+    source_position: usize,
+    destination_position: usize,
 ) -> bool {
-    if src_pos == dst_pos {
+    if source_position == destination_position {
         return true;
     }
-    let range = if src_pos < dst_pos {
-        (src_pos + 1)..dst_pos
+    let range = if source_position < destination_position {
+        (source_position + 1)..destination_position
     } else {
-        dst_pos..src_pos
+        destination_position..source_position
     };
-    for mid in &insts[range] {
+    for mid in &instructions[range] {
         if mid.kind.is_call_or_barrier()
             || mid.kind.effect().may_trap
             || mid.provenance.has_any_obligations()
@@ -438,16 +438,16 @@ impl DseScratch {
             }
             succ_offsets.push(succ_targets.len());
         } else {
-            let id_to_idx = &mut dse_scratch.id_to_idx;
-            id_to_idx.clear();
+            let id_to_index = &mut dse_scratch.id_to_idx;
+            id_to_index.clear();
             for (block_index, block) in function.blocks.iter().enumerate() {
-                id_to_idx.insert(block.id.0, block_index);
+                id_to_index.insert(block.id.0, block_index);
             }
             // Flat CSR successor indices (2 Vecs instead of `n` heap Vecs).
             for block in &function.blocks {
                 succ_offsets.push(succ_targets.len());
                 for edge in terminator_successors(&block.terminator) {
-                    if let Some(&target) = id_to_idx.get(edge.block.0) {
+                    if let Some(&target) = id_to_index.get(edge.block.0) {
                         succ_targets.push(target);
                     }
                 }
@@ -753,17 +753,17 @@ impl DseScratch {
             } else {
                 false
             };
-            let insts = &mut function.blocks[b_idx].instructions;
-            let dst_pos = if can_transfer_to_term {
-                insts.len()
+            let instructions = &mut function.blocks[b_idx].instructions;
+            let destination_position = if can_transfer_to_term {
+                instructions.len()
             } else {
-                host_pos.unwrap_or(insts.len())
+                host_pos.unwrap_or(instructions.len())
             };
             current_bits.copy_from_slice(&live_out[b_idx * words..(b_idx + 1) * words]);
             removed.clear();
-            removed.resize(insts.len(), false);
+            removed.resize(instructions.len(), false);
 
-            for (inst_index, inst) in insts.iter().enumerate().rev() {
+            for (instruction_index, inst) in instructions.iter().enumerate().rev() {
                 let write_loc = match direct_frame_access(&inst.kind) {
                     Some((FrameStorageSlotId::Local(slot), true, byte_offset, width))
                         if slot_base.contains_key(&slot) =>
@@ -799,7 +799,11 @@ impl DseScratch {
                             || (can_transfer_work
                                 && target_work_claim_ok
                                 && inst.provenance.work_settles_only_claimed_sites()
-                                && can_transfer_work_between(insts, inst_index, dst_pos));
+                                && can_transfer_work_between(
+                                    instructions,
+                                    instruction_index,
+                                    destination_position,
+                                ));
                         let prov_ok = is_pure_provenance(&inst.provenance)
                             || (can_transfer_work
                                 && work_ok
@@ -813,7 +817,7 @@ impl DseScratch {
                             && !obligation_mem_insts.contains(inst.id.0)
                             && !has_protected_foreign_op(inst, protected_foreign_ops)
                         {
-                            removed[inst_index] = true;
+                            removed[instruction_index] = true;
                             continue;
                         }
                     }
@@ -824,12 +828,12 @@ impl DseScratch {
             if removed.iter().any(|&is_removed| is_removed) {
                 any_removed = true;
                 let transferred_provs = dse_scratch.transferred_provs.reset();
-                retain_live_instructions(insts, removed, transferred_provs);
+                retain_live_instructions(instructions, removed, transferred_provs);
                 if !transferred_provs.is_empty() {
                     if can_transfer_to_term {
                         let tp = term_prov_mut(&mut function.blocks[b_idx].terminator);
                         merge_transfers(tp, transferred_provs.drain(..));
-                    } else if let Some(host) = insts.iter_mut().rev().find(|inst| {
+                    } else if let Some(host) = instructions.iter_mut().rev().find(|inst| {
                         is_provenance_transfer_host(
                             inst,
                             protected_foreign_ops,
@@ -846,13 +850,13 @@ impl DseScratch {
 }
 
 fn retain_live_instructions(
-    insts: &mut Vec<SelectedInstruction>,
+    instructions: &mut Vec<SelectedInstruction>,
     removed: &[bool],
     transferred_provs: &mut Vec<SelectedInstructionProvenance>,
 ) {
-    debug_assert_eq!(insts.len(), removed.len());
+    debug_assert_eq!(instructions.len(), removed.len());
     let mut decisions = removed.iter();
-    insts.retain_mut(|instruction| {
+    instructions.retain_mut(|instruction| {
         let remove = *decisions
             .next()
             .expect("removal decision for every instruction");
@@ -928,7 +932,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
     scratch: &mut DseScratch,
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
-    frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
+    frame_slot_pointer: &StampMap<(FrameStorageSlotId, u32)>,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     const_u64: &StampMap<usize>,
     protected_origin_insts: &StampSet,
@@ -936,7 +940,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
     if slot_sizes.is_empty() {
         return false;
     }
-    let slot_ptr = |register: VirtualRegisterId| frame_slot_ptr.get(register.0).copied();
+    let slot_ptr = |register: VirtualRegisterId| frame_slot_pointer.get(register.0).copied();
     let const_len = |register: VirtualRegisterId| const_u64.get(register.0).copied();
     let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
     let Some(entry_idx) = function
@@ -1029,9 +1033,9 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
             });
         }
     }
-    for vreg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
-            for register in [register, vreg.id] {
+    for virtual_register in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = virtual_register.origin {
+            for register in [register, virtual_register.id] {
                 if let Some((FrameStorageSlotId::Local(slot), _)) = slot_ptr(register) {
                     forbidden_slots.insert(slot);
                 }
@@ -1055,7 +1059,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
     }
 
     let entry_block = &function.blocks[entry_idx];
-    let inst_count = entry_block.instructions.len();
+    let instruction_count = entry_block.instructions.len();
     let is_candidate_slot = |slot: LocalStorageSlotId| -> bool {
         matches!(
             slot,
@@ -1243,10 +1247,10 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
         })
     };
     let can_transfer_work = can_transfer_to_term || host_pos.is_some();
-    let dst_pos = if can_transfer_to_term {
-        inst_count
+    let destination_position = if can_transfer_to_term {
+        instruction_count
     } else {
-        host_pos.unwrap_or(inst_count)
+        host_pos.unwrap_or(instruction_count)
     };
     let target_work_claim_ok = if can_transfer_to_term {
         terminator_instruction(&entry_block.terminator)
@@ -1262,7 +1266,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
 
     let overwritten = &mut scratch.overwritten;
     overwritten.clear();
-    let removed = scratch.removed.filled(inst_count, false);
+    let removed = scratch.removed.filled(instruction_count, false);
 
     for (i_pos, inst) in entry_block.instructions.iter().enumerate().rev() {
         if inst.kind.effect().call_or_barrier {
@@ -1275,15 +1279,19 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
             && inst.operands[1].access == RegisterOperandAccess::Use
             && inst.operands[2].access == RegisterOperandAccess::Use
         {
-            let src_slot = slot_ptr(inst.operands[0].virtual_register);
-            let dst_slot = slot_ptr(inst.operands[1].virtual_register);
-            if let Some((FrameStorageSlotId::Local(s_src), _)) = src_slot {
+            let source_slot = slot_ptr(inst.operands[0].virtual_register);
+            let destination_slot = slot_ptr(inst.operands[1].virtual_register);
+            if let Some((FrameStorageSlotId::Local(s_src), _)) = source_slot {
                 overwritten.clear_row(&s_src);
             }
-            if let Some((FrameStorageSlotId::Local(s_dst), dst_off)) = dst_slot
-                && src_slot.map(|(slot, _)| slot) != Some(FrameStorageSlotId::Local(s_dst))
+            if let Some((FrameStorageSlotId::Local(s_dst), dst_off)) = destination_slot
+                && source_slot.map(|(slot, _)| slot) != Some(FrameStorageSlotId::Local(s_dst))
                 && is_candidate_slot(s_dst)
-                && i_pos < first_escape.get(&s_dst).copied().unwrap_or(inst_count)
+                && i_pos
+                    < first_escape
+                        .get(&s_dst)
+                        .copied()
+                        .unwrap_or(instruction_count)
                 && let Some(len) = const_len(inst.operands[2].virtual_register)
                 && len > 0
                 && let Some(end) = (dst_off as usize).checked_add(len)
@@ -1299,7 +1307,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
             direct_frame_access(&inst.kind)
         {
             if is_candidate_slot(slot)
-                && i_pos < first_escape.get(&slot).copied().unwrap_or(inst_count)
+                && i_pos
+                    < first_escape
+                        .get(&slot)
+                        .copied()
+                        .unwrap_or(instruction_count)
             {
                 let start = byte_offset as usize;
                 let end = start.saturating_add(width);
@@ -1319,7 +1331,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                                 && can_transfer_work_between(
                                     &entry_block.instructions,
                                     i_pos,
-                                    dst_pos,
+                                    destination_position,
                                 ));
                         let prov_ok = is_pure_provenance(&inst.provenance)
                             || (can_transfer_work
@@ -1353,7 +1365,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                 .first()
                 .and_then(|operand| slot_ptr(operand.virtual_register))
                 && is_candidate_slot(slot)
-                && i_pos < first_escape.get(&slot).copied().unwrap_or(inst_count)
+                && i_pos
+                    < first_escape
+                        .get(&slot)
+                        .copied()
+                        .unwrap_or(instruction_count)
             {
                 let start = (slot_offset as usize).saturating_add(byte_offset as usize);
                 let end = start.saturating_add(width);
@@ -1375,7 +1391,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                                 && can_transfer_work_between(
                                     &entry_block.instructions,
                                     i_pos,
-                                    dst_pos,
+                                    destination_position,
                                 ));
                         let prov_ok = is_pure_provenance(&inst.provenance)
                             || (can_transfer_work
@@ -1407,7 +1423,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
             if let Some((FrameStorageSlotId::Local(slot), slot_offset)) =
                 slot_ptr(inst.operands[0].virtual_register)
                 && is_candidate_slot(slot)
-                && i_pos < first_escape.get(&slot).copied().unwrap_or(inst_count)
+                && i_pos
+                    < first_escape
+                        .get(&slot)
+                        .copied()
+                        .unwrap_or(instruction_count)
             {
                 if let Some(len) = const_len(inst.operands[1].virtual_register)
                     && len > 0
@@ -1425,7 +1445,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                             && can_transfer_work_between(
                                 &entry_block.instructions,
                                 i_pos,
-                                dst_pos,
+                                destination_position,
                             ));
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
@@ -1478,14 +1498,14 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
         return false;
     }
 
-    let insts = &mut function.blocks[entry_idx].instructions;
+    let instructions = &mut function.blocks[entry_idx].instructions;
     let transferred_provs = scratch.transferred_provs.reset();
-    retain_live_instructions(insts, removed, transferred_provs);
+    retain_live_instructions(instructions, removed, transferred_provs);
     if !transferred_provs.is_empty() {
         if can_transfer_to_term {
             let tp = term_prov_mut(&mut function.blocks[entry_idx].terminator);
             merge_transfers(tp, transferred_provs.drain(..));
-        } else if let Some(host) = insts.iter_mut().find(|inst| {
+        } else if let Some(host) = instructions.iter_mut().find(|inst| {
             matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
                 && !is_protected_foreign_instruction(
                     inst,
@@ -1503,7 +1523,8 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
 mod streaming_store_dse_tests {
     use super::*;
     use crate::selected_rewrites::vector_promotion::fixtures::{
-        blk, empty_contracts, entry_vreg, ret_term, row_inst, scratch_vreg,
+        block_from_raw_ids, empty_contracts, entry_virtual_register,
+        instruction_from_constraint_row, return_terminator, scratch_virtual_register,
     };
     use crate::selected_rewrites::vector_promotion::slot_analysis::{
         analyze_non_escaping_slots, collect_multi_def_vregs,
@@ -1518,39 +1539,62 @@ mod streaming_store_dse_tests {
 
     #[test]
     fn dead_local_stores_and_slot_analysis_preserve_streaming_zeroization_stores() {
-        let env = register_environment::baseline_target_register_environment(
-            target::NativeTarget::macos_arm64(),
-        )
-        .unwrap();
-        let keys = env.selected_keys();
+        let target_register_environment =
+            register_environment::baseline_target_register_environment(
+                target::NativeTarget::macos_arm64(),
+            )
+            .unwrap();
+        let keys = target_register_environment.selected_keys();
         let frame_key = keys.frame_address.expect("frame_address key");
-        let frame_row = env.constraint(frame_key).unwrap();
+        let frame_row = target_register_environment.constraint(frame_key).unwrap();
         let store_key = keys.packed_store_128.expect("packed_store_128 key");
-        let store_row = env.constraint(store_key).unwrap();
+        let store_row = target_register_environment.constraint(store_key).unwrap();
         let stream_key = keys.packed_store_128_streaming.expect("streaming key");
-        let stream_row = env.constraint(stream_key).unwrap();
+        let stream_row = target_register_environment.constraint(stream_key).unwrap();
         let pair_key = keys.packed_store128_pair.expect("pair key");
-        let pair_row = env.constraint(pair_key).unwrap();
-        let ret_row = env.constraint(keys.return_unit).unwrap();
+        let pair_row = target_register_environment.constraint(pair_key).unwrap();
+        let return_constraint = target_register_environment
+            .constraint(keys.return_unit)
+            .unwrap();
 
-        let gpr = stream_row.operands[0].class;
-        let vec_class = stream_row.operands[1].class;
-        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+        let general_purpose_register_class = stream_row.operands[0].class;
+        let vector_register_class = stream_row.operands[1].class;
+        let unsigned_64_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let unsigned_128_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
         let slot = LocalStorageSlotId::Structural {
             operation: OperationId::new(1).unwrap(),
             place: PlaceId::new(1).unwrap(),
         };
 
-        let ptr = VirtualRegisterId(0);
-        let val_a = VirtualRegisterId(1);
-        let val_b = VirtualRegisterId(2);
+        let slot_pointer = VirtualRegisterId(0);
+        let first_vector = VirtualRegisterId(1);
+        let second_vector = VirtualRegisterId(2);
         let mut contracts = empty_contracts(
             MachineId::new(1).unwrap(),
             vec![
-                scratch_vreg(ptr, gpr, u64_ty, SelectedInstructionId(0), 0),
-                entry_vreg(val_a, vec_class, u128_ty, ValueId::new(1).unwrap(), 0),
-                entry_vreg(val_b, vec_class, u128_ty, ValueId::new(2).unwrap(), 1),
+                scratch_virtual_register(
+                    slot_pointer,
+                    general_purpose_register_class,
+                    unsigned_64_type,
+                    SelectedInstructionId(0),
+                    0,
+                ),
+                entry_virtual_register(
+                    first_vector,
+                    vector_register_class,
+                    unsigned_128_type,
+                    ValueId::new(1).unwrap(),
+                    0,
+                ),
+                entry_virtual_register(
+                    second_vector,
+                    vector_register_class,
+                    unsigned_128_type,
+                    ValueId::new(2).unwrap(),
+                    1,
+                ),
             ],
         );
         contracts
@@ -1562,11 +1606,12 @@ mod streaming_store_dse_tests {
                 reason: StackSlotReason::for_test_slot(slot),
             });
 
-        let bind_ops = |key: register_model::RegisterConstraintKey, vregs: &[VirtualRegisterId]| {
-            let row = env.constraint(key).unwrap();
+        let bind_operands = |key: register_model::RegisterConstraintKey,
+                             virtual_registers: &[VirtualRegisterId]| {
+            let row = target_register_environment.constraint(key).unwrap();
             row.operands
                 .iter()
-                .zip(vregs.iter().copied())
+                .zip(virtual_registers.iter().copied())
                 .map(|(constraint, virtual_register)| SelectedOperand {
                     operand: constraint.operand,
                     virtual_register,
@@ -1580,57 +1625,57 @@ mod streaming_store_dse_tests {
                 .into()
         };
 
-        let mut func = SelectedFunction {
+        let mut function = SelectedFunction {
             contracts: std::sync::Arc::new(contracts),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
-                    row_inst(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(0),
                         SelectedInstructionKind::FrameAddress {
                             slot: FrameStorageSlotId::Local(slot),
                             byte_offset: 0,
                         },
                         frame_key,
-                        bind_ops(frame_key, &[ptr]),
+                        bind_operands(frame_key, &[slot_pointer]),
                         frame_row,
                     ),
                     // Ordinary unread non-streaming store should still be eliminated by DSE.
-                    row_inst(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                         store_key,
-                        bind_ops(store_key, &[ptr, val_a]),
+                        bind_operands(store_key, &[slot_pointer, first_vector]),
                         store_row,
                     ),
                     // Streaming single and paired stores must never be deleted by DSE.
-                    row_inst(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::PackedStore128Streaming { byte_offset: 0 },
                         stream_key,
-                        bind_ops(stream_key, &[ptr, val_a]),
+                        bind_operands(stream_key, &[slot_pointer, first_vector]),
                         stream_row,
                     ),
-                    row_inst(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(3),
                         SelectedInstructionKind::PackedStore128Pair {
                             byte_offset: 0,
                             streaming: true,
                         },
                         pair_key,
-                        bind_ops(pair_key, &[ptr, val_a, val_b]),
+                        bind_operands(pair_key, &[slot_pointer, first_vector, second_vector]),
                         pair_row,
                     ),
                 ],
-                ret_term(
-                    row_inst(
+                return_terminator(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(4),
                         SelectedInstructionKind::ReturnUnit,
                         keys.return_unit,
                         Vec::new().into(),
-                        ret_row,
+                        return_constraint,
                     ),
                     1,
                 ),
@@ -1641,8 +1686,9 @@ mod streaming_store_dse_tests {
         slot_sizes.insert(slot, 32);
 
         // 1. Slot escape analysis must treat streaming-stored local slots as externally observable.
-        let multi_def = collect_multi_def_vregs(&func);
-        let analysis = analyze_non_escaping_slots(&func, &slot_sizes, &multi_def);
+        let multiply_defined_registers = collect_multi_def_vregs(&function);
+        let analysis =
+            analyze_non_escaping_slots(&function, &slot_sizes, &multiply_defined_registers);
         assert!(
             !analysis.non_escaping_slots.contains(&slot),
             "slot cleared via streaming store must not be classified as non-escaping"
@@ -1652,46 +1698,47 @@ mod streaming_store_dse_tests {
         //    while ordinary unread non-streaming stores are still removed.
         let mut local_slots = FlatSet::default();
         local_slots.insert(slot);
-        let mut frame_slot_ptr = StampMap::default();
-        frame_slot_ptr.prepare_len(func.virtual_registers.len());
-        frame_slot_ptr.insert(ptr.0, (FrameStorageSlotId::Local(slot), 0));
+        let mut frame_slot_pointer = StampMap::default();
+        frame_slot_pointer.prepare_len(function.virtual_registers.len());
+        frame_slot_pointer.insert(slot_pointer.0, (FrameStorageSlotId::Local(slot), 0));
         let structural_edge_read_slots = FlatMap::default();
-        let const_u64 = StampMap::default();
-        let protected_origin_insts = StampSet::default();
+        let constant_values = StampMap::default();
+        let protected_origin_instructions = StampSet::default();
 
         let removed = eliminate_dead_local_stores_cfg(
-            &mut func,
+            &mut function,
             &slot_sizes,
             &local_slots,
-            &frame_slot_ptr,
+            &frame_slot_pointer,
             &structural_edge_read_slots,
-            &const_u64,
-            &protected_origin_insts,
+            &constant_values,
+            &protected_origin_instructions,
         );
         assert!(
             removed,
             "ordinary unread PackedStore128 should still be removed"
         );
-        let kinds: Vec<_> = func.blocks[0]
+        let kinds: Vec<_> = function.blocks[0]
             .instructions
             .iter()
-            .map(|inst| inst.kind)
+            .map(|instruction| instruction.kind)
             .collect();
         assert!(
             !kinds
                 .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::PackedStore128 { .. })),
+                .any(|kind| matches!(kind, SelectedInstructionKind::PackedStore128 { .. })),
             "ordinary unread PackedStore128 should be eliminated"
         );
         assert!(
-            kinds
-                .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::PackedStore128Streaming { .. })),
+            kinds.iter().any(|kind| matches!(
+                kind,
+                SelectedInstructionKind::PackedStore128Streaming { .. }
+            )),
             "PackedStore128Streaming must be preserved by DSE"
         );
         assert!(
-            kinds.iter().any(|k| matches!(
-                k,
+            kinds.iter().any(|kind| matches!(
+                kind,
                 SelectedInstructionKind::PackedStore128Pair {
                     streaming: true,
                     ..

@@ -1,7 +1,7 @@
 // Whole-function exit contract requirements retained alongside encoded rows.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs` 1:1.
 
-use layout/layout.omg as lay;
+use layout/layout.omg;
 
 // WholeFunctionExitContractError codes.
 public const EXIT_OK: u8 = 0u8;
@@ -75,7 +75,7 @@ public data ExitSourceRequirementsView [copy] {
 public data ExitFunctionRequirements [copy] {
     machine: u64;
 
-    blocks: |lay|::SliceRange;
+    blocks: |layout|::SliceRange;
 }
 
 // Mirrors `ExitInstructionEncoding::from_row`.
@@ -118,8 +118,8 @@ public machine exit_instruction_encoding_from_row(
 public machine exit_requirements_function(
     functions: @[ExitFunctionRequirements],
     machine: u64
-) -> |lay|::OptIndex {
-    let outcome: |lay|::OptIndex = match
+) -> |layout|::OptIndex {
+    let outcome: |layout|::OptIndex = match
 
     machine > 0u64 &&(
         machine -1u64
@@ -132,7 +132,7 @@ public machine exit_requirements_function(
             machine -1u64;
 
             match functions[entry_index].machine == machine {
-                true -> |lay|::OptIndex { found: true, index: entry_index },
+                true -> |layout|::OptIndex { found: true, index: entry_index },
                 _ -> walk(functions, machine, 0u64)
             }
         }, _ -> walk(functions, machine, 0u64)
@@ -145,17 +145,17 @@ public machine exit_requirements_function(
         functions: @[ExitFunctionRequirements],
         machine: u64,
         entry_index: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires entry_index <= functions.length
         terminates by functions.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < functions.length {
+        let outcome: |layout|::OptIndex = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
-                    true -> |lay|::OptIndex { found: true, index: entry_index },
+                    true -> |layout|::OptIndex { found: true, index: entry_index },
                     _ -> walk(functions, machine, entry_index + 1u64)
                 },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            _ -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }

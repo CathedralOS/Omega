@@ -1,5 +1,5 @@
 use format.omg;
-use subcommands.omg as args;
+use subcommands.omg;
 use rewrite.omg;
 use validation.omg as policies;
 
@@ -26,117 +26,189 @@ public machine test_package_policies()
     crashes? Trap
 {
     let empty: [u8; 0] = [];
-    let add_tok: [u8; 3] = [97u8, 100u8, 100u8];
-    let upd_tok: [u8; 6] = [117u8, 112u8, 100u8, 97u8, 116u8, 101u8];
-    let bad_tok: [u8; 2] = [110u8, 111u8];
+    let add_token: [u8; 3] = [97u8, 100u8, 100u8];
+    let update_token: [u8; 6] = [117u8, 112u8, 100u8, 97u8, 116u8, 101u8];
+    let bad_token: [u8; 2] = [110u8, 111u8];
 
-    match |args|::classify_package_guide_topic(false, false, @empty[..]) {
-        |args|::PackageGuideTopic::Overview -> {},
+    match |subcommands|::classify_package_guide_topic(false, false, @empty[..]) {
+        |subcommands|::PackageGuideTopic::Overview -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::classify_package_guide_topic(true, false, @add_tok[..]) {
-        |args|::PackageGuideTopic::Add -> {},
+    match |subcommands|::classify_package_guide_topic(true, false, @add_token[..]) {
+        |subcommands|::PackageGuideTopic::Add -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::classify_package_guide_topic(true, false, @upd_tok[..]) {
-        |args|::PackageGuideTopic::Update -> {},
+    match |subcommands|::classify_package_guide_topic(true, false, @update_token[..]) {
+        |subcommands|::PackageGuideTopic::Update -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::classify_package_guide_topic(true, true, @add_tok[..]) {
-        |args|::PackageGuideTopic::Invalid -> {},
+    match |subcommands|::classify_package_guide_topic(true, true, @add_token[..]) {
+        |subcommands|::PackageGuideTopic::Invalid -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::classify_package_guide_topic(true, false, @bad_tok[..]) {
-        |args|::PackageGuideTopic::Invalid -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Install, |args|::PackageOptionKind::Rev) {
-        |args|::PackageArgumentStatus::Valid -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Install, |args|::PackageOptionKind::To) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::OptionNotValidForKind),
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Update, |args|::PackageOptionKind::Package) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::PackageOnlyInstall),
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Update, |args|::PackageOptionKind::As) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::AsOnlyInstall),
+    match |subcommands|::classify_package_guide_topic(true, false, @bad_token[..]) {
+        |subcommands|::PackageGuideTopic::Invalid -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    match |args|::validate_package_positional(|args|::PackageCommandKind::Install, 1u64, false, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::InstallMultipleSources),
+    match |subcommands|::validate_package_option_for_kind(|subcommands|::PackageCommandKind::Install, |subcommands|::PackageOptionKind::Rev) {
+        |subcommands|::PackageArgumentStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_positional(|args|::PackageCommandKind::Update, 1u64, false, true) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::DuplicatePositional),
+    match |subcommands|::validate_package_option_for_kind(|subcommands|::PackageCommandKind::Install, |subcommands|::PackageOptionKind::To) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::OptionNotValidForKind),
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_positional(|args|::PackageCommandKind::Update, 0u64, true, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::EmptyPositional),
+    match |subcommands|::validate_package_option_for_kind(|subcommands|::PackageCommandKind::Update, |subcommands|::PackageOptionKind::Package) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::PackageOnlyInstall),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |subcommands|::validate_package_option_for_kind(|subcommands|::PackageCommandKind::Update, |subcommands|::PackageOptionKind::As) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::AsOnlyInstall),
         _ -> {
             crash Trap;
         }
     };
 
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, true, false, true, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::DiscardReviewWithGrants),
+    match |subcommands|::validate_package_positional(|subcommands|::PackageCommandKind::Install, 1u64, false, false) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::InstallMultipleSources),
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, true, true, false, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::ResumeAndDiscardReview),
+    match |subcommands|::validate_package_positional(|subcommands|::PackageCommandKind::Update, 1u64, false, true) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::DuplicatePositional),
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, true, true, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::DiscardReviewAndAcceptAll),
+    match |subcommands|::validate_package_positional(|subcommands|::PackageCommandKind::Update, 0u64, true, false) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::EmptyPositional),
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Update, true, false, false, false, 0u64, true, false, false, false, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::ResumeOrDiscardWithSelection),
+
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Install,
+            false,
+            true,
+            false,
+            true,
+            0u64,
+            false,
+            false,
+            false,
+            false,
+            false
+        ) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::DiscardReviewWithGrants),
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, false, false, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::InstallMissingSource),
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Install,
+            true,
+            true,
+            false,
+            false,
+            0u64,
+            false,
+            false,
+            false,
+            false,
+            false
+        ) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::ResumeAndDiscardReview),
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, false, false, false, 1u64, true, true, true, false, true) {
-        |args|::PackageArgumentStatus::Valid -> {},
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Install,
+            false,
+            true,
+            true,
+            false,
+            0u64,
+            false,
+            false,
+            false,
+            false,
+            false
+        ) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::DiscardReviewAndAcceptAll),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Update,
+            true,
+            false,
+            false,
+            false,
+            0u64,
+            true,
+            false,
+            false,
+            false,
+            false
+        ) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::ResumeOrDiscardWithSelection),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Install,
+            false,
+            false,
+            false,
+            false,
+            0u64,
+            false,
+            false,
+            false,
+            false,
+            false
+        ) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::InstallMissingSource),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Install,
+            false,
+            false,
+            false,
+            false,
+            1u64,
+            true,
+            true,
+            true,
+            false,
+            true
+        ) {
+        |subcommands|::PackageArgumentStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
@@ -147,61 +219,61 @@ public machine test_source_and_token_policies()
     satisfies CliSubcommandArgumentsTests::run
     crashes? Trap
 {
-    let local_tok: [u8; 5] = [108u8, 111u8, 99u8, 97u8, 108u8];
-    let git_tok: [u8; 3] = [103u8, 105u8, 116u8];
+    let local_token: [u8; 5] = [108u8, 111u8, 99u8, 97u8, 108u8];
+    let git_token: [u8; 3] = [103u8, 105u8, 116u8];
     let ws_only: [u8; 3] = [32u8, 9u8, 10u8];
     let non_empty: [u8; 3] = [32u8, 97u8, 32u8];
 
-    match |args|::classify_audit_source_kind(@local_tok[..]) {
-        |args|::AuditSourceKind::Local -> {},
+    match |subcommands|::classify_audit_source_kind(@local_token[..]) {
+        |subcommands|::AuditSourceKind::Local -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::classify_audit_source_kind(@git_tok[..]) {
-        |args|::AuditSourceKind::Git -> {},
+    match |subcommands|::classify_audit_source_kind(@git_token[..]) {
+        |subcommands|::AuditSourceKind::Git -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(!|args|::is_trimmed_non_empty(@ws_only[..]));
-    assert_true(|args|::is_trimmed_non_empty(@non_empty[..]));
+    assert_true(!|subcommands|::is_trimmed_non_empty(@ws_only[..]));
+    assert_true(|subcommands|::is_trimmed_non_empty(@non_empty[..]));
 
     let app_psi: [u8; 7] = [97u8, 112u8, 112u8, 46u8, 80u8, 83u8, 73u8];
     let dot_psi: [u8; 5] = [47u8, 46u8, 112u8, 115u8, 105u8];
     let main_omg: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
-    assert_true(|args|::has_psi_extension(@app_psi[..]));
-    assert_true(!|args|::has_psi_extension(@dot_psi[..]));
-    assert_true(!|args|::has_psi_extension(@main_omg[..]));
+    assert_true(|subcommands|::has_psi_extension(@app_psi[..]));
+    assert_true(!|subcommands|::has_psi_extension(@dot_psi[..]));
+    assert_true(!|subcommands|::has_psi_extension(@main_omg[..]));
 
-    assert_true(|args|::classify_source_subcommand(false, "") in |args|::SourceSubcommand::Missing);
-    assert_true(|args|::classify_source_subcommand(true, "parse") in |args|::SourceSubcommand::Parse);
-    assert_true(|args|::classify_source_subcommand(true, "format") in |args|::SourceSubcommand::Format);
-    assert_true(|args|::classify_source_subcommand(true, "analyze") in |args|::SourceSubcommand::Analyze);
-    assert_true(|args|::classify_source_subcommand(true, "complexity") in |args|::SourceSubcommand::Complexity);
-    assert_true(|args|::classify_source_subcommand(true, "rewrite") in |args|::SourceSubcommand::Rewrite);
-    assert_true(|args|::classify_source_subcommand(true, "--help") in |args|::SourceSubcommand::Help);
-    assert_true(|args|::classify_source_subcommand(true, "-h") in |args|::SourceSubcommand::Unknown);
-    assert_true(|args|::classify_source_subcommand(true, "analyze!") in |args|::SourceSubcommand::Unknown);
-    assert_true(|args|::classify_source_subcommand(true, "") in |args|::SourceSubcommand::Unknown);
+    assert_true(|subcommands|::classify_source_subcommand(false, "") in |subcommands|::SourceSubcommand::Missing);
+    assert_true(|subcommands|::classify_source_subcommand(true, "parse") in |subcommands|::SourceSubcommand::Parse);
+    assert_true(|subcommands|::classify_source_subcommand(true, "format") in |subcommands|::SourceSubcommand::Format);
+    assert_true(|subcommands|::classify_source_subcommand(true, "analyze") in |subcommands|::SourceSubcommand::Analyze);
+    assert_true(|subcommands|::classify_source_subcommand(true, "complexity") in |subcommands|::SourceSubcommand::Complexity);
+    assert_true(|subcommands|::classify_source_subcommand(true, "rewrite") in |subcommands|::SourceSubcommand::Rewrite);
+    assert_true(|subcommands|::classify_source_subcommand(true, "--help") in |subcommands|::SourceSubcommand::Help);
+    assert_true(|subcommands|::classify_source_subcommand(true, "-h") in |subcommands|::SourceSubcommand::Unknown);
+    assert_true(|subcommands|::classify_source_subcommand(true, "analyze!") in |subcommands|::SourceSubcommand::Unknown);
+    assert_true(|subcommands|::classify_source_subcommand(true, "") in |subcommands|::SourceSubcommand::Unknown);
 
     assert_true(!|rewrite|::valid_target_name("-h"));
     assert_true(|rewrite|::valid_target_name("parse"));
 
-    match |args|::validate_run_target_name("--offline") {
-        |args|::RunTargetStatus::OfflineUnsupported -> {},
+    match |subcommands|::validate_run_target_name("--offline") {
+        |subcommands|::RunTargetStatus::OfflineUnsupported -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_run_target_name("-h") {
-        |args|::RunTargetStatus::EmptyOrFlag -> {},
+    match |subcommands|::validate_run_target_name("-h") {
+        |subcommands|::RunTargetStatus::EmptyOrFlag -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_run_target_name("parse") {
-        |args|::RunTargetStatus::Valid -> {},
+    match |subcommands|::validate_run_target_name("parse") {
+        |subcommands|::RunTargetStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
@@ -213,51 +285,51 @@ public machine test_source_and_token_policies()
     let prog_launch: [u8; 13] = [
         80u8, 114u8, 111u8, 103u8, 114u8, 97u8, 109u8, 76u8, 97u8, 117u8, 110u8, 99u8, 104u8
     ];
-    let network_svc: [u8; 7] = [78u8, 101u8, 116u8, 119u8, 111u8, 114u8, 107u8];
-    match |args|::classify_grant_service(|args|::GrantScope::RuntimeProduct, @prog_launch[..]) {
-        |args|::GrantService::ProgramLaunch -> {},
+    let network_service: [u8; 7] = [78u8, 101u8, 116u8, 119u8, 111u8, 114u8, 107u8];
+    match |subcommands|::classify_grant_service(|subcommands|::GrantScope::RuntimeProduct, @prog_launch[..]) {
+        |subcommands|::GrantService::ProgramLaunch -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::classify_grant_service(|args|::GrantScope::RuntimeProduct, @network_svc[..]) {
-        |args|::GrantService::Unsupported -> {},
+    match |subcommands|::classify_grant_service(|subcommands|::GrantScope::RuntimeProduct, @network_service[..]) {
+        |subcommands|::GrantService::Unsupported -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::classify_grant_service(|args|::GrantScope::RootBuild, @network_svc[..]) {
-        |args|::GrantService::Network -> {},
+    match |subcommands|::classify_grant_service(|subcommands|::GrantScope::RootBuild, @network_service[..]) {
+        |subcommands|::GrantService::Network -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_program_modifier(false, true, false, false, false, true) {
-        |args|::ProgramModifierStatus::MissingPrecedingBinding -> {},
+    match |subcommands|::validate_program_modifier(false, true, false, false, false, true) {
+        |subcommands|::ProgramModifierStatus::MissingPrecedingBinding -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_program_modifier(true, true, true, false, false, true) {
-        |args|::ProgramModifierStatus::DuplicateArtifactStore -> {},
+    match |subcommands|::validate_program_modifier(true, true, true, false, false, true) {
+        |subcommands|::ProgramModifierStatus::DuplicateArtifactStore -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_program_modifier(true, false, false, true, false, false) {
-        |args|::ProgramModifierStatus::InvalidTimeoutMs -> {},
+    match |subcommands|::validate_program_modifier(true, false, false, true, false, false) {
+        |subcommands|::ProgramModifierStatus::InvalidTimeoutMs -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_program_modifier(true, false, false, true, true, true) {
-        |args|::ProgramModifierStatus::DuplicateTimeout -> {},
+    match |subcommands|::validate_program_modifier(true, false, false, true, true, true) {
+        |subcommands|::ProgramModifierStatus::DuplicateTimeout -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_program_modifier(true, false, false, true, false, true) {
-        |args|::ProgramModifierStatus::Valid -> {},
+    match |subcommands|::validate_program_modifier(true, false, false, true, false, true) {
+        |subcommands|::ProgramModifierStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
@@ -323,8 +395,8 @@ public machine test_run_target_and_timeout_twins()
     crashes? Trap
 {
     // Positive twins: valid target name, positive decimal timeout.
-    match |args|::validate_run_target_name("linux_x86_64") {
-        |args|::RunTargetStatus::Valid -> {},
+    match |subcommands|::validate_run_target_name("linux_x86_64") {
+        |subcommands|::RunTargetStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
@@ -332,14 +404,14 @@ public machine test_run_target_and_timeout_twins()
     assert_true(|policies|::parse_positive_u64("5000").found);
 
     // Negative twins: --offline target rejected as OfflineUnsupported, empty/flag target rejected as EmptyOrFlag, zero timeout rejected.
-    match |args|::validate_run_target_name("--offline") {
-        |args|::RunTargetStatus::OfflineUnsupported -> {},
+    match |subcommands|::validate_run_target_name("--offline") {
+        |subcommands|::RunTargetStatus::OfflineUnsupported -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_run_target_name("") {
-        |args|::RunTargetStatus::EmptyOrFlag -> {},
+    match |subcommands|::validate_run_target_name("") {
+        |subcommands|::RunTargetStatus::EmptyOrFlag -> {},
         _ -> {
             crash Trap;
         }
@@ -410,14 +482,38 @@ public machine test_packages_directory_mapping_and_audit_rules()
     };
     // Install/update --resume and --discard-review allow directory mappings (not part of selection),
     // while refusing build inputs (has_build_inputs = true).
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, true, false, false, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::Valid -> {},
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Install,
+            true,
+            false,
+            false,
+            false,
+            0u64,
+            false,
+            false,
+            false,
+            false,
+            false
+        ) {
+        |subcommands|::PackageArgumentStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, true, false, false, false, 0u64, false, false, false, true, false) {
-        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::ResumeOrDiscardWithSelection),
+    match |subcommands|::validate_package_command_combination(
+            |subcommands|::PackageCommandKind::Install,
+            true,
+            false,
+            false,
+            false,
+            0u64,
+            false,
+            false,
+            false,
+            true,
+            false
+        ) {
+        |subcommands|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |subcommands|::PackageArgumentIssue::ResumeOrDiscardWithSelection),
         _ -> {
             crash Trap;
         }

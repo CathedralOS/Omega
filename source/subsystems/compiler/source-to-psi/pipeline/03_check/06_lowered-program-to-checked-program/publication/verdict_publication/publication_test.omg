@@ -2,8 +2,8 @@
 // deduplication, mathematical carrier merging, compilation judgment acceptance,
 // witness-only failure isolation, goal-form provisions, and opt recheck defects).
 
-use advisories_and_math.omg as am;
-use verdict_publication.omg as vp;
+use advisories_and_math.omg;
+use verdict_publication.omg;
 
 public trait Stage06PublicationTests {
     machine run()
@@ -28,59 +28,70 @@ public machine test_advisory_group_aggregation_and_rejection_dedup()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
-    let w1: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_WARNING,
+    let first_diagnostic_summary: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_WARNING,
         has_span: true,
         span_id: 10u64,
         message_id: 100u64,
         refusal_kind: 0u64,
         has_exceeded_provision: false
     };
-    let n1: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_NOTE,
+    let second_diagnostic_summary: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_NOTE,
         has_span: true,
         span_id: 10u64,
         message_id: 101u64,
         refusal_kind: 0u64,
         has_exceeded_provision: false
     };
-    let w2: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_WARNING,
+    let third_diagnostic_summary: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_WARNING,
         has_span: true,
         span_id: 20u64,
         message_id: 200u64,
         refusal_kind: 0u64,
         has_exceeded_provision: false
     };
-    let part1: [|am|::DiagnosticSummary; 2] = [w1, n1];
-    let part2: [|am|::DiagnosticSummary; 3] = [w1, n1, w2];
-    mutable agg: [|am|::DiagnosticSummary; 6] = [w1, w1, w1, w1, w1, w1];
-    let len1: u64 = |am|::append_part_advisories(@part1[..], @mutable agg[..], 0u64);
+    let first_diagnostic_summary_buffer: [|advisories_and_math|::DiagnosticSummary; 2] = [first_diagnostic_summary, second_diagnostic_summary];
+    let second_diagnostic_summary_buffer: [|advisories_and_math|::DiagnosticSummary; 3] = [
+        first_diagnostic_summary,
+        second_diagnostic_summary,
+        third_diagnostic_summary
+    ];
+    mutable agg: [|advisories_and_math|::DiagnosticSummary; 6] = [
+        first_diagnostic_summary,
+        first_diagnostic_summary,
+        first_diagnostic_summary,
+        first_diagnostic_summary,
+        first_diagnostic_summary,
+        first_diagnostic_summary
+    ];
+    let len1: u64 = |advisories_and_math|::append_part_advisories(@first_diagnostic_summary_buffer[..], @mutable agg[..], 0u64);
     assert_true(len1 == 2u64);
-    let len2: u64 = |am|::append_part_advisories(@part2[..], @mutable agg[..], len1);
+    let len2: u64 = |advisories_and_math|::append_part_advisories(@second_diagnostic_summary_buffer[..], @mutable agg[..], len1);
     assert_true(len2 == 3u64);
     assert_true(agg[0u64].message_id == 100u64 && agg[1u64].message_id == 101u64 && agg[2u64].message_id == 200u64);
 
     // Rejection dedup drops duplicate (span, message) while keeping unspanned diagnostics.
-    let e_spanned: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_ERROR,
+    let e_spanned: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_ERROR,
         has_span: true,
         span_id: 5u64,
         message_id: 77u64,
         refusal_kind: 0u64,
         has_exceeded_provision: false
     };
-    let e_unspanned: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_ERROR,
+    let e_unspanned: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_ERROR,
         has_span: false,
         span_id: 0u64,
         message_id: 77u64,
         refusal_kind: 0u64,
         has_exceeded_provision: false
     };
-    let raw_errs: [|am|::DiagnosticSummary; 4] = [e_spanned, e_unspanned, e_spanned, e_unspanned];
-    mutable deduped: [|am|::DiagnosticSummary; 4] = [e_spanned, e_spanned, e_spanned, e_spanned];
-    let dlen: u64 = |am|::dedup_rejection_diagnostics(@raw_errs[..], @mutable deduped[..]);
+    let raw_errs: [|advisories_and_math|::DiagnosticSummary; 4] = [e_spanned, e_unspanned, e_spanned, e_unspanned];
+    mutable deduped: [|advisories_and_math|::DiagnosticSummary; 4] = [e_spanned, e_spanned, e_spanned, e_spanned];
+    let dlen: u64 = |advisories_and_math|::dedup_rejection_diagnostics(@raw_errs[..], @mutable deduped[..]);
     assert_true(dlen == 3u64);
     assert_true(deduped[0u64].has_span && !deduped[1u64].has_span && !deduped[2u64].has_span);
 }
@@ -89,51 +100,55 @@ public machine test_mathematical_carrier_publish_merge_and_conflict()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
-    mutable table: [|am|::MathCarrierRow; 4] = [
-        |am|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
-        |am|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 },
-        |am|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 },
-        |am|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 }
+    mutable table: [|advisories_and_math|::MathCarrierRow; 4] = [
+        |advisories_and_math|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
+        |advisories_and_math|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 },
+        |advisories_and_math|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 },
+        |advisories_and_math|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 }
     ];
-    let judged: [|am|::MathCarrierRow; 3] = [
-        |am|::MathCarrierRow { type_identity: 10u64, carrier_key: 100u64 },
-        |am|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
-        |am|::MathCarrierRow { type_identity: 30u64, carrier_key: 300u64 }
+    let judged: [|advisories_and_math|::MathCarrierRow; 3] = [
+        |advisories_and_math|::MathCarrierRow { type_identity: 10u64, carrier_key: 100u64 },
+        |advisories_and_math|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
+        |advisories_and_math|::MathCarrierRow { type_identity: 30u64, carrier_key: 300u64 }
     ];
-    let outcome: |am|::MathPublishResult = |am|::publish_mathematical_carriers(@judged[..], @mutable table[..], 1u64);
-    assert_true(outcome.status == |am|::MATH_OK && outcome.total_len == 3u64);
+    let outcome: |advisories_and_math|::MathPublishResult = |advisories_and_math|::publish_mathematical_carriers(@judged[..], @mutable table[..], 1u64);
+    assert_true(outcome.status == |advisories_and_math|::MATH_OK && outcome.total_len == 3u64);
     assert_true(table[0u64].type_identity == 10u64 && table[1u64].type_identity == 20u64 && table[2u64].type_identity == 30u64);
 
     // Conflicting carrier key for existing type_identity 20 fails with MATH_CONFLICT.
-    let bad: [|am|::MathCarrierRow; 1] = [|am|::MathCarrierRow { type_identity: 20u64, carrier_key: 999u64 }];
-    let res_bad: |am|::MathPublishResult = |am|::publish_mathematical_carriers(@bad[..], @mutable table[..], 3u64);
-    assert_true(res_bad.status == |am|::MATH_CONFLICT);
+    let math_carrier_row_buffer: [|advisories_and_math|::MathCarrierRow; 1] = [|advisories_and_math|::MathCarrierRow { type_identity: 20u64, carrier_key: 999u64 }];
+    let result_invalid: |advisories_and_math|::MathPublishResult = |advisories_and_math|::publish_mathematical_carriers(
+        @math_carrier_row_buffer[..],
+        @mutable table[..],
+        3u64
+    );
+    assert_true(result_invalid.status == |advisories_and_math|::MATH_CONFLICT);
 }
 
 public machine test_accept_compilation_judgment_witness_vs_root_and_defects()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
-    let ok_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
-        kind: |vp|::VERDICT_ACCEPTED,
+    let ok_v: |verdict_publication|::RouteVerdictSummary = |verdict_publication|::RouteVerdictSummary {
+        kind: |verdict_publication|::VERDICT_ACCEPTED,
         definite_failure_count: 0u64,
         incomplete_failure_count: 0u64,
         unproved_law_count: 0u64
     };
-    let laws_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
-        kind: |vp|::VERDICT_LAWS,
+    let laws_v: |verdict_publication|::RouteVerdictSummary = |verdict_publication|::RouteVerdictSummary {
+        kind: |verdict_publication|::VERDICT_LAWS,
         definite_failure_count: 0u64,
         incomplete_failure_count: 0u64,
         unproved_law_count: 0u64
     };
-    let rej_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
-        kind: |vp|::VERDICT_REJECTED,
+    let rej_v: |verdict_publication|::RouteVerdictSummary = |verdict_publication|::RouteVerdictSummary {
+        kind: |verdict_publication|::VERDICT_REJECTED,
         definite_failure_count: 2u64,
         incomplete_failure_count: 0u64,
         unproved_law_count: 0u64
     };
-    let empty_rej_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
-        kind: |vp|::VERDICT_REJECTED,
+    let empty_rej_v: |verdict_publication|::RouteVerdictSummary = |verdict_publication|::RouteVerdictSummary {
+        kind: |verdict_publication|::VERDICT_REJECTED,
         definite_failure_count: 0u64,
         incomplete_failure_count: 0u64,
         unproved_law_count: 0u64
@@ -141,48 +156,73 @@ public machine test_accept_compilation_judgment_witness_vs_root_and_defects()
     mutable failing_w: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // All accepted + 1 signature -> accepted=true, additional=1, has_signature=true.
-    let all_ok: [|vp|::RouteVerdictSummary; 3] = [ok_v, ok_v, laws_v];
-    let d_ok: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@all_ok[..], 1u64, 1u64, @mutable failing_w[..]);
+    let all_ok: [|verdict_publication|::RouteVerdictSummary; 3] = [ok_v, ok_v, laws_v];
+    let d_ok: |verdict_publication|::PublicationDecision = |verdict_publication|::accept_compilation_judgment(@all_ok[..], 1u64, 1u64, @mutable failing_w[..]);
     assert_true(d_ok.accepted && d_ok.has_root && d_ok.additional_count == 1u64 && d_ok.has_signature);
 
     // Witness-only failure at positions 1..3 -> witness_only_failure=true, records relative index 1.
-    let witness_fail: [|vp|::RouteVerdictSummary; 4] = [ok_v, ok_v, rej_v, laws_v];
-    let d_w: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@witness_fail[..], 1u64, 2u64, @mutable failing_w[..]);
+    let witness_fail: [|verdict_publication|::RouteVerdictSummary; 4] = [ok_v, ok_v, rej_v, laws_v];
+    let d_w: |verdict_publication|::PublicationDecision = |verdict_publication|::accept_compilation_judgment(
+        @witness_fail[..],
+        1u64,
+        2u64,
+        @mutable failing_w[..]
+    );
     assert_true(!d_w.accepted && d_w.witness_only_failure && d_w.failing_witness_count == 1u64 && failing_w[0u64] == 1u64);
 
     // Duplicate signature + empty rejection emits 2 compiler defects and disables witness_only_failure.
-    let defects: [|vp|::RouteVerdictSummary; 4] = [ok_v, empty_rej_v, laws_v, laws_v];
-    let d_def: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@defects[..], 1u64, 1u64, @mutable failing_w[..]);
+    let defects: [|verdict_publication|::RouteVerdictSummary; 4] = [ok_v, empty_rej_v, laws_v, laws_v];
+    let d_def: |verdict_publication|::PublicationDecision = |verdict_publication|::accept_compilation_judgment(@defects[..], 1u64, 1u64, @mutable failing_w[..]);
     assert_true(!d_def.accepted && !d_def.witness_only_failure && d_def.defect_count == 2u64);
 
     // High incomplete failure count (> 1,000,000) must never be dropped into acceptance.
-    let huge_incomplete: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
-        kind: |vp|::VERDICT_INCOMPLETE,
+    let huge_incomplete: |verdict_publication|::RouteVerdictSummary = |verdict_publication|::RouteVerdictSummary {
+        kind: |verdict_publication|::VERDICT_INCOMPLETE,
         definite_failure_count: 0u64,
         incomplete_failure_count: 1000001u64,
         unproved_law_count: 0u64
     };
-    let huge_verdicts: [|vp|::RouteVerdictSummary; 2] = [ok_v, huge_incomplete];
-    let d_huge: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@huge_verdicts[..], 2u64, 0u64, @mutable failing_w[..]);
+    let huge_verdicts: [|verdict_publication|::RouteVerdictSummary; 2] = [ok_v, huge_incomplete];
+    let d_huge: |verdict_publication|::PublicationDecision = |verdict_publication|::accept_compilation_judgment(
+        @huge_verdicts[..],
+        2u64,
+        0u64,
+        @mutable failing_w[..]
+    );
     assert_true(!d_huge.accepted && d_huge.total_diagnostics == 1000001u64);
 
     // Witness-only failure stays true even when failing_witnesses_out cannot record any index.
-    let d_w_empty_out: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@witness_fail[..], 1u64, 2u64, @mutable failing_w[0u64..0u64]);
+    let d_w_empty_out: |verdict_publication|::PublicationDecision = |verdict_publication|::accept_compilation_judgment(
+        @witness_fail[..],
+        1u64,
+        2u64,
+        @mutable failing_w[0u64..0u64]
+    );
     assert_true(!d_w_empty_out.accepted && d_w_empty_out.witness_only_failure && d_w_empty_out.failing_witness_count == 0u64);
 
     // Out-of-bounds or wrapping witness range fails closed as a defect.
-    let d_bad_witness_range: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@all_ok[..], 2u64, 5u64, @mutable failing_w[..]);
+    let d_bad_witness_range: |verdict_publication|::PublicationDecision = |verdict_publication|::accept_compilation_judgment(
+        @all_ok[..],
+        2u64,
+        5u64,
+        @mutable failing_w[..]
+    );
     assert_true(!d_bad_witness_range.accepted && d_bad_witness_range.defect_count == 1u64);
 
     // Unrecognized verdict kind fails closed and counts as a compiler defect.
-    let unknown_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
+    let unknown_v: |verdict_publication|::RouteVerdictSummary = |verdict_publication|::RouteVerdictSummary {
         kind: 99u64,
         definite_failure_count: 0u64,
         incomplete_failure_count: 0u64,
         unproved_law_count: 0u64
     };
-    let unknown_verdicts: [|vp|::RouteVerdictSummary; 2] = [ok_v, unknown_v];
-    let d_unknown: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@unknown_verdicts[..], 2u64, 0u64, @mutable failing_w[..]);
+    let unknown_verdicts: [|verdict_publication|::RouteVerdictSummary; 2] = [ok_v, unknown_v];
+    let d_unknown: |verdict_publication|::PublicationDecision = |verdict_publication|::accept_compilation_judgment(
+        @unknown_verdicts[..],
+        2u64,
+        0u64,
+        @mutable failing_w[..]
+    );
     assert_true(!d_unknown.accepted && d_unknown.defect_count == 1u64 && d_unknown.total_diagnostics == 1u64);
 }
 
@@ -190,56 +230,59 @@ public machine test_goal_form_provision_and_optimization_recheck_classification(
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
-    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == |vp|::PROV_GOAL_FORM);
-    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_GOAL_STEPS_EXHAUSTED, true) == |vp|::PROV_GOAL_STEPS);
-    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_INDEX_EXPANSION_EXHAUSTED, true) == |vp|::PROV_INDEX_EXPANSION_TERMS);
-    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == |vp|::PROV_NONE);
+    assert_true(|verdict_publication|::classify_goal_form_provision(|verdict_publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == |verdict_publication|::PROV_GOAL_FORM);
+    assert_true(|verdict_publication|::classify_goal_form_provision(|verdict_publication|::CAUSE_GOAL_STEPS_EXHAUSTED, true) == |verdict_publication|::PROV_GOAL_STEPS);
+    assert_true(|verdict_publication|::classify_goal_form_provision(|verdict_publication|::CAUSE_INDEX_EXPANSION_EXHAUSTED, true) == |verdict_publication|::PROV_INDEX_EXPANSION_TERMS);
+    assert_true(|verdict_publication|::classify_goal_form_provision(|verdict_publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == |verdict_publication|::PROV_NONE);
 
-    let err_ordinary: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_ERROR,
+    let err_ordinary: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_ERROR,
         has_span: true,
         span_id: 1u64,
         message_id: 1u64,
-        refusal_kind: |vp|::REFUSAL_OTHER,
+        refusal_kind: |verdict_publication|::REFUSAL_OTHER,
         has_exceeded_provision: false
     };
-    let err_incomplete: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_ERROR,
+    let err_incomplete: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_ERROR,
         has_span: true,
         span_id: 1u64,
         message_id: 2u64,
-        refusal_kind: |vp|::REFUSAL_INCOMPLETE_PROOF,
+        refusal_kind: |verdict_publication|::REFUSAL_INCOMPLETE_PROOF,
         has_exceeded_provision: false
     };
-    let err_provision: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_ERROR,
+    let err_provision: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_ERROR,
         has_span: true,
         span_id: 1u64,
         message_id: 3u64,
-        refusal_kind: |vp|::REFUSAL_OTHER,
+        refusal_kind: |verdict_publication|::REFUSAL_OTHER,
         has_exceeded_provision: true
     };
-    assert_true(|vp|::reclassifies_as_optimization_recheck_defect(err_ordinary));
-    assert_true(!|vp|::reclassifies_as_optimization_recheck_defect(err_incomplete));
-    assert_true(!|vp|::reclassifies_as_optimization_recheck_defect(err_provision));
+    assert_true(|verdict_publication|::reclassifies_as_optimization_recheck_defect(err_ordinary));
+    assert_true(!|verdict_publication|::reclassifies_as_optimization_recheck_defect(err_incomplete));
+    assert_true(!|verdict_publication|::reclassifies_as_optimization_recheck_defect(err_provision));
 }
 
 public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
-    let unseen: |vp|::UniformArgSlot = |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 };
-    let after_one: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(unseen, true, 42u64);
-    assert_true(after_one.state == |vp|::UNIFORM_ARG_SINGLE && after_one.value_id == 42u64);
-    let after_same: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(after_one, true, 42u64);
-    assert_true(after_same.state == |vp|::UNIFORM_ARG_SINGLE && after_same.value_id == 42u64);
-    let after_diff: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(after_same, true, 99u64);
-    assert_true(after_diff.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
-    let after_missing: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(after_one, false, 0u64);
-    assert_true(after_missing.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
-    let invalid_slot: |vp|::UniformArgSlot = |vp|::UniformArgSlot { state: 99u8, value_id: 42u64 };
-    let after_invalid: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(invalid_slot, true, 42u64);
-    assert_true(after_invalid.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+    let unseen: |verdict_publication|::UniformArgSlot = |verdict_publication|::UniformArgSlot {
+        state: |verdict_publication|::UNIFORM_ARG_UNSEEN,
+        value_id: 0u64
+    };
+    let after_one: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(unseen, true, 42u64);
+    assert_true(after_one.state == |verdict_publication|::UNIFORM_ARG_SINGLE && after_one.value_id == 42u64);
+    let after_same: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(after_one, true, 42u64);
+    assert_true(after_same.state == |verdict_publication|::UNIFORM_ARG_SINGLE && after_same.value_id == 42u64);
+    let after_diff: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(after_same, true, 99u64);
+    assert_true(after_diff.state == |verdict_publication|::UNIFORM_ARG_NON_UNIFORM);
+    let after_missing: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(after_one, false, 0u64);
+    assert_true(after_missing.state == |verdict_publication|::UNIFORM_ARG_NON_UNIFORM);
+    let invalid_slot: |verdict_publication|::UniformArgSlot = |verdict_publication|::UniformArgSlot { state: 99u8, value_id: 42u64 };
+    let after_invalid: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(invalid_slot, true, 42u64);
+    assert_true(after_invalid.state == |verdict_publication|::UNIFORM_ARG_NON_UNIFORM);
 
     // Dominator tree: block 0 dominates 1 and 2; block 1 dominates 3.
     let parent_slots: [u64; 3] = [0u64, 0u64, 1u64];
@@ -247,7 +290,7 @@ public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
     mutable dom_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable dom_children: [u64; 3] = [0u64, 0u64, 0u64];
-    let total_children: u64 = |vp|::build_dom_children_csr(
+    let total_children: u64 = |verdict_publication|::build_dom_children_csr(
         4u64,
         @parent_slots[..],
         @child_blocks[..],
@@ -262,7 +305,7 @@ public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
 
     // Out-of-bounds parent slot and undersized dom_children buffer fail closed.
     let bad_parents: [u64; 3] = [0u64, 4u64, 1u64];
-    assert_true(|vp|::build_dom_children_csr(
+    assert_true(|verdict_publication|::build_dom_children_csr(
         4u64,
         @bad_parents[..],
         @child_blocks[..],
@@ -270,8 +313,8 @@ public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
         @mutable dom_offsets[..],
         @mutable write_cursors[..],
         @mutable dom_children[..]
-    ) == |vp|::DOM_CSR_INVALID);
-    assert_true(|vp|::build_dom_children_csr(
+    ) == |verdict_publication|::DOM_CSR_INVALID);
+    assert_true(|verdict_publication|::build_dom_children_csr(
         4u64,
         @parent_slots[..],
         @child_blocks[..],
@@ -279,7 +322,7 @@ public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
         @mutable dom_offsets[..],
         @mutable write_cursors[..],
         @mutable dom_children[0u64..2u64]
-    ) == |vp|::DOM_CSR_INVALID);
+    ) == |verdict_publication|::DOM_CSR_INVALID);
 }
 
 public machine test_dead_scalar_and_loop_param_source_worklists()
@@ -301,7 +344,7 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
     mutable eliminated: [bool8; 4] = [false, false, false, false];
     mutable dead_worklist: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
 
-    let elim_count: u64 = |vp|::eliminate_dead_pure_scalars_worklist(
+    let elim_count: u64 = |verdict_publication|::eliminate_dead_pure_scalars_worklist(
         4u64,
         @has_op_a[..],
         @op_a[..],
@@ -323,41 +366,62 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
     //   3 -> 4 (Unseen) -> NonUniform
     let dep_offsets: [u32; 6] = [0u32, 1u32, 2u32, 4u32, 5u32, 5u32];
     let dep_targets: [u32; 5] = [1u32, 2u32, 1u32, 3u32, 4u32];
-    mutable param_slots: [|vp|::UniformArgSlot; 5] = [
-        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 10u64 },
-        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 },
-        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 },
-        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 20u64 },
-        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
+    mutable parameter_slots: [|verdict_publication|::UniformArgSlot; 5] = [
+        |verdict_publication|::UniformArgSlot {
+            state: |verdict_publication|::UNIFORM_ARG_SINGLE,
+            value_id: 10u64
+        },
+        |verdict_publication|::UniformArgSlot {
+            state: |verdict_publication|::UNIFORM_ARG_UNSEEN,
+            value_id: 0u64
+        },
+        |verdict_publication|::UniformArgSlot {
+            state: |verdict_publication|::UNIFORM_ARG_UNSEEN,
+            value_id: 0u64
+        },
+        |verdict_publication|::UniformArgSlot {
+            state: |verdict_publication|::UNIFORM_ARG_SINGLE,
+            value_id: 20u64
+        },
+        |verdict_publication|::UniformArgSlot {
+            state: |verdict_publication|::UNIFORM_ARG_UNSEEN,
+            value_id: 0u64
+        }
     ];
     mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
-    mutable param_worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable parameter_worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let leftover: u64 = |vp|::solve_loop_param_sources_worklist(
+    let leftover: u64 = |verdict_publication|::solve_loop_param_sources_worklist(
         5u64,
         @dep_offsets[..],
         @dep_targets[..],
-        @mutable param_slots[..],
+        @mutable parameter_slots[..],
         @mutable in_worklist[..],
-        @mutable param_worklist[..]
+        @mutable parameter_worklist[..]
     );
     assert_true(leftover == 0u64);
-    assert_true(param_slots[0u64].state == |vp|::UNIFORM_ARG_SINGLE && param_slots[0u64].value_id == 10u64);
-    assert_true(param_slots[1u64].state == |vp|::UNIFORM_ARG_SINGLE && param_slots[1u64].value_id == 10u64);
-    assert_true(param_slots[2u64].state == |vp|::UNIFORM_ARG_SINGLE && param_slots[2u64].value_id == 10u64);
-    assert_true(param_slots[3u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
-    assert_true(param_slots[4u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+    assert_true(parameter_slots[0u64].state == |verdict_publication|::UNIFORM_ARG_SINGLE && parameter_slots[0u64].value_id == 10u64);
+    assert_true(parameter_slots[1u64].state == |verdict_publication|::UNIFORM_ARG_SINGLE && parameter_slots[1u64].value_id == 10u64);
+    assert_true(parameter_slots[2u64].state == |verdict_publication|::UNIFORM_ARG_SINGLE && parameter_slots[2u64].value_id == 10u64);
+    assert_true(parameter_slots[3u64].state == |verdict_publication|::UNIFORM_ARG_NON_UNIFORM);
+    assert_true(parameter_slots[4u64].state == |verdict_publication|::UNIFORM_ARG_NON_UNIFORM);
 
     // Malformed CSR range and out-of-bounds dependency targets must fail closed (non-zero).
     let bad_offsets: [u32; 3] = [0u32, 9u32, 9u32];
     let ok_targets: [u32; 1] = [1u32];
-    mutable bad_slots: [|vp|::UniformArgSlot; 2] = [
-        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 10u64 },
-        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
+    mutable bad_slots: [|verdict_publication|::UniformArgSlot; 2] = [
+        |verdict_publication|::UniformArgSlot {
+            state: |verdict_publication|::UNIFORM_ARG_SINGLE,
+            value_id: 10u64
+        },
+        |verdict_publication|::UniformArgSlot {
+            state: |verdict_publication|::UNIFORM_ARG_UNSEEN,
+            value_id: 0u64
+        }
     ];
     mutable bad_in_w: [bool8; 2] = [false, false];
     mutable bad_w: [u32; 2] = [0u32, 0u32];
-    assert_true(|vp|::solve_loop_param_sources_worklist(
+    assert_true(|verdict_publication|::solve_loop_param_sources_worklist(
         2u64,
         @bad_offsets[..],
         @ok_targets[..],
@@ -368,7 +432,7 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
 
     let oob_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let oob_targets: [u32; 1] = [7u32];
-    assert_true(|vp|::solve_loop_param_sources_worklist(
+    assert_true(|verdict_publication|::solve_loop_param_sources_worklist(
         2u64,
         @oob_offsets[..],
         @oob_targets[..],
@@ -382,7 +446,7 @@ machine fill_spanned_diagnostics_step(
     cursor: u64,
     count: u64,
     base_offset: u64,
-    items: @mutable [|vp|::ReportedDiagnosticItem]
+    items: @mutable [|verdict_publication|::ReportedDiagnosticItem]
 ) -> u64
     requires count <= 30u64
     requires base_offset <= 10u64
@@ -394,7 +458,7 @@ machine fill_spanned_diagnostics_step(
         true -> count,
         false -> {
             let ordinal: u64 = count - cursor;
-            items[base_offset + cursor] = |vp|::ReportedDiagnosticItem {
+            items[base_offset + cursor] = |verdict_publication|::ReportedDiagnosticItem {
                 has_span: true,
                 source_id: 1u64,
                 span_start: ordinal * 10u64,
@@ -411,14 +475,14 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
-    let zero_item: |vp|::ReportedDiagnosticItem = |vp|::ReportedDiagnosticItem {
+    let zero_item: |verdict_publication|::ReportedDiagnosticItem = |verdict_publication|::ReportedDiagnosticItem {
         has_span: false,
         source_id: 0u64,
         span_start: 0u64,
         span_end: 0u64,
         message_id: 0u64
     };
-    mutable items: [|vp|::ReportedDiagnosticItem; 25] = [
+    mutable items: [|verdict_publication|::ReportedDiagnosticItem; 25] = [
         zero_item,
         zero_item,
         zero_item,
@@ -447,14 +511,14 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
     ];
     // Two spanless diagnostics (both kept), 20 distinct spanned diagnostics (spilling past 16),
     // two duplicates, and one distinct message at an existing span.
-    items[0u64] = |vp|::ReportedDiagnosticItem {
+    items[0u64] = |verdict_publication|::ReportedDiagnosticItem {
         has_span: false,
         source_id: 0u64,
         span_start: 0u64,
         span_end: 0u64,
         message_id: 7u64
     };
-    items[1u64] = |vp|::ReportedDiagnosticItem {
+    items[1u64] = |verdict_publication|::ReportedDiagnosticItem {
         has_span: false,
         source_id: 0u64,
         span_start: 0u64,
@@ -462,21 +526,21 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
         message_id: 7u64
     };
     _ = fill_spanned_diagnostics_step(0u64, 20u64, 2u64, @mutable items[..]);
-    items[22u64] = |vp|::ReportedDiagnosticItem {
+    items[22u64] = |verdict_publication|::ReportedDiagnosticItem {
         has_span: true,
         source_id: 1u64,
         span_start: 100u64,
         span_end: 105u64,
         message_id: 42u64
     };
-    items[23u64] = |vp|::ReportedDiagnosticItem {
+    items[23u64] = |verdict_publication|::ReportedDiagnosticItem {
         has_span: true,
         source_id: 1u64,
         span_start: 200u64,
         span_end: 205u64,
         message_id: 42u64
     };
-    items[24u64] = |vp|::ReportedDiagnosticItem {
+    items[24u64] = |verdict_publication|::ReportedDiagnosticItem {
         has_span: true,
         source_id: 1u64,
         span_start: 100u64,
@@ -484,14 +548,14 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
         message_id: 99u64
     };
 
-    let zero_entry: |vp|::ReportedDiagnosticEntry = |vp|::ReportedDiagnosticEntry {
+    let zero_entry: |verdict_publication|::ReportedDiagnosticEntry = |verdict_publication|::ReportedDiagnosticEntry {
         key_hash: 0u64,
         source_id: 0u64,
         span_start: 0u64,
         span_end: 0u64,
         message_id: 0u64
     };
-    mutable entries: [|vp|::ReportedDiagnosticEntry; 24] = [
+    mutable entries: [|verdict_publication|::ReportedDiagnosticEntry; 24] = [
         zero_entry,
         zero_entry,
         zero_entry,
@@ -517,7 +581,7 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
         zero_entry,
         zero_entry
     ];
-    let entry: u64 = |vp|::REPORTED_DIAG_EMPTY_SLOT;
+    let entry: u64 = |verdict_publication|::REPORTED_DIAG_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
         entry,
         entry,
@@ -588,8 +652,8 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
         false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
         false, false, false, false
     ];
-    mutable state: |vp|::ReportedDiagnosticsState = |vp|::new_reported_diagnostics_state();
-    let kept: u64 = |vp|::deduplicate_reported_diagnostics_open(
+    mutable state: |verdict_publication|::ReportedDiagnosticsState = |verdict_publication|::new_reported_diagnostics_state();
+    let kept: u64 = |verdict_publication|::deduplicate_reported_diagnostics_open(
         @items[..],
         25u64,
         @mutable state,
@@ -606,13 +670,13 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
 
     // SCCP ValueState::readers dense 64-bit block bitset (cross-word ascending iteration).
     mutable reader_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 130u64));
-    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 64u64));
-    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 1u64));
-    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 65u64));
-    assert_true(!|vp|::mark_sccp_reader_block(@mutable reader_words[..], 64u64));
+    assert_true(|verdict_publication|::mark_sccp_reader_block(@mutable reader_words[..], 130u64));
+    assert_true(|verdict_publication|::mark_sccp_reader_block(@mutable reader_words[..], 64u64));
+    assert_true(|verdict_publication|::mark_sccp_reader_block(@mutable reader_words[..], 1u64));
+    assert_true(|verdict_publication|::mark_sccp_reader_block(@mutable reader_words[..], 65u64));
+    assert_true(!|verdict_publication|::mark_sccp_reader_block(@mutable reader_words[..], 64u64));
     mutable ordered_blocks: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let block_count: u64 = |vp|::collect_sccp_reader_blocks_ascending(@reader_words[..], @mutable ordered_blocks[..]);
+    let block_count: u64 = |verdict_publication|::collect_sccp_reader_blocks_ascending(@reader_words[..], @mutable ordered_blocks[..]);
     assert_true(block_count == 4u64);
     assert_true(ordered_blocks[0u64] == 1u64);
     assert_true(ordered_blocks[1u64] == 64u64);
@@ -624,37 +688,48 @@ public machine test_verdict_publication_entrypoints_wiring()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
-    let adv: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_WARNING,
+    let adv: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_WARNING,
         has_span: true,
         span_id: 1u64,
         message_id: 2u64,
         refusal_kind: 0u64,
         has_exceeded_provision: false
     };
-    let err_diag: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
-        severity: |am|::SEV_ERROR,
+    let err_diag: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
+        severity: |advisories_and_math|::SEV_ERROR,
         has_span: true,
         span_id: 3u64,
         message_id: 4u64,
         refusal_kind: 0u64,
         has_exceeded_provision: false
     };
-    let part: [|am|::DiagnosticSummary; 2] = [adv, err_diag];
-    mutable out: [|am|::DiagnosticSummary; 4] = [adv, adv, adv, adv];
-    let after_first: u64 = |am|::append_part_advisories(@part[..], @mutable out[..], 0u64);
+    let part: [|advisories_and_math|::DiagnosticSummary; 2] = [adv, err_diag];
+    mutable output_buffer: [|advisories_and_math|::DiagnosticSummary; 4] = [adv, adv, adv, adv];
+    let after_first: u64 = |advisories_and_math|::append_part_advisories(@part[..], @mutable output_buffer[..], 0u64);
     assert_true(after_first == 2u64);
-    assert_true(|am|::append_part_advisories(@part[..], @mutable out[..], after_first) == 2u64);
-    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == |vp|::PROV_GOAL_FORM);
-    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == |vp|::PROV_NONE);
-    assert_true(|vp|::reclassifies_as_optimization_recheck_defect(err_diag));
-    assert_true(!|vp|::reclassifies_as_optimization_recheck_defect(adv));
+    assert_true(|advisories_and_math|::append_part_advisories(@part[..], @mutable output_buffer[..], after_first) == 2u64);
+    assert_true(|verdict_publication|::classify_goal_form_provision(|verdict_publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == |verdict_publication|::PROV_GOAL_FORM);
+    assert_true(|verdict_publication|::classify_goal_form_provision(|verdict_publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == |verdict_publication|::PROV_NONE);
+    assert_true(|verdict_publication|::reclassifies_as_optimization_recheck_defect(err_diag));
+    assert_true(!|verdict_publication|::reclassifies_as_optimization_recheck_defect(adv));
 
-    let s0: |vp|::UniformArgSlot = |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 };
-    let s1: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(s0, true, 42u64);
-    assert_true(s1.state == |vp|::UNIFORM_ARG_SINGLE && s1.value_id == 42u64);
-    let s2: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(s1, true, 43u64);
-    assert_true(s2.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+    let first_uniform_argument_slot: |verdict_publication|::UniformArgSlot = |verdict_publication|::UniformArgSlot {
+        state: |verdict_publication|::UNIFORM_ARG_UNSEEN,
+        value_id: 0u64
+    };
+    let second_uniform_argument_slot: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(
+        first_uniform_argument_slot,
+        true,
+        42u64
+    );
+    assert_true(second_uniform_argument_slot.state == |verdict_publication|::UNIFORM_ARG_SINGLE && second_uniform_argument_slot.value_id == 42u64);
+    let third_uniform_argument_slot: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(
+        second_uniform_argument_slot,
+        true,
+        43u64
+    );
+    assert_true(third_uniform_argument_slot.state == |verdict_publication|::UNIFORM_ARG_NON_UNIFORM);
 }
 
 data LargePublicationWorklistScratch {
@@ -668,7 +743,7 @@ data LargePublicationWorklistScratch {
     worklist: [u32; 4200];
     dep_offsets: [u32; 4201];
     dep_targets: [u32; 4199];
-    param_slots: [|vp|::UniformArgSlot; 4200];
+    param_slots: [|verdict_publication|::UniformArgSlot; 4200];
     in_worklist: [bool8; 4200];
 }
 
@@ -689,7 +764,7 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         0u64,
         true
     );
-    let elim_all: u64 = |vp|::eliminate_dead_pure_scalars_worklist(
+    let elim_all: u64 = |verdict_publication|::eliminate_dead_pure_scalars_worklist(
         4200u64,
         @scratch.has_op_a[..],
         @scratch.op_a[..],
@@ -713,7 +788,7 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         0u64,
         false
     );
-    let elim_none: u64 = |vp|::eliminate_dead_pure_scalars_worklist(
+    let elim_none: u64 = |verdict_publication|::eliminate_dead_pure_scalars_worklist(
         4200u64,
         @scratch.has_op_a[..],
         @scratch.op_a[..],
@@ -735,7 +810,7 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         0u64
     );
     scratch.dep_offsets[4200u64] = 4199u32;
-    let lp_ok: u64 = |vp|::solve_loop_param_sources_worklist(
+    let lp_ok: u64 = |verdict_publication|::solve_loop_param_sources_worklist(
         4200u64,
         @scratch.dep_offsets[..],
         @scratch.dep_targets[..],
@@ -743,12 +818,12 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         @mutable scratch.in_worklist[..],
         @mutable scratch.worklist[..]
     );
-    assert_true(lp_ok == 0u64 && scratch.param_slots[4199u64].state == |vp|::UNIFORM_ARG_SINGLE && scratch.param_slots[4199u64].value_id == 99u64);
+    assert_true(lp_ok == 0u64 && scratch.param_slots[4199u64].state == |verdict_publication|::UNIFORM_ARG_SINGLE && scratch.param_slots[4199u64].value_id == 99u64);
 
     // Negative twin: inverted CSR offsets fail closed with non-zero status.
     scratch.dep_offsets[0u64] = 5u32;
     scratch.dep_offsets[1u64] = 1u32;
-    let lp_bad: u64 = |vp|::solve_loop_param_sources_worklist(
+    let lp_bad: u64 = |verdict_publication|::solve_loop_param_sources_worklist(
         4200u64,
         @scratch.dep_offsets[..],
         @scratch.dep_targets[..],
@@ -800,7 +875,7 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
     machine fill_param_chain(
         dep_offsets: @mutable [u32],
         dep_targets: @mutable [u32],
-        param_slots: @mutable [|vp|::UniformArgSlot],
+        param_slots: @mutable [|verdict_publication|::UniformArgSlot],
         in_worklist: @mutable [bool8],
         index: u64
     )
@@ -813,8 +888,14 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
             true -> {
                 in_worklist[index] = true;
                 param_slots[index] = match index == 0u64 {
-                    true -> |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 99u64 },
-                    false -> |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
+                    true -> |verdict_publication|::UniformArgSlot {
+                            state: |verdict_publication|::UNIFORM_ARG_SINGLE,
+                            value_id: 99u64
+                        },
+                    false -> |verdict_publication|::UniformArgSlot {
+                            state: |verdict_publication|::UNIFORM_ARG_UNSEEN,
+                            value_id: 0u64
+                        }
                 };
                 dep_offsets[index] = match index < 4199u64 {
                     true -> index as u32,

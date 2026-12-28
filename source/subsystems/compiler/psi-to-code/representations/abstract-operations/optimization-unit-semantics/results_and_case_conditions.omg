@@ -137,7 +137,7 @@ machine find_unique_slot_loop(
     path_hash: u64,
     index: u64,
     match_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> DeriveOutcome
     requires index <= slots.length
     terminates by slots.length - index
@@ -150,11 +150,11 @@ machine find_unique_slot_loop(
                         true -> DeriveOutcome { status: DERIVE_CONFLICT, value: 0u64 },
                         false -> find_unique_slot_loop(slots, path_hash, index + 1u64, 1u64, index)
                     },
-                false -> find_unique_slot_loop(slots, path_hash, index + 1u64, match_count, found_idx)
+                false -> find_unique_slot_loop(slots, path_hash, index + 1u64, match_count, found_index)
             },
         false ->
             match match_count == 1u64 {
-                true -> DeriveOutcome { status: DERIVE_OK, value: found_idx },
+                true -> DeriveOutcome { status: DERIVE_OK, value: found_index },
                 false -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
             }
     };
@@ -244,7 +244,7 @@ machine visited_contains_slice_loop(
     index: u64,
     value_id: u64,
     block_id: u64,
-    node_idx: u64
+    node_index: u64
 ) -> bool8
     requires byte_length <= visited.length && index <= byte_length
     terminates by byte_length - index
@@ -252,9 +252,9 @@ machine visited_contains_slice_loop(
     let outcome: bool8 = match index < byte_length {
         true -> {
             let field_value: CaseWorkItem = visited[index];
-            match field_value.value_id == value_id && field_value.block_id == block_id && field_value.node_idx == node_idx {
+            match field_value.value_id == value_id && field_value.block_id == block_id && field_value.node_idx == node_index {
                 true -> true,
-                false -> visited_contains_slice_loop(visited, byte_length, index + 1u64, value_id, block_id, node_idx)
+                false -> visited_contains_slice_loop(visited, byte_length, index + 1u64, value_id, block_id, node_index)
             }
         },
         false -> false
@@ -286,21 +286,21 @@ machine interval_unchanged_loop(
 }
 
 machine find_value_def_loop(
-    defs: @[CaseValueDef],
+    definitions: @[CaseValueDef],
     value_id: u64,
     index: u64
 ) -> u64
-    requires index <= defs.length
-    ensures result <= defs.length
-    terminates by defs.length - index
+    requires index <= definitions.length
+    ensures result <= definitions.length
+    terminates by definitions.length - index
 {
-    let outcome: u64 = match index < defs.length {
+    let outcome: u64 = match index < definitions.length {
         true ->
-            match defs[index].value_id == value_id {
+            match definitions[index].value_id == value_id {
                 true -> index,
-                false -> find_value_def_loop(defs, value_id, index + 1u64)
+                false -> find_value_def_loop(definitions, value_id, index + 1u64)
             },
-        false -> defs.length
+        false -> definitions.length
     };
     outcome
 }
@@ -308,7 +308,7 @@ machine find_value_def_loop(
 machine push_incoming_edges_slice_loop(
     edges: @[CaseIncomingEdge],
     target_block: u64,
-    param_value: u64,
+    parameter_value: u64,
     flip: bool8,
     e_idx: u64,
     sp: u64,
@@ -324,7 +324,7 @@ machine push_incoming_edges_slice_loop(
             let edge: CaseIncomingEdge = edges[e_idx];
             match edge.target_block == target_block {
                 true ->
-                    match edge.has_structural_bindings || edge.param_value != param_value || sp >= worklist.length {
+                    match edge.has_structural_bindings || edge.param_value != parameter_value || sp >= worklist.length {
                         true -> PushEdgesResult { ok: false, new_sp: sp, matched_count: matched },
                         false -> {
                             worklist[sp] = CaseWorkItem {
@@ -337,10 +337,10 @@ machine push_incoming_edges_slice_loop(
                                 true -> matched + 1u64,
                                 false -> matched
                             };
-                            push_incoming_edges_slice_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp + 1u64, next_matched, worklist)
+                            push_incoming_edges_slice_loop(edges, target_block, parameter_value, flip, e_idx + 1u64, sp + 1u64, next_matched, worklist)
                         }
                     },
-                false -> push_incoming_edges_slice_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp, matched, worklist)
+                false -> push_incoming_edges_slice_loop(edges, target_block, parameter_value, flip, e_idx + 1u64, sp, matched, worklist)
             }
         },
         false -> PushEdgesResult { ok: matched > 0u64, new_sp: sp, matched_count: matched }
@@ -349,7 +349,7 @@ machine push_incoming_edges_slice_loop(
 }
 
 machine trace_worklist_slice_loop(
-    defs: @[CaseValueDef],
+    definitions: @[CaseValueDef],
     edges: @[CaseIncomingEdge],
     mutating: @[CaseMutatingNode],
     sp: u64,
@@ -379,29 +379,29 @@ machine trace_worklist_slice_loop(
                 false -> {
                     visited[vlen] = item;
                     let next_vlen: u64 = vlen + 1u64;
-                    let def_idx: u64 = find_value_def_loop(defs, item.value_id, 0u64);
-                    match def_idx < defs.length {
+                    let definition_index: u64 = find_value_def_loop(definitions, item.value_id, 0u64);
+                    match definition_index < definitions.length {
                         true -> {
-                            let def: CaseValueDef = defs[def_idx];
-                            match def.kind == DEF_CASE_MEMBERSHIP {
+                            let definition: CaseValueDef = definitions[definition_index];
+                            match definition.kind == DEF_CASE_MEMBERSHIP {
                                 true ->
-                                    match def.block_id == item.block_id && def.node_idx < item.node_idx && interval_unchanged_loop(
+                                    match definition.block_id == item.block_id && definition.node_idx < item.node_idx && interval_unchanged_loop(
                                             mutating,
                                             item.block_id,
-                                            def.node_idx + 1u64,
+                                            definition.node_idx + 1u64,
                                             item.node_idx,
                                             0u64
                                         ) {
                                         true -> {
-                                            let cand: CapturedCaseTest = CapturedCaseTest {
+                                            let candidate: CapturedCaseTest = CapturedCaseTest {
                                                 found: true,
-                                                obs_block: def.block_id,
-                                                obs_node: def.node_idx,
-                                                subject_id: def.subject_id,
-                                                case_id: def.case_id,
+                                                obs_block: definition.block_id,
+                                                obs_node: definition.node_idx,
+                                                subject_id: definition.subject_id,
+                                                case_id: definition.case_id,
                                                 truth: !item.flip
                                             };
-                                            match has_sel && !captured_eq(sel, cand) {
+                                            match has_sel && !captured_eq(sel, candidate) {
                                                 true ->
                                                     CapturedCaseTest {
                                                         found: false,
@@ -413,13 +413,13 @@ machine trace_worklist_slice_loop(
                                                     },
                                                 false ->
                                                     trace_worklist_slice_loop(
-                                                        defs,
+                                                        definitions,
                                                         edges,
                                                         mutating,
                                                         next_sp,
                                                         next_vlen,
                                                         true,
-                                                        cand,
+                                                        candidate,
                                                         remaining - 1u64,
                                                         worklist,
                                                         visited
@@ -437,24 +437,24 @@ machine trace_worklist_slice_loop(
                                             }
                                     },
                                 false ->
-                                    match def.kind == DEF_BOOL_NOT {
+                                    match definition.kind == DEF_BOOL_NOT {
                                         true ->
-                                            match def.block_id == item.block_id && def.node_idx < item.node_idx && interval_unchanged_loop(
+                                            match definition.block_id == item.block_id && definition.node_idx < item.node_idx && interval_unchanged_loop(
                                                     mutating,
                                                     item.block_id,
-                                                    def.node_idx + 1u64,
+                                                    definition.node_idx + 1u64,
                                                     item.node_idx,
                                                     0u64
                                                 ) && next_sp < worklist.length {
                                                 true -> {
                                                     worklist[next_sp] = CaseWorkItem {
-                                                        value_id: def.operand_value,
-                                                        block_id: def.block_id,
-                                                        node_idx: def.node_idx,
+                                                        value_id: definition.operand_value,
+                                                        block_id: definition.block_id,
+                                                        node_idx: definition.node_idx,
                                                         flip: !item.flip
                                                     };
                                                     trace_worklist_slice_loop(
-                                                        defs,
+                                                        definitions,
                                                         edges,
                                                         mutating,
                                                         next_sp + 1u64,
@@ -477,7 +477,7 @@ machine trace_worklist_slice_loop(
                                                     }
                                             },
                                         false ->
-                                            match def.kind == DEF_BLOCK_PARAM && def.block_id == item.block_id && interval_unchanged_loop(
+                                            match definition.kind == DEF_BLOCK_PARAM && definition.block_id == item.block_id && interval_unchanged_loop(
                                                     mutating,
                                                     item.block_id,
                                                     0u64,
@@ -498,7 +498,7 @@ machine trace_worklist_slice_loop(
                                                     match pushed.ok {
                                                         true ->
                                                             trace_worklist_slice_loop(
-                                                                defs,
+                                                                definitions,
                                                                 edges,
                                                                 mutating,
                                                                 pushed.new_sp,
@@ -690,14 +690,14 @@ machine merge_two_kv_runs(
     left_end: u64,
     right_i: u64,
     right_end: u64,
-    out_i: u64,
+    output_i: u64,
     remaining: u64
 )
     requires left_i <= left_end && left_end <= right_i && right_i <= right_end
-    requires right_end <= source.length && right_end <= destination.length && out_i <= right_end
+    requires right_end <= source.length && right_end <= destination.length && output_i <= right_end
     terminates by remaining
 {
-    match remaining > 0u64 && out_i < right_end {
+    match remaining > 0u64 && output_i < right_end {
         true ->
             match left_i < left_end && right_i < right_end {
                 true -> {
@@ -705,26 +705,26 @@ machine merge_two_kv_runs(
                     let take_left: bool8 = source[left_i].key <= source[right_i].key;
                     match take_left {
                         true -> {
-                            destination[out_i] = source[left_i];
-                            merge_two_kv_runs(source, destination, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, remaining - 1u64)
+                            destination[output_i] = source[left_i];
+                            merge_two_kv_runs(source, destination, left_i + 1u64, left_end, right_i, right_end, output_i + 1u64, remaining - 1u64)
                         },
                         false -> {
-                            destination[out_i] = source[right_i];
-                            merge_two_kv_runs(source, destination, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, remaining - 1u64)
+                            destination[output_i] = source[right_i];
+                            merge_two_kv_runs(source, destination, left_i, left_end, right_i + 1u64, right_end, output_i + 1u64, remaining - 1u64)
                         }
                     }
                 },
                 false ->
                     match left_i < left_end {
                         true -> {
-                            destination[out_i] = source[left_i];
-                            merge_two_kv_runs(source, destination, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, remaining - 1u64)
+                            destination[output_i] = source[left_i];
+                            merge_two_kv_runs(source, destination, left_i + 1u64, left_end, right_i, right_end, output_i + 1u64, remaining - 1u64)
                         },
                         false ->
                             match right_i < right_end {
                                 true -> {
-                                    destination[out_i] = source[right_i];
-                                    merge_two_kv_runs(source, destination, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, remaining - 1u64)
+                                    destination[output_i] = source[right_i];
+                                    merge_two_kv_runs(source, destination, left_i, left_end, right_i + 1u64, right_end, output_i + 1u64, remaining - 1u64)
                                 },
                                 false -> {}
                             }
@@ -766,9 +766,9 @@ machine merge_pass_kv(
 {
     match start < byte_length && remaining > 0u64 {
         true -> {
-            let mid: u64 = add_clamped_kv(start, width, byte_length);
-            let right: u64 = add_clamped_kv(mid, width, byte_length);
-            merge_two_kv_runs(source, destination, start, mid, mid, right, start, right - start);
+            let midpoint: u64 = add_clamped_kv(start, width, byte_length);
+            let right: u64 = add_clamped_kv(midpoint, width, byte_length);
+            merge_two_kv_runs(source, destination, start, midpoint, midpoint, right, start, right - start);
             merge_pass_kv(source, destination, byte_length, width, right, remaining - 1u64)
         },
         false -> {}
@@ -776,56 +776,56 @@ machine merge_pass_kv(
 }
 
 machine stable_mergesort_kv_loop(
-    out: @mutable [KvPair],
+    output: @mutable [KvPair],
     scratch: @mutable [KvPair],
     byte_length: u64,
     width: u64,
     remaining: u64
 )
-    requires byte_length <= 1000000u64 && byte_length <= out.length && byte_length <= scratch.length && width >= 1u64 && width <= 1000000u64
+    requires byte_length <= 1000000u64 && byte_length <= output.length && byte_length <= scratch.length && width >= 1u64 && width <= 1000000u64
     terminates by remaining
 {
     match width < byte_length && remaining > 0u64 {
         true -> {
-            merge_pass_kv(@out[..], scratch, byte_length, width, 0u64, byte_length);
-            kv_slices_copy(@scratch[..], out, byte_length, 0u64);
+            merge_pass_kv(@output[..], scratch, byte_length, width, 0u64, byte_length);
+            kv_slices_copy(@scratch[..], output, byte_length, 0u64);
             let next_w: u64 = match width <= 500000u64 {
                 true -> width * 2u64,
                 false -> byte_length
             };
-            stable_mergesort_kv_loop(out, scratch, byte_length, next_w, remaining - 1u64)
+            stable_mergesort_kv_loop(output, scratch, byte_length, next_w, remaining - 1u64)
         },
         false -> {}
     };
 }
 
 machine compact_kv_slices_loop(
-    out: @mutable [KvPair],
+    output: @mutable [KvPair],
     read_i: u64,
     write_i: u64,
     byte_length: u64,
     last_wins: bool8
 ) -> u64
-    requires byte_length <= out.length && read_i <= byte_length && write_i <= read_i
+    requires byte_length <= output.length && read_i <= byte_length && write_i <= read_i
     ensures result <= byte_length
     terminates by byte_length - read_i
 {
     let outcome: u64 = match read_i < byte_length {
         true -> {
-            let current: KvPair = out[read_i];
-            match write_i > 0u64 && out[write_i - 1u64].key == current.key {
+            let current: KvPair = output[read_i];
+            match write_i > 0u64 && output[write_i - 1u64].key == current.key {
                 true -> {
                     match last_wins {
                         true -> {
-                            out[write_i - 1u64] = current;
+                            output[write_i - 1u64] = current;
                         },
                         false -> {}
                     };
-                    compact_kv_slices_loop(out, read_i + 1u64, write_i, byte_length, last_wins)
+                    compact_kv_slices_loop(output, read_i + 1u64, write_i, byte_length, last_wins)
                 },
                 false -> {
-                    out[write_i] = current;
-                    compact_kv_slices_loop(out, read_i + 1u64, write_i + 1u64, byte_length, last_wins)
+                    output[write_i] = current;
+                    compact_kv_slices_loop(output, read_i + 1u64, write_i + 1u64, byte_length, last_wins)
                 }
             }
         },
@@ -870,23 +870,23 @@ public machine build_kv_slices(
 machine lookup_kv_slices_binary(
     rows: @[KvPair],
     key: u64,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     remaining: u64
 ) -> OptU64
-    requires lo <= hi && hi <= rows.length
+    requires lower_bound <= upper_bound && upper_bound <= rows.length
     terminates by remaining
 {
-    let outcome: OptU64 = match lo < hi && remaining > 0u64 {
+    let outcome: OptU64 = match lower_bound < upper_bound && remaining > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let row: KvPair = rows[mid];
+            let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            let row: KvPair = rows[midpoint];
             match row.key == key {
                 true -> OptU64 { some: true, value: row.value },
                 false ->
                     match row.key < key {
-                        true -> lookup_kv_slices_binary(rows, key, mid + 1u64, hi, remaining - 1u64),
-                        false -> lookup_kv_slices_binary(rows, key, lo, mid, remaining - 1u64)
+                        true -> lookup_kv_slices_binary(rows, key, midpoint + 1u64, upper_bound, remaining - 1u64),
+                        false -> lookup_kv_slices_binary(rows, key, lower_bound, midpoint, remaining - 1u64)
                     }
             }
         },

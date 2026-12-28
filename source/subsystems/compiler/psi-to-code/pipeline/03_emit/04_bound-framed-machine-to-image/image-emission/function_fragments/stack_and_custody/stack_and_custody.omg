@@ -87,9 +87,10 @@ machine scan_call_edges_loop(
     requires index <= calls.length
     terminates by calls.length - index
 {
-    let outcome: EdgeScanState = match state.status != STATUS_OK || index >= calls.length {
-        true -> state,
-        false -> {
+    let outcome: EdgeScanState = match
+    state.status != STATUS_OK || index >= calls.length {
+        true ->
+        state, false -> {
             let call: CallStackEdge = calls[index];
             let row: CallStackRow = rows[index];
             match !call.tail_call && !contains_call {
@@ -134,10 +135,11 @@ machine scan_call_edges_loop(
                                         false -> state.decomposition_ok,
                                         true -> state.decomposition_ok && row.active_frame_bytes == expected_frame && row.transient_bytes == expected_transient
                                     };
-                                    let next_peak: u64 = match row.caller_live_bytes > state.peak {
-                                        true -> row.caller_live_bytes,
-                                        false -> state.peak
-                                    };
+                                    let next_peak: u64 = match row.caller_live_bytes >
+                                    state.peak {
+                                        true -> row.caller_live_bytes, false -> state.peak
+                                    }
+                                    ;
                                     scan_call_edges_loop(
                                         is_unit,
                                         frame_bytes,
@@ -161,7 +163,8 @@ machine scan_call_edges_loop(
                     }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -317,9 +320,9 @@ public machine find_caller_edge_range_soa(
                 match half < byte_length && half < caller_ids.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match caller_ids[mid] < target {
-                            true -> lower_bound(caller_ids, mid + 1u64, byte_length - half - 1u64, target),
+                        let midpoint: u64 = lo + half;
+                        match caller_ids[midpoint] < target {
+                            true -> lower_bound(caller_ids, midpoint + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(caller_ids, lo, half, target)
                         }
                     }
@@ -346,9 +349,9 @@ public machine find_caller_edge_range_soa(
                 match half < byte_length && half < caller_ids.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match caller_ids[mid] <= target {
-                            true -> upper_bound(caller_ids, mid + 1u64, byte_length - half - 1u64, target),
+                        let midpoint: u64 = lo + half;
+                        match caller_ids[midpoint] <= target {
+                            true -> upper_bound(caller_ids, midpoint + 1u64, byte_length - half - 1u64, target),
                             false -> upper_bound(caller_ids, lo, half, target)
                         }
                     }

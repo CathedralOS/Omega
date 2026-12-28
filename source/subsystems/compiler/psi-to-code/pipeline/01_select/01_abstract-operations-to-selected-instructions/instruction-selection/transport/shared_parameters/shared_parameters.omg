@@ -175,11 +175,11 @@ public machine compute_dominators_euler(
             dfs_node[0u64] = entry_block_index as u32;
             dfs_edge[0u64] = 0u32;
             let dfs_budget: u64 = 2u64 * block_count + succ_pool.length + 1u64;
-            let rpo_len: u64 = run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, 1u64, 0u64, dfs_budget);
-            match rpo_len == 0u64 {
+            let rpo_length: u64 = run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, 1u64, 0u64, dfs_budget);
+            match rpo_length == 0u64 {
                 true -> 0u64,
                 false -> {
-                    match rpo_len == 1u64 {
+                    match rpo_length == 1u64 {
                         true -> {
                             idom[entry_block_index] = entry_block_index as u32;
                             dom_tin[entry_block_index] = 1u32;
@@ -187,10 +187,10 @@ public machine compute_dominators_euler(
                             1u64
                         },
                         false -> {
-                            reverse_u32_prefix(rpo, 0u64, rpo_len - 1u64);
-                            populate_rpo_num(@rpo[..], rpo_num, 0u64, rpo_len);
+                            reverse_u32_prefix(rpo, 0u64, rpo_length - 1u64);
+                            populate_rpo_num(@rpo[..], rpo_num, 0u64, rpo_length);
                             idom[entry_block_index] = entry_block_index as u32;
-                            run_chk_fixpoint(pred_spans, pred_pool, @rpo[..], @rpo_num[..], rpo_len, idom, rpo_len + 1u64);
+                            run_chk_fixpoint(pred_spans, pred_pool, @rpo[..], @rpo_num[..], rpo_length, idom, rpo_length + 1u64);
                             // Phase 3: build flat CSR dominator-tree children reusing `rpo` as
                             // `child_counts`/`child_end` and `rpo_num` as `child_start`.
                             zero_u32_slice(rpo, 0u64);
@@ -211,7 +211,7 @@ public machine compute_dominators_euler(
                                 0u32,
                                 2u64 * block_count + 1u64
                             );
-                            rpo_len
+                            rpo_length
                         }
                     }
                 }
@@ -256,7 +256,7 @@ public machine compute_dominators_euler(
         dfs_edge: @mutable [u32],
         rpo: @mutable [u32],
         stack_top: u64,
-        rpo_len: u64,
+        rpo_length: u64,
         remaining_steps: u64
     ) -> u64
         requires visited.length == succ_spans.length
@@ -264,34 +264,34 @@ public machine compute_dominators_euler(
         requires dfs_edge.length == succ_spans.length
         requires rpo.length == succ_spans.length
         requires stack_top <= succ_spans.length
-        requires rpo_len <= succ_spans.length
+        requires rpo_length <= succ_spans.length
         ensures result <= succ_spans.length
         terminates by remaining_steps
     {
         let outcome: u64 = match remaining_steps > 0u64 && stack_top > 0u64 {
-            false -> rpo_len,
+            false -> rpo_length,
             true -> {
-                let top_idx: u64 = stack_top - 1u64;
-                let node_u32: u32 = dfs_node[top_idx];
-                let next_edge: u32 = dfs_edge[top_idx];
-                let node_pos: u64 = node_u32 as u64;
-                match node_pos < succ_spans.length {
-                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_idx, rpo_len, remaining_steps - 1u64),
+                let top_index: u64 = stack_top - 1u64;
+                let node_u32: u32 = dfs_node[top_index];
+                let next_edge: u32 = dfs_edge[top_index];
+                let node_position: u64 = node_u32 as u64;
+                match node_position < succ_spans.length {
+                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_index, rpo_length, remaining_steps - 1u64),
                     true -> {
-                        let span: CfgEdgeSpan = succ_spans[node_pos];
-                        let edge_pos: u64 = (span.start_index as u64) + (next_edge as u64);
-                        match next_edge < span.edge_count && edge_pos < succ_pool.length {
+                        let span: CfgEdgeSpan = succ_spans[node_position];
+                        let edge_position: u64 = (span.start_index as u64) + (next_edge as u64);
+                        match next_edge < span.edge_count && edge_position < succ_pool.length {
                             true -> {
-                                dfs_edge[top_idx] = next_edge + 1u32;
-                                let target_u32: u32 = succ_pool[edge_pos];
-                                let target_pos: u64 = target_u32 as u64;
-                                match target_pos < visited.length {
-                                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, stack_top, rpo_len, remaining_steps - 1u64),
+                                dfs_edge[top_index] = next_edge + 1u32;
+                                let target_u32: u32 = succ_pool[edge_position];
+                                let target_position: u64 = target_u32 as u64;
+                                match target_position < visited.length {
+                                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, stack_top, rpo_length, remaining_steps - 1u64),
                                     true -> {
-                                        let seen: bool8 = visited[target_pos];
+                                        let seen: bool8 = visited[target_position];
                                         match !seen && stack_top < dfs_node.length {
                                             true -> {
-                                                visited[target_pos] = true;
+                                                visited[target_position] = true;
                                                 dfs_node[stack_top] = target_u32;
                                                 dfs_edge[stack_top] = 0u32;
                                                 run_rpo_dfs(
@@ -302,23 +302,43 @@ public machine compute_dominators_euler(
                                                     dfs_edge,
                                                     rpo,
                                                     stack_top + 1u64,
-                                                    rpo_len,
+                                                    rpo_length,
                                                     remaining_steps - 1u64
                                                 )
                                             },
                                             false ->
-                                                run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, stack_top, rpo_len, remaining_steps - 1u64)
+                                                run_rpo_dfs(
+                                                    succ_spans,
+                                                    succ_pool,
+                                                    visited,
+                                                    dfs_node,
+                                                    dfs_edge,
+                                                    rpo,
+                                                    stack_top,
+                                                    rpo_length,
+                                                    remaining_steps - 1u64
+                                                )
                                         }
                                     }
                                 }
                             },
                             false -> {
-                                match rpo_len < rpo.length {
+                                match rpo_length < rpo.length {
                                     true -> {
-                                        rpo[rpo_len] = node_u32;
-                                        run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_idx, rpo_len + 1u64, remaining_steps - 1u64)
+                                        rpo[rpo_length] = node_u32;
+                                        run_rpo_dfs(
+                                            succ_spans,
+                                            succ_pool,
+                                            visited,
+                                            dfs_node,
+                                            dfs_edge,
+                                            rpo,
+                                            top_index,
+                                            rpo_length + 1u64,
+                                            remaining_steps - 1u64
+                                        )
                                     },
-                                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_idx, rpo_len, remaining_steps - 1u64)
+                                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_index, rpo_length, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -352,23 +372,23 @@ public machine compute_dominators_euler(
         rpo: @[u32],
         rpo_num: @mutable [u32],
         order: u64,
-        rpo_len: u64
+        rpo_length: u64
     )
-        requires rpo_len <= rpo.length && order <= rpo_len
-        requires rpo_len < 4294967295u64
-        terminates by rpo_len - order
+        requires rpo_length <= rpo.length && order <= rpo_length
+        requires rpo_length < 4294967295u64
+        terminates by rpo_length - order
     {
-        match order < rpo_len {
+        match order < rpo_length {
             false -> {},
             true -> {
-                let node_pos: u64 = rpo[order] as u64;
-                match node_pos < rpo_num.length {
+                let node_position: u64 = rpo[order] as u64;
+                match node_position < rpo_num.length {
                     true -> {
-                        rpo_num[node_pos] = order as u32;
+                        rpo_num[node_position] = order as u32;
                     },
                     false -> {}
                 };
-                populate_rpo_num(rpo, rpo_num, order + 1u64, rpo_len)
+                populate_rpo_num(rpo, rpo_num, order + 1u64, rpo_length)
             }
         };
     }
@@ -438,11 +458,11 @@ public machine compute_dominators_euler(
             false -> acc_idom,
             true -> {
                 let pred_u32: u32 = pred_pool[pool_index];
-                let pred_pos: u64 = pred_u32 as u64;
-                let next_idom: u32 = match pred_pos < idom.length {
+                let pred_position: u64 = pred_u32 as u64;
+                let next_idom: u32 = match pred_position < idom.length {
                     false -> acc_idom,
                     true ->
-                        match idom[pred_pos] == DOM_NONE_U32 {
+                        match idom[pred_position] == DOM_NONE_U32 {
                             true -> acc_idom,
                             false ->
                                 match acc_idom == DOM_NONE_U32 {
@@ -463,38 +483,46 @@ public machine compute_dominators_euler(
         rpo: @[u32],
         rpo_num: @[u32],
         rpo_index: u64,
-        rpo_len: u64,
+        rpo_length: u64,
         idom: @mutable [u32],
         any_changed: bool8
     ) -> bool8
         requires rpo_num.length == pred_spans.length
         requires idom.length == pred_spans.length
-        requires rpo_len <= rpo.length && rpo_index <= rpo_len
+        requires rpo_length <= rpo.length && rpo_index <= rpo_length
         requires pred_spans.length < 4294967295u64
-        terminates by rpo_len - rpo_index
+        terminates by rpo_length - rpo_index
     {
-        let outcome: bool8 = match rpo_index < rpo_len {
+        let outcome: bool8 = match rpo_index < rpo_length {
             false -> any_changed,
             true -> {
-                let block_pos: u64 = rpo[rpo_index] as u64;
-                match block_pos < pred_spans.length {
-                    false -> sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_len, idom, any_changed),
+                let block_position: u64 = rpo[rpo_index] as u64;
+                match block_position < pred_spans.length {
+                    false -> sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_length, idom, any_changed),
                     true -> {
-                        let span: CfgEdgeSpan = pred_spans[block_pos];
-                        let start_pos: u64 = span.start_index as u64;
-                        let end_pos: u64 = start_pos + (span.edge_count as u64);
-                        match end_pos <= pred_pool.length {
-                            false -> sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_len, idom, any_changed),
+                        let span: CfgEdgeSpan = pred_spans[block_position];
+                        let start_position: u64 = span.start_index as u64;
+                        let end_position: u64 = start_position + (span.edge_count as u64);
+                        match end_position <= pred_pool.length {
+                            false -> sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_length, idom, any_changed),
                             true -> {
-                                let new_idom: u32 = meet_preds_idom(pred_pool, rpo_num, @idom[..], start_pos, end_pos, DOM_NONE_U32, 2u64 * pred_spans.length);
-                                let changed_here: bool8 = match new_idom != DOM_NONE_U32 && idom[block_pos] != new_idom {
+                                let new_idom: u32 = meet_preds_idom(
+                                    pred_pool,
+                                    rpo_num,
+                                    @idom[..],
+                                    start_position,
+                                    end_position,
+                                    DOM_NONE_U32,
+                                    2u64 * pred_spans.length
+                                );
+                                let changed_here: bool8 = match new_idom != DOM_NONE_U32 && idom[block_position] != new_idom {
                                     true -> {
-                                        idom[block_pos] = new_idom;
+                                        idom[block_position] = new_idom;
                                         true
                                     },
                                     false -> false
                                 };
-                                sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_len, idom, any_changed || changed_here)
+                                sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_length, idom, any_changed || changed_here)
                             }
                         }
                     }
@@ -509,23 +537,23 @@ public machine compute_dominators_euler(
         pred_pool: @[u32],
         rpo: @[u32],
         rpo_num: @[u32],
-        rpo_len: u64,
+        rpo_length: u64,
         idom: @mutable [u32],
         remaining_rounds: u64
     )
         requires rpo_num.length == pred_spans.length
         requires idom.length == pred_spans.length
-        requires rpo_len <= rpo.length && rpo_len >= 1u64
+        requires rpo_length <= rpo.length && rpo_length >= 1u64
         requires pred_spans.length < 4294967295u64
         terminates by remaining_rounds
     {
         match remaining_rounds > 0u64 {
             false -> {},
             true -> {
-                let changed: bool8 = sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, 1u64, rpo_len, idom, false);
+                let changed: bool8 = sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, 1u64, rpo_length, idom, false);
                 match changed {
                     false -> {},
-                    true -> run_chk_fixpoint(pred_spans, pred_pool, rpo, rpo_num, rpo_len, idom, remaining_rounds - 1u64)
+                    true -> run_chk_fixpoint(pred_spans, pred_pool, rpo, rpo_num, rpo_length, idom, remaining_rounds - 1u64)
                 }
             }
         };
@@ -561,13 +589,13 @@ public machine compute_dominators_euler(
             false -> {},
             true -> {
                 let dom_u32: u32 = idom[block_index];
-                let dom_pos: u64 = dom_u32 as u64;
-                match block_index != entry_block_index && dom_u32 != DOM_NONE_U32 && dom_pos < child_counts.length {
+                let dom_position: u64 = dom_u32 as u64;
+                match block_index != entry_block_index && dom_u32 != DOM_NONE_U32 && dom_position < child_counts.length {
                     true -> {
-                        let current: u32 = child_counts[dom_pos];
+                        let current: u32 = child_counts[dom_position];
                         match current < DOM_NONE_U32 {
                             true -> {
-                                child_counts[dom_pos] = current + 1u32;
+                                child_counts[dom_position] = current + 1u32;
                             },
                             false -> {}
                         }
@@ -621,15 +649,15 @@ public machine compute_dominators_euler(
             false -> {},
             true -> {
                 let dom_u32: u32 = idom[block_index];
-                let dom_pos: u64 = dom_u32 as u64;
-                match block_index != entry_block_index && dom_u32 != DOM_NONE_U32 && dom_pos < child_cursors.length {
+                let dom_position: u64 = dom_u32 as u64;
+                match block_index != entry_block_index && dom_u32 != DOM_NONE_U32 && dom_position < child_cursors.length {
                     true -> {
-                        let cursor: u32 = child_cursors[dom_pos];
-                        let write_pos: u64 = cursor as u64;
-                        match write_pos < child_targets.length && cursor < DOM_NONE_U32 {
+                        let cursor: u32 = child_cursors[dom_position];
+                        let write_position: u64 = cursor as u64;
+                        match write_position < child_targets.length && cursor < DOM_NONE_U32 {
                             true -> {
-                                child_targets[write_pos] = block_index as u32;
-                                child_cursors[dom_pos] = cursor + 1u32;
+                                child_targets[write_position] = block_index as u32;
+                                child_cursors[dom_position] = cursor + 1u32;
                             },
                             false -> {}
                         }
@@ -665,28 +693,28 @@ public machine compute_dominators_euler(
         match remaining_steps > 0u64 && stack_top > 0u64 {
             false -> {},
             true -> {
-                let top_idx: u64 = stack_top - 1u64;
-                let node_u32: u32 = dfs_node[top_idx];
-                let next_child: u32 = dfs_edge[top_idx];
-                let node_pos: u64 = node_u32 as u64;
-                match node_pos < child_starts.length {
+                let top_index: u64 = stack_top - 1u64;
+                let node_u32: u32 = dfs_node[top_index];
+                let next_child: u32 = dfs_edge[top_index];
+                let node_position: u64 = node_u32 as u64;
+                match node_position < child_starts.length {
                     false ->
-                        run_euler_dfs(child_starts, child_ends, child_targets, dfs_node, dfs_edge, dom_tin, dom_tout, top_idx, timer, remaining_steps - 1u64),
+                        run_euler_dfs(child_starts, child_ends, child_targets, dfs_node, dfs_edge, dom_tin, dom_tout, top_index, timer, remaining_steps - 1u64),
                     true -> {
-                        let cur_timer: u32 = match next_child == 0u32 && timer < DOM_NONE_U32 {
+                        let current_timer: u32 = match next_child == 0u32 && timer < DOM_NONE_U32 {
                             true -> {
                                 let bumped: u32 = timer + 1u32;
-                                dom_tin[node_pos] = bumped;
+                                dom_tin[node_position] = bumped;
                                 bumped
                             },
                             false -> timer
                         };
-                        let c_start: u64 = child_starts[node_pos] as u64;
-                        let c_end: u64 = child_ends[node_pos] as u64;
+                        let c_start: u64 = child_starts[node_position] as u64;
+                        let c_end: u64 = child_ends[node_position] as u64;
                         let c_pos: u64 = c_start + (next_child as u64);
                         match c_pos < c_end && c_pos < child_targets.length && next_child < DOM_NONE_U32 {
                             true -> {
-                                dfs_edge[top_idx] = next_child + 1u32;
+                                dfs_edge[top_index] = next_child + 1u32;
                                 let child_u32: u32 = child_targets[c_pos];
                                 match stack_top < dfs_node.length {
                                     true -> {
@@ -701,7 +729,7 @@ public machine compute_dominators_euler(
                                             dom_tin,
                                             dom_tout,
                                             stack_top + 1u64,
-                                            cur_timer,
+                                            current_timer,
                                             remaining_steps - 1u64
                                         )
                                     },
@@ -715,13 +743,13 @@ public machine compute_dominators_euler(
                                             dom_tin,
                                             dom_tout,
                                             stack_top,
-                                            cur_timer,
+                                            current_timer,
                                             remaining_steps - 1u64
                                         )
                                 }
                             },
                             false -> {
-                                dom_tout[node_pos] = cur_timer;
+                                dom_tout[node_position] = current_timer;
                                 run_euler_dfs(
                                     child_starts,
                                     child_ends,
@@ -730,8 +758,8 @@ public machine compute_dominators_euler(
                                     dfs_edge,
                                     dom_tin,
                                     dom_tout,
-                                    top_idx,
-                                    cur_timer,
+                                    top_index,
+                                    current_timer,
                                     remaining_steps - 1u64
                                 )
                             }
@@ -777,11 +805,11 @@ public machine filter_noop_edge_bindings(
 
     machine process_binding(
         bindings: @[EdgeBindingCandidate],
-        cleared_out: @mutable [bool8],
+        cleared_output: @mutable [bool8],
         binding_index: u64,
         cleared_count: u64
     ) -> u64
-        requires cleared_out.length == bindings.length
+        requires cleared_output.length == bindings.length
         requires binding_index <= bindings.length
         requires cleared_count <= binding_index
         terminates by bindings.length - binding_index
@@ -794,12 +822,12 @@ public machine filter_noop_edge_bindings(
                     false -> false,
                     true -> !slot_is_overwritten(bindings, entry.destination_slot_id, 0u64)
                 };
-                cleared_out[binding_index] = should_clear;
+                cleared_output[binding_index] = should_clear;
                 let next_cleared: u64 = match should_clear {
                     true -> cleared_count + 1u64,
                     false -> cleared_count
                 };
-                process_binding(bindings, cleared_out, binding_index + 1u64, next_cleared)
+                process_binding(bindings, cleared_output, binding_index + 1u64, next_cleared)
             }
         };
         outcome
@@ -993,11 +1021,11 @@ public machine build_dominators_euler_from_idom(
         match block_index < counts.length {
             false -> {},
             true -> {
-                let prev_offset: u64 = offsets[block_index];
+                let previous_offset: u64 = offsets[block_index];
                 let child_count: u64 = counts[block_index];
-                match prev_offset <= 1073741824u64 && child_count <= 1073741824u64 {
+                match previous_offset <= 1073741824u64 && child_count <= 1073741824u64 {
                     true -> {
-                        offsets[block_index + 1u64] = prev_offset + child_count;
+                        offsets[block_index + 1u64] = previous_offset + child_count;
                         prefix_sum(counts, offsets, block_index + 1u64)
                     },
                     false -> {
@@ -1044,11 +1072,11 @@ public machine build_dominators_euler_from_idom(
                 let dom_parent: u64 = idom_slice[block_index];
                 match block_index != entry && dom_parent < cursors.length {
                     true -> {
-                        let write_pos: u64 = cursors[dom_parent];
-                        match write_pos < targets.length {
+                        let write_position: u64 = cursors[dom_parent];
+                        match write_position < targets.length {
                             true -> {
-                                targets[write_pos] = block_index;
-                                cursors[dom_parent] = write_pos + 1u64;
+                                targets[write_position] = block_index;
+                                cursors[dom_parent] = write_position + 1u64;
                                 scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
                             },
                             false -> scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
@@ -1067,19 +1095,19 @@ public machine build_dominators_euler_from_idom(
         tout: @mutable [u64],
         stack_nodes: @mutable [u64],
         stack_cursors: @mutable [u64],
-        stack_len: u64,
+        stack_length: u64,
         timer: u64,
         budget: u64
     ) -> u64
         requires tin.length <= INDEX_EXTENT && tin.length == tout.length && offsets.length == tin.length + 1u64
-        requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
+        requires stack_nodes.length == stack_cursors.length && stack_length <= stack_nodes.length
         requires timer <= 4294967295u64
         terminates by budget
     {
-        let outcome: u64 = match stack_len == 0u64 || budget == 0u64 {
+        let outcome: u64 = match stack_length == 0u64 || budget == 0u64 {
             true -> timer,
             false -> {
-                let top_index: u64 = stack_len - 1u64;
+                let top_index: u64 = stack_length - 1u64;
                 let node: u64 = stack_nodes[top_index];
                 let child_cursor: u64 = stack_cursors[top_index];
                 match node < tin.length {
@@ -1103,10 +1131,10 @@ public machine build_dominators_euler_from_idom(
                                     true -> {
                                         let child_block: u64 = targets[child_slot];
                                         stack_cursors[top_index] = child_cursor + 1u64;
-                                        match stack_len < stack_nodes.length {
+                                        match stack_length < stack_nodes.length {
                                             true -> {
-                                                stack_nodes[stack_len] = child_block;
-                                                stack_cursors[stack_len] = 0u64;
+                                                stack_nodes[stack_length] = child_block;
+                                                stack_cursors[stack_length] = 0u64;
                                                 euler_dfs(
                                                     offsets,
                                                     targets,
@@ -1114,7 +1142,7 @@ public machine build_dominators_euler_from_idom(
                                                     tout,
                                                     stack_nodes,
                                                     stack_cursors,
-                                                    stack_len + 1u64,
+                                                    stack_length + 1u64,
                                                     updated_timer,
                                                     budget - 1u64
                                                 )
@@ -1172,7 +1200,7 @@ public machine solve_two_tier_roots_worklist(
     let pass1_active: bool8 = init_pass1_state(slots, edge_pool, pass1_out, 0u64, false, false);
     match pass1_active {
         true -> {
-            let p1_seed_len: u64 = seed_pass1_worklist(
+            let p1_seed_length: u64 = seed_pass1_worklist(
                 slots,
                 edge_pool,
                 @pass1_out[..],
@@ -1184,9 +1212,20 @@ public machine solve_two_tier_roots_worklist(
                 0u64
             );
             let p1_budget: u64 = slots.length * 4u64 + 1u64;
-            match p1_seed_len <= worklist.length {
+            match p1_seed_length <= worklist.length {
                 true ->
-                    drain_pass1(slots, edge_pool, pass1_out, @consumer_offsets[..], @consumer_targets[..], worklist, in_worklist, 0u64, p1_seed_len, p1_budget),
+                    drain_pass1(
+                        slots,
+                        edge_pool,
+                        pass1_out,
+                        @consumer_offsets[..],
+                        @consumer_targets[..],
+                        worklist,
+                        in_worklist,
+                        0u64,
+                        p1_seed_length,
+                        p1_budget
+                    ),
                 false -> {}
             }
         },
@@ -1197,7 +1236,7 @@ public machine solve_two_tier_roots_worklist(
     match pass2_active {
         true -> {
             clear_in_worklist(in_worklist, 0u64);
-            let p2_seed_len: u64 = seed_pass2_worklist(
+            let p2_seed_length: u64 = seed_pass2_worklist(
                 @pass1_out[..],
                 @pass2_out[..],
                 @is_anchor[..],
@@ -1209,7 +1248,7 @@ public machine solve_two_tier_roots_worklist(
                 0u64
             );
             let p2_budget: u64 = slots.length * 4u64 + 1u64;
-            match p2_seed_len <= worklist.length {
+            match p2_seed_length <= worklist.length {
                 true ->
                     drain_pass2(
                         slots,
@@ -1222,7 +1261,7 @@ public machine solve_two_tier_roots_worklist(
                         worklist,
                         in_worklist,
                         0u64,
-                        p2_seed_len,
+                        p2_seed_length,
                         p2_budget
                     ),
                 false -> {}
@@ -1267,7 +1306,7 @@ public machine solve_two_tier_roots_worklist(
 
     machine count_edges_for_slot(
         edge_pool: @[SlotEdge],
-        dst_slot: u64,
+        destination_slot: u64,
         counts: @mutable [u64],
         edge_index: u64,
         edge_end: u64
@@ -1280,19 +1319,19 @@ public machine solve_two_tier_roots_worklist(
             false -> {},
             true -> {
                 let edge: SlotEdge = edge_pool[edge_index];
-                let src_slot: u64 = edge.target_id as u64;
-                match edge.kind == EDGE_BLOCK_SLOT && src_slot != dst_slot && src_slot < counts.length {
+                let source_slot: u64 = edge.target_id as u64;
+                match edge.kind == EDGE_BLOCK_SLOT && source_slot != destination_slot && source_slot < counts.length {
                     true -> {
-                        let existing_count: u64 = counts[src_slot];
+                        let existing_count: u64 = counts[source_slot];
                         match existing_count < INDEX_EXTENT {
                             true -> {
-                                counts[src_slot] = existing_count + 1u64;
-                                count_edges_for_slot(edge_pool, dst_slot, counts, edge_index + 1u64, edge_end)
+                                counts[source_slot] = existing_count + 1u64;
+                                count_edges_for_slot(edge_pool, destination_slot, counts, edge_index + 1u64, edge_end)
                             },
-                            false -> count_edges_for_slot(edge_pool, dst_slot, counts, edge_index + 1u64, edge_end)
+                            false -> count_edges_for_slot(edge_pool, destination_slot, counts, edge_index + 1u64, edge_end)
                         }
                     },
-                    false -> count_edges_for_slot(edge_pool, dst_slot, counts, edge_index + 1u64, edge_end)
+                    false -> count_edges_for_slot(edge_pool, destination_slot, counts, edge_index + 1u64, edge_end)
                 }
             }
         };
@@ -1302,24 +1341,24 @@ public machine solve_two_tier_roots_worklist(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
         counts: @mutable [u64],
-        dst_slot: u64
+        destination_slot: u64
     )
         requires slots.length <= INDEX_EXTENT && counts.length == slots.length
-        requires dst_slot <= slots.length
-        terminates by slots.length - dst_slot
+        requires destination_slot <= slots.length
+        terminates by slots.length - destination_slot
     {
-        match dst_slot < slots.length {
+        match destination_slot < slots.length {
             false -> {},
             true -> {
-                let desc: SlotDescriptor = slots[dst_slot];
-                let start_pos: u64 = desc.edge_start as u64;
-                let count_len: u64 = desc.edge_count as u64;
-                match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
+                let descriptor: SlotDescriptor = slots[destination_slot];
+                let start_position: u64 = descriptor.edge_start as u64;
+                let count_length: u64 = descriptor.edge_count as u64;
+                match start_position <= edge_pool.length && count_length <= edge_pool.length - start_position {
                     true -> {
-                        count_edges_for_slot(edge_pool, dst_slot, counts, start_pos, start_pos + count_len);
-                        count_slot_consumers(slots, edge_pool, counts, dst_slot + 1u64)
+                        count_edges_for_slot(edge_pool, destination_slot, counts, start_position, start_position + count_length);
+                        count_slot_consumers(slots, edge_pool, counts, destination_slot + 1u64)
                     },
-                    false -> count_slot_consumers(slots, edge_pool, counts, dst_slot + 1u64)
+                    false -> count_slot_consumers(slots, edge_pool, counts, destination_slot + 1u64)
                 }
             }
         };
@@ -1337,11 +1376,11 @@ public machine solve_two_tier_roots_worklist(
         match slot_index < counts.length {
             false -> {},
             true -> {
-                let prev_offset: u64 = offsets[slot_index];
-                let count_val: u64 = counts[slot_index];
-                match prev_offset <= 1073741824u64 && count_val <= 1073741824u64 {
+                let previous_offset: u64 = offsets[slot_index];
+                let count_value: u64 = counts[slot_index];
+                match previous_offset <= 1073741824u64 && count_value <= 1073741824u64 {
                     true -> {
-                        offsets[slot_index + 1u64] = prev_offset + count_val;
+                        offsets[slot_index + 1u64] = previous_offset + count_value;
                         prefix_sum_consumers(counts, offsets, slot_index + 1u64)
                     },
                     false -> {
@@ -1373,7 +1412,7 @@ public machine solve_two_tier_roots_worklist(
 
     machine scatter_edges_for_slot(
         edge_pool: @[SlotEdge],
-        dst_slot: u64,
+        destination_slot: u64,
         cursors: @mutable [u64],
         targets: @mutable [u64],
         edge_index: u64,
@@ -1386,20 +1425,20 @@ public machine solve_two_tier_roots_worklist(
             false -> {},
             true -> {
                 let edge: SlotEdge = edge_pool[edge_index];
-                let src_slot: u64 = edge.target_id as u64;
-                match edge.kind == EDGE_BLOCK_SLOT && src_slot != dst_slot && src_slot < cursors.length {
+                let source_slot: u64 = edge.target_id as u64;
+                match edge.kind == EDGE_BLOCK_SLOT && source_slot != destination_slot && source_slot < cursors.length {
                     true -> {
-                        let write_pos: u64 = cursors[src_slot];
-                        match write_pos < targets.length {
+                        let write_position: u64 = cursors[source_slot];
+                        match write_position < targets.length {
                             true -> {
-                                targets[write_pos] = dst_slot;
-                                cursors[src_slot] = write_pos + 1u64;
-                                scatter_edges_for_slot(edge_pool, dst_slot, cursors, targets, edge_index + 1u64, edge_end)
+                                targets[write_position] = destination_slot;
+                                cursors[source_slot] = write_position + 1u64;
+                                scatter_edges_for_slot(edge_pool, destination_slot, cursors, targets, edge_index + 1u64, edge_end)
                             },
-                            false -> scatter_edges_for_slot(edge_pool, dst_slot, cursors, targets, edge_index + 1u64, edge_end)
+                            false -> scatter_edges_for_slot(edge_pool, destination_slot, cursors, targets, edge_index + 1u64, edge_end)
                         }
                     },
-                    false -> scatter_edges_for_slot(edge_pool, dst_slot, cursors, targets, edge_index + 1u64, edge_end)
+                    false -> scatter_edges_for_slot(edge_pool, destination_slot, cursors, targets, edge_index + 1u64, edge_end)
                 }
             }
         };
@@ -1410,24 +1449,24 @@ public machine solve_two_tier_roots_worklist(
         edge_pool: @[SlotEdge],
         cursors: @mutable [u64],
         targets: @mutable [u64],
-        dst_slot: u64
+        destination_slot: u64
     )
         requires slots.length <= INDEX_EXTENT && cursors.length == slots.length
-        requires dst_slot <= slots.length
-        terminates by slots.length - dst_slot
+        requires destination_slot <= slots.length
+        terminates by slots.length - destination_slot
     {
-        match dst_slot < slots.length {
+        match destination_slot < slots.length {
             false -> {},
             true -> {
-                let desc: SlotDescriptor = slots[dst_slot];
-                let start_pos: u64 = desc.edge_start as u64;
-                let count_len: u64 = desc.edge_count as u64;
-                match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
+                let descriptor: SlotDescriptor = slots[destination_slot];
+                let start_position: u64 = descriptor.edge_start as u64;
+                let count_length: u64 = descriptor.edge_count as u64;
+                match start_position <= edge_pool.length && count_length <= edge_pool.length - start_position {
                     true -> {
-                        scatter_edges_for_slot(edge_pool, dst_slot, cursors, targets, start_pos, start_pos + count_len);
-                        scatter_slot_consumers(slots, edge_pool, cursors, targets, dst_slot + 1u64)
+                        scatter_edges_for_slot(edge_pool, destination_slot, cursors, targets, start_position, start_position + count_length);
+                        scatter_slot_consumers(slots, edge_pool, cursors, targets, destination_slot + 1u64)
                     },
-                    false -> scatter_slot_consumers(slots, edge_pool, cursors, targets, dst_slot + 1u64)
+                    false -> scatter_slot_consumers(slots, edge_pool, cursors, targets, destination_slot + 1u64)
                 }
             }
         };
@@ -1474,12 +1513,12 @@ public machine solve_two_tier_roots_worklist(
     machine init_pass1_state(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
-        pass1_out: @mutable [RootLatticeValue],
+        pass1_output: @mutable [RootLatticeValue],
         slot_index: u64,
         has_non_bottom: bool8,
         has_invariant: bool8
     ) -> bool8
-        requires pass1_out.length == slots.length && slot_index <= slots.length
+        requires pass1_output.length == slots.length && slot_index <= slots.length
         terminates by slots.length - slot_index
     {
         let outcome: bool8 = match slot_index < slots.length {
@@ -1487,23 +1526,23 @@ public machine solve_two_tier_roots_worklist(
                 has_non_bottom && has_invariant
             },
             true -> {
-                let desc: SlotDescriptor = slots[slot_index];
-                let disqualified: bool8 = !desc.unwritten || desc.has_case_dispatch || desc.edge_count == 0u32 || desc.has_opaque_edge;
-                pass1_out[slot_index] = match disqualified {
+                let descriptor: SlotDescriptor = slots[slot_index];
+                let disqualified: bool8 = !descriptor.unwritten || descriptor.has_case_dispatch || descriptor.edge_count == 0u32 || descriptor.has_opaque_edge;
+                pass1_output[slot_index] = match disqualified {
                     true -> lattice_bottom(),
                     false -> lattice_top()
                 };
-                let start_pos: u64 = desc.edge_start as u64;
-                let count_len: u64 = desc.edge_count as u64;
+                let start_position: u64 = descriptor.edge_start as u64;
+                let count_length: u64 = descriptor.edge_count as u64;
                 let found_inv: bool8 = match !disqualified && !has_invariant {
                     false -> false,
                     true ->
-                        match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
-                            true -> slot_has_invariant_edge(edge_pool, start_pos, start_pos + count_len),
+                        match start_position <= edge_pool.length && count_length <= edge_pool.length - start_position {
+                            true -> slot_has_invariant_edge(edge_pool, start_position, start_position + count_length),
                             false -> false
                         }
                 };
-                init_pass1_state(slots, edge_pool, pass1_out, slot_index + 1u64, has_non_bottom || !disqualified, has_invariant || found_inv)
+                init_pass1_state(slots, edge_pool, pass1_output, slot_index + 1u64, has_non_bottom || !disqualified, has_invariant || found_inv)
             }
         };
         outcome
@@ -1513,27 +1552,28 @@ public machine solve_two_tier_roots_worklist(
         pass1_state: @[RootLatticeValue],
         targets: @[u64],
         cursor: u64,
-        end_pos: u64,
+        end_position: u64,
         worklist: @mutable [u64],
         in_worklist: @mutable [bool8],
         tail: u64
     ) -> u64
         requires pass1_state.length == in_worklist.length
-        requires cursor <= end_pos && end_pos <= targets.length
+        requires cursor <= end_position && end_position <= targets.length
         requires tail <= worklist.length
-        terminates by end_pos - cursor
+        terminates by end_position - cursor
     {
-        let outcome: u64 = match cursor < end_pos {
+        let outcome: u64 = match cursor < end_position {
             false -> tail,
             true -> {
-                let dst_slot: u64 = targets[cursor];
-                match dst_slot < pass1_state.length && pass1_state[dst_slot].tag != LATTICE_BOTTOM && !in_worklist[dst_slot] && tail < worklist.length {
+                let destination_slot: u64 = targets[cursor];
+                match destination_slot < pass1_state.length && pass1_state[destination_slot].tag != LATTICE_BOTTOM && !in_worklist[destination_slot]
+                        && tail < worklist.length {
                     true -> {
-                        in_worklist[dst_slot] = true;
-                        worklist[tail] = dst_slot;
-                        enqueue_pass1_consumers(pass1_state, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail + 1u64)
+                        in_worklist[destination_slot] = true;
+                        worklist[tail] = destination_slot;
+                        enqueue_pass1_consumers(pass1_state, targets, cursor + 1u64, end_position, worklist, in_worklist, tail + 1u64)
                     },
-                    false -> enqueue_pass1_consumers(pass1_state, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail)
+                    false -> enqueue_pass1_consumers(pass1_state, targets, cursor + 1u64, end_position, worklist, in_worklist, tail)
                 }
             }
         };
@@ -1561,10 +1601,10 @@ public machine solve_two_tier_roots_worklist(
             true -> {
                 match pass1_state[slot_index].tag == LATTICE_BOTTOM {
                     true -> {
-                        let start_off: u64 = offsets[slot_index];
-                        let end_off: u64 = offsets[slot_index + 1u64];
-                        let next_tail: u64 = match start_off <= end_off && end_off <= targets.length {
-                            true -> enqueue_pass1_consumers(pass1_state, targets, start_off, end_off, worklist, in_worklist, tail),
+                        let start_offset: u64 = offsets[slot_index];
+                        let end_offset: u64 = offsets[slot_index + 1u64];
+                        let next_tail: u64 = match start_offset <= end_offset && end_offset <= targets.length {
+                            true -> enqueue_pass1_consumers(pass1_state, targets, start_offset, end_offset, worklist, in_worklist, tail),
                             false -> tail
                         };
                         match next_tail <= worklist.length {
@@ -1573,11 +1613,11 @@ public machine solve_two_tier_roots_worklist(
                         }
                     },
                     false -> {
-                        let desc: SlotDescriptor = slots[slot_index];
-                        let start_pos: u64 = desc.edge_start as u64;
-                        let count_len: u64 = desc.edge_count as u64;
-                        let has_inv: bool8 = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
-                            true -> slot_has_invariant_edge(edge_pool, start_pos, start_pos + count_len),
+                        let descriptor: SlotDescriptor = slots[slot_index];
+                        let start_position: u64 = descriptor.edge_start as u64;
+                        let count_length: u64 = descriptor.edge_count as u64;
+                        let has_inv: bool8 = match start_position <= edge_pool.length && count_length <= edge_pool.length - start_position {
+                            true -> slot_has_invariant_edge(edge_pool, start_position, start_position + count_length),
                             false -> false
                         };
                         match has_inv && !in_worklist[slot_index] && tail < worklist.length {
@@ -1619,12 +1659,12 @@ public machine solve_two_tier_roots_worklist(
                                 match edge.kind == EDGE_BLOCK_SLOT {
                                     false -> lattice_bottom(),
                                     true -> {
-                                        let src_slot: u64 = edge.target_id as u64;
-                                        match src_slot == owner_slot {
+                                        let source_slot: u64 = edge.target_id as u64;
+                                        match source_slot == owner_slot {
                                             true -> lattice_top(),
                                             false ->
-                                                match src_slot < pass1_state.length {
-                                                    true -> pass1_state[src_slot],
+                                                match source_slot < pass1_state.length {
+                                                    true -> pass1_state[source_slot],
                                                     false -> lattice_bottom()
                                                 }
                                         }
@@ -1641,7 +1681,7 @@ public machine solve_two_tier_roots_worklist(
     machine drain_pass1(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
-        pass1_out: @mutable [RootLatticeValue],
+        pass1_output: @mutable [RootLatticeValue],
         offsets: @[u64],
         targets: @[u64],
         worklist: @mutable [u64],
@@ -1650,7 +1690,7 @@ public machine solve_two_tier_roots_worklist(
         tail: u64,
         budget: u64
     )
-        requires slots.length <= INDEX_EXTENT && pass1_out.length == slots.length
+        requires slots.length <= INDEX_EXTENT && pass1_output.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
         terminates by budget
@@ -1661,28 +1701,30 @@ public machine solve_two_tier_roots_worklist(
                 let slot_index: u64 = worklist[head];
                 let next_head: u64 = head + 1u64;
                 match slot_index < slots.length {
-                    false -> drain_pass1(slots, edge_pool, pass1_out, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
+                    false -> drain_pass1(slots, edge_pool, pass1_output, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
                     true -> {
                         in_worklist[slot_index] = false;
-                        let current_val: RootLatticeValue = pass1_out[slot_index];
-                        match current_val.tag == LATTICE_BOTTOM {
-                            true -> drain_pass1(slots, edge_pool, pass1_out, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
+                        let current_value: RootLatticeValue = pass1_output[slot_index];
+                        match current_value.tag == LATTICE_BOTTOM {
+                            true -> drain_pass1(slots, edge_pool, pass1_output, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
                             false -> {
-                                let desc: SlotDescriptor = slots[slot_index];
-                                let start_pos: u64 = desc.edge_start as u64;
-                                let count_len: u64 = desc.edge_count as u64;
-                                let next_val: RootLatticeValue = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
-                                    true -> eval_p1_edges(edge_pool, @pass1_out[..], slot_index, start_pos, start_pos + count_len, lattice_top()),
+                                let descriptor: SlotDescriptor = slots[slot_index];
+                                let start_position: u64 = descriptor.edge_start as u64;
+                                let count_length: u64 = descriptor.edge_count as u64;
+                                let next_value: RootLatticeValue = match start_position <= edge_pool.length && count_length <= edge_pool.length - start_position {
+                                    true ->
+                                        eval_p1_edges(edge_pool, @pass1_output[..], slot_index, start_position, start_position + count_length, lattice_top()),
                                     false -> lattice_bottom()
                                 };
-                                match next_val.tag != current_val.tag || next_val.root_id != current_val.root_id {
-                                    false -> drain_pass1(slots, edge_pool, pass1_out, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
+                                match next_value.tag != current_value.tag || next_value.root_id != current_value.root_id {
+                                    false ->
+                                        drain_pass1(slots, edge_pool, pass1_output, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
                                     true -> {
-                                        pass1_out[slot_index] = next_val;
-                                        let start_off: u64 = offsets[slot_index];
-                                        let end_off: u64 = offsets[slot_index + 1u64];
-                                        let next_tail: u64 = match start_off <= end_off && end_off <= targets.length {
-                                            true -> enqueue_pass1_consumers(@pass1_out[..], targets, start_off, end_off, worklist, in_worklist, tail),
+                                        pass1_output[slot_index] = next_value;
+                                        let start_offset: u64 = offsets[slot_index];
+                                        let end_offset: u64 = offsets[slot_index + 1u64];
+                                        let next_tail: u64 = match start_offset <= end_offset && end_offset <= targets.length {
+                                            true -> enqueue_pass1_consumers(@pass1_output[..], targets, start_offset, end_offset, worklist, in_worklist, tail),
                                             false -> tail
                                         };
                                         match next_head <= next_tail && next_tail <= worklist.length {
@@ -1690,7 +1732,7 @@ public machine solve_two_tier_roots_worklist(
                                                 drain_pass1(
                                                     slots,
                                                     edge_pool,
-                                                    pass1_out,
+                                                    pass1_output,
                                                     offsets,
                                                     targets,
                                                     worklist,
@@ -1715,14 +1757,14 @@ public machine solve_two_tier_roots_worklist(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
         pass1_in: @[RootLatticeValue],
-        pass2_out: @mutable [RootLatticeValue],
+        pass2_output: @mutable [RootLatticeValue],
         is_anchor: @mutable [bool8],
         slot_index: u64,
         has_anchor: bool8,
         has_propagatable: bool8
     ) -> bool8
         requires slots.length <= INDEX_EXTENT && pass1_in.length == slots.length
-        requires pass2_out.length == slots.length && is_anchor.length == slots.length
+        requires pass2_output.length == slots.length && is_anchor.length == slots.length
         requires slot_index <= slots.length
         terminates by slots.length - slot_index
     {
@@ -1732,35 +1774,35 @@ public machine solve_two_tier_roots_worklist(
             },
             true -> {
                 is_anchor[slot_index] = false;
-                let p1_val: RootLatticeValue = pass1_in[slot_index];
-                match p1_val.tag == LATTICE_INVARIANT {
+                let p1_value: RootLatticeValue = pass1_in[slot_index];
+                match p1_value.tag == LATTICE_INVARIANT {
                     true -> {
-                        pass2_out[slot_index] = p1_val;
-                        init_pass2_state(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, has_anchor, has_propagatable)
+                        pass2_output[slot_index] = p1_value;
+                        init_pass2_state(slots, edge_pool, pass1_in, pass2_output, is_anchor, slot_index + 1u64, has_anchor, has_propagatable)
                     },
                     false -> {
-                        let desc: SlotDescriptor = slots[slot_index];
-                        match !desc.unwritten || desc.has_case_dispatch || desc.edge_count == 0u32 {
+                        let descriptor: SlotDescriptor = slots[slot_index];
+                        match !descriptor.unwritten || descriptor.has_case_dispatch || descriptor.edge_count == 0u32 {
                             true -> {
-                                pass2_out[slot_index] = lattice_bottom();
-                                init_pass2_state(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, has_anchor, has_propagatable)
+                                pass2_output[slot_index] = lattice_bottom();
+                                init_pass2_state(slots, edge_pool, pass1_in, pass2_output, is_anchor, slot_index + 1u64, has_anchor, has_propagatable)
                             },
                             false -> {
-                                let start_pos: u64 = desc.edge_start as u64;
-                                let count_len: u64 = desc.edge_count as u64;
-                                let becomes_anchor: bool8 = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
-                                    true -> slot_has_non_block_slot_edge(edge_pool, start_pos, start_pos + count_len),
+                                let start_position: u64 = descriptor.edge_start as u64;
+                                let count_length: u64 = descriptor.edge_count as u64;
+                                let becomes_anchor: bool8 = match start_position <= edge_pool.length && count_length <= edge_pool.length - start_position {
+                                    true -> slot_has_non_block_slot_edge(edge_pool, start_position, start_position + count_length),
                                     false -> false
                                 };
                                 match becomes_anchor {
                                     true -> {
-                                        pass2_out[slot_index] = lattice_anchor(slot_index as u32);
+                                        pass2_output[slot_index] = lattice_anchor(slot_index as u32);
                                         is_anchor[slot_index] = true;
-                                        init_pass2_state(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, true, has_propagatable)
+                                        init_pass2_state(slots, edge_pool, pass1_in, pass2_output, is_anchor, slot_index + 1u64, true, has_propagatable)
                                     },
                                     false -> {
-                                        pass2_out[slot_index] = lattice_top();
-                                        init_pass2_state(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, has_anchor, true)
+                                        pass2_output[slot_index] = lattice_top();
+                                        init_pass2_state(slots, edge_pool, pass1_in, pass2_output, is_anchor, slot_index + 1u64, has_anchor, true)
                                     }
                                 }
                             }
@@ -1778,28 +1820,28 @@ public machine solve_two_tier_roots_worklist(
         is_anchor: @[bool8],
         targets: @[u64],
         cursor: u64,
-        end_pos: u64,
+        end_position: u64,
         worklist: @mutable [u64],
         in_worklist: @mutable [bool8],
         tail: u64
     ) -> u64
         requires pass1_in.length == pass2_state.length && pass2_state.length == is_anchor.length && pass2_state.length == in_worklist.length
-        requires cursor <= end_pos && end_pos <= targets.length
+        requires cursor <= end_position && end_position <= targets.length
         requires tail <= worklist.length
-        terminates by end_pos - cursor
+        terminates by end_position - cursor
     {
-        let outcome: u64 = match cursor < end_pos {
+        let outcome: u64 = match cursor < end_position {
             false -> tail,
             true -> {
-                let dst_slot: u64 = targets[cursor];
-                match dst_slot < pass2_state.length && !is_anchor[dst_slot] && pass2_state[dst_slot].tag != LATTICE_BOTTOM && pass1_in[dst_slot].tag != LATTICE_INVARIANT
-                        && !in_worklist[dst_slot] && tail < worklist.length {
+                let destination_slot: u64 = targets[cursor];
+                match destination_slot < pass2_state.length && !is_anchor[destination_slot] && pass2_state[destination_slot].tag != LATTICE_BOTTOM
+                        && pass1_in[destination_slot].tag != LATTICE_INVARIANT && !in_worklist[destination_slot] && tail < worklist.length {
                     true -> {
-                        in_worklist[dst_slot] = true;
-                        worklist[tail] = dst_slot;
-                        enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail + 1u64)
+                        in_worklist[destination_slot] = true;
+                        worklist[tail] = destination_slot;
+                        enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, cursor + 1u64, end_position, worklist, in_worklist, tail + 1u64)
                     },
-                    false -> enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail)
+                    false -> enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, cursor + 1u64, end_position, worklist, in_worklist, tail)
                 }
             }
         };
@@ -1814,28 +1856,29 @@ public machine solve_two_tier_roots_worklist(
         targets: @[u64],
         worklist: @mutable [u64],
         in_worklist: @mutable [bool8],
-        src_slot: u64,
+        source_slot: u64,
         tail: u64
     ) -> u64
         requires pass1_in.length == pass2_state.length && pass2_state.length <= INDEX_EXTENT && is_anchor.length == pass2_state.length
         requires offsets.length == pass2_state.length + 1u64 && in_worklist.length == pass2_state.length
-        requires src_slot <= pass2_state.length && tail <= worklist.length
-        terminates by pass2_state.length - src_slot
+        requires source_slot <= pass2_state.length && tail <= worklist.length
+        terminates by pass2_state.length - source_slot
     {
-        let outcome: u64 = match src_slot < pass2_state.length {
+        let outcome: u64 = match source_slot < pass2_state.length {
             false -> tail,
             true -> {
-                match pass2_state[src_slot].tag == LATTICE_TOP {
-                    true -> seed_pass2_worklist(pass1_in, pass2_state, is_anchor, offsets, targets, worklist, in_worklist, src_slot + 1u64, tail),
+                match pass2_state[source_slot].tag == LATTICE_TOP {
+                    true -> seed_pass2_worklist(pass1_in, pass2_state, is_anchor, offsets, targets, worklist, in_worklist, source_slot + 1u64, tail),
                     false -> {
-                        let start_off: u64 = offsets[src_slot];
-                        let end_off: u64 = offsets[src_slot + 1u64];
-                        let next_tail: u64 = match start_off <= end_off && end_off <= targets.length {
-                            true -> enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, start_off, end_off, worklist, in_worklist, tail),
+                        let start_offset: u64 = offsets[source_slot];
+                        let end_offset: u64 = offsets[source_slot + 1u64];
+                        let next_tail: u64 = match start_offset <= end_offset && end_offset <= targets.length {
+                            true -> enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, start_offset, end_offset, worklist, in_worklist, tail),
                             false -> tail
                         };
                         match next_tail <= worklist.length {
-                            true -> seed_pass2_worklist(pass1_in, pass2_state, is_anchor, offsets, targets, worklist, in_worklist, src_slot + 1u64, next_tail),
+                            true ->
+                                seed_pass2_worklist(pass1_in, pass2_state, is_anchor, offsets, targets, worklist, in_worklist, source_slot + 1u64, next_tail),
                             false -> tail
                         }
                     }
@@ -1866,12 +1909,12 @@ public machine solve_two_tier_roots_worklist(
                         let contrib: RootLatticeValue = match edge.kind == EDGE_BLOCK_SLOT {
                             false -> lattice_bottom(),
                             true -> {
-                                let src_slot: u64 = edge.target_id as u64;
-                                match src_slot == owner_slot {
+                                let source_slot: u64 = edge.target_id as u64;
+                                match source_slot == owner_slot {
                                     true -> lattice_top(),
                                     false ->
-                                        match src_slot < pass2_state.length {
-                                            true -> pass2_state[src_slot],
+                                        match source_slot < pass2_state.length {
+                                            true -> pass2_state[source_slot],
                                             false -> lattice_bottom()
                                         }
                                 }
@@ -1889,7 +1932,7 @@ public machine solve_two_tier_roots_worklist(
         edge_pool: @[SlotEdge],
         pass1_in: @[RootLatticeValue],
         is_anchor: @[bool8],
-        pass2_out: @mutable [RootLatticeValue],
+        pass2_output: @mutable [RootLatticeValue],
         offsets: @[u64],
         targets: @[u64],
         worklist: @mutable [u64],
@@ -1898,7 +1941,7 @@ public machine solve_two_tier_roots_worklist(
         tail: u64,
         budget: u64
     )
-        requires slots.length <= INDEX_EXTENT && pass1_in.length == slots.length && is_anchor.length == slots.length && pass2_out.length == slots.length
+        requires slots.length <= INDEX_EXTENT && pass1_in.length == slots.length && is_anchor.length == slots.length && pass2_output.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
         terminates by budget
@@ -1910,18 +1953,31 @@ public machine solve_two_tier_roots_worklist(
                 let next_head: u64 = head + 1u64;
                 match slot_index < slots.length {
                     false ->
-                        drain_pass2(slots, edge_pool, pass1_in, is_anchor, pass2_out, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
+                        drain_pass2(
+                            slots,
+                            edge_pool,
+                            pass1_in,
+                            is_anchor,
+                            pass2_output,
+                            offsets,
+                            targets,
+                            worklist,
+                            in_worklist,
+                            next_head,
+                            tail,
+                            budget - 1u64
+                        ),
                     true -> {
                         in_worklist[slot_index] = false;
-                        let current_val: RootLatticeValue = pass2_out[slot_index];
-                        match is_anchor[slot_index] || current_val.tag == LATTICE_BOTTOM || pass1_in[slot_index].tag == LATTICE_INVARIANT {
+                        let current_value: RootLatticeValue = pass2_output[slot_index];
+                        match is_anchor[slot_index] || current_value.tag == LATTICE_BOTTOM || pass1_in[slot_index].tag == LATTICE_INVARIANT {
                             true ->
                                 drain_pass2(
                                     slots,
                                     edge_pool,
                                     pass1_in,
                                     is_anchor,
-                                    pass2_out,
+                                    pass2_output,
                                     offsets,
                                     targets,
                                     worklist,
@@ -1931,21 +1987,22 @@ public machine solve_two_tier_roots_worklist(
                                     budget - 1u64
                                 ),
                             false -> {
-                                let desc: SlotDescriptor = slots[slot_index];
-                                let start_pos: u64 = desc.edge_start as u64;
-                                let count_len: u64 = desc.edge_count as u64;
-                                let next_val: RootLatticeValue = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
-                                    true -> eval_p2_edges(edge_pool, @pass2_out[..], slot_index, start_pos, start_pos + count_len, lattice_top()),
+                                let descriptor: SlotDescriptor = slots[slot_index];
+                                let start_position: u64 = descriptor.edge_start as u64;
+                                let count_length: u64 = descriptor.edge_count as u64;
+                                let next_value: RootLatticeValue = match start_position <= edge_pool.length && count_length <= edge_pool.length - start_position {
+                                    true ->
+                                        eval_p2_edges(edge_pool, @pass2_output[..], slot_index, start_position, start_position + count_length, lattice_top()),
                                     false -> lattice_bottom()
                                 };
-                                match next_val.tag != current_val.tag || next_val.root_id != current_val.root_id {
+                                match next_value.tag != current_value.tag || next_value.root_id != current_value.root_id {
                                     false ->
                                         drain_pass2(
                                             slots,
                                             edge_pool,
                                             pass1_in,
                                             is_anchor,
-                                            pass2_out,
+                                            pass2_output,
                                             offsets,
                                             targets,
                                             worklist,
@@ -1955,18 +2012,18 @@ public machine solve_two_tier_roots_worklist(
                                             budget - 1u64
                                         ),
                                     true -> {
-                                        pass2_out[slot_index] = next_val;
-                                        let start_off: u64 = offsets[slot_index];
-                                        let end_off: u64 = offsets[slot_index + 1u64];
-                                        let next_tail: u64 = match start_off <= end_off && end_off <= targets.length {
+                                        pass2_output[slot_index] = next_value;
+                                        let start_offset: u64 = offsets[slot_index];
+                                        let end_offset: u64 = offsets[slot_index + 1u64];
+                                        let next_tail: u64 = match start_offset <= end_offset && end_offset <= targets.length {
                                             true ->
                                                 enqueue_pass2_consumers(
                                                     pass1_in,
-                                                    @pass2_out[..],
+                                                    @pass2_output[..],
                                                     is_anchor,
                                                     targets,
-                                                    start_off,
-                                                    end_off,
+                                                    start_offset,
+                                                    end_offset,
                                                     worklist,
                                                     in_worklist,
                                                     tail
@@ -1980,7 +2037,7 @@ public machine solve_two_tier_roots_worklist(
                                                     edge_pool,
                                                     pass1_in,
                                                     is_anchor,
-                                                    pass2_out,
+                                                    pass2_output,
                                                     offsets,
                                                     targets,
                                                     worklist,

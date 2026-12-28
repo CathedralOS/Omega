@@ -415,35 +415,42 @@ fn copy_span_pair_preserves_exact_values() {
 #[test]
 fn paged_iter_exact_double_ended_and_split_adopt_fast_paths() {
     let mut set = PagedArenaSet::<u32>::new();
-    let h1 = set.append(10);
-    let h2 = set.append(20);
+    let first_handle = set.append(10);
+    let second_handle = set.append(20);
     set.begin_page(4);
-    let h3 = set.append(30);
+    let third_handle = set.append(30);
     set.begin_page(6); // empty page between live pages
-    let _empty_gen = set.current_generation();
+    let _empty_generation = set.current_generation();
     set.begin_page(9);
-    let h4 = set.append(40);
-    let h5 = set.append(50);
+    let fourth_handle = set.append(40);
+    let fifth_handle = set.append(50);
 
     // Exact size_hint and double-ended interleaved iteration across empty/non-empty pages.
     {
-        let mut iter = set.iter();
-        assert_eq!(iter.len(), 5);
-        assert_eq!(iter.size_hint(), (5, Some(5)));
-        assert_eq!(iter.next(), Some((h1, &10)));
-        assert_eq!(iter.next_back(), Some((h5, &50)));
-        assert_eq!(iter.len(), 3);
-        assert_eq!(iter.next_back(), Some((h4, &40)));
-        assert_eq!(iter.next(), Some((h2, &20)));
-        assert_eq!(iter.next_back(), Some((h3, &30)));
-        assert_eq!(iter.len(), 0);
-        assert_eq!(iter.next(), None);
-        assert_eq!(iter.next_back(), None);
+        let mut iterator = set.iter();
+        assert_eq!(iterator.len(), 5);
+        assert_eq!(iterator.size_hint(), (5, Some(5)));
+        assert_eq!(iterator.next(), Some((first_handle, &10)));
+        assert_eq!(iterator.next_back(), Some((fifth_handle, &50)));
+        assert_eq!(iterator.len(), 3);
+        assert_eq!(iterator.next_back(), Some((fourth_handle, &40)));
+        assert_eq!(iterator.next(), Some((second_handle, &20)));
+        assert_eq!(iterator.next_back(), Some((third_handle, &30)));
+        assert_eq!(iterator.len(), 0);
+        assert_eq!(iterator.next(), None);
+        assert_eq!(iterator.next_back(), None);
     }
 
     // Reverse collect agrees with forward reverse.
-    let forward: Vec<_> = set.iter().map(|(h, &v)| (h, v)).collect();
-    let mut backward: Vec<_> = set.iter().rev().map(|(h, &v)| (h, v)).collect();
+    let forward: Vec<_> = set
+        .iter()
+        .map(|(item_handle, &item_value)| (item_handle, item_value))
+        .collect();
+    let mut backward: Vec<_> = set
+        .iter()
+        .rev()
+        .map(|(item_handle, &item_value)| (item_handle, item_value))
+        .collect();
     backward.reverse();
     assert_eq!(forward, backward);
 
@@ -451,24 +458,24 @@ fn paged_iter_exact_double_ended_and_split_adopt_fast_paths() {
     let empty_split = set.take_pages_from(20, 9);
     assert!(empty_split.is_empty());
     assert_eq!(set.len(), 5);
-    assert_eq!(*set.get(h4), 40);
+    assert_eq!(*set.get(fourth_handle), 40);
 
     // Partial split truncates kept page_positions in O(1).
     let tail = set.take_pages_from(9, 4);
     assert_eq!(set.len(), 3);
     assert_eq!(set.page_positions.len(), 1);
-    assert_eq!(*set.get(h3), 30);
-    assert!(!set.is_valid(h4));
+    assert_eq!(*set.get(third_handle), 30);
+    assert!(!set.is_valid(fourth_handle));
     assert_eq!(tail.len(), 2);
-    assert_eq!(*tail.get(h4), 40);
-    assert_eq!(*tail.get(h5), 50);
+    assert_eq!(*tail.get(fourth_handle), 40);
+    assert_eq!(*tail.get(fifth_handle), 50);
 
     // Full split (split == 0) transfers additional_pages and directory directly.
     let rest = set.take_pages_from(2, 1);
     assert_eq!(set.len(), 2);
     assert!(set.page_positions.is_empty());
     assert_eq!(rest.len(), 1);
-    assert_eq!(*rest.get(h3), 30);
+    assert_eq!(*rest.get(third_handle), 30);
 
     // Fast-path adopt into empty additional_pages + clone_from shared-page identity skip.
     set.adopt_additional_pages(rest);
@@ -478,8 +485,14 @@ fn paged_iter_exact_double_ended_and_split_adopt_fast_paths() {
     let mut cloned = set.clone();
     cloned.clone_from(&set);
     assert_eq!(cloned, set);
-    assert!(std::ptr::eq(cloned.get(h1), set.get(h1)));
-    assert!(std::ptr::eq(cloned.get(h4), set.get(h4)));
+    assert!(std::ptr::eq(
+        cloned.get(first_handle),
+        set.get(first_handle)
+    ));
+    assert!(std::ptr::eq(
+        cloned.get(fourth_handle),
+        set.get(fourth_handle)
+    ));
 }
 
 #[test]
@@ -543,50 +556,78 @@ fn eq_shared_nth_and_cross_page_append_skip_redundant_work() {
     );
 
     // Empty `copy_span_pair` returns empty without inserting rows.
-    let before_len = fork.len();
+    let before_length = fork.len();
     assert!(
         fork.copy_span_pair(crate::HandleSpan::empty(), crate::HandleSpan::empty())
             .is_empty()
     );
-    assert_eq!(fork.len(), before_len);
+    assert_eq!(fork.len(), before_length);
 
     // Page-skipping `nth` and `nth_back` across non-empty, empty, and holed pages.
     let mut set = PagedArenaSet::<u32>::new();
-    let a = set.append(1);
-    let b = set.append(2);
-    let c = set.append(3);
-    assert!(set.free(b));
+    let first_handle = set.append(1);
+    let freed_handle = set.append(2);
+    let third_handle = set.append(3);
+    assert!(set.free(freed_handle));
     set.begin_page(4);
     let _empty = set.current_generation();
     set.begin_page(7);
-    let d = set.append(4);
-    let e = set.append(5);
-    let f = set.append(6);
+    let fourth_handle = set.append(4);
+    let fifth_handle = set.append(5);
+    let sixth_handle = set.append(6);
     set.begin_page(10);
-    let g = set.append(7);
-    let expected = [(a, 1), (c, 3), (d, 4), (e, 5), (f, 6), (g, 7)];
+    let seventh_handle = set.append(7);
+    let expected = [
+        (first_handle, 1),
+        (third_handle, 3),
+        (fourth_handle, 4),
+        (fifth_handle, 5),
+        (sixth_handle, 6),
+        (seventh_handle, 7),
+    ];
 
     for index in 0..expected.len() {
-        let mut iter = set.iter();
-        let got = iter.nth(index).map(|(h, &v)| (h, v));
-        assert_eq!(got, Some(expected[index]));
-        assert_eq!(iter.len(), expected.len() - index - 1);
+        let mut iterator = set.iter();
+        let forward_item = iterator
+            .nth(index)
+            .map(|(item_handle, &item_value)| (item_handle, item_value));
+        assert_eq!(forward_item, Some(expected[index]));
+        assert_eq!(iterator.len(), expected.len() - index - 1);
 
-        let mut rev = set.iter();
-        let got_back = rev.nth_back(index).map(|(h, &v)| (h, v));
-        assert_eq!(got_back, Some(expected[expected.len() - 1 - index]));
-        assert_eq!(rev.len(), expected.len() - index - 1);
+        let mut reverse_iterator = set.iter();
+        let reverse_item = reverse_iterator
+            .nth_back(index)
+            .map(|(item_handle, &item_value)| (item_handle, item_value));
+        assert_eq!(reverse_item, Some(expected[expected.len() - 1 - index]));
+        assert_eq!(reverse_iterator.len(), expected.len() - index - 1);
     }
 
     // Interleaved nth / nth_back meeting in the middle + out-of-bounds exhaustion.
     let mut mixed = set.iter();
-    assert_eq!(mixed.nth(1).map(|(h, &v)| (h, v)), Some((c, 3)));
-    assert_eq!(mixed.nth_back(1).map(|(h, &v)| (h, v)), Some((f, 6)));
+    assert_eq!(
+        mixed
+            .nth(1)
+            .map(|(item_handle, &item_value)| (item_handle, item_value)),
+        Some((third_handle, 3))
+    );
+    assert_eq!(
+        mixed
+            .nth_back(1)
+            .map(|(item_handle, &item_value)| (item_handle, item_value)),
+        Some((sixth_handle, 6))
+    );
     assert_eq!(mixed.len(), 2);
-    assert_eq!(mixed.nth_back(0).map(|(h, &v)| (h, v)), Some((e, 5)));
+    assert_eq!(
+        mixed
+            .nth_back(0)
+            .map(|(item_handle, &item_value)| (item_handle, item_value)),
+        Some((fifth_handle, 5))
+    );
     #[allow(clippy::iter_nth_zero)]
-    let next_item = mixed.nth(0).map(|(h, &v)| (h, v));
-    assert_eq!(next_item, Some((d, 4)));
+    let next_item = mixed
+        .nth(0)
+        .map(|(item_handle, &item_value)| (item_handle, item_value));
+    assert_eq!(next_item, Some((fourth_handle, 4)));
     assert_eq!(mixed.len(), 0);
     #[allow(clippy::iter_nth_zero)]
     let exhausted_item = mixed.nth(0);

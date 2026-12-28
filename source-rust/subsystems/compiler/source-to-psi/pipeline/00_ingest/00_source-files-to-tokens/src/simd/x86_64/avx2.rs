@@ -75,7 +75,7 @@ const AVX2_OP_SECOND_TBL: [u8; 16] = [
 #[cold]
 #[inline(never)]
 unsafe fn operator_continuations_scalar_sparse(
-    chunk_ptr: *const u8,
+    chunk_pointer: *const u8,
     active_mask: u64,
     candidate_mask: u64,
     bytes: &[u8],
@@ -88,7 +88,7 @@ unsafe fn operator_continuations_scalar_sparse(
         while remaining_candidates != 0 {
             let offset = remaining_candidates.trailing_zeros() as usize;
             remaining_candidates &= remaining_candidates - 1;
-            let first_cls = *OP_FIRST_256.get_unchecked(*chunk_ptr.add(offset) as usize);
+            let first_cls = *OP_FIRST_256.get_unchecked(*chunk_pointer.add(offset) as usize);
             if first_cls == 0 {
                 continue;
             }
@@ -96,7 +96,7 @@ unsafe fn operator_continuations_scalar_sparse(
                 if ((active_mask >> (offset + 1)) & 1) == 0 {
                     0
                 } else {
-                    *OP_SECOND_256.get_unchecked(*chunk_ptr.add(offset + 1) as usize)
+                    *OP_SECOND_256.get_unchecked(*chunk_pointer.add(offset + 1) as usize)
                 }
             } else if chunk_start + 64 < bytes.len() {
                 *OP_SECOND_256.get_unchecked(*bytes.as_ptr().add(chunk_start + 64) as usize)
@@ -111,7 +111,7 @@ unsafe fn operator_continuations_scalar_sparse(
                         if ((active_mask >> (offset + 2)) & 1) == 0 {
                             0
                         } else {
-                            *OP_SECOND_256.get_unchecked(*chunk_ptr.add(offset + 2) as usize)
+                            *OP_SECOND_256.get_unchecked(*chunk_pointer.add(offset + 2) as usize)
                         }
                     } else if chunk_start + offset + 2 < bytes.len() {
                         *OP_SECOND_256
@@ -141,7 +141,7 @@ unsafe fn operator_continuations_scalar_sparse(
 #[cold]
 #[inline(never)]
 unsafe fn has_short_radix_prefix_avx2(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     source_len: usize,
     chunk_start: usize,
     mut zero_starts: u64,
@@ -150,9 +150,9 @@ unsafe fn has_short_radix_prefix_avx2(
         while zero_starts != 0 {
             let offset = zero_starts.trailing_zeros() as usize;
             zero_starts &= zero_starts - 1;
-            let next_idx = chunk_start + offset + 1;
-            if next_idx < source_len {
-                let lower = *bytes_ptr.add(next_idx) | 0x20;
+            let next_index = chunk_start + offset + 1;
+            if next_index < source_len {
+                let lower = *bytes_pointer.add(next_index) | 0x20;
                 if lower == b'b' || lower == b'o' {
                     return true;
                 }
@@ -277,8 +277,8 @@ unsafe fn has_real_float_boundary_avx2(
 pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
     source: &str,
     full_chunks: usize,
-    out_ptr: *mut u64,
-    non_trivia_ptr: *mut u64,
+    out_pointer: *mut u64,
+    non_trivia_pointer: *mut u64,
     state: &mut FastScanState,
 ) -> bool {
     unsafe {
@@ -309,7 +309,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
         let float_adj_bits = _mm256_set1_epi8(0x24);
         let v_zero_char = _mm256_set1_epi8(b'0' as i8);
 
-        let mut chunk_idx = state.chunk_idx;
+        let mut chunk_index = state.chunk_idx;
         let mut token_count = state.token_count;
         let mut non_trivia_count = state.non_trivia_count;
         let mut previous_byte_class = state.previous_byte_class;
@@ -319,13 +319,13 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
         let mut prev_in_line_comment = state.prev_in_line_comment;
         let mut prev_slash = state.prev_slash;
 
-        'outer: while chunk_idx < full_chunks {
+        'outer: while chunk_index < full_chunks {
             if (prev_in_string | prev_in_line_comment | prev_slash) == 0 {
-                while chunk_idx < full_chunks {
-                    let chunk_start = chunk_idx * 64;
-                    let chunk_ptr = bytes_ptr.add(chunk_start);
-                    let v0 = _mm256_loadu_si256(chunk_ptr.cast::<__m256i>());
-                    let v1 = _mm256_loadu_si256(chunk_ptr.add(32).cast::<__m256i>());
+                while chunk_index < full_chunks {
+                    let chunk_start = chunk_index * 64;
+                    let chunk_pointer = bytes_ptr.add(chunk_start);
+                    let v0 = _mm256_loadu_si256(chunk_pointer.cast::<__m256i>());
+                    let v1 = _mm256_loadu_si256(chunk_pointer.add(32).cast::<__m256i>());
 
                     let lo0 = _mm256_and_si256(v0, nibble_mask);
                     let lo1 = _mm256_and_si256(v1, nibble_mask);
@@ -359,7 +359,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                     // `&&`, `||`, etc.) in-register; bail only on 3-byte candidates (`..=`, `<<%`).
                     let mut boundary_op_cont = 0u64;
                     if (previous_byte_class & (CLS_MM | CLS_COLON)) != 0 {
-                        let first_byte = *chunk_ptr;
+                        let first_byte = *chunk_pointer;
                         let first_cls = *ASCII_CLASS_256.get_unchecked(first_byte as usize);
                         if (first_cls & (CLS_MM | CLS_COLON)) != 0 {
                             let prev_byte = *bytes_ptr.add(chunk_start - 1);
@@ -478,7 +478,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         if !has_triple_cand && (pair_mask & (pair_mask << 1)) == 0 {
                             pair_mask << 1
                         } else if let Some(continuations) = operator_continuations_scalar_sparse(
-                            chunk_ptr,
+                            chunk_pointer,
                             op_active,
                             pair_mask,
                             bytes,
@@ -521,22 +521,23 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         return true;
                     }
 
-                    *out_ptr.add(chunk_idx) = starts_mask;
+                    *out_pointer.add(chunk_index) = starts_mask;
                     token_count += starts_mask.count_ones() as usize;
                     if WITH_NON_TRIVIA {
                         let non_trivia_mask = starts_mask & !ws_mask;
-                        *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                        *non_trivia_pointer.add(chunk_index) = non_trivia_mask;
                         non_trivia_count += non_trivia_mask.count_ones() as usize;
                     }
-                    let last_class = *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
+                    let last_class =
+                        *ASCII_CLASS_256.get_unchecked(*chunk_pointer.add(63) as usize);
                     // Branchless update: when `starts_mask` bit 63 is 1, keep all bits of
                     // `last_class`; when 0 (continuation byte), keep only `WS | IDENT | FLOAT_ADJ`.
                     let cont_mask =
                         ((starts_mask as i64) >> 63) as u8 | (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ);
                     previous_byte_class = last_class & cont_mask;
-                    chunk_idx += 1;
+                    chunk_index += 1;
                 }
-                if chunk_idx >= full_chunks {
+                if chunk_index >= full_chunks {
                     break 'outer;
                 }
             }
@@ -544,11 +545,11 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
             // Special loop: handles `//` line comments and `"..."` strings with hardware
             // `pclmulqdq` in the exact same AVX2 frame; jumps directly back to the clean
             // inner loop via `continue 'outer` on the next clean chunk.
-            while chunk_idx < full_chunks {
-                let chunk_start = chunk_idx * 64;
-                let chunk_ptr = bytes_ptr.add(chunk_start);
-                let v0 = _mm256_loadu_si256(chunk_ptr.cast::<__m256i>());
-                let v1 = _mm256_loadu_si256(chunk_ptr.add(32).cast::<__m256i>());
+            while chunk_index < full_chunks {
+                let chunk_start = chunk_index * 64;
+                let chunk_pointer = bytes_ptr.add(chunk_start);
+                let v0 = _mm256_loadu_si256(chunk_pointer.cast::<__m256i>());
+                let v1 = _mm256_loadu_si256(chunk_pointer.add(32).cast::<__m256i>());
 
                 let eq64 = |target: __m256i| -> u64 {
                     let m0 = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v0, target)) as u32 as u64;
@@ -558,12 +559,12 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
 
                 let nl_mask = eq64(_mm256_set1_epi8(b'\n' as i8));
                 if prev_in_line_comment != 0 && nl_mask == 0 {
-                    *out_ptr.add(chunk_idx) = 0;
+                    *out_pointer.add(chunk_index) = 0;
                     if WITH_NON_TRIVIA {
-                        *non_trivia_ptr.add(chunk_idx) = 0;
+                        *non_trivia_pointer.add(chunk_index) = 0;
                     }
                     previous_byte_class = 0;
-                    chunk_idx += 1;
+                    chunk_index += 1;
                     continue;
                 }
 
@@ -642,13 +643,13 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         prev_in_string = ((in_string as i64) >> 63) as u64;
                         prev_escaped = next_prev_escaped;
                         previous_byte_class = 0;
-                        *out_ptr.add(chunk_idx) = string_starts;
+                        *out_pointer.add(chunk_index) = string_starts;
                         token_count += string_starts.count_ones() as usize;
                         if WITH_NON_TRIVIA {
-                            *non_trivia_ptr.add(chunk_idx) = string_starts;
+                            *non_trivia_pointer.add(chunk_index) = string_starts;
                             non_trivia_count += string_starts.count_ones() as usize;
                         }
-                        chunk_idx += 1;
+                        chunk_index += 1;
                         continue;
                     }
 
@@ -669,7 +670,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                     let ws = ws_raw & active;
                     let id = id_raw & active;
                     if (active & 1) != 0 {
-                        let first_cls = *ASCII_CLASS_256.get_unchecked(*chunk_ptr as usize);
+                        let first_cls = *ASCII_CLASS_256.get_unchecked(*chunk_pointer as usize);
                         if ((previous_byte_class & CLS_MM) != 0
                             && (first_cls & (CLS_MM | CLS_IDENT)) != 0)
                             || (previous_byte_class & first_cls & CLS_COLON) != 0
@@ -717,7 +718,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         if !has_triple_cand && (pair_mask & (pair_mask << 1)) == 0 {
                             pair_mask << 1
                         } else if let Some(continuations) = operator_continuations_scalar_sparse(
-                            chunk_ptr,
+                            chunk_pointer,
                             active,
                             pair_mask,
                             bytes,
@@ -784,7 +785,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         0
                     } else {
                         let last_class =
-                            *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
+                            *ASCII_CLASS_256.get_unchecked(*chunk_pointer.add(63) as usize);
                         let cont_mask =
                             ((starts as i64) >> 63) as u8 | (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ);
                         last_class & cont_mask
@@ -811,14 +812,14 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         return true;
                     }
 
-                    *out_ptr.add(chunk_idx) = starts;
+                    *out_pointer.add(chunk_index) = starts;
                     token_count += starts.count_ones() as usize;
                     if WITH_NON_TRIVIA {
                         let non_trivia_mask = starts & !ws;
-                        *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                        *non_trivia_pointer.add(chunk_index) = non_trivia_mask;
                         non_trivia_count += non_trivia_mask.count_ones() as usize;
                     }
-                    chunk_idx += 1;
+                    chunk_index += 1;
                     continue;
                 }
 
@@ -894,12 +895,12 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         prev_in_line_comment = in_lc;
                         prev_slash = p_slash;
                         previous_byte_class = 0;
-                        *out_ptr.add(chunk_idx) = comment_starts;
+                        *out_pointer.add(chunk_index) = comment_starts;
                         token_count += comment_starts.count_ones() as usize;
                         if WITH_NON_TRIVIA {
-                            *non_trivia_ptr.add(chunk_idx) = 0;
+                            *non_trivia_pointer.add(chunk_index) = 0;
                         }
-                        chunk_idx += 1;
+                        chunk_index += 1;
                         continue;
                     }
 
@@ -919,12 +920,12 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         prev_in_line_comment = in_lc;
                         prev_slash = p_slash;
                         previous_byte_class = if (active as i64) >= 0 { 0 } else { CLS_WS };
-                        *out_ptr.add(chunk_idx) = starts;
+                        *out_pointer.add(chunk_index) = starts;
                         token_count += starts.count_ones() as usize;
                         if WITH_NON_TRIVIA {
-                            *non_trivia_ptr.add(chunk_idx) = 0;
+                            *non_trivia_pointer.add(chunk_index) = 0;
                         }
-                        chunk_idx += 1;
+                        chunk_index += 1;
                         continue;
                     }
 
@@ -932,7 +933,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         | ((_mm256_movemask_epi8(_mm256_add_epi8(c1, c1)) as u32 as u64) << 32);
                     let id = (id_or_colon & !colon_mask) & active;
                     if (active & 1) != 0 {
-                        let first_cls = *ASCII_CLASS_256.get_unchecked(*chunk_ptr as usize);
+                        let first_cls = *ASCII_CLASS_256.get_unchecked(*chunk_pointer as usize);
                         if ((previous_byte_class & CLS_MM) != 0
                             && (first_cls & (CLS_MM | CLS_IDENT)) != 0)
                             || (previous_byte_class & first_cls & CLS_COLON) != 0
@@ -981,7 +982,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         if !has_triple_cand && (pair_mask & (pair_mask << 1)) == 0 {
                             pair_mask << 1
                         } else if let Some(continuations) = operator_continuations_scalar_sparse(
-                            chunk_ptr,
+                            chunk_pointer,
                             active,
                             pair_mask,
                             bytes,
@@ -1044,7 +1045,7 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         0
                     } else {
                         let last_class =
-                            *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
+                            *ASCII_CLASS_256.get_unchecked(*chunk_pointer.add(63) as usize);
                         let cont_mask =
                             ((starts as i64) >> 63) as u8 | (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ);
                         last_class & cont_mask
@@ -1071,14 +1072,14 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
                         return true;
                     }
 
-                    *out_ptr.add(chunk_idx) = starts;
+                    *out_pointer.add(chunk_index) = starts;
                     token_count += starts.count_ones() as usize;
                     if WITH_NON_TRIVIA {
                         let non_trivia_mask = starts & !(ws | comment_starts);
-                        *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                        *non_trivia_pointer.add(chunk_index) = non_trivia_mask;
                         non_trivia_count += non_trivia_mask.count_ones() as usize;
                     }
-                    chunk_idx += 1;
+                    chunk_index += 1;
                     continue;
                 }
 
@@ -1086,12 +1087,12 @@ pub(super) unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
             }
         }
 
-        state.chunk_idx = chunk_idx;
+        state.chunk_idx = chunk_index;
         state.token_count = token_count;
         state.non_trivia_count = non_trivia_count;
         state.previous_byte_class = previous_byte_class;
-        state.prev_byte = if chunk_idx > 0 {
-            *bytes_ptr.add(chunk_idx * 64 - 1)
+        state.prev_byte = if chunk_index > 0 {
+            *bytes_ptr.add(chunk_index * 64 - 1)
         } else {
             0
         };

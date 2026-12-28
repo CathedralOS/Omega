@@ -40,7 +40,7 @@ machine main() crashes? Trap {
             ("kit/math.omg", "public machine answer() -> i32 { 7 }"),
         ],
     );
-    let app = scratch.path().join("app");
+    let application_directory = scratch.path().join("app");
     let user_cache = scratch.path().join("cache");
 
     let omega = |arguments: &[&str]| {
@@ -48,7 +48,7 @@ machine main() crashes? Trap {
             Command::new(env!("CARGO_BIN_EXE_omega"))
                 .env("XDG_CACHE_HOME", &user_cache)
                 .args(arguments)
-                .current_dir(&app)
+                .current_dir(&application_directory)
                 .stdin(Stdio::null()),
         );
         let report = format!(
@@ -75,7 +75,7 @@ machine main() crashes? Trap {
             "--offline",
             "--dangerously-accept-all",
         ]);
-        fs::read(app.join("omega.lock")).unwrap()
+        fs::read(application_directory.join("omega.lock")).unwrap()
     };
 
     run();
@@ -91,7 +91,7 @@ machine main() crashes? Trap {
         fs::set_permissions(old, fs::Permissions::from_mode(0o500)).unwrap();
     }
     // Force a fresh review under the same package inputs and stale per-user store.
-    fs::remove_file(app.join("omega.lock")).unwrap();
+    fs::remove_file(application_directory.join("omega.lock")).unwrap();
     assert_eq!(update(), lock);
     run();
     for old in &old_directories {

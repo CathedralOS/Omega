@@ -39,7 +39,7 @@ pub(crate) fn establish(
             .constraints
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
-        let addr_prov = super::super::provenance_for(builder, row);
+        let address_prov = super::super::provenance_for(builder, row);
         builder.emit(
             selected_instructions::SelectedInstructionKind::ImageAddress {
                 reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
@@ -49,7 +49,7 @@ pub(crate) fn establish(
             },
             key,
             &[pointer],
-            addr_prov,
+            address_prov,
         )?;
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());

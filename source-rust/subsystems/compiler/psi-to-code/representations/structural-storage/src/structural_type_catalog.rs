@@ -426,42 +426,59 @@ mod tests {
 
     #[test]
     fn empty_catalogs_share_empty_backing_arcs_and_skip_noop_clones() {
-        let a = StructuralTypeCatalog::default();
-        let b = StructuralTypeCatalog::new(Vec::new(), Vec::new());
-        assert!(a.ptr_eq(&b));
-        assert_eq!(a, b);
-        let c = b
+        let default_catalog = StructuralTypeCatalog::default();
+        let empty_catalog = StructuralTypeCatalog::new(Vec::new(), Vec::new());
+        assert!(default_catalog.ptr_eq(&empty_catalog));
+        assert_eq!(default_catalog, empty_catalog);
+        let configured_catalog = empty_catalog
             .clone()
             .with_owned_sequence_bounds(Vec::new())
             .with_execution_owners(Vec::new())
             .with_access_views(Vec::new())
             .with_access_view_inputs(Vec::new())
             .with_disable_x86_64_internal_vector128(false);
-        assert!(a.ptr_eq(&c));
-        assert_eq!(c, Vec::new());
-        let d = c.clone().with_disable_x86_64_internal_vector128(true);
-        assert!(d.storage_inputs().disable_x86_64_internal_vector128);
-        assert!(d.ptr_eq(&d.clone().with_disable_x86_64_internal_vector128(true)));
-        let e = d.with_disable_x86_64_internal_vector128(false);
-        assert!(!e.storage_inputs().disable_x86_64_internal_vector128);
+        assert!(default_catalog.ptr_eq(&configured_catalog));
+        assert_eq!(configured_catalog, Vec::new());
+        let vector_disabled_catalog = configured_catalog
+            .clone()
+            .with_disable_x86_64_internal_vector128(true);
+        assert!(
+            vector_disabled_catalog
+                .storage_inputs()
+                .disable_x86_64_internal_vector128
+        );
+        assert!(
+            vector_disabled_catalog.ptr_eq(
+                &vector_disabled_catalog
+                    .clone()
+                    .with_disable_x86_64_internal_vector128(true)
+            )
+        );
+        let vector_restored_catalog =
+            vector_disabled_catalog.with_disable_x86_64_internal_vector128(false);
+        assert!(
+            !vector_restored_catalog
+                .storage_inputs()
+                .disable_x86_64_internal_vector128
+        );
     }
 
     #[test]
     fn storage_layout_inputs_checks_sorted_package_witnesses() {
-        let w1 = StructuralTypeId::new(10).unwrap();
-        let w2 = StructuralTypeId::new(20).unwrap();
-        let w3 = StructuralTypeId::new(30).unwrap();
+        let first_type_id = StructuralTypeId::new(10).unwrap();
+        let second_type_id = StructuralTypeId::new(20).unwrap();
+        let third_type_id = StructuralTypeId::new(30).unwrap();
         let miss = StructuralTypeId::new(15).unwrap();
-        let witnesses = [w1, w2, w3];
+        let witnesses = [first_type_id, second_type_id, third_type_id];
         let inputs = StorageLayoutInputs {
             owned_sequences: &[],
             package_witnesses: &witnesses,
             execution_owners: &[],
             disable_x86_64_internal_vector128: false,
         };
-        assert!(inputs.is_package_witness(w1));
-        assert!(inputs.is_package_witness(w2));
-        assert!(inputs.is_package_witness(w3));
+        assert!(inputs.is_package_witness(first_type_id));
+        assert!(inputs.is_package_witness(second_type_id));
+        assert!(inputs.is_package_witness(third_type_id));
         assert!(!inputs.is_package_witness(miss));
     }
 }

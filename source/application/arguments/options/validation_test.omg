@@ -1,13 +1,13 @@
 use directories.omg;
 use {platform_custody}/directories/directory_mappings.omg as mounts;
-use validation.omg as cap;
+use validation.omg;
 use version.omg;
 use {backend_target}/target_profile.omg as targets;
 use build_profile.omg;
 use build_section.omg as section;
 use test_selection.omg as filters;
 use {compiler_foundation}/test-selection/selection.omg;
-use compile.omg as comp;
+use compile.omg;
 use options.omg as entry;
 use {wire}/record_views.omg as views;
 
@@ -17,11 +17,11 @@ public trait CliArgumentPoliciesTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -103,24 +103,24 @@ public machine test_unsigned_cli_limits_budgets_and_timeouts()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap
 {
-    let limit: |cap|::OptionalU64 = |cap|::parse_u64_decimal("+0");
+    let limit: |validation|::OptionalU64 = |validation|::parse_u64_decimal("+0");
     assert_true(limit.found && limit.value == 0);
-    assert_true(|cap|::parse_u64_decimal("0").found);
-    assert_true(!|cap|::parse_positive_u64("+0").found);
-    let budget: |cap|::OptionalU64 = |cap|::parse_positive_u64("+0010");
+    assert_true(|validation|::parse_u64_decimal("0").found);
+    assert_true(!|validation|::parse_positive_u64("+0").found);
+    let budget: |validation|::OptionalU64 = |validation|::parse_positive_u64("+0010");
     assert_true(budget.found && budget.value == 10);
-    let maximum: |cap|::OptionalU64 = |cap|::parse_positive_u64("+18446744073709551615");
+    let maximum: |validation|::OptionalU64 = |validation|::parse_positive_u64("+18446744073709551615");
     assert_true(maximum.found && maximum.value == 18446744073709551615u64);
-    assert_true(!|cap|::parse_u64_decimal("+18446744073709551616").found);
-    assert_true(!|cap|::parse_u64_decimal("184467440737095516150").found);
-    assert_true(!|cap|::parse_u64_decimal("").found);
-    assert_true(!|cap|::parse_u64_decimal("+").found);
-    assert_true(!|cap|::parse_u64_decimal("++10").found);
-    assert_true(!|cap|::parse_u64_decimal("-1").found);
-    assert_true(!|cap|::parse_u64_decimal(" 1").found);
-    assert_true(!|cap|::parse_u64_decimal("1 ").found);
-    assert_true(!|cap|::parse_u64_decimal("1_0").found);
-    assert_true(!|cap|::parse_u64_decimal("1+2").found);
+    assert_true(!|validation|::parse_u64_decimal("+18446744073709551616").found);
+    assert_true(!|validation|::parse_u64_decimal("184467440737095516150").found);
+    assert_true(!|validation|::parse_u64_decimal("").found);
+    assert_true(!|validation|::parse_u64_decimal("+").found);
+    assert_true(!|validation|::parse_u64_decimal("++10").found);
+    assert_true(!|validation|::parse_u64_decimal("-1").found);
+    assert_true(!|validation|::parse_u64_decimal(" 1").found);
+    assert_true(!|validation|::parse_u64_decimal("1 ").found);
+    assert_true(!|validation|::parse_u64_decimal("1_0").found);
+    assert_true(!|validation|::parse_u64_decimal("1+2").found);
 }
 
 public machine test_token_and_directory_mapping_policies()
@@ -132,128 +132,128 @@ public machine test_token_and_directory_mapping_policies()
         49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8,
         50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8
     ];
-    assert_true(|cap|::trusted_artifact_digest_valid(@hex64[..]));
+    assert_true(|validation|::trusted_artifact_digest_valid(@hex64[..]));
     mutable digest: [u8; 32];
-    assert_true(|cap|::decode_trusted_artifact("Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789", @mutable digest));
+    assert_true(|validation|::decode_trusted_artifact("Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789", @mutable digest));
     assert_true(digest[0] == 255u8 && digest[1] == 0u8 && digest[2] == 171u8 && digest[31] == 137u8);
-    assert_true(!|cap|::decode_trusted_artifact("Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789Ff00aB012345678g", @mutable digest));
+    assert_true(!|validation|::decode_trusted_artifact("Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789Ff00aB012345678g", @mutable digest));
     let short_hex: [u8; 4] = [48u8, 97u8, 70u8, 57u8];
-    assert_true(!|cap|::trusted_artifact_digest_valid(@short_hex[..]));
+    assert_true(!|validation|::trusted_artifact_digest_valid(@short_hex[..]));
 
     // Single-dash path is admissible for option_value, rejected by take_value; double-dash rejected by both.
     let single_dash: [u8; 2] = [45u8, 120u8];
     let double_dash: [u8; 3] = [45u8, 45u8, 120u8];
-    assert_true(|cap|::option_value_admissible(@single_dash[..]));
-    assert_true(!|cap|::take_value_admissible(@single_dash[..]));
-    assert_true(!|cap|::option_value_admissible(@double_dash[..]));
-    assert_true(!|cap|::take_value_admissible(@double_dash[..]));
+    assert_true(|validation|::option_value_admissible(@single_dash[..]));
+    assert_true(!|validation|::take_value_admissible(@single_dash[..]));
+    assert_true(!|validation|::option_value_admissible(@double_dash[..]));
+    assert_true(!|validation|::take_value_admissible(@double_dash[..]));
 
     let ok_guest: [u8; 3] = [97u8, 32u8, 98u8];
     let nul_guest: [u8; 3] = [97u8, 0u8, 98u8];
-    assert_true(|cap|::guest_argument_valid(@ok_guest[..]));
-    assert_true(!|cap|::guest_argument_valid(@nul_guest[..]));
+    assert_true(|validation|::guest_argument_valid(@ok_guest[..]));
+    assert_true(!|validation|::guest_argument_valid(@nul_guest[..]));
 
     // "a::/b::/c" -> rightmost "::/" is at index 5
     let map_bytes: [u8; 9] = [97u8, 58u8, 58u8, 47u8, 98u8, 58u8, 58u8, 47u8, 99u8];
-    let sep: |cap|::OptionalU64 = |cap|::find_directory_mapping_separator(@map_bytes[..]);
+    let sep: |validation|::OptionalU64 = |validation|::find_directory_mapping_separator(@map_bytes[..]);
     assert_true(sep.found && sep.value == 5u64);
 
     // "::/guest" (index 0) is rejected
     let bad_map: [u8; 5] = [58u8, 58u8, 47u8, 97u8, 98u8];
-    assert_true(!|cap|::find_directory_mapping_separator(@bad_map[..]).found);
+    assert_true(!|validation|::find_directory_mapping_separator(@bad_map[..]).found);
 
     // Full directory mapping validation mirrors parse_directory + valid_components.
-    let valid_root: |cap|::DirectoryMappingCheck = |cap|::validate_directory_mapping("/host::/", false);
-    assert_true(valid_root.status == |cap|::DIR_MAP_OK && valid_root.separator == 5u64);
-    let valid_nested: |cap|::DirectoryMappingCheck = |cap|::validate_directory_mapping("C:\\dir::/a/b", true);
-    assert_true(valid_nested.status == |cap|::DIR_MAP_OK && valid_nested.separator == 6u64);
-    assert_true(|cap|::validate_directory_mapping("a::/b::/c", false).status == |cap|::DIR_MAP_OK);
-    assert_true(|cap|::validate_directory_mapping("/host:/guest", false).status == |cap|::DIR_MAP_ERR_SEPARATOR);
-    assert_true(|cap|::validate_directory_mapping("::/guest", false).status == |cap|::DIR_MAP_ERR_SEPARATOR);
+    let valid_root: |validation|::DirectoryMappingCheck = |validation|::validate_directory_mapping("/host::/", false);
+    assert_true(valid_root.status == |validation|::DIR_MAP_OK && valid_root.separator == 5u64);
+    let valid_nested: |validation|::DirectoryMappingCheck = |validation|::validate_directory_mapping("C:\\dir::/a/b", true);
+    assert_true(valid_nested.status == |validation|::DIR_MAP_OK && valid_nested.separator == 6u64);
+    assert_true(|validation|::validate_directory_mapping("a::/b::/c", false).status == |validation|::DIR_MAP_OK);
+    assert_true(|validation|::validate_directory_mapping("/host:/guest", false).status == |validation|::DIR_MAP_ERR_SEPARATOR);
+    assert_true(|validation|::validate_directory_mapping("::/guest", false).status == |validation|::DIR_MAP_ERR_SEPARATOR);
     let nul_host: [u8; 10] = [97u8, 0u8, 98u8, 58u8, 58u8, 47u8, 100u8, 105u8, 114u8, 115u8];
-    assert_true(|cap|::validate_directory_mapping(@nul_host[..], false).status == |cap|::DIR_MAP_ERR_NUL_IN_HOST);
-    assert_true(|cap|::validate_directory_mapping("/host::/a/../b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
-    assert_true(|cap|::validate_directory_mapping("/host::/a/./b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
-    assert_true(|cap|::validate_directory_mapping("/host::/a//b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
-    assert_true(|cap|::validate_directory_mapping("/host::/a/", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
-    assert_true(|cap|::validate_directory_mapping("/host::/a\\b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
-    assert_true(|cap|::validate_directory_mapping("/host::/C:foo", true).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
-    assert_true(|cap|::validate_directory_mapping("/host::/C:foo", false).status == |cap|::DIR_MAP_OK);
+    assert_true(|validation|::validate_directory_mapping(@nul_host[..], false).status == |validation|::DIR_MAP_ERR_NUL_IN_HOST);
+    assert_true(|validation|::validate_directory_mapping("/host::/a/../b", false).status == |validation|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|validation|::validate_directory_mapping("/host::/a/./b", false).status == |validation|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|validation|::validate_directory_mapping("/host::/a//b", false).status == |validation|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|validation|::validate_directory_mapping("/host::/a/", false).status == |validation|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|validation|::validate_directory_mapping("/host::/a\\b", false).status == |validation|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|validation|::validate_directory_mapping("/host::/C:foo", true).status == |validation|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|validation|::validate_directory_mapping("/host::/C:foo", false).status == |validation|::DIR_MAP_OK);
     let nul_guest_map: [u8; 11] = [
         47u8, 104u8, 58u8, 58u8, 47u8, 97u8, 0u8, 98u8, 47u8, 99u8, 100u8
     ];
-    assert_true(|cap|::validate_directory_mapping(@nul_guest_map[..], false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|validation|::validate_directory_mapping(@nul_guest_map[..], false).status == |validation|::DIR_MAP_ERR_INVALID_GUEST);
 }
 
 public machine test_flag_combination_validators()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap
 {
-    match |cap|::validate_run_flag_combinations(true, true, false, false, false, false) {
-        |cap|::RunFlagValidation::BuildDirsRequireSource -> {},
+    match |validation|::validate_run_flag_combinations(true, true, false, false, false, false) {
+        |validation|::RunFlagValidation::BuildDirsRequireSource -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(true, false, true, false, false, false) {
-        |cap|::RunFlagValidation::BuildInputsRequireSource -> {},
+    match |validation|::validate_run_flag_combinations(true, false, true, false, false, false) {
+        |validation|::RunFlagValidation::BuildInputsRequireSource -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false) {
-        |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
+    match |validation|::validate_run_flag_combinations(false, false, false, true, false, false) {
+        |validation|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(true, false, false, true, true, false) {
-        |cap|::RunFlagValidation::Valid -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    match |cap|::validate_audit_flag_combinations(true, true, true, false, false, true) {
-        |cap|::AuditFlagValidation::MixedLocatorAndProject -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |cap|::validate_audit_flag_combinations(false, true, true, true, true, true) {
-        |cap|::AuditFlagValidation::RevDisallowedForLocal -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |cap|::validate_audit_flag_combinations(false, true, true, false, true, true) {
-        |cap|::AuditFlagValidation::LocatorAudit -> {},
+    match |validation|::validate_run_flag_combinations(true, false, false, true, true, false) {
+        |validation|::RunFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    match |cap|::validate_program_network_grants(true, false) {
-        |cap|::GrantValidation::BindingsRequireAllowProgramLaunch -> {},
+    match |validation|::validate_audit_flag_combinations(true, true, true, false, false, true) {
+        |validation|::AuditFlagValidation::MixedLocatorAndProject -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_program_network_grants(true, true) {
-        |cap|::GrantValidation::Valid -> {},
+    match |validation|::validate_audit_flag_combinations(false, true, true, true, true, true) {
+        |validation|::AuditFlagValidation::RevDisallowedForLocal -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |validation|::validate_audit_flag_combinations(false, true, true, false, true, true) {
+        |validation|::AuditFlagValidation::LocatorAudit -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    match |cap|::validate_inspect_flag_combinations(false, true, true, false, false, false, false, true) {
-        |cap|::InspectFlagValidation::SourceModeGivenPsiFile -> {},
+    match |validation|::validate_program_network_grants(true, false) {
+        |validation|::GrantValidation::BindingsRequireAllowProgramLaunch -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_inspect_flag_combinations(true, false, false, false, false, true, true, false) {
-        |cap|::InspectFlagValidation::ArtifactMode -> {},
+    match |validation|::validate_program_network_grants(true, true) {
+        |validation|::GrantValidation::Valid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |validation|::validate_inspect_flag_combinations(false, true, true, false, false, false, false, true) {
+        |validation|::InspectFlagValidation::SourceModeGivenPsiFile -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |validation|::validate_inspect_flag_combinations(true, false, false, false, false, true, true, false) {
+        |validation|::InspectFlagValidation::ArtifactMode -> {},
         _ -> {
             crash Trap;
         }
@@ -265,48 +265,48 @@ public machine test_run_policy_and_guest_argument_twins()
     crashes? Trap
 {
     // Positive twins: saved Psi accepts --trusted-artifact and --max-psi-input-bytes; UTF-8 guest args without NUL pass.
-    match |cap|::validate_run_flag_combinations(true, false, false, true, true, false) {
-        |cap|::RunFlagValidation::Valid -> {},
+    match |validation|::validate_run_flag_combinations(true, false, false, true, true, false) {
+        |validation|::RunFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
     let clean_guest: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
-    assert_true(|cap|::guest_argument_valid(@clean_guest[..]));
-    assert_true(|cap|::CLI_USAGE_ERROR_EXIT == 64u8);
+    assert_true(|validation|::guest_argument_valid(@clean_guest[..]));
+    assert_true(|validation|::CLI_USAGE_ERROR_EXIT == 64u8);
 
     // Negative twins: source run rejects --max-psi-input-bytes and --trusted-artifact (trusted checked first); embedded NUL guest arg rejected.
-    match |cap|::validate_run_flag_combinations(false, false, false, true, true, false) {
-        |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
+    match |validation|::validate_run_flag_combinations(false, false, false, true, true, false) {
+        |validation|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, false, true, false) {
-        |cap|::RunFlagValidation::MaxBytesRequiresSavedPsi -> {},
+    match |validation|::validate_run_flag_combinations(false, false, false, false, true, false) {
+        |validation|::RunFlagValidation::MaxBytesRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
     let nul_guest: [u8; 4] = [97u8, 98u8, 0u8, 99u8];
-    assert_true(!|cap|::guest_argument_valid(@nul_guest[..]));
+    assert_true(!|validation|::guest_argument_valid(@nul_guest[..]));
 }
 
 public machine test_registered_runs_require_source_without_runtime_cases()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap
 {
-    assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
-    assert_true(|cap|::validate_run_flag_combinations(true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
-    assert_true(|cap|::validate_run_flag_combinations(false, true, true, false, false, true) in |cap|::RunFlagValidation::Valid);
+    assert_true(|validation|::validate_run_flag_combinations(false, false, false, false, false, true) in |validation|::RunFlagValidation::Valid);
+    assert_true(|validation|::validate_run_flag_combinations(true, false, false, false, false, true) in |validation|::RunFlagValidation::TestsRequireSource);
+    assert_true(|validation|::validate_run_flag_combinations(false, true, true, false, false, true) in |validation|::RunFlagValidation::Valid);
     // Positive & negative twins for recognized `omega run` flags: stripped flags are rejected.
-    assert_true(|cap|::is_recognized_run_option("--tests"));
-    assert_true(|cap|::is_recognized_run_option("--target"));
-    assert_true(|cap|::is_recognized_run_option("--run-allow"));
-    assert_true(!|cap|::is_recognized_run_option("--keep"));
-    assert_true(!|cap|::is_recognized_run_option("--input"));
-    assert_true(!|cap|::is_recognized_run_option("--inputs"));
-    assert_true(!|cap|::is_recognized_run_option("--outputs"));
+    assert_true(|validation|::is_recognized_run_option("--tests"));
+    assert_true(|validation|::is_recognized_run_option("--target"));
+    assert_true(|validation|::is_recognized_run_option("--run-allow"));
+    assert_true(!|validation|::is_recognized_run_option("--keep"));
+    assert_true(!|validation|::is_recognized_run_option("--input"));
+    assert_true(!|validation|::is_recognized_run_option("--inputs"));
+    assert_true(!|validation|::is_recognized_run_option("--outputs"));
 }
 
 public machine test_unified_options_entrypoints()
@@ -318,8 +318,8 @@ public machine test_unified_options_entrypoints()
     assert_true(|entry|::build_section_diagnostic(|section|::Issue::Nul).length > 0u64);
 
     // compile: batch outcome combination prefers failure over complete.
-    assert_true(|entry|::combine_two_outcomes(|comp|::BatchOutcomeKind::Complete, |comp|::BatchOutcomeKind::Complete) in |comp|::BatchOutcomeKind::Complete);
-    assert_true(|entry|::combine_two_outcomes(|comp|::BatchOutcomeKind::Complete, |comp|::BatchOutcomeKind::Reject) in |comp|::BatchOutcomeKind::Reject);
+    assert_true(|entry|::combine_two_outcomes(|compile|::BatchOutcomeKind::Complete, |compile|::BatchOutcomeKind::Complete) in |compile|::BatchOutcomeKind::Complete);
+    assert_true(|entry|::combine_two_outcomes(|compile|::BatchOutcomeKind::Complete, |compile|::BatchOutcomeKind::Reject) in |compile|::BatchOutcomeKind::Reject);
 
     // subcommands: bytes equality & trimmed non-empty checks.
     assert_true(|entry|::bytes_equal("build", "build"));
@@ -330,8 +330,8 @@ public machine test_unified_options_entrypoints()
     // validation: trusted artifact digest + run flag combination positive and fail-closed.
     assert_true(|entry|::trusted_artifact_digest_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
     assert_true(!|entry|::trusted_artifact_digest_valid("not-a-digest"));
-    assert_true(|entry|::validate_run_flag_combinations(false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
-    assert_true(|entry|::validate_run_flag_combinations(true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
+    assert_true(|entry|::validate_run_flag_combinations(false, false, false, false, false, true) in |validation|::RunFlagValidation::Valid);
+    assert_true(|entry|::validate_run_flag_combinations(true, false, false, false, false, true) in |validation|::RunFlagValidation::TestsRequireSource);
 }
 
 public machine test_selectors_retain_exact_spelling_once_per_flag()
@@ -383,36 +383,36 @@ public machine test_cli_version_line_formatting()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap
 {
-    mutable line_buf: [u8; 96];
-    let linux_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buf[..]);
+    mutable line_buffer: [u8; 96];
+    let linux_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buffer[..]);
     let expected_linux: @[u8] = "omega 0.1.0-dev (unrecorded; linux_x86_64)";
-    match linux_res.ok && linux_res.len == expected_linux.length && linux_res.len <= line_buf.length {
+    match linux_res.ok && linux_res.len == expected_linux.length && linux_res.len <= line_buffer.length {
         false -> assert_true(false),
-        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: linux_res.len }, expected_linux))
+        true -> assert_true(|views|::view_bytes_equal(@line_buffer[..], |views|::FieldSpan { offset: 0, length: linux_res.len }, expected_linux))
     };
 
-    let mac_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_MACOS_ARM64, @mutable line_buf[..]);
+    let mac_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_MACOS_ARM64, @mutable line_buffer[..]);
     let expected_mac: @[u8] = "omega 0.1.0-dev (unrecorded; macos_arm64)";
-    match mac_res.ok && mac_res.len == expected_mac.length && mac_res.len <= line_buf.length {
+    match mac_res.ok && mac_res.len == expected_mac.length && mac_res.len <= line_buffer.length {
         false -> assert_true(false),
-        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: mac_res.len }, expected_mac))
+        true -> assert_true(|views|::view_bytes_equal(@line_buffer[..], |views|::FieldSpan { offset: 0, length: mac_res.len }, expected_mac))
     };
 
-    let win_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_WINDOWS_X64, @mutable line_buf[..]);
+    let win_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_WINDOWS_X64, @mutable line_buffer[..]);
     let expected_win: @[u8] = "omega 0.1.0-dev (unrecorded; windows_x86_64)";
-    match win_res.ok && win_res.len == expected_win.length && win_res.len <= line_buf.length {
+    match win_res.ok && win_res.len == expected_win.length && win_res.len <= line_buffer.length {
         false -> assert_true(false),
-        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: win_res.len }, expected_win))
+        true -> assert_true(|views|::view_bytes_equal(@line_buffer[..], |views|::FieldSpan { offset: 0, length: win_res.len }, expected_win))
     };
 
-    let fallback_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_NONE, @mutable line_buf[..]);
+    let fallback_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_NONE, @mutable line_buffer[..]);
     let expected_fallback: @[u8] = "omega 0.1.0-dev (unrecorded; hosted)";
-    match fallback_res.ok && fallback_res.len == expected_fallback.length && fallback_res.len <= line_buf.length {
+    match fallback_res.ok && fallback_res.len == expected_fallback.length && fallback_res.len <= line_buffer.length {
         false -> assert_true(false),
-        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: fallback_res.len }, expected_fallback))
+        true -> assert_true(|views|::view_bytes_equal(@line_buffer[..], |views|::FieldSpan { offset: 0, length: fallback_res.len }, expected_fallback))
     };
 
-    let tiny_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buf[0u64..12u64]);
+    let tiny_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buffer[0u64..12u64]);
     assert_true(!tiny_res.ok && tiny_res.len == 0u64);
 }
 

@@ -1,9 +1,9 @@
 // BuildValueAdmission, initial BuildPlan field inventory, and normalized Build settings extraction.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/build_value/{build_value,initial,configuration}.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/image/elf_loader.omg as el;
-use {compiler_build_settings}/normalized_settings.omg as ns;
+use {backend_target}/target_profile.omg;
+use {backend_target}/image/elf_loader.omg;
+use {compiler_build_settings}/normalized_settings.omg;
 
 // Configuration decoding status codes (`configuration.rs`).
 public const CONFIG_OK: u8 = 0u8;
@@ -53,7 +53,7 @@ public data IdentifierDecodeResult [copy] {
 
 public data ElfInterpreterDecodeResult [copy] {
     status: u8;
-    selections: |ns|::ElfInterpreterSelections;
+    selections: |normalized_settings|::ElfInterpreterSelections;
 }
 
 // Computes the exact number of fields populated by `initial::initial_value` for an admitted Build vocabulary.
@@ -86,24 +86,53 @@ public machine decode_x86_deployment_claim(
     let outcome: X86ClaimDecodeResult = match {
         has_payload -> X86ClaimDecodeResult {
                 status: CONFIG_ERR_X86_CLAIM_PAYLOAD,
-                claim: |ns|::X86_CLAIM_BASELINE
+                claim: |normalized_settings|::X86_CLAIM_BASELINE
             },
-        |tp|::bytes_eq(variant, "Baseline") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_BASELINE },
-        |tp|::bytes_eq(variant, "AvxFma3") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3 },
-        |tp|::bytes_eq(variant, "Avx512Vnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512_VNNI },
-        |tp|::bytes_eq(variant, "Avx512F") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512F },
-        |tp|::bytes_eq(variant, "AvxVnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_VNNI },
-        |tp|::bytes_eq(variant, "AvxFma3AvxVnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3_AVX_VNNI },
-        |tp|::bytes_eq(variant, "AesNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AES_NI },
-        |tp|::bytes_eq(variant, "ShaNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_SHA_NI },
-        |tp|::bytes_eq(variant, "AesNiShaNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AES_NI_SHA_NI },
-        |tp|::bytes_eq(variant, "CompareExchange16Bytes") -> X86ClaimDecodeResult {
+        |target_profile|::bytes_eq(variant, "Baseline") -> X86ClaimDecodeResult {
                 status: CONFIG_OK,
-                claim: |ns|::X86_CLAIM_COMPARE_EXCHANGE_16_BYTES
+                claim: |normalized_settings|::X86_CLAIM_BASELINE
+            },
+        |target_profile|::bytes_eq(variant, "AvxFma3") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX_FMA3
+            },
+        |target_profile|::bytes_eq(variant, "Avx512Vnni") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX512_VNNI
+            },
+        |target_profile|::bytes_eq(variant, "Avx512F") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX512F
+            },
+        |target_profile|::bytes_eq(variant, "AvxVnni") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX_VNNI
+            },
+        |target_profile|::bytes_eq(variant, "AvxFma3AvxVnni") ->
+            X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AVX_FMA3_AVX_VNNI
+            },
+        |target_profile|::bytes_eq(variant, "AesNi") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AES_NI
+            },
+        |target_profile|::bytes_eq(variant, "ShaNi") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_SHA_NI
+            },
+        |target_profile|::bytes_eq(variant, "AesNiShaNi") -> X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_AES_NI_SHA_NI
+            },
+        |target_profile|::bytes_eq(variant, "CompareExchange16Bytes") ->
+            X86ClaimDecodeResult {
+                status: CONFIG_OK,
+                claim: |normalized_settings|::X86_CLAIM_COMPARE_EXCHANGE_16_BYTES
             },
         _ -> X86ClaimDecodeResult {
                 status: CONFIG_ERR_UNKNOWN_X86_CLAIM,
-                claim: |ns|::X86_CLAIM_BASELINE
+                claim: |normalized_settings|::X86_CLAIM_BASELINE
             }
     };
     outcome
@@ -116,15 +145,15 @@ public machine decode_subsystem(
     value: i64
 ) -> SubsystemDecodeResult {
     let outcome: SubsystemDecodeResult = match {
-        |tp|::bytes_eq(variant, "Console") -> named(has_value, |tp|::INTENT_CONSOLE, 3u16),
-        |tp|::bytes_eq(variant, "Gui") -> named(has_value, |tp|::INTENT_GUI, 2u16),
-        |tp|::bytes_eq(variant, "EfiApplication") -> named(has_value, |tp|::INTENT_NONE, 10u16),
-        !|tp|::bytes_eq(variant, "Unspecified") -> invalid(CONFIG_ERR_UNKNOWN_SUBSYSTEM),
+        |target_profile|::bytes_eq(variant, "Console") -> named(has_value, |target_profile|::INTENT_CONSOLE, 3u16),
+        |target_profile|::bytes_eq(variant, "Gui") -> named(has_value, |target_profile|::INTENT_GUI, 2u16),
+        |target_profile|::bytes_eq(variant, "EfiApplication") -> named(has_value, |target_profile|::INTENT_NONE, 10u16),
+        !|target_profile|::bytes_eq(variant, "Unspecified") -> invalid(CONFIG_ERR_UNKNOWN_SUBSYSTEM),
         !has_value -> invalid(CONFIG_ERR_SUBSYSTEM_MISSING_VALUE),
         value < 0i64 || value > 65535i64 -> invalid(CONFIG_ERR_SUBSYSTEM_RANGE),
         _ -> SubsystemDecodeResult {
                 status: CONFIG_OK,
-                application_intent: |tp|::INTENT_NONE,
+                application_intent: |target_profile|::INTENT_NONE,
                 subsystem: value as u16
             }
     };
@@ -150,7 +179,7 @@ public machine decode_subsystem(
     ) -> SubsystemDecodeResult {
         SubsystemDecodeResult {
             status: status,
-            application_intent: |tp|::INTENT_NONE,
+            application_intent: |target_profile|::INTENT_NONE,
             subsystem: 0u16
         }
     }
@@ -164,7 +193,7 @@ public machine decode_application_identifier(
     let outcome: IdentifierDecodeResult = match !present || bytes.length == 0u64 {
         true -> IdentifierDecodeResult { status: CONFIG_OK, has_identifier: false, len: 0u64 },
         _ -> {
-            match |tp|::validate_application_identifier(bytes) == |tp|::APP_ID_OK {
+            match |target_profile|::validate_application_identifier(bytes) == |target_profile|::APP_ID_OK {
                 true -> IdentifierDecodeResult { status: CONFIG_OK, has_identifier: true, len: bytes.length },
                 _ -> IdentifierDecodeResult {
                         status: CONFIG_ERR_INVALID_IDENTIFIER,
@@ -199,7 +228,7 @@ public machine decode_proof_work_limit(
     let outcome: ProofWorkDecodeResult = match !present {
         true -> ProofWorkDecodeResult {
                 status: CONFIG_OK,
-                index_expansion_terms: |ns|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                index_expansion_terms: |normalized_settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
             },
         _ -> {
             match value == 0 {
@@ -220,30 +249,30 @@ public machine decode_elf_interpreters(
     linux_arm64_path: @[u8],
     linux_x64_path: @[u8]
 ) -> ElfInterpreterDecodeResult {
-    let empty: |ns|::ElfInterpreterSelections = |ns|::elf_selections_empty();
-    let step1: ElfInterpreterDecodeResult = apply_one(empty, |tp|::PROFILE_LINUX_ARM64, linux_arm64_path);
+    let empty: |normalized_settings|::ElfInterpreterSelections = |normalized_settings|::elf_selections_empty();
+    let step1: ElfInterpreterDecodeResult = apply_one(empty, |target_profile|::PROFILE_LINUX_ARM64, linux_arm64_path);
     transition step1.status != CONFIG_OK {
         true -> step1,
-        _ -> apply_one(step1.selections, |tp|::PROFILE_LINUX_X64, linux_x64_path)
+        _ -> apply_one(step1.selections, |target_profile|::PROFILE_LINUX_X64, linux_x64_path)
     }
 
     machine apply_one(
-        selections: |ns|::ElfInterpreterSelections,
+        selections: |normalized_settings|::ElfInterpreterSelections,
         target: u8,
         bytes: @[u8]
     ) -> ElfInterpreterDecodeResult {
         let outcome: ElfInterpreterDecodeResult = match bytes.length == 0u64 {
             true -> ElfInterpreterDecodeResult { status: CONFIG_OK, selections: selections },
             _ -> {
-                let plan: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(bytes, target);
-                match plan.error == |el|::ELF_LOADER_OK {
+                let plan: |elf_loader|::NormalizedElfInterpreterPlan = |elf_loader|::normalize_elf_interpreter_plan(bytes, target);
+                match plan.error == |elf_loader|::ELF_LOADER_OK {
                     true -> ElfInterpreterDecodeResult {
                             status: CONFIG_OK,
-                            selections: |ns|::elf_selections_set_explicit(selections, plan)
+                            selections: |normalized_settings|::elf_selections_set_explicit(selections, plan)
                         },
                     _ -> ElfInterpreterDecodeResult {
                             status: CONFIG_ERR_INVALID_ELF_INTERPRETER,
-                            selections: |ns|::elf_selections_empty()
+                            selections: |normalized_settings|::elf_selections_empty()
                         }
                 }
             }
@@ -309,11 +338,11 @@ machine empty_build_value_admission(
 machine span_in_bounds(
     start: u64,
     length: u64,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    transition start <= pool_len {
+    transition start <= pool_length {
         false -> false,
-        true -> length <= pool_len - start
+        true -> length <= pool_length - start
     }
 }
 
@@ -329,7 +358,7 @@ machine span_eq_bytes(
             let tail: @[u8] = @pool[start..pool.length];
             match byte_length <= tail.length {
                 false -> false,
-                true -> |tp|::bytes_eq(@tail[0u64..byte_length], expected)
+                true -> |target_profile|::bytes_eq(@tail[0u64..byte_length], expected)
             }
         }
     };
@@ -338,7 +367,7 @@ machine span_eq_bytes(
 
 machine validate_field_spans_loop(
     fields: @[BuildActivationFieldSummary],
-    pool_len: u64,
+    pool_length: u64,
     index: u64
 ) -> bool8
     requires index <= fields.length
@@ -348,11 +377,11 @@ machine validate_field_spans_loop(
         false -> true,
         true -> {
             let field: BuildActivationFieldSummary = fields[index];
-            let name_ok: bool8 = span_in_bounds(field.name_start, field.name_len, pool_len);
-            let type_ok: bool8 = !field.has_exact_toolchain_type || span_in_bounds(field.exact_type_start, field.exact_type_len, pool_len);
+            let name_ok: bool8 = span_in_bounds(field.name_start, field.name_len, pool_length);
+            let type_ok: bool8 = !field.has_exact_toolchain_type || span_in_bounds(field.exact_type_start, field.exact_type_len, pool_length);
             match name_ok && type_ok {
                 false -> false,
-                true -> validate_field_spans_loop(fields, pool_len, index + 1u64)
+                true -> validate_field_spans_loop(fields, pool_length, index + 1u64)
             }
         }
     };
@@ -361,7 +390,7 @@ machine validate_field_spans_loop(
 
 machine validate_facet_spans_loop(
     facets: @[BuildActivationTextSpan],
-    pool_len: u64,
+    pool_length: u64,
     index: u64
 ) -> bool8
     requires index <= facets.length
@@ -371,9 +400,9 @@ machine validate_facet_spans_loop(
         false -> true,
         true -> {
             let span: BuildActivationTextSpan = facets[index];
-            match span_in_bounds(span.start, span.len, pool_len) {
+            match span_in_bounds(span.start, span.len, pool_length) {
                 false -> false,
-                true -> validate_facet_spans_loop(facets, pool_len, index + 1u64)
+                true -> validate_facet_spans_loop(facets, pool_length, index + 1u64)
             }
         }
     };
@@ -471,34 +500,58 @@ public machine admit_toolchain_build_activation_from_summary(
                     match summary.build_plan_count > 1u64 {
                         true -> ACTIVATION_ERR_MULTIPLE_BUILD_PLANS,
                         false -> {
-                            let s1: u8 = require_activation_field(fields, name_pool, "x86_deployment_features", "X86DeploymentFeatures", false);
-                            match s1 != ACTIVATION_ADMIT_OK {
-                                true -> s1,
+                            let require_activation_field_status: u8 = require_activation_field(
+                                fields,
+                                name_pool,
+                                "x86_deployment_features",
+                                "X86DeploymentFeatures",
+                                false
+                            );
+                            match require_activation_field_status != ACTIVATION_ADMIT_OK {
+                                true -> require_activation_field_status,
                                 false -> {
-                                    let s2: u8 = require_activation_field(fields, name_pool, "optimizations", "Optimizations", false);
-                                    match s2 != ACTIVATION_ADMIT_OK {
-                                        true -> s2,
+                                    let require_activation_field_status_2: u8 = require_activation_field(
+                                        fields,
+                                        name_pool,
+                                        "optimizations",
+                                        "Optimizations",
+                                        false
+                                    );
+                                    match require_activation_field_status_2 != ACTIVATION_ADMIT_OK {
+                                        true -> require_activation_field_status_2,
                                         false -> {
                                             match summary.storage_lifetime_count != 1u64 {
                                                 true -> ACTIVATION_ERR_STORAGE_LIFETIME_COUNT,
                                                 false -> {
-                                                    let s3: u8 = require_activation_field(fields, name_pool, "product", "BuildProduct", true);
-                                                    match s3 != ACTIVATION_ADMIT_OK {
-                                                        true -> s3,
+                                                    let require_activation_field_status_3: u8 = require_activation_field(
+                                                        fields,
+                                                        name_pool,
+                                                        "product",
+                                                        "BuildProduct",
+                                                        true
+                                                    );
+                                                    match require_activation_field_status_3 != ACTIVATION_ADMIT_OK {
+                                                        true -> require_activation_field_status_3,
                                                         false -> {
-                                                            let s4: u8 = require_activation_field(fields, name_pool, "package_root", "BuildPackageRoot", false);
-                                                            match s4 != ACTIVATION_ADMIT_OK {
-                                                                true -> s4,
+                                                            let require_activation_field_status_4: u8 = require_activation_field(
+                                                                fields,
+                                                                name_pool,
+                                                                "package_root",
+                                                                "BuildPackageRoot",
+                                                                false
+                                                            );
+                                                            match require_activation_field_status_4 != ACTIVATION_ADMIT_OK {
+                                                                true -> require_activation_field_status_4,
                                                                 false -> {
-                                                                    let s5: u8 = require_activation_field(
+                                                                    let require_activation_field_status_5: u8 = require_activation_field(
                                                                         fields,
                                                                         name_pool,
                                                                         "directories",
                                                                         "BuildDirectories",
                                                                         false
                                                                     );
-                                                                    match s5 != ACTIVATION_ADMIT_OK {
-                                                                        true -> s5,
+                                                                    match require_activation_field_status_5 != ACTIVATION_ADMIT_OK {
+                                                                        true -> require_activation_field_status_5,
                                                                         false -> {
                                                                             match summary.seal_field_count != 1u64 {
                                                                                 true -> ACTIVATION_ERR_SEAL_FIELD_COUNT,

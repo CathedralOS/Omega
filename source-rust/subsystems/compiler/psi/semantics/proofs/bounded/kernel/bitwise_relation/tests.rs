@@ -7,8 +7,11 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarType, ValueId,
 };
 
-fn variable(ty: IntegerType, index: u64) -> ScalarTerm {
-    ScalarTerm::value(ValueId::new(index).unwrap(), ScalarType::Integer(ty))
+fn variable(value_type: IntegerType, index: u64) -> ScalarTerm {
+    ScalarTerm::value(
+        ValueId::new(index).unwrap(),
+        ScalarType::Integer(value_type),
+    )
 }
 
 #[test]
@@ -19,25 +22,25 @@ fn bitwise_decision_agrees_with_every_three_bit_pair() {
 }
 
 fn check_three_bit_relations(sign: IntegerSign) {
-    let ty = IntegerType::new(sign, 3).unwrap();
+    let integer_type = IntegerType::new(sign, 3).unwrap();
     let literal = |bits: i128| {
         let value = if sign == IntegerSign::Signed && bits >= 4 {
             bits - 8
         } else {
             bits
         };
-        ScalarTerm::integer(ty, IntegerValue::for_sign(sign, value).unwrap()).unwrap()
+        ScalarTerm::integer(integer_type, IntegerValue::for_sign(sign, value).unwrap()).unwrap()
     };
     let context = PropositionContext::from_value_types(
-        (1..=2).map(|n| (ValueId::new(n).unwrap(), ScalarType::Integer(ty))),
+        (1..=2).map(|n| (ValueId::new(n).unwrap(), ScalarType::Integer(integer_type))),
     )
     .unwrap();
     let expressions = |x: ScalarTerm, y: ScalarTerm| {
         let lit = literal;
-        let and = |a, b| ScalarTerm::integer_bitwise_and(ty, a, b).unwrap();
-        let or = |a, b| ScalarTerm::integer_bitwise_or(ty, a, b).unwrap();
-        let xor = |a, b| ScalarTerm::integer_bitwise_xor(ty, a, b).unwrap();
-        let not = |a| ScalarTerm::integer_bitwise_not(ty, a).unwrap();
+        let and = |a, b| ScalarTerm::integer_bitwise_and(integer_type, a, b).unwrap();
+        let or = |a, b| ScalarTerm::integer_bitwise_or(integer_type, a, b).unwrap();
+        let xor = |a, b| ScalarTerm::integer_bitwise_xor(integer_type, a, b).unwrap();
+        let not = |a| ScalarTerm::integer_bitwise_not(integer_type, a).unwrap();
         vec![
             x.clone(),
             y.clone(),
@@ -58,12 +61,12 @@ fn check_three_bit_relations(sign: IntegerSign) {
             or(and(x.clone(), lit(5)), and(x, lit(2))),
         ]
     };
-    let symbolic = expressions(variable(ty, 1), variable(ty, 2));
+    let symbolic = expressions(variable(integer_type, 1), variable(integer_type, 2));
     let mut truth = vec![Vec::new(); symbolic.len()];
     for x in 0..8 {
         for y in 0..8 {
-            for (column, expr) in truth.iter_mut().zip(expressions(literal(x), literal(y))) {
-                column.push(expr.integer_value().unwrap());
+            for (column, expression) in truth.iter_mut().zip(expressions(literal(x), literal(y))) {
+                column.push(expression.integer_value().unwrap());
             }
         }
     }
@@ -105,20 +108,20 @@ fn saved_bitwise_decision_preserves_atom_identity_and_word_type() {
         (IntegerSign::Signed, 8),
         (IntegerSign::Unsigned, 128),
     ] {
-        let ty = IntegerType::new(sign, bits).unwrap();
-        let x = variable(ty, 1);
-        let y = variable(ty, 2);
+        let integer_type = IntegerType::new(sign, bits).unwrap();
+        let x = variable(integer_type, 1);
+        let y = variable(integer_type, 2);
         let context = PropositionContext::from_value_types([
-            (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
-            (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
+            (ValueId::new(1).unwrap(), ScalarType::Integer(integer_type)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(integer_type)),
         ])
         .unwrap();
         // A wrapping sum is one arbitrary atom, shared only by identical occurrences.
-        let sum = ScalarTerm::wrapping_integer_add(ty, x.clone(), y.clone()).unwrap();
+        let sum = ScalarTerm::wrapping_integer_add(integer_type, x.clone(), y.clone()).unwrap();
         let make = |a, b| {
             Proposition::Equal(
-                ScalarTerm::integer_bitwise_xor(ty, a, b).unwrap(),
-                ScalarTerm::integer(ty, ty.zero()).unwrap(),
+                ScalarTerm::integer_bitwise_xor(integer_type, a, b).unwrap(),
+                ScalarTerm::integer(integer_type, integer_type.zero()).unwrap(),
             )
         };
         let good = make(sum.clone(), sum.clone());
@@ -128,10 +131,10 @@ fn saved_bitwise_decision_preserves_atom_identity_and_word_type() {
         };
         verify_and_assert_forged(&context, &good, &[], &[], &proof(&good));
         let subjects = [
-            (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
-            (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
+            (ValueId::new(1).unwrap(), ScalarType::Integer(integer_type)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(integer_type)),
         ];
-        let masked = ScalarTerm::integer_bitwise_and(ty, x.clone(), y.clone()).unwrap();
+        let masked = ScalarTerm::integer_bitwise_and(integer_type, x.clone(), y.clone()).unwrap();
         let bound = Proposition::LessOrEqual(masked, x.clone());
         let mut goals = vec![good];
         if sign == IntegerSign::Unsigned {
@@ -173,11 +176,11 @@ fn saved_bitwise_decision_preserves_atom_identity_and_word_type() {
         .unwrap();
         let malformed = Proposition::Equal(
             ScalarTerm::IntegerBitwiseXor {
-                scalar_type: ty,
+                scalar_type: integer_type,
                 left: Box::new(y),
                 right: Box::new(variable(other, 1)),
             },
-            ScalarTerm::integer(ty, ty.zero()).unwrap(),
+            ScalarTerm::integer(integer_type, integer_type.zero()).unwrap(),
         );
         assert!(
             decide_primitive(
@@ -235,13 +238,14 @@ fn complement_is_minus_one_minus_the_operand_at_its_own_width() {
 
 #[test]
 fn expensive_bitwise_tables_establish_nothing() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let mut word = variable(ty, 1);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let mut word = variable(integer_type, 1);
     for n in 2..=20 {
-        word = ScalarTerm::integer_bitwise_xor(ty, word, variable(ty, n)).unwrap();
+        word =
+            ScalarTerm::integer_bitwise_xor(integer_type, word, variable(integer_type, n)).unwrap();
     }
     assert_eq!(
-        establishes(&Proposition::Equal(word, variable(ty, 1))),
+        establishes(&Proposition::Equal(word, variable(integer_type, 1))),
         Err(ResourceLimitExceeded)
     );
 }

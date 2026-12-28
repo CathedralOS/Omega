@@ -768,7 +768,7 @@ fn literal_fold_admits_rewritten_rejects_baseline_flag_clobber() {
         environment.constraints(),
     )
     .unwrap();
-    let materialize_decl = catalog
+    let materialize_declaration = catalog
         .catalog()
         .declarations
         .iter()
@@ -777,12 +777,12 @@ fn literal_fold_admits_rewritten_rejects_baseline_flag_clobber() {
 
     // Positive: x86_64 MaterializeI64 is admitted because its baseline alternative is
     // flag-transparent and only the OptimizationSelected xor-zero alternative clobbers flags.
-    assert!(PairMachineEffects::ISOLATED.admits_rewritten(materialize_decl));
+    assert!(PairMachineEffects::ISOLATED.admits_rewritten(materialize_declaration));
 
     // Negative: if a baseline (non-OptimizationSelected) alternative clobbers a unit,
     // admits_rewritten must fail closed.
-    let mut bad_decl = materialize_decl.clone();
-    let mut alternatives: Vec<_> = bad_decl.alternatives.iter().cloned().collect();
+    let mut bad_declaration = materialize_declaration.clone();
+    let mut alternatives: Vec<_> = bad_declaration.alternatives.iter().cloned().collect();
     let baseline = alternatives
         .iter_mut()
         .find(|alt| {
@@ -796,8 +796,8 @@ fn literal_fold_admits_rewritten_rejects_baseline_flag_clobber() {
         .encoded
         .implicit_unit_clobbers
         .push(RegisterUnitId(0));
-    bad_decl.alternatives = alternatives.into();
-    assert!(!PairMachineEffects::ISOLATED.admits_rewritten(&bad_decl));
+    bad_declaration.alternatives = alternatives.into();
+    assert!(!PairMachineEffects::ISOLATED.admits_rewritten(&bad_declaration));
 }
 
 fn scalar_materialize_value(bits: u64, scalar: ScalarType) -> Option<IntegerValue> {

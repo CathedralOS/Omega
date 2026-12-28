@@ -1,19 +1,19 @@
 use {home_assignment}/tests/solver_inputs.omg as inputs;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {native_entry_planning}/imports.omg as imp;
+use {system}/virtual_memory/virtual_memory.omg;
+use {native_entry_planning}/imports.omg;
 use {physical_recipes}/frame_and_imports.omg as physical;
-use {wire}/codec_bytes.omg as cb;
-use instruction_roster.omg as ir;
-use invariants.omg as inv;
-use physical_facts.omg as pf;
-use physical_stack_demand.omg as psd;
-use allocate_bound_frame.omg as abf;
+use {wire}/codec_bytes.omg;
+use instruction_roster.omg;
+use invariants.omg;
+use physical_facts.omg;
+use physical_stack_demand.omg;
+use allocate_bound_frame.omg;
 use {allocate_native_pipeline}/allocate_pipeline.omg as s3_pipe;
 use {home_assignment}/home_assignment.omg as s3_ha_entry;
 use {runtime_spill_uses}/runtime_spill_uses.omg as s3_rsu_entry;
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use {bound_framed_machine}/entries.omg as bfm_ent;
-use {bound_framed_machine}/bound_framed_machine.omg as bfm;
+use {bound_framed_machine}/bound_framed_machine.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native03_call_plans}/descriptor_input.omg as s3_cp;
@@ -47,26 +47,26 @@ use {runtime_spill_uses}/uses/victim_uses.omg as s3_rsu_vu;
 
 public trait AllocateRegistersTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data AllocateRegistersTestFn = machine() reaches |vm|::OsPageMemory crashes? Trap;
+public data AllocateRegistersTestFn = machine() reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine run_allocate_registers_test<const Test: AllocateRegistersTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     Test();
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -75,7 +75,7 @@ machine require_ok(
     }
 
     machine fail()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         crash Trap;
@@ -84,131 +84,131 @@ machine require_ok(
 
 public machine test_register_home_and_spill_invariants()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // View masks: view 0 = bit 0 (x0), view 1 = bit 0 (w0, aliases x0!), view 2 = bit 1 (x1).
     let masks: [u64; 3] = [1u64, 1u64, 2u64];
-    let ranges: [|inv|::LiveRangeRow; 2] = [
-        |inv|::LiveRangeRow { vreg: 0u32, is_live: true },
-        |inv|::LiveRangeRow { vreg: 1u32, is_live: true }
+    let ranges: [|invariants|::LiveRangeRow; 2] = [
+        |invariants|::LiveRangeRow { vreg: 0u32, is_live: true },
+        |invariants|::LiveRangeRow { vreg: 1u32, is_live: true }
     ];
-    let edges: [|inv|::InterferenceEdge; 1] = [|inv|::InterferenceEdge { lower: 0u32, higher: 1u32 }];
-    mutable assigned_buf: [|inv|::AssignedSlot; 4];
+    let edges: [|invariants|::InterferenceEdge; 1] = [|invariants|::InterferenceEdge { lower: 0u32, higher: 1u32 }];
+    mutable assigned_buffer: [|invariants|::AssignedSlot; 4];
 
     // Disjoint physical views pass.
-    let homes_ok: [|inv|::HomeAssignmentRow; 2] = [
-        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
-        |inv|::HomeAssignmentRow { vreg: 1u32, view_id: 2u32 }
+    let homes_ok: [|invariants|::HomeAssignmentRow; 2] = [
+        |invariants|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
+        |invariants|::HomeAssignmentRow { vreg: 1u32, view_id: 2u32 }
     ];
-    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_ok[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_OK);
+    require_ok(|invariants|::verify_function_register_homes(2u64, @masks[..], @homes_ok[..], @ranges[..], @edges[..], @mutable assigned_buffer[..]).error == |invariants|::INV_OK);
 
     // Distinct view IDs sharing a physical unit (x0 vs w0) fail with INV_ERR_OVERLAPPING_REG.
-    let homes_alias: [|inv|::HomeAssignmentRow; 2] = [
-        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
-        |inv|::HomeAssignmentRow { vreg: 1u32, view_id: 1u32 }
+    let homes_alias: [|invariants|::HomeAssignmentRow; 2] = [
+        |invariants|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
+        |invariants|::HomeAssignmentRow { vreg: 1u32, view_id: 1u32 }
     ];
-    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_alias[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_ERR_OVERLAPPING_REG);
+    require_ok(|invariants|::verify_function_register_homes(2u64, @masks[..], @homes_alias[..], @ranges[..], @edges[..], @mutable assigned_buffer[..]).error == |invariants|::INV_ERR_OVERLAPPING_REG);
 
     // Missing live vreg home fails with INV_ERR_MISSING_HOME.
-    let homes_missing: [|inv|::HomeAssignmentRow; 1] = [|inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 }];
-    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_missing[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_ERR_MISSING_HOME);
+    let homes_missing: [|invariants|::HomeAssignmentRow; 1] = [|invariants|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 }];
+    require_ok(|invariants|::verify_function_register_homes(2u64, @masks[..], @homes_missing[..], @ranges[..], @edges[..], @mutable assigned_buffer[..]).error == |invariants|::INV_ERR_MISSING_HOME);
 
     // Duplicate home fails with INV_ERR_DUPLICATE_HOME.
-    let homes_dup: [|inv|::HomeAssignmentRow; 2] = [
-        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
-        |inv|::HomeAssignmentRow { vreg: 0u32, view_id: 2u32 }
+    let homes_dup: [|invariants|::HomeAssignmentRow; 2] = [
+        |invariants|::HomeAssignmentRow { vreg: 0u32, view_id: 0u32 },
+        |invariants|::HomeAssignmentRow { vreg: 0u32, view_id: 2u32 }
     ];
-    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_dup[..], @ranges[..], @edges[..], @mutable assigned_buf[..]).error == |inv|::INV_ERR_DUPLICATE_HOME);
+    require_ok(|invariants|::verify_function_register_homes(2u64, @masks[..], @homes_dup[..], @ranges[..], @edges[..], @mutable assigned_buffer[..]).error == |invariants|::INV_ERR_DUPLICATE_HOME);
 
     // Spill-slot disjointness.
-    mutable slot_buf: [|inv|::SpillSlotCell; 4];
-    let spills_ok: [|inv|::SpillSlotAssignment; 2] = [
-        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
-        |inv|::SpillSlotAssignment { vreg: 1u32, slot_id: 20u64 }
+    mutable slot_buffer: [|invariants|::SpillSlotCell; 4];
+    let spills_ok: [|invariants|::SpillSlotAssignment; 2] = [
+        |invariants|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |invariants|::SpillSlotAssignment { vreg: 1u32, slot_id: 20u64 }
     ];
-    let spills_bad: [|inv|::SpillSlotAssignment; 2] = [
-        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
-        |inv|::SpillSlotAssignment { vreg: 1u32, slot_id: 10u64 }
+    let spills_bad: [|invariants|::SpillSlotAssignment; 2] = [
+        |invariants|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |invariants|::SpillSlotAssignment { vreg: 1u32, slot_id: 10u64 }
     ];
-    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_ok[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_OK);
-    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_bad[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_OVERLAPPING_SPILL);
+    require_ok(|invariants|::verify_spill_slot_disjointness(2u64, @spills_ok[..], @edges[..], @mutable slot_buffer[..]).error == |invariants|::INV_OK);
+    require_ok(|invariants|::verify_spill_slot_disjointness(2u64, @spills_bad[..], @edges[..], @mutable slot_buffer[..]).error == |invariants|::INV_ERR_OVERLAPPING_SPILL);
 
     // Out-of-range spill vreg, duplicate spill vreg, and out-of-range interference edge must fail closed.
-    let spills_oob: [|inv|::SpillSlotAssignment; 2] = [
-        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
-        |inv|::SpillSlotAssignment { vreg: 3u32, slot_id: 10u64 }
+    let spills_oob: [|invariants|::SpillSlotAssignment; 2] = [
+        |invariants|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |invariants|::SpillSlotAssignment { vreg: 3u32, slot_id: 10u64 }
     ];
-    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_oob[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_CAPACITY);
+    require_ok(|invariants|::verify_spill_slot_disjointness(2u64, @spills_oob[..], @edges[..], @mutable slot_buffer[..]).error == |invariants|::INV_ERR_CAPACITY);
 
-    let spills_dup: [|inv|::SpillSlotAssignment; 2] = [
-        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
-        |inv|::SpillSlotAssignment { vreg: 0u32, slot_id: 20u64 }
+    let spills_dup: [|invariants|::SpillSlotAssignment; 2] = [
+        |invariants|::SpillSlotAssignment { vreg: 0u32, slot_id: 10u64 },
+        |invariants|::SpillSlotAssignment { vreg: 0u32, slot_id: 20u64 }
     ];
-    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_dup[..], @edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_DUPLICATE_HOME);
+    require_ok(|invariants|::verify_spill_slot_disjointness(2u64, @spills_dup[..], @edges[..], @mutable slot_buffer[..]).error == |invariants|::INV_ERR_DUPLICATE_HOME);
 
-    let edges_oob: [|inv|::InterferenceEdge; 1] = [|inv|::InterferenceEdge { lower: 0u32, higher: 3u32 }];
-    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_ok[..], @edges_oob[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_CAPACITY);
+    let edges_oob: [|invariants|::InterferenceEdge; 1] = [|invariants|::InterferenceEdge { lower: 0u32, higher: 3u32 }];
+    require_ok(|invariants|::verify_spill_slot_disjointness(2u64, @spills_ok[..], @edges_oob[..], @mutable slot_buffer[..]).error == |invariants|::INV_ERR_CAPACITY);
     // OOB interference edge in register-home verification and duplicate spill slots with 0 edges must fail closed.
-    require_ok(|inv|::verify_function_register_homes(2u64, @masks[..], @homes_ok[..], @ranges[..], @edges_oob[..], @mutable assigned_buf[..]).error == |inv|::INV_ERR_CAPACITY);
-    let empty_edges: [|inv|::InterferenceEdge; 0] = [];
-    require_ok(|inv|::verify_spill_slot_disjointness(2u64, @spills_dup[..], @empty_edges[..], @mutable slot_buf[..]).error == |inv|::INV_ERR_DUPLICATE_HOME);
+    require_ok(|invariants|::verify_function_register_homes(2u64, @masks[..], @homes_ok[..], @ranges[..], @edges_oob[..], @mutable assigned_buffer[..]).error == |invariants|::INV_ERR_CAPACITY);
+    let empty_edges: [|invariants|::InterferenceEdge; 0] = [];
+    require_ok(|invariants|::verify_spill_slot_disjointness(2u64, @spills_dup[..], @empty_edges[..], @mutable slot_buffer[..]).error == |invariants|::INV_ERR_DUPLICATE_HOME);
 }
 
 public machine test_frame_layout_and_physical_facts()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable sort_buf: [|inv|::FrameSlotInterval; 8];
+    mutable sort_buffer: [|invariants|::FrameSlotInterval; 8];
 
     // Sorted disjoint layout passes via O(S) fast path.
-    let sorted_ok: [|inv|::FrameSlotInterval; 3] = [
-        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 },
-        |inv|::FrameSlotInterval { slot_id: 2u64, offset: 8u64, size: 0u64 },
-        |inv|::FrameSlotInterval { slot_id: 3u64, offset: 8u64, size: 16u64 }
+    let sorted_ok: [|invariants|::FrameSlotInterval; 3] = [
+        |invariants|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 },
+        |invariants|::FrameSlotInterval { slot_id: 2u64, offset: 8u64, size: 0u64 },
+        |invariants|::FrameSlotInterval { slot_id: 3u64, offset: 8u64, size: 16u64 }
     ];
-    require_ok(|inv|::verify_frame_layout_disjointness(32u64, @sorted_ok[..], @mutable sort_buf[..]).error == |inv|::INV_OK);
+    require_ok(|invariants|::verify_frame_layout_disjointness(32u64, @sorted_ok[..], @mutable sort_buffer[..]).error == |invariants|::INV_OK);
 
     // Unsorted overlapping layout caught after fallback sort.
-    let unsorted_ov: [|inv|::FrameSlotInterval; 2] = [
-        |inv|::FrameSlotInterval { slot_id: 2u64, offset: 4u64, size: 8u64 },
-        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 }
+    let unsorted_ov: [|invariants|::FrameSlotInterval; 2] = [
+        |invariants|::FrameSlotInterval { slot_id: 2u64, offset: 4u64, size: 8u64 },
+        |invariants|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 }
     ];
-    require_ok(|inv|::verify_frame_layout_disjointness(32u64, @unsorted_ov[..], @mutable sort_buf[..]).error == |inv|::INV_ERR_OVERLAPPING_FRAME);
+    require_ok(|invariants|::verify_frame_layout_disjointness(32u64, @unsorted_ov[..], @mutable sort_buffer[..]).error == |invariants|::INV_ERR_OVERLAPPING_FRAME);
 
     // Out-of-bounds error takes precedence over an earlier overlap.
-    let ov_then_oob: [|inv|::FrameSlotInterval; 3] = [
-        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 },
-        |inv|::FrameSlotInterval { slot_id: 2u64, offset: 4u64, size: 8u64 },
-        |inv|::FrameSlotInterval { slot_id: 3u64, offset: 24u64, size: 16u64 }
+    let ov_then_oob: [|invariants|::FrameSlotInterval; 3] = [
+        |invariants|::FrameSlotInterval { slot_id: 1u64, offset: 0u64, size: 8u64 },
+        |invariants|::FrameSlotInterval { slot_id: 2u64, offset: 4u64, size: 8u64 },
+        |invariants|::FrameSlotInterval { slot_id: 3u64, offset: 24u64, size: 16u64 }
     ];
-    require_ok(|inv|::verify_frame_layout_disjointness(32u64, @ov_then_oob[..], @mutable sort_buf[..]).error == |inv|::INV_ERR_SLOT_OUT_OF_BOUNDS);
+    require_ok(|invariants|::verify_frame_layout_disjointness(32u64, @ov_then_oob[..], @mutable sort_buffer[..]).error == |invariants|::INV_ERR_SLOT_OUT_OF_BOUNDS);
 
     // Overflowing offset + size must fail as out-of-bounds even when frame_size == u64::MAX.
-    let slot_overflow: [|inv|::FrameSlotInterval; 1] = [|inv|::FrameSlotInterval { slot_id: 9u64, offset: 18446744073709551611u64, size: 16u64 }];
-    require_ok(|inv|::verify_frame_layout_disjointness(18446744073709551615u64, @slot_overflow[..], @mutable sort_buf[..]).error == |inv|::INV_ERR_SLOT_OUT_OF_BOUNDS);
+    let slot_overflow: [|invariants|::FrameSlotInterval; 1] = [|invariants|::FrameSlotInterval { slot_id: 9u64, offset: 18446744073709551611u64, size: 16u64 }];
+    require_ok(|invariants|::verify_frame_layout_disjointness(18446744073709551615u64, @slot_overflow[..], @mutable sort_buffer[..]).error == |invariants|::INV_ERR_SLOT_OUT_OF_BOUNDS);
 
     // Temporary stack bounds, port write provenance, and hardware entry checks.
-    let t_insts: [|pf|::TempStackInstRow; 3] = [
-        |pf|::TempStackInstRow { is_temp_bytes: false, byte_count: 64u32 },
-        |pf|::TempStackInstRow { is_temp_bytes: true, byte_count: 16u32 },
-        |pf|::TempStackInstRow { is_temp_bytes: true, byte_count: 24u32 }
+    let t_insts: [|physical_facts|::TempStackInstRow; 3] = [
+        |physical_facts|::TempStackInstRow { is_temp_bytes: false, byte_count: 64u32 },
+        |physical_facts|::TempStackInstRow { is_temp_bytes: true, byte_count: 16u32 },
+        |physical_facts|::TempStackInstRow { is_temp_bytes: true, byte_count: 24u32 }
     ];
-    require_ok(|pf|::function_temporary_stack_bound(@t_insts[..]) == 24u32);
+    require_ok(|physical_facts|::function_temporary_stack_bound(@t_insts[..]) == 24u32);
 
-    let pw_ok: [|pf|::PortWriteCandidateRow; 2] = [
-        |pf|::PortWriteCandidateRow { is_port_write: false, provenance_op_count: 0u32 },
-        |pf|::PortWriteCandidateRow { is_port_write: true, provenance_op_count: 1u32 }
+    let pw_ok: [|physical_facts|::PortWriteCandidateRow; 2] = [
+        |physical_facts|::PortWriteCandidateRow { is_port_write: false, provenance_op_count: 0u32 },
+        |physical_facts|::PortWriteCandidateRow { is_port_write: true, provenance_op_count: 1u32 }
     ];
-    let pw_bad: [|pf|::PortWriteCandidateRow; 1] = [|pf|::PortWriteCandidateRow { is_port_write: true, provenance_op_count: 2u32 }];
-    require_ok(|pf|::validate_port_write_provenance(@pw_ok[..]));
-    require_ok(!|pf|::validate_port_write_provenance(@pw_bad[..]));
+    let pw_bad: [|physical_facts|::PortWriteCandidateRow; 1] = [|physical_facts|::PortWriteCandidateRow { is_port_write: true, provenance_op_count: 2u32 }];
+    require_ok(|physical_facts|::validate_port_write_provenance(@pw_ok[..]));
+    require_ok(!|physical_facts|::validate_port_write_provenance(@pw_bad[..]));
 
-    require_ok(|pf|::is_zero_extended_u32_literal(false, 4294967295u64));
-    require_ok(!|pf|::is_zero_extended_u32_literal(true, 18446744073709551615u64));
+    require_ok(|physical_facts|::is_zero_extended_u32_literal(false, 4294967295u64));
+    require_ok(!|physical_facts|::is_zero_extended_u32_literal(true, 18446744073709551615u64));
 
-    let hw_ok_in: |pf|::HardwareEntryCheckInput = |pf|::HardwareEntryCheckInput {
+    let hw_ok_in: |physical_facts|::HardwareEntryCheckInput = |physical_facts|::HardwareEntryCheckInput {
         is_x86_64: true,
         layout_frame_bytes: 0u64,
         layout_red_zone_bytes: 0u64,
@@ -220,36 +220,42 @@ public machine test_frame_layout_and_physical_facts()
         recipe_slot_count: 0u64,
         recipe_probe_touches: 0u64
     };
-    let eff_ok: [u8; 2] = [|pf|::CTRL_OTHER, |pf|::CTRL_PRIVILEGED_STOP];
-    let eff_ret: [u8; 2] = [|pf|::CTRL_PRIVILEGED_STOP, |pf|::CTRL_RETURN];
-    let eff_none: [u8; 1] = [|pf|::CTRL_OTHER];
-    let eff_unknown: [u8; 2] = [|pf|::CTRL_PRIVILEGED_STOP, 99u8];
-    require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_ok[..]) == |pf|::HW_ENTRY_OK);
-    require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_ret[..]) == |pf|::HW_ENTRY_ERR_ORDINARY_RETURN);
-    require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_none[..]) == |pf|::HW_ENTRY_ERR_NO_PRIVILEGED_STOP);
-    require_ok(|pf|::validate_hardware_entry(hw_ok_in, @eff_unknown[..]) == |pf|::HW_ENTRY_ERR_ORDINARY_RETURN);
+    let eff_ok: [u8; 2] = [
+        |physical_facts|::CTRL_OTHER,
+        |physical_facts|::CTRL_PRIVILEGED_STOP
+    ];
+    let eff_ret: [u8; 2] = [
+        |physical_facts|::CTRL_PRIVILEGED_STOP,
+        |physical_facts|::CTRL_RETURN
+    ];
+    let eff_none: [u8; 1] = [|physical_facts|::CTRL_OTHER];
+    let eff_unknown: [u8; 2] = [|physical_facts|::CTRL_PRIVILEGED_STOP, 99u8];
+    require_ok(|physical_facts|::validate_hardware_entry(hw_ok_in, @eff_ok[..]) == |physical_facts|::HW_ENTRY_OK);
+    require_ok(|physical_facts|::validate_hardware_entry(hw_ok_in, @eff_ret[..]) == |physical_facts|::HW_ENTRY_ERR_ORDINARY_RETURN);
+    require_ok(|physical_facts|::validate_hardware_entry(hw_ok_in, @eff_none[..]) == |physical_facts|::HW_ENTRY_ERR_NO_PRIVILEGED_STOP);
+    require_ok(|physical_facts|::validate_hardware_entry(hw_ok_in, @eff_unknown[..]) == |physical_facts|::HW_ENTRY_ERR_ORDINARY_RETURN);
 }
 
 public machine test_instruction_roster_dense_sparse_and_duplicates()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Dense sorted roster (ids 10, 11, 12) -> O(1) dense_base fast path.
-    mutable dense_rows: [|ir|::RosterRow; 3] = [
-        |ir|::RosterRow {
+    mutable dense_rows: [|instruction_roster|::RosterRow; 3] = [
+        |instruction_roster|::RosterRow {
             instruction_id: 10u32,
             block_index: 0u32,
             row_index: 0u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 11u32,
             block_index: 0u32,
             row_index: 1u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 12u32,
             block_index: 0u32,
             row_index: 2u32,
@@ -257,148 +263,148 @@ public machine test_instruction_roster_dense_sparse_and_duplicates()
         }
     ];
     mutable roster_order: [u64; 4];
-    mutable roster_copy: [|ir|::RosterRow; 4];
-    let dense_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+    mutable roster_copy: [|instruction_roster|::RosterRow; 4];
+    let dense_built: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
         @mutable dense_rows[..],
         3u64,
         @mutable roster_order[..],
         @mutable roster_copy[..]
     );
     require_ok(dense_built.ok);
-    let dense_meta: |ir|::RosterMeta = dense_built.meta;
-    require_ok(dense_meta.has_dense_base && dense_meta.dense_base == 10u32 && dense_meta.unique_ids);
-    require_ok(|ir|::roster_contains(@dense_rows[..], dense_meta, 11u32));
-    require_ok(!|ir|::roster_contains(@dense_rows[..], dense_meta, 9u32));
-    require_ok(!|ir|::roster_contains(@dense_rows[..], dense_meta, 13u32));
-    let m12: |ir|::RosterMatch = |ir|::roster_unique(@dense_rows[..], dense_meta, 12u32);
+    let dense_metadata: |instruction_roster|::RosterMeta = dense_built.meta;
+    require_ok(dense_metadata.has_dense_base && dense_metadata.dense_base == 10u32 && dense_metadata.unique_ids);
+    require_ok(|instruction_roster|::roster_contains(@dense_rows[..], dense_metadata, 11u32));
+    require_ok(!|instruction_roster|::roster_contains(@dense_rows[..], dense_metadata, 9u32));
+    require_ok(!|instruction_roster|::roster_contains(@dense_rows[..], dense_metadata, 13u32));
+    let m12: |instruction_roster|::RosterMatch = |instruction_roster|::roster_unique(@dense_rows[..], dense_metadata, 12u32);
     require_ok(m12.found && m12.terminator && m12.row_index == 2u32);
-    require_ok(!|ir|::roster_body_instruction(@dense_rows[..], dense_meta, 12u32).found);
+    require_ok(!|instruction_roster|::roster_body_instruction(@dense_rows[..], dense_metadata, 12u32).found);
 
     // 2. Unsorted roster with duplicate id (5 appears as terminator in block 0, body in block 1).
-    mutable dup_rows: [|ir|::RosterRow; 4] = [
-        |ir|::RosterRow {
+    mutable dup_rows: [|instruction_roster|::RosterRow; 4] = [
+        |instruction_roster|::RosterRow {
             instruction_id: 20u32,
             block_index: 0u32,
             row_index: 0u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 5u32,
             block_index: 0u32,
             row_index: 1u32,
             terminator: true
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 5u32,
             block_index: 1u32,
             row_index: 0u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 12u32,
             block_index: 1u32,
             row_index: 1u32,
             terminator: true
         }
     ];
-    let dup_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+    let dup_built: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
         @mutable dup_rows[..],
         4u64,
         @mutable roster_order[..],
         @mutable roster_copy[..]
     );
     require_ok(dup_built.ok);
-    let dup_meta: |ir|::RosterMeta = dup_built.meta;
-    require_ok(!dup_meta.has_dense_base && !dup_meta.unique_ids);
+    let dup_metadata: |instruction_roster|::RosterMeta = dup_built.meta;
+    require_ok(!dup_metadata.has_dense_base && !dup_metadata.unique_ids);
     // First match preserves block order (block 0 terminator).
-    let first5: |ir|::RosterMatch = |ir|::roster_instruction_or_terminator(@dup_rows[..], dup_meta, 5u32);
+    let first5: |instruction_roster|::RosterMatch = |instruction_roster|::roster_instruction_or_terminator(@dup_rows[..], dup_metadata, 5u32);
     require_ok(first5.found && first5.block_index == 0u32 && first5.terminator);
     // body_instruction skips terminator and finds block 1 body row.
-    let body5: |ir|::RosterMatch = |ir|::roster_body_instruction(@dup_rows[..], dup_meta, 5u32);
+    let body5: |instruction_roster|::RosterMatch = |instruction_roster|::roster_body_instruction(@dup_rows[..], dup_metadata, 5u32);
     require_ok(body5.found && body5.block_index == 1u32 && !body5.terminator);
     // unique fails for duplicated id 5, but unique_body_instruction succeeds since only 1 body row has id 5.
-    require_ok(!|ir|::roster_unique(@dup_rows[..], dup_meta, 5u32).found);
-    let ubody5: |ir|::RosterMatch = |ir|::roster_unique_body_instruction(@dup_rows[..], dup_meta, 5u32);
+    require_ok(!|instruction_roster|::roster_unique(@dup_rows[..], dup_metadata, 5u32).found);
+    let ubody5: |instruction_roster|::RosterMatch = |instruction_roster|::roster_unique_body_instruction(@dup_rows[..], dup_metadata, 5u32);
     require_ok(ubody5.found && ubody5.block_index == 1u32);
-    let u20: |ir|::RosterMatch = |ir|::roster_unique(@dup_rows[..], dup_meta, 20u32);
+    let u20: |instruction_roster|::RosterMatch = |instruction_roster|::roster_unique(@dup_rows[..], dup_metadata, 20u32);
     require_ok(u20.found && u20.block_index == 0u32 && u20.row_index == 0u32);
 
     // Mismatched meta.len, mismatched dense_base, unsorted rows, and false unique_ids must fail closed.
-    let bad_len_meta: |ir|::RosterMeta = |ir|::RosterMeta {
+    let bad_length_metadata: |instruction_roster|::RosterMeta = |instruction_roster|::RosterMeta {
         len: 9u64,
         has_dense_base: true,
         dense_base: 10u32,
         unique_ids: true
     };
-    require_ok(!|ir|::roster_contains(@dense_rows[..], bad_len_meta, 10u32));
-    let bad_dense_meta: |ir|::RosterMeta = |ir|::RosterMeta {
+    require_ok(!|instruction_roster|::roster_contains(@dense_rows[..], bad_length_metadata, 10u32));
+    let bad_dense_metadata: |instruction_roster|::RosterMeta = |instruction_roster|::RosterMeta {
         len: 3u64,
         has_dense_base: true,
         dense_base: 100u32,
         unique_ids: true
     };
-    require_ok(!|ir|::roster_contains(@dense_rows[..], bad_dense_meta, 100u32));
-    let fake_unique_meta: |ir|::RosterMeta = |ir|::RosterMeta {
+    require_ok(!|instruction_roster|::roster_contains(@dense_rows[..], bad_dense_metadata, 100u32));
+    let fake_unique_metadata: |instruction_roster|::RosterMeta = |instruction_roster|::RosterMeta {
         len: 4u64,
         has_dense_base: false,
         dense_base: 0u32,
         unique_ids: true
     };
-    require_ok(!|ir|::roster_unique(@dup_rows[..], fake_unique_meta, 5u32).found);
-    let unsorted_rows: [|ir|::RosterRow; 2] = [
-        |ir|::RosterRow {
+    require_ok(!|instruction_roster|::roster_unique(@dup_rows[..], fake_unique_metadata, 5u32).found);
+    let unsorted_rows: [|instruction_roster|::RosterRow; 2] = [
+        |instruction_roster|::RosterRow {
             instruction_id: 20u32,
             block_index: 0u32,
             row_index: 0u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 10u32,
             block_index: 0u32,
             row_index: 1u32,
             terminator: false
         }
     ];
-    let unsorted_meta: |ir|::RosterMeta = |ir|::RosterMeta {
+    let unsorted_metadata: |instruction_roster|::RosterMeta = |instruction_roster|::RosterMeta {
         len: 2u64,
         has_dense_base: false,
         dense_base: 0u32,
         unique_ids: true
     };
-    require_ok(!|ir|::roster_contains(@unsorted_rows[..], unsorted_meta, 10u32));
+    require_ok(!|instruction_roster|::roster_contains(@unsorted_rows[..], unsorted_metadata, 10u32));
 }
 
 public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Sparse sorted machine roster: [2, 5, 9].
     let machines: [u64; 3] = [2u64, 5u64, 9u64];
-    require_ok(|psd|::is_sorted_machine_ids(@machines[..]));
-    require_ok(|psd|::has_retained_function(@machines[..], true, 5u64));
-    require_ok(!|psd|::has_retained_function(@machines[..], true, 4u64));
+    require_ok(|physical_stack_demand|::is_sorted_machine_ids(@machines[..]));
+    require_ok(|physical_stack_demand|::has_retained_function(@machines[..], true, 5u64));
+    require_ok(!|physical_stack_demand|::has_retained_function(@machines[..], true, 4u64));
 
-    mutable roster_rows: [|ir|::RosterRow; 4] = [
-        |ir|::RosterRow {
+    mutable roster_rows: [|instruction_roster|::RosterRow; 4] = [
+        |instruction_roster|::RosterRow {
             instruction_id: 1u32,
             block_index: 0u32,
             row_index: 0u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 2u32,
             block_index: 0u32,
             row_index: 1u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 3u32,
             block_index: 0u32,
             row_index: 2u32,
             terminator: false
         },
-        |ir|::RosterRow {
+        |instruction_roster|::RosterRow {
             instruction_id: 4u32,
             block_index: 0u32,
             row_index: 3u32,
@@ -406,51 +412,51 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         }
     ];
     mutable roster_order: [u64; 4];
-    mutable roster_copy: [|ir|::RosterRow; 4];
-    let roster_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+    mutable roster_copy: [|instruction_roster|::RosterRow; 4];
+    let roster_built: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
         @mutable roster_rows[..],
         4u64,
         @mutable roster_order[..],
         @mutable roster_copy[..]
     );
     require_ok(roster_built.ok);
-    let roster_meta: |ir|::RosterMeta = roster_built.meta;
+    let roster_metadata: |instruction_roster|::RosterMeta = roster_built.meta;
 
     // Inst 1: direct call to machine 5 (x86_64 linkage=8 -> caller_live=40).
     // Inst 2: resolved callable to machines [2, 9] (caller_live=40).
     // Inst 3: foreign call (non-syscall: frame 32 - red_zone 16 + linkage 8 = 24).
     // Inst 4: tail call to machine 5 (edge caller_live = 0).
-    let insts: [|psd|::SelectedCallInstRow; 4] = [
-        |psd|::SelectedCallInstRow {
+    let instructions: [|physical_stack_demand|::SelectedCallInstRow; 4] = [
+        |physical_stack_demand|::SelectedCallInstRow {
             instruction_id: 1u32,
-            call_kind: |psd|::CALL_KIND_MACHINE,
+            call_kind: |physical_stack_demand|::CALL_KIND_MACHINE,
             is_tail_call: false,
             selected_target_or_contract: 5u64
         },
-        |psd|::SelectedCallInstRow {
+        |physical_stack_demand|::SelectedCallInstRow {
             instruction_id: 2u32,
-            call_kind: |psd|::CALL_KIND_CALLABLE,
+            call_kind: |physical_stack_demand|::CALL_KIND_CALLABLE,
             is_tail_call: false,
             selected_target_or_contract: 77u64
         },
-        |psd|::SelectedCallInstRow {
+        |physical_stack_demand|::SelectedCallInstRow {
             instruction_id: 3u32,
-            call_kind: |psd|::CALL_KIND_NONE,
+            call_kind: |physical_stack_demand|::CALL_KIND_NONE,
             is_tail_call: false,
             selected_target_or_contract: 0u64
         },
-        |psd|::SelectedCallInstRow {
+        |physical_stack_demand|::SelectedCallInstRow {
             instruction_id: 4u32,
-            call_kind: |psd|::CALL_KIND_MACHINE,
+            call_kind: |physical_stack_demand|::CALL_KIND_MACHINE,
             is_tail_call: true,
             selected_target_or_contract: 5u64
         }
     ];
-    let contracts: [|psd|::CallContractRow; 3] = [
-        |psd|::CallContractRow {
+    let contracts: [|physical_stack_demand|::CallContractRow; 3] = [
+        |physical_stack_demand|::CallContractRow {
             instruction_id: 1u32,
-            call_kind: |psd|::CALL_KIND_MACHINE,
-            owner_kind: |psd|::OWNER_OPERATION,
+            call_kind: |physical_stack_demand|::CALL_KIND_MACHINE,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 10u64,
             target_or_contract: 5u64,
             callable_targets_resolved: false,
@@ -458,10 +464,10 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
             callable_targets_start: 0u64,
             callable_targets_len: 0u64
         },
-        |psd|::CallContractRow {
+        |physical_stack_demand|::CallContractRow {
             instruction_id: 2u32,
-            call_kind: |psd|::CALL_KIND_CALLABLE,
-            owner_kind: |psd|::OWNER_OPERATION,
+            call_kind: |physical_stack_demand|::CALL_KIND_CALLABLE,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 11u64,
             target_or_contract: 77u64,
             callable_targets_resolved: true,
@@ -469,10 +475,10 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
             callable_targets_start: 0u64,
             callable_targets_len: 2u64
         },
-        |psd|::CallContractRow {
+        |physical_stack_demand|::CallContractRow {
             instruction_id: 4u32,
-            call_kind: |psd|::CALL_KIND_MACHINE,
-            owner_kind: |psd|::OWNER_OPERATION,
+            call_kind: |physical_stack_demand|::CALL_KIND_MACHINE,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 12u64,
             target_or_contract: 5u64,
             callable_targets_resolved: false,
@@ -482,14 +488,14 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         }
     ];
     let target_pool: [u64; 2] = [2u64, 9u64];
-    let foreign_in: [|psd|::ForeignCallInputRow; 2] = [
-        |psd|::ForeignCallInputRow { instruction_id: 3u32, is_system_call: false },
-        |psd|::ForeignCallInputRow { instruction_id: 3u32, is_system_call: true }
+    let foreign_in: [|physical_stack_demand|::ForeignCallInputRow; 2] = [
+        |physical_stack_demand|::ForeignCallInputRow { instruction_id: 3u32, is_system_call: false },
+        |physical_stack_demand|::ForeignCallInputRow { instruction_id: 3u32, is_system_call: true }
     ];
-    mutable out_calls: [|psd|::PhysicalStackCallOut; 8];
-    mutable out_foreign: [|psd|::PhysicalForeignStackOut; 4];
+    mutable output_calls: [|physical_stack_demand|::PhysicalStackCallOut; 8];
+    mutable output_foreign: [|physical_stack_demand|::PhysicalForeignStackOut; 4];
 
-    let outcome: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack(
+    let outcome: |physical_stack_demand|::FunctionStackPlanResult = |physical_stack_demand|::plan_function_physical_stack(
         true,
         32u64,
         16u64,
@@ -497,31 +503,31 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         true,
         @machines[..],
         true,
-        @insts[..],
+        @instructions[..],
         @contracts[..],
         @target_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @foreign_in[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
     );
     // local = max(32 + 4 = 36, caller_live = 32 + 8 = 40) = 40; 4 calls emitted (1 + 2 + 1).
-    require_ok(outcome.error == |psd|::STACK_OK);
+    require_ok(outcome.error == |physical_stack_demand|::STACK_OK);
     require_ok(outcome.local_bytes == 40u32);
     require_ok(!outcome.has_hosted_instruction);
     require_ok(outcome.call_count == 4u64);
     require_ok(outcome.foreign_call_count == 2u64);
-    require_ok(out_calls[0u64].target_machine == 5u64 && out_calls[0u64].caller_live_bytes == 40u32);
-    require_ok(out_calls[1u64].target_machine == 2u64 && out_calls[2u64].target_machine == 9u64);
-    require_ok(out_calls[3u64].target_machine == 5u64 && out_calls[3u64].caller_live_bytes == 0u32);
+    require_ok(output_calls[0u64].target_machine == 5u64 && output_calls[0u64].caller_live_bytes == 40u32);
+    require_ok(output_calls[1u64].target_machine == 2u64 && output_calls[2u64].target_machine == 9u64);
+    require_ok(output_calls[3u64].target_machine == 5u64 && output_calls[3u64].caller_live_bytes == 0u32);
     // Non-syscall foreign: 32 - 16 + 8 = 24; syscall foreign: 32 - 16 + 0 = 16.
-    require_ok(out_foreign[0u64].caller_live_bytes == 24u32);
-    require_ok(out_foreign[1u64].caller_live_bytes == 16u32);
+    require_ok(output_foreign[0u64].caller_live_bytes == 24u32);
+    require_ok(output_foreign[1u64].caller_live_bytes == 16u32);
 
     // Missing foreign instruction is rejected cleanly.
-    let bad_foreign: [|psd|::ForeignCallInputRow; 1] = [|psd|::ForeignCallInputRow { instruction_id: 99u32, is_system_call: false }];
-    let bad_res: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack(
+    let bad_foreign: [|physical_stack_demand|::ForeignCallInputRow; 1] = [|physical_stack_demand|::ForeignCallInputRow { instruction_id: 99u32, is_system_call: false }];
+    let invalid_result: |physical_stack_demand|::FunctionStackPlanResult = |physical_stack_demand|::plan_function_physical_stack(
         false,
         32u64,
         0u64,
@@ -529,22 +535,22 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         true,
         @machines[..],
         true,
-        @insts[..],
+        @instructions[..],
         @contracts[..],
         @target_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @bad_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
     );
-    require_ok(bad_res.error == |psd|::STACK_ERR_FOREIGN_MISSING_INST);
+    require_ok(invalid_result.error == |physical_stack_demand|::STACK_ERR_FOREIGN_MISSING_INST);
 
     // Unknown call_kind tag and unsorted call contracts must fail closed.
-    let bad_kind_inst: [|psd|::SelectedCallInstRow; 1] = [|psd|::SelectedCallInstRow { instruction_id: 1u32, call_kind: 9u8, is_tail_call: false, selected_target_or_contract: 5u64 }];
-    let bad_kind_contract: [|psd|::CallContractRow; 1] = [|psd|::CallContractRow { instruction_id: 1u32, call_kind: 9u8, owner_kind: |psd|::OWNER_OPERATION, owner_id: 10u64, target_or_contract: 5u64, callable_targets_resolved: true, callable_site_present: true, callable_targets_start: 0u64, callable_targets_len: 0u64 }];
-    let empty_foreign: [|psd|::ForeignCallInputRow; 0] = [];
-    require_ok(|psd|::plan_function_physical_stack(
+    let bad_kind_instruction: [|physical_stack_demand|::SelectedCallInstRow; 1] = [|physical_stack_demand|::SelectedCallInstRow { instruction_id: 1u32, call_kind: 9u8, is_tail_call: false, selected_target_or_contract: 5u64 }];
+    let bad_kind_contract: [|physical_stack_demand|::CallContractRow; 1] = [|physical_stack_demand|::CallContractRow { instruction_id: 1u32, call_kind: 9u8, owner_kind: |physical_stack_demand|::OWNER_OPERATION, owner_id: 10u64, target_or_contract: 5u64, callable_targets_resolved: true, callable_site_present: true, callable_targets_start: 0u64, callable_targets_len: 0u64 }];
+    let empty_foreign: [|physical_stack_demand|::ForeignCallInputRow; 0] = [];
+    require_ok(|physical_stack_demand|::plan_function_physical_stack(
         true,
         32u64,
         0u64,
@@ -552,17 +558,17 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         true,
         @machines[..],
         true,
-        @bad_kind_inst[..],
+        @bad_kind_instruction[..],
         @bad_kind_contract[..],
         @target_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @empty_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
-    ).error == |psd|::STACK_ERR_CHANGED_TARGET);
-    let unsorted_contracts: [|psd|::CallContractRow; 2] = [contracts[1u64], contracts[0u64]];
-    require_ok(|psd|::plan_function_physical_stack(
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
+    ).error == |physical_stack_demand|::STACK_ERR_CHANGED_TARGET);
+    let unsorted_contracts: [|physical_stack_demand|::CallContractRow; 2] = [contracts[1u64], contracts[0u64]];
+    require_ok(|physical_stack_demand|::plan_function_physical_stack(
         true,
         32u64,
         0u64,
@@ -570,132 +576,132 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         true,
         @machines[..],
         true,
-        @insts[..],
+        @instructions[..],
         @unsorted_contracts[..],
         @target_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @empty_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
-    ).error == |psd|::STACK_ERR_NO_CALL_CONTRACT);
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
+    ).error == |physical_stack_demand|::STACK_ERR_NO_CALL_CONTRACT);
 }
 
 public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_refusal()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let machines: [u64; 1] = [5u64];
-    mutable roster_rows: [|ir|::RosterRow; 1] = [|ir|::RosterRow { instruction_id: 1u32, block_index: 0u32, row_index: 0u32, terminator: false }];
+    mutable roster_rows: [|instruction_roster|::RosterRow; 1] = [|instruction_roster|::RosterRow { instruction_id: 1u32, block_index: 0u32, row_index: 0u32, terminator: false }];
     mutable roster_order: [u64; 1];
-    mutable roster_copy: [|ir|::RosterRow; 1];
-    let roster_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+    mutable roster_copy: [|instruction_roster|::RosterRow; 1];
+    let roster_built: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
         @mutable roster_rows[..],
         1u64,
         @mutable roster_order[..],
         @mutable roster_copy[..]
     );
     require_ok(roster_built.ok);
-    let roster_meta: |ir|::RosterMeta = roster_built.meta;
-    let probe_insts: [|psd|::SelectedCallInstRow; 1] = [|psd|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |psd|::CALL_KIND_CPU_FEATURE_PROBE, is_tail_call: false, selected_target_or_contract: 0u64 }];
-    let plain_insts: [|psd|::SelectedCallInstRow; 1] = [|psd|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |psd|::CALL_KIND_NONE, is_tail_call: false, selected_target_or_contract: 0u64 }];
-    let empty_contracts: [|psd|::CallContractRow; 0] = [];
+    let roster_metadata: |instruction_roster|::RosterMeta = roster_built.meta;
+    let probe_instructions: [|physical_stack_demand|::SelectedCallInstRow; 1] = [|physical_stack_demand|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |physical_stack_demand|::CALL_KIND_CPU_FEATURE_PROBE, is_tail_call: false, selected_target_or_contract: 0u64 }];
+    let plain_instructions: [|physical_stack_demand|::SelectedCallInstRow; 1] = [|physical_stack_demand|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |physical_stack_demand|::CALL_KIND_NONE, is_tail_call: false, selected_target_or_contract: 0u64 }];
+    let empty_contracts: [|physical_stack_demand|::CallContractRow; 0] = [];
     let empty_pool: [u64; 0] = [];
-    let empty_foreign: [|psd|::ForeignCallInputRow; 0] = [];
-    mutable out_calls: [|psd|::PhysicalStackCallOut; 2];
-    mutable out_foreign: [|psd|::PhysicalForeignStackOut; 1];
+    let empty_foreign: [|physical_stack_demand|::ForeignCallInputRow; 0] = [];
+    mutable output_calls: [|physical_stack_demand|::PhysicalStackCallOut; 2];
+    mutable output_foreign: [|physical_stack_demand|::PhysicalForeignStackOut; 1];
 
     // AArch64 CpuFeatureProbe marks hosted instruction without requiring a call contract.
-    let arm_probe: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
-        |psd|::ARCH_AARCH64,
+    let arm_probe: |physical_stack_demand|::FunctionStackPlanResult = |physical_stack_demand|::plan_function_physical_stack_for_arch(
+        |physical_stack_demand|::ARCH_AARCH64,
         48u64,
         0u64,
         16u32,
         true,
         @machines[..],
         true,
-        @probe_insts[..],
+        @probe_instructions[..],
         @empty_contracts[..],
         @empty_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @empty_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
     );
-    require_ok(arm_probe.error == |psd|::STACK_OK);
+    require_ok(arm_probe.error == |physical_stack_demand|::STACK_OK);
     require_ok(arm_probe.has_hosted_instruction);
     require_ok(arm_probe.local_bytes == 64u32);
     require_ok(arm_probe.call_count == 0u64);
 
     // AArch64 without CpuFeatureProbe stays finite.
-    let arm_plain: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
-        |psd|::ARCH_AARCH64,
+    let arm_plain: |physical_stack_demand|::FunctionStackPlanResult = |physical_stack_demand|::plan_function_physical_stack_for_arch(
+        |physical_stack_demand|::ARCH_AARCH64,
         48u64,
         0u64,
         16u32,
         true,
         @machines[..],
         true,
-        @plain_insts[..],
+        @plain_instructions[..],
         @empty_contracts[..],
         @empty_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @empty_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
     );
-    require_ok(arm_plain.error == |psd|::STACK_OK);
+    require_ok(arm_plain.error == |physical_stack_demand|::STACK_OK);
     require_ok(!arm_plain.has_hosted_instruction);
     require_ok(arm_plain.local_bytes == 64u32);
 
     // x86_64 and Wasm64 CpuFeatureProbe remain non-hosted.
-    let x86_probe: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
-        |psd|::ARCH_X86_64,
+    let x86_probe: |physical_stack_demand|::FunctionStackPlanResult = |physical_stack_demand|::plan_function_physical_stack_for_arch(
+        |physical_stack_demand|::ARCH_X86_64,
         48u64,
         0u64,
         16u32,
         true,
         @machines[..],
         true,
-        @probe_insts[..],
+        @probe_instructions[..],
         @empty_contracts[..],
         @empty_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @empty_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
     );
-    require_ok(x86_probe.error == |psd|::STACK_OK);
+    require_ok(x86_probe.error == |physical_stack_demand|::STACK_OK);
     require_ok(!x86_probe.has_hosted_instruction);
     require_ok(x86_probe.local_bytes == 64u32);
 
-    let wasm_probe: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
-        |psd|::ARCH_WASM64,
+    let wasm_probe: |physical_stack_demand|::FunctionStackPlanResult = |physical_stack_demand|::plan_function_physical_stack_for_arch(
+        |physical_stack_demand|::ARCH_WASM64,
         48u64,
         0u64,
         16u32,
         true,
         @machines[..],
         true,
-        @probe_insts[..],
+        @probe_instructions[..],
         @empty_contracts[..],
         @empty_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @empty_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
     );
-    require_ok(wasm_probe.error == |psd|::STACK_OK);
+    require_ok(wasm_probe.error == |physical_stack_demand|::STACK_OK);
     require_ok(!wasm_probe.has_hosted_instruction);
     require_ok(wasm_probe.local_bytes == 64u32);
 
     // Unknown architecture fails closed with STACK_ERR_UNKNOWN_ARCH.
-    let bad_arch: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
+    let bad_arch: |physical_stack_demand|::FunctionStackPlanResult = |physical_stack_demand|::plan_function_physical_stack_for_arch(
         99u8,
         48u64,
         0u64,
@@ -703,43 +709,43 @@ public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_ref
         true,
         @machines[..],
         true,
-        @probe_insts[..],
+        @probe_instructions[..],
         @empty_contracts[..],
         @empty_pool[..],
         @roster_rows[..],
-        roster_meta,
+        roster_metadata,
         @empty_foreign[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..]
+        @mutable output_calls[..],
+        @mutable output_foreign[..]
     );
-    require_ok(bad_arch.error == |psd|::STACK_ERR_UNKNOWN_ARCH);
+    require_ok(bad_arch.error == |physical_stack_demand|::STACK_ERR_UNKNOWN_ARCH);
     require_ok(!bad_arch.has_hosted_instruction);
 }
 
 machine one_import(
-    target: |tp|::NativeTarget
-) -> |imp|::ImportPlan {
-    let inputs: [|imp|::ImportLocatorEntry; 1] = [|imp|::ImportLocatorEntry { target: target, digest_hi: 10u64, digest_lo: 30u64, symbol_tag: 9u64 }];
-    mutable retained: [|imp|::ImportLocatorEntry; 1];
+    target: |target_profile|::NativeTarget
+) -> |imports|::ImportPlan {
+    let inputs: [|imports|::ImportLocatorEntry; 1] = [|imports|::ImportLocatorEntry { target: target, digest_hi: 10u64, digest_lo: 30u64, symbol_tag: 9u64 }];
+    mutable retained: [|imports|::ImportLocatorEntry; 1];
     mutable slots: [u64; 1];
-    |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..])
+    |imports|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..])
 }
 
 machine allocation_request(
-) -> |abf|::Stage03AllocationRequest {
+) -> |allocate_bound_frame|::Stage03AllocationRequest {
     let digest: [u8; 32] = [
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
         28u8, 29u8, 30u8, 31u8, 32u8
     ];
-    |abf|::Stage03AllocationRequest {
+    |allocate_bound_frame|::Stage03AllocationRequest {
         machine_id: 1u32,
-        target: |tp|::target_linux_x64(),
+        target: |target_profile|::target_linux_x64(),
         frame_abi: |s3_fl|::ABI_SYSV_AMD64,
         frame_policy: |s3_fl|::POLICY_STANDARD,
         is_hardware_entry: false,
         contains_call: true,
         writes_link_register: false,
-        imports: one_import(|tp|::target_linux_x64()),
+        imports: one_import(|target_profile|::target_linux_x64()),
         block_count: 1u64,
         expected_callee_machine: 4u64,
         max_solver_trials: |s3_solver|::DEFAULT_MAX_TRIALS,
@@ -775,15 +781,15 @@ machine allocation_request(
 }
 
 machine bind_x86(
-    request: |abf|::Stage03AllocationRequest,
+    request: |allocate_bound_frame|::Stage03AllocationRequest,
     second_mask: u64,
     fixed_view: u16,
     locals: @[|s3_fl|::LocalSlotIn],
     local_capacity: u64,
     save_capacity: u64
-) -> |abf|::Stage03AllocatedBoundFunction
+) -> |allocate_bound_frame|::Stage03AllocatedBoundFunction
     requires local_capacity <= 40u64 && save_capacity <= 40u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable solver_problem: |s3_solver|::SolverProblem = |inputs|::problem_with_storage(2u64, 2u64, 1u64, 0u64, 0u64);
@@ -800,11 +806,11 @@ machine bind_x86(
     let view_map: [u16; 2] = [0u16, 5u16];
     let domain_classes: [u16; 2] = [0u16, 0u16];
     let footprint_masks: [u64; 2] = [1u64, 2u64];
-    let live_ranges: [|inv|::LiveRangeRow; 2] = [
-        |inv|::LiveRangeRow { vreg: 0u32, is_live: true },
-        |inv|::LiveRangeRow { vreg: 1u32, is_live: true }
+    let live_ranges: [|invariants|::LiveRangeRow; 2] = [
+        |invariants|::LiveRangeRow { vreg: 0u32, is_live: true },
+        |invariants|::LiveRangeRow { vreg: 1u32, is_live: true }
     ];
-    let interferences: [|inv|::InterferenceEdge; 1] = [|inv|::InterferenceEdge { lower: 0u32, higher: 1u32 }];
+    let interferences: [|invariants|::InterferenceEdge; 1] = [|invariants|::InterferenceEdge { lower: 0u32, higher: 1u32 }];
     let instructions: [|s3_pc|::InstructionRow; 1] = [|s3_pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 1u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
     let operands: [|s3_pc|::OperandRow; 1] = [|s3_pc|::OperandRow { block_id: 0u32, instruction_id: 0u32, operand_ordinal: 0u16, virtual_register: 1u32, access: |s3_pc|::ACCESS_DEF, class_id: 0u16, has_fixed_view: true, fixed_view_id: fixed_view }];
     let empty_u16: [u16; 0] = [];
@@ -840,14 +846,14 @@ machine bind_x86(
     ];
     let machine_rows: [|s3_ic|::MachineIndexRow; 1] = [|s3_ic|::MachineIndexRow { machine_id: 4u64, payload_index: 0u64 }];
     let empty_u64: [u64; 0] = [];
-    let empty_desc_insts: [|s3_cp|::DescriptorBlockInst; 0] = [];
-    let empty_desc_vregs: [|s3_cp|::DescriptorVreg; 0] = [];
+    let empty_descriptor_instructions: [|s3_cp|::DescriptorBlockInst; 0] = [];
+    let empty_descriptor_virtual_registers: [|s3_cp|::DescriptorVreg; 0] = [];
     let empty_outgoing: [|s3_fl|::OutgoingArgSlotIn; 0] = [];
     let empty_transforms: [u8; 0] = [];
     let empty_activations: [|bfm_ent|::BoundFixedActivationCall; 0] = [];
     mutable solver: |s3_solver|::ExactSolverWorkspace;
-    mutable inv_homes: [|inv|::HomeAssignmentRow; 4];
-    mutable inv_assigned: [|inv|::AssignedSlot; 4];
+    mutable inv_homes: [|invariants|::HomeAssignmentRow; 4];
+    mutable inv_assigned: [|invariants|::AssignedSlot; 4];
     mutable pres_homes: [|s3_pc|::HomeRow; 4];
     mutable pres_scratch: [|s3_pc|::HomeRow; 4];
     mutable pres_high: [u16; 40];
@@ -858,11 +864,11 @@ machine bind_x86(
     mutable cs_frame: [|s3_fl|::CalleeSaveFrameSlot; 40];
     mutable placed_locals: [|s3_fl|::PlacedLocalSlot; 40];
     mutable unwind_rows: [|s3_fp|::UnwindRestoreRow; 40];
-    mutable planned_fns: [|s3_fp|::PlannedFrameFunction; 1];
+    mutable planned_functions: [|s3_fp|::PlannedFrameFunction; 1];
     mutable planned_slots: [|s3_fp|::PlannedFrameSlot; 40];
     mutable manifest_overflow: [u16; 4];
 
-    let result: |abf|::Stage03AllocatedBoundFunction = |abf|::allocate_and_bind_function_into(
+    let result: |allocate_bound_frame|::Stage03AllocatedBoundFunction = |allocate_bound_frame|::allocate_and_bind_function_into(
         request,
         @solver_problem,
         @view_map[..],
@@ -881,8 +887,8 @@ machine bind_x86(
         @protocol_views[..],
         @machine_rows[..],
         @empty_u64[..],
-        @empty_desc_insts[..],
-        @empty_desc_vregs[..],
+        @empty_descriptor_instructions[..],
+        @empty_descriptor_virtual_registers[..],
         @empty_outgoing[..],
         locals,
         @empty_u64[..],
@@ -901,7 +907,7 @@ machine bind_x86(
         @mutable cs_frame[0u64..save_capacity],
         @mutable placed_locals[0u64..local_capacity],
         @mutable unwind_rows[..],
-        @mutable planned_fns[..],
+        @mutable planned_functions[..],
         @mutable planned_slots[..],
         @mutable manifest_overflow[..]
     );
@@ -911,64 +917,64 @@ machine bind_x86(
 
 public machine test_canonical_allocate_and_bind_function_pipeline()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable request: |abf|::Stage03AllocationRequest;
+    mutable request: |allocate_bound_frame|::Stage03AllocationRequest;
     request = allocation_request();
     mutable locals: [|s3_fl|::LocalSlotIn; 1];
     fill_test_local_slots(@mutable locals[..], 0u64);
     let empty_activations: [|bfm_ent|::BoundFixedActivationCall; 0] = [];
-    let linux: |abf|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
-    require_ok(linux.status == |abf|::ALLOC_OK);
+    let linux: |allocate_bound_frame|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
+    require_ok(linux.status == |allocate_bound_frame|::ALLOC_OK);
     require_ok(linux.frame_size_bytes == 24u64 && linux.committed_bytes == 24u64);
     require_ok(linux.saved_slot_count == 1u64 && linux.saved_gpr_mask == 8u64);
     require_ok(linux.distinct_physical_views == 2u64 && linux.is_chordal);
-    require_ok(|bfm|::bound_function_body_is_valid(linux.bound_body, @empty_activations[..]));
+    require_ok(|bound_framed_machine|::bound_function_body_is_valid(linux.bound_body, @empty_activations[..]));
 
     require_ok(linux.imports.recipe == |physical|::IMPORT_RECIPE_X86_ELF);
     require_ok(linux.imports.import_count == 1u64 && linux.imports.entry_resources.local_stack_bytes == 8u64);
     require_ok(linux.imports.has_resolver && linux.imports.resolver_resources.local_stack_bytes == 8u64);
-    request.target = |tp|::target_windows_x64();
+    request.target = |target_profile|::target_windows_x64();
     request.frame_abi = |s3_fl|::ABI_MICROSOFT_X64;
-    let stale: |abf|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
-    require_ok(stale.status == |abf|::ALLOC_ERR_IMPORT_RECIPE);
+    let stale: |allocate_bound_frame|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
+    require_ok(stale.status == |allocate_bound_frame|::ALLOC_ERR_IMPORT_RECIPE);
     request.imports = one_import(request.target);
-    let windows: |abf|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
-    require_ok(windows.status == |abf|::ALLOC_OK && windows.outgoing_shadow_bytes == 32u32);
+    let windows: |allocate_bound_frame|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
+    require_ok(windows.status == |allocate_bound_frame|::ALLOC_OK && windows.outgoing_shadow_bytes == 32u32);
     require_ok(windows.imports.recipe == |physical|::IMPORT_RECIPE_X86_INDIRECT && !windows.imports.has_resolver);
     require_ok(windows.frame_size_bytes == 56u64 && windows.committed_bytes == 56u64);
-    require_ok(|bfm|::bound_function_body_is_valid(windows.bound_body, @empty_activations[..]));
+    require_ok(|bound_framed_machine|::bound_function_body_is_valid(windows.bound_body, @empty_activations[..]));
 }
 
 public machine test_allocate_and_bind_refusals()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable request: |abf|::Stage03AllocationRequest;
+    mutable request: |allocate_bound_frame|::Stage03AllocationRequest;
     request = allocation_request();
     mutable locals: [|s3_fl|::LocalSlotIn; 1];
     fill_test_local_slots(@mutable locals[..], 0u64);
     // Both domains forced to RAX, then RBX assigned to an operand requiring RAX.
-    require_ok(bind_x86(request, 1u64, 5u16, @locals[..], 1u64, 1u64).status == |abf|::ALLOC_ERR_INFEASIBLE_HOMES);
-    require_ok(bind_x86(request, 2u64, 0u16, @locals[..], 1u64, 1u64).status == |abf|::ALLOC_ERR_PRESERVATION);
+    require_ok(bind_x86(request, 1u64, 5u16, @locals[..], 1u64, 1u64).status == |allocate_bound_frame|::ALLOC_ERR_INFEASIBLE_HOMES);
+    require_ok(bind_x86(request, 2u64, 0u16, @locals[..], 1u64, 1u64).status == |allocate_bound_frame|::ALLOC_ERR_PRESERVATION);
     locals[0u64].alignment = 3u32;
-    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |abf|::ALLOC_ERR_FRAME_LAYOUT);
+    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |allocate_bound_frame|::ALLOC_ERR_FRAME_LAYOUT);
     locals[0u64].alignment = 8u32;
     locals[0u64].byte_size = 2147483648u32;
-    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |abf|::ALLOC_ERR_FRAME_OVERFLOW);
+    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |allocate_bound_frame|::ALLOC_ERR_FRAME_OVERFLOW);
     locals[0u64].byte_size = 8u32;
     request.expected_callee_machine = 99u64;
-    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |abf|::ALLOC_ERR_CALL_PLAN_TARGET);
+    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |allocate_bound_frame|::ALLOC_ERR_CALL_PLAN_TARGET);
     request = allocation_request();
     request.frame_abi = |s3_fl|::ABI_AAPCS64;
-    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |abf|::ALLOC_ERR_UNSUPPORTED_TARGET_ABI);
+    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64).status == |allocate_bound_frame|::ALLOC_ERR_UNSUPPORTED_TARGET_ABI);
 }
 
 public machine test_darwin_paired_saved_registers()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable solver_problem: |s3_solver|::SolverProblem = |inputs|::problem_with_storage(3u64, 3u64, 3u64, 0u64, 0u64);
@@ -991,15 +997,15 @@ public machine test_darwin_paired_saved_registers()
     let view_map: [u16; 3] = [0u16, 38u16, 40u16];
     let domain_classes: [u16; 3] = [0u16, 0u16, 0u16];
     let footprint_masks: [u64; 3] = [1u64, 2u64, 4u64];
-    let live_ranges: [|inv|::LiveRangeRow; 3] = [
-        |inv|::LiveRangeRow { vreg: 0u32, is_live: true },
-        |inv|::LiveRangeRow { vreg: 1u32, is_live: true },
-        |inv|::LiveRangeRow { vreg: 2u32, is_live: true }
+    let live_ranges: [|invariants|::LiveRangeRow; 3] = [
+        |invariants|::LiveRangeRow { vreg: 0u32, is_live: true },
+        |invariants|::LiveRangeRow { vreg: 1u32, is_live: true },
+        |invariants|::LiveRangeRow { vreg: 2u32, is_live: true }
     ];
-    let interferences: [|inv|::InterferenceEdge; 3] = [
-        |inv|::InterferenceEdge { lower: 0u32, higher: 1u32 },
-        |inv|::InterferenceEdge { lower: 0u32, higher: 2u32 },
-        |inv|::InterferenceEdge { lower: 1u32, higher: 2u32 }
+    let interferences: [|invariants|::InterferenceEdge; 3] = [
+        |invariants|::InterferenceEdge { lower: 0u32, higher: 1u32 },
+        |invariants|::InterferenceEdge { lower: 0u32, higher: 2u32 },
+        |invariants|::InterferenceEdge { lower: 1u32, higher: 2u32 }
     ];
     let instructions: [|s3_pc|::InstructionRow; 3] = [
         |s3_pc|::InstructionRow {
@@ -1126,14 +1132,14 @@ public machine test_darwin_paired_saved_registers()
     let machine_rows: [|s3_ic|::MachineIndexRow; 1] = [|s3_ic|::MachineIndexRow { machine_id: 4u64, payload_index: 0u64 }];
     let empty_u16: [u16; 0] = [];
     let empty_u64: [u64; 0] = [];
-    let empty_desc_insts: [|s3_cp|::DescriptorBlockInst; 0] = [];
-    let empty_desc_vregs: [|s3_cp|::DescriptorVreg; 0] = [];
+    let empty_descriptor_instructions: [|s3_cp|::DescriptorBlockInst; 0] = [];
+    let empty_descriptor_virtual_registers: [|s3_cp|::DescriptorVreg; 0] = [];
     let empty_outgoing: [|s3_fl|::OutgoingArgSlotIn; 0] = [];
     let empty_transforms: [u8; 0] = [];
     let empty_activations: [|bfm_ent|::BoundFixedActivationCall; 0] = [];
-    mutable request: |abf|::Stage03AllocationRequest;
+    mutable request: |allocate_bound_frame|::Stage03AllocationRequest;
     request = allocation_request();
-    request.target = |tp|::target_macos_arm64();
+    request.target = |target_profile|::target_macos_arm64();
     request.imports = one_import(request.target);
     request.frame_abi = |s3_fl|::ABI_DARWIN_ARM64;
     request.contains_call = false;
@@ -1142,8 +1148,8 @@ public machine test_darwin_paired_saved_registers()
     let locals: [|s3_fl|::LocalSlotIn; 1] = [|s3_fl|::LocalSlotIn { slot_id: 10u64, is_spill: false, byte_size: 8u32, alignment: 8u32 }];
     let loans: [u64; 1] = [10u64];
     mutable solver: |s3_solver|::ExactSolverWorkspace;
-    mutable inv_homes: [|inv|::HomeAssignmentRow; 4];
-    mutable inv_assigned: [|inv|::AssignedSlot; 4];
+    mutable inv_homes: [|invariants|::HomeAssignmentRow; 4];
+    mutable inv_assigned: [|invariants|::AssignedSlot; 4];
     mutable pres_homes: [|s3_pc|::HomeRow; 4];
     mutable pres_scratch: [|s3_pc|::HomeRow; 4];
     mutable pres_high: [u16; 40];
@@ -1154,11 +1160,11 @@ public machine test_darwin_paired_saved_registers()
     mutable cs_frame: [|s3_fl|::CalleeSaveFrameSlot; 40];
     mutable placed_locals: [|s3_fl|::PlacedLocalSlot; 40];
     mutable unwind_rows: [|s3_fp|::UnwindRestoreRow; 40];
-    mutable planned_fns: [|s3_fp|::PlannedFrameFunction; 1];
+    mutable planned_functions: [|s3_fp|::PlannedFrameFunction; 1];
     mutable planned_slots: [|s3_fp|::PlannedFrameSlot; 40];
     mutable manifest_overflow: [u16; 4];
 
-    let allocated: |abf|::Stage03AllocatedBoundFunction = |abf|::allocate_and_bind_function_into(
+    let allocated: |allocate_bound_frame|::Stage03AllocatedBoundFunction = |allocate_bound_frame|::allocate_and_bind_function_into(
         request,
         @solver_problem,
         @view_map[..],
@@ -1177,8 +1183,8 @@ public machine test_darwin_paired_saved_registers()
         @protocol_views[..],
         @machine_rows[..],
         @empty_u64[..],
-        @empty_desc_insts[..],
-        @empty_desc_vregs[..],
+        @empty_descriptor_instructions[..],
+        @empty_descriptor_virtual_registers[..],
         @empty_outgoing[..],
         @locals[..],
         @loans[..],
@@ -1197,14 +1203,14 @@ public machine test_darwin_paired_saved_registers()
         @mutable cs_frame[..],
         @mutable placed_locals[..],
         @mutable unwind_rows[..],
-        @mutable planned_fns[..],
+        @mutable planned_functions[..],
         @mutable planned_slots[..],
         @mutable manifest_overflow[..]
     );
     |s3_solver|::release_solver_problem(move solver_problem);
-    require_ok(allocated.status == |abf|::ALLOC_OK && allocated.frame_size_bytes == 32u64);
+    require_ok(allocated.status == |allocate_bound_frame|::ALLOC_OK && allocated.frame_size_bytes == 32u64);
     require_ok(allocated.saved_slot_count == 2u64 && allocated.distinct_physical_views == 3u64);
-    require_ok(|bfm|::bound_function_body_is_valid(allocated.bound_body, @empty_activations[..]));
+    require_ok(|bound_framed_machine|::bound_function_body_is_valid(allocated.bound_body, @empty_activations[..]));
 }
 
 machine fill_test_local_slots(
@@ -1230,19 +1236,19 @@ machine fill_test_local_slots(
 
 public machine test_unbounded_allocate_and_bind_function_into()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let request: |abf|::Stage03AllocationRequest = allocation_request();
+    let request: |allocate_bound_frame|::Stage03AllocationRequest = allocation_request();
     mutable locals: [|s3_fl|::LocalSlotIn; 40];
     fill_test_local_slots(@mutable locals[..], 0u64);
     let empty_activations: [|bfm_ent|::BoundFixedActivationCall; 0] = [];
-    let allocated: |abf|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 40u64, 1u64);
-    require_ok(allocated.status == |abf|::ALLOC_OK && allocated.placed_local_count == 40u64);
+    let allocated: |allocate_bound_frame|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 40u64, 1u64);
+    require_ok(allocated.status == |allocate_bound_frame|::ALLOC_OK && allocated.placed_local_count == 40u64);
     require_ok(allocated.frame_size_bytes == 328u64 && allocated.saved_slot_count == 1u64);
-    require_ok(|bfm|::bound_function_body_is_valid(allocated.bound_body, @empty_activations[..]));
-    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 39u64, 1u64).status == |abf|::ALLOC_ERR_CAPACITY);
-    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 40u64, 0u64).status == |abf|::ALLOC_ERR_CAPACITY);
+    require_ok(|bound_framed_machine|::bound_function_body_is_valid(allocated.bound_body, @empty_activations[..]));
+    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 39u64, 1u64).status == |allocate_bound_frame|::ALLOC_ERR_CAPACITY);
+    require_ok(bind_x86(request, 2u64, 5u16, @locals[..], 40u64, 0u64).status == |allocate_bound_frame|::ALLOC_ERR_CAPACITY);
 }
 
 public data Stage03AllocateTestBufs {
@@ -1265,38 +1271,38 @@ public data Stage03AllocateTestBufs {
     bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
 }
 
-public data Stage03AllocateTestFn = machine(bufs: @mutable Stage03AllocateTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data Stage03AllocateTestFn = machine(bufs: @mutable Stage03AllocateTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_stage03_allocate_bufs<const Test: Stage03AllocateTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: Stage03AllocateTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: Stage03AllocateTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait Stage03AllocatePipelineBridgeTests {
     machine run(
         bufs: @mutable Stage03AllocateTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine seed_stage03_allocate_selected(
     arch: u8,
     selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-    si_arg_vregs: @mutable [u64]
+    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    selected_argument_virtual_registers: @mutable [u64]
 )
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     selected.admitted = true;
     selected.refusal_code = |selected_ir|::REWRITE_OK;
@@ -1307,7 +1313,7 @@ machine seed_stage03_allocate_selected(
     selected.block_count = 1u64;
     selected.instruction_count = 2u64;
     selected.vreg_count = 4u64;
-    si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+    selected_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 2u64,
@@ -1316,14 +1322,14 @@ machine seed_stage03_allocate_selected(
         storage_id: 0u64,
         ..
     };
-    si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+    selected_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
         instructions_start: 0u64,
         instructions_len: 2u64,
         branch_clone_plan: 0u8,
         conditional_bool_source: 0u8
     };
-    si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+    selected_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 3u16,
@@ -1331,7 +1337,7 @@ machine seed_stage03_allocate_selected(
         source_right_vreg: 2u16,
         ..
     };
-    si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+    selected_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 4u16,
@@ -1342,15 +1348,15 @@ machine seed_stage03_allocate_selected(
         ..
     };
     selected.arguments.count = 9u64;
-    si_arg_vregs[1u64] = 3u64;
-    si_arg_vregs[2u64] = 1u64;
-    si_arg_vregs[3u64] = 2u64;
-    si_arg_vregs[4u64] = 3u64;
-    si_arg_vregs[5u64] = 1u64;
-    si_arg_vregs[6u64] = 2u64;
-    si_arg_vregs[7u64] = 3u64;
-    si_arg_vregs[8u64] = 2u64;
-    si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+    selected_argument_virtual_registers[1u64] = 3u64;
+    selected_argument_virtual_registers[2u64] = 1u64;
+    selected_argument_virtual_registers[3u64] = 2u64;
+    selected_argument_virtual_registers[4u64] = 3u64;
+    selected_argument_virtual_registers[5u64] = 1u64;
+    selected_argument_virtual_registers[6u64] = 2u64;
+    selected_argument_virtual_registers[7u64] = 3u64;
+    selected_argument_virtual_registers[8u64] = 2u64;
+    selected_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
         condition_vreg: 4u64,
         ..
@@ -1361,7 +1367,7 @@ public machine test_allocate_selected_instructions(
     bufs: @mutable Stage03AllocateTestBufs
 )
     satisfies Stage03AllocatePipelineBridgeTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // AArch64 AAPCS64 propagates argument registers through allocation.
@@ -1396,10 +1402,10 @@ public machine test_allocate_selected_instructions(
     );
     require_ok(ok_status == |bound_ir|::ALLOC_OK);
     require_ok(bufs.bound.admitted);
-    let add_inst: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0u64];
-    let call_inst: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1u64];
-    require_ok((call_inst.call_arg_count as u64) == 8u64 && bufs.bf_arg_rows[0u64].preg == add_inst.destination_preg);
-    require_ok(bufs.bf_arg_rows[7u64].preg == add_inst.source_right_preg);
+    let add_instruction: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0u64];
+    let call_instruction: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1u64];
+    require_ok((call_instruction.call_arg_count as u64) == 8u64 && bufs.bf_arg_rows[0u64].preg == add_instruction.destination_preg);
+    require_ok(bufs.bf_arg_rows[7u64].preg == add_instruction.source_right_preg);
 
     // 2. Negative twin: ABI mismatched with target architecture fails closed.
     let bad_abi: u32 = |s3_pipe|::allocate_selected_instructions(
@@ -1451,7 +1457,7 @@ public machine test_allocate_selected_instructions(
     // 4. Negative twin: undefined call argument vreg fails closed.
     bufs.selected.arguments.count = 9u64;
     bufs.si_arg_vregs[8u64] = 5u64;
-    let bad_vreg: u32 = |s3_pipe|::allocate_selected_instructions(
+    let bad_virtual_register: u32 = |s3_pipe|::allocate_selected_instructions(
         @bufs.carriers[..],
         @bufs.selected,
         @bufs.si_functions[..],
@@ -1471,7 +1477,7 @@ public machine test_allocate_selected_instructions(
         @mutable bufs.bf_trapping[..],
         @mutable bufs.bf_arg_rows[..]
     );
-    require_ok(bad_vreg == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
+    require_ok(bad_virtual_register == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 
     // 5. Negative twin: unadmitted input program fails closed.
     bufs.selected.admitted = false;
@@ -1500,7 +1506,7 @@ public machine test_allocate_selected_instructions(
 
 public machine test_home_assignment()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Live-range point ordering positive and negative twins.
@@ -1561,7 +1567,7 @@ public machine test_home_assignment()
 
 public machine test_runtime_spill_uses()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     require_ok(|s3_rsu_entry|::rsu_is_call_or_heavy_clobber(true, false, 0u64));
@@ -1580,8 +1586,8 @@ public machine test_runtime_spill_uses()
     ));
     require_ok(!|s3_rsu_entry|::rsu_can_run_call_boundary_split(|s3_rsu_su|::SU_SPAN_POLICY_PER_USE, false, false, true, true, false, true, true, true));
 
-    let desc: |s3_rsu_uec|::SpillSlotDescriptor = |s3_rsu_entry|::rsu_spill_slot_descriptor(|s3_rsu_uec|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME);
-    require_ok(desc.byte_size == 8u32 && desc.direct_frame_load && desc.direct_frame_store);
+    let descriptor: |s3_rsu_uec|::SpillSlotDescriptor = |s3_rsu_entry|::rsu_spill_slot_descriptor(|s3_rsu_uec|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME);
+    require_ok(descriptor.byte_size == 8u32 && descriptor.direct_frame_load && descriptor.direct_frame_store);
 
     require_ok(|s3_rsu_entry|::rsu_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 64u16) == |s3_rsu_vu|::WIDTH_WORD);
     require_ok(|s3_rsu_entry|::rsu_spill_width_for_scalar_type(|s3_rsu_vu|::SCALAR_KIND_SIGNED_INT, 256u16) == |s3_rsu_vu|::WIDTH_PACKED256);
@@ -1590,7 +1596,7 @@ public machine test_runtime_spill_uses()
 
 public machine test_post_alloc_and_recovery()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. post_allocation/plan: root validation positive & negative twins + home sort/lookup
@@ -1650,8 +1656,8 @@ public machine test_post_alloc_and_recovery()
 
     // 2. post_allocation/unit_liveness: CSR suffix effects + CSR liveness propagation
     require_ok(|s3_pao_ul|::extra_units_mask(1u64, 5u64) == 4u64);
-    let blk_inst_off: [u32; 3] = [0u32, 1u32, 2u32];
-    let insts: [|s3_pao_ul|::InstUnitDesc; 2] = [
+    let block_instruction_offset: [u32; 3] = [0u32, 1u32, 2u32];
+    let instructions: [|s3_pao_ul|::InstUnitDesc; 2] = [
         |s3_pao_ul|::InstUnitDesc {
             unit_uses_mask: 0u64,
             unit_defs_mask: 0u64,
@@ -1665,39 +1671,51 @@ public machine test_post_alloc_and_recovery()
             may_preserve_clobbers: false
         }
     ];
-    mutable blk_eff: [u8; 2];
+    mutable block_eff: [u8; 2];
     mutable suf_eff: [u8; 2];
-    mutable short_blk_eff: [u8; 1];
-    require_ok(!|s3_pao_ul|::compute_function_suffix_effects_csr(@blk_inst_off[..], @insts[..], 1u64, @mutable short_blk_eff[..], @mutable suf_eff[..]));
-    require_ok(|s3_pao_ul|::compute_function_suffix_effects_csr(@blk_inst_off[..], @insts[..], 1u64, @mutable blk_eff[..], @mutable suf_eff[..]));
-    require_ok(blk_eff[0u64] == |s3_pao_ul|::EFFECT_TRANSPARENT && blk_eff[1u64] == |s3_pao_ul|::EFFECT_READS);
+    mutable short_block_eff: [u8; 1];
+    require_ok(!|s3_pao_ul|::compute_function_suffix_effects_csr(
+        @block_instruction_offset[..],
+        @instructions[..],
+        1u64,
+        @mutable short_block_eff[..],
+        @mutable suf_eff[..]
+    ));
+    require_ok(|s3_pao_ul|::compute_function_suffix_effects_csr(
+        @block_instruction_offset[..],
+        @instructions[..],
+        1u64,
+        @mutable block_eff[..],
+        @mutable suf_eff[..]
+    ));
+    require_ok(block_eff[0u64] == |s3_pao_ul|::EFFECT_TRANSPARENT && block_eff[1u64] == |s3_pao_ul|::EFFECT_READS);
 
-    let succ_off: [u32; 3] = [0u32, 1u32, 1u32];
-    let succ_tgt: [u32; 1] = [1u32];
+    let succ_offset: [u32; 3] = [0u32, 1u32, 1u32];
+    let succ_target: [u32; 1] = [1u32];
     mutable live_in: [bool8; 2];
-    mutable pred_off: [u32; 3];
-    mutable short_pred_off: [u32; 2];
-    mutable pred_cnt: [u32; 2];
-    mutable pred_blk: [u32; 2];
+    mutable pred_offset: [u32; 3];
+    mutable short_pred_offset: [u32; 2];
+    mutable pred_count: [u32; 2];
+    mutable pred_block: [u32; 2];
     mutable wl: [u32; 2];
     require_ok(!|s3_pao_ul|::compute_unit_liveness_csr(
-        @blk_eff[..],
-        @succ_off[..],
-        @succ_tgt[..],
+        @block_eff[..],
+        @succ_offset[..],
+        @succ_target[..],
         @mutable live_in[..],
-        @mutable short_pred_off[..],
-        @mutable pred_cnt[..],
-        @mutable pred_blk[..],
+        @mutable short_pred_offset[..],
+        @mutable pred_count[..],
+        @mutable pred_block[..],
         @mutable wl[..]
     ));
     require_ok(|s3_pao_ul|::compute_unit_liveness_csr(
-        @blk_eff[..],
-        @succ_off[..],
-        @succ_tgt[..],
+        @block_eff[..],
+        @succ_offset[..],
+        @succ_target[..],
         @mutable live_in[..],
-        @mutable pred_off[..],
-        @mutable pred_cnt[..],
-        @mutable pred_blk[..],
+        @mutable pred_offset[..],
+        @mutable pred_count[..],
+        @mutable pred_block[..],
         @mutable wl[..]
     ));
     require_ok(live_in[0u64] && live_in[1u64]);
@@ -1709,7 +1727,7 @@ public machine test_post_alloc_and_recovery()
     mutable degs: [u64; 3];
     mutable ord: [u64; 3];
     mutable chosen: [u64; 1];
-    mutable cand: [u64; 4];
+    mutable candidate: [u64; 4];
     mutable witness: [u64; 4];
     let w_len: u64 = |s3_rsr_fr|::find_shortage_witness_bitset(
         @adj[..],
@@ -1721,7 +1739,7 @@ public machine test_post_alloc_and_recovery()
         @mutable degs[..],
         @mutable ord[..],
         @mutable chosen[..],
-        @mutable cand[..],
+        @mutable candidate[..],
         @mutable witness[..]
     );
     require_ok(w_len == 3u64);
@@ -1771,13 +1789,19 @@ public machine test_post_alloc_and_recovery()
     ];
     mutable est_stores: [u32; 4];
     mutable places: [|s3_rsr_us|::OpPlace; 2];
-    let stores: |cb|::OptU64 = |s3_rsr_us|::collect_established_stores_with_scratch(@accesses[..], 2u64, 10u32, @mutable est_stores[..], @mutable places[..]);
+    let stores: |codec_bytes|::OptU64 = |s3_rsr_us|::collect_established_stores_with_scratch(
+        @accesses[..],
+        2u64,
+        10u32,
+        @mutable est_stores[..],
+        @mutable places[..]
+    );
     require_ok(stores.some && stores.value == 1u64 && est_stores[0u64] == 12u32);
 }
 
 public machine test_call_plans()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. foreign_call_results: structural result layout positive & fail-closed negative twin
@@ -1811,22 +1835,22 @@ public machine test_call_plans()
         |s3_cp_fct|::DurableProducerCandidate { instruction_id: 20u32, operation_id: 2u64, byte_size: 8u32 },
         |s3_cp_fct|::DurableProducerCandidate { instruction_id: 10u32, operation_id: 1u64, byte_size: 8u32 }
     ];
-    mutable cand_scratch: [|s3_cp_fct|::DurableProducerCandidate; 2];
-    mutable durable_out: [|s3_cp_fct|::DurableHomeOffset; 2];
-    let dur_res: |s3_cp_fct|::DurableHomeLayoutResult = |s3_cp_fct|::compute_durable_home_offsets(
+    mutable candidate_scratch: [|s3_cp_fct|::DurableProducerCandidate; 2];
+    mutable durable_output: [|s3_cp_fct|::DurableHomeOffset; 2];
+    let dur_result: |s3_cp_fct|::DurableHomeLayoutResult = |s3_cp_fct|::compute_durable_home_offsets(
         @cands[..],
-        @mutable cand_scratch[..],
-        @mutable durable_out[..]
+        @mutable candidate_scratch[..],
+        @mutable durable_output[..]
     );
-    require_ok(dur_res.ok && dur_res.count == 2u64 && dur_res.total_bytes == 16u32);
-    require_ok(durable_out[0u64].operation_id == 1u64 && durable_out[0u64].byte_offset == 0u32);
-    require_ok(durable_out[1u64].operation_id == 2u64 && durable_out[1u64].byte_offset == 8u32);
+    require_ok(dur_result.ok && dur_result.count == 2u64 && dur_result.total_bytes == 16u32);
+    require_ok(durable_output[0u64].operation_id == 1u64 && durable_output[0u64].byte_offset == 0u32);
+    require_ok(durable_output[1u64].operation_id == 2u64 && durable_output[1u64].byte_offset == 8u32);
 
-    let int_calls: [|s3_cp_fct|::CallProducerRow; 1] = [|s3_cp_fct|::CallProducerRow { operation_id: 5u64, instruction_id: 11u32, has_recorded_home: true, recorded_home_matches: true }];
+    let integer_calls: [|s3_cp_fct|::CallProducerRow; 1] = [|s3_cp_fct|::CallProducerRow { operation_id: 5u64, instruction_id: 11u32, has_recorded_home: true, recorded_home_matches: true }];
     let no_calls: [|s3_cp_fct|::CallProducerRow; 0] = [];
     let no_obs: [|s3_cp_fct|::ObservationProducerRow; 0] = [];
-    require_ok(|s3_cp_fct|::verify_scalar_call_result_producer(@int_calls[..], @no_calls[..], @no_obs[..], 5u64, 99u64, true));
-    require_ok(!|s3_cp_fct|::verify_scalar_call_result_producer(@int_calls[..], @no_calls[..], @no_obs[..], 5u64, 99u64, false));
+    require_ok(|s3_cp_fct|::verify_scalar_call_result_producer(@integer_calls[..], @no_calls[..], @no_obs[..], 5u64, 99u64, true));
+    require_ok(!|s3_cp_fct|::verify_scalar_call_result_producer(@integer_calls[..], @no_calls[..], @no_obs[..], 5u64, 99u64, false));
 
     let prov_ok: |s3_cp_fct|::ForeignProvenanceCheck = |s3_cp_fct|::ForeignProvenanceCheck {
         site_kind: |s3_cp_fct|::INVOCATION_OPERATION,
@@ -1843,7 +1867,7 @@ public machine test_call_plans()
     require_ok(!|s3_cp_fct|::foreign_invocation_provenance_matches(prov_bad));
 
     // 3. foreign_calls: scalar argument span derivation (register location)
-    let arg_spec: |s3_cp_fc|::ScalarArgSpec = |s3_cp_fc|::ScalarArgSpec {
+    let argument_spec: |s3_cp_fc|::ScalarArgSpec = |s3_cp_fc|::ScalarArgSpec {
         invocation_site: 1u64,
         parameter_index: 0u64,
         source_value: 3u64,
@@ -1855,53 +1879,53 @@ public machine test_call_plans()
         alignment: 8u64,
         register_operand_index: 0u64
     };
-    let call_ops: [|s3_cp_fc|::CallOperandMeta; 1] = [|s3_cp_fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
-    let arg_vregs: [|s3_cp_fc|::ArgVirtualRegMeta; 1] = [|s3_cp_fc|::ArgVirtualRegMeta { origin_kind: |s3_cp_fc|::VREG_INSTRUCTION_RESULT, origin_inst_id: 42u64, origin_source_value: 3u64 }];
-    let bad_vregs: [|s3_cp_fc|::ArgVirtualRegMeta; 1] = [|s3_cp_fc|::ArgVirtualRegMeta { origin_kind: |s3_cp_fc|::VREG_OTHER, origin_inst_id: 42u64, origin_source_value: 3u64 }];
-    let no_out_slots: [|s3_cp_fc|::OutgoingArgSlotMeta; 0] = [];
-    let no_arg_insts: [|s3_cp_fc|::ArgBlockInst; 0] = [];
-    mutable out_ids: [u64; 4];
-    let span_res: |s3_cp_fc|::ArgSpanResult = |s3_cp_fc|::derive_scalar_argument_span(
-        arg_spec,
-        @call_ops[..],
+    let call_operands: [|s3_cp_fc|::CallOperandMeta; 1] = [|s3_cp_fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let argument_virtual_registers: [|s3_cp_fc|::ArgVirtualRegMeta; 1] = [|s3_cp_fc|::ArgVirtualRegMeta { origin_kind: |s3_cp_fc|::VREG_INSTRUCTION_RESULT, origin_inst_id: 42u64, origin_source_value: 3u64 }];
+    let bad_virtual_registers: [|s3_cp_fc|::ArgVirtualRegMeta; 1] = [|s3_cp_fc|::ArgVirtualRegMeta { origin_kind: |s3_cp_fc|::VREG_OTHER, origin_inst_id: 42u64, origin_source_value: 3u64 }];
+    let no_output_slots: [|s3_cp_fc|::OutgoingArgSlotMeta; 0] = [];
+    let no_argument_instructions: [|s3_cp_fc|::ArgBlockInst; 0] = [];
+    mutable output_ids: [u64; 4];
+    let span_result: |s3_cp_fc|::ArgSpanResult = |s3_cp_fc|::derive_scalar_argument_span(
+        argument_spec,
+        @call_operands[..],
         1u64,
-        @arg_vregs[..],
+        @argument_virtual_registers[..],
         1u64,
-        @no_out_slots[..],
+        @no_output_slots[..],
         0u64,
-        @no_arg_insts[..],
+        @no_argument_instructions[..],
         0u64,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
-    require_ok(span_res.valid && span_res.span_len == 1u64 && out_ids[0u64] == 42u64);
+    require_ok(span_result.valid && span_result.span_len == 1u64 && output_ids[0u64] == 42u64);
     let bad_span: |s3_cp_fc|::ArgSpanResult = |s3_cp_fc|::derive_scalar_argument_span(
-        arg_spec,
-        @call_ops[..],
+        argument_spec,
+        @call_operands[..],
         1u64,
-        @bad_vregs[..],
+        @bad_virtual_registers[..],
         1u64,
-        @no_out_slots[..],
+        @no_output_slots[..],
         0u64,
-        @no_arg_insts[..],
+        @no_argument_instructions[..],
         0u64,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
     require_ok(!bad_span.valid);
 
     // 4. internal_call_publication: parameter homes collection
-    let params: [|s3_cp_icp|::IncomingParamRow; 1] = [|s3_cp_icp|::IncomingParamRow { slot_id: 1u64, structural_type: 10u64, access: |s3_cp_icp|::ICP_ACCESS_OWNED, shape: |s3_cp_icp|::ValueShapeSpec { class_kind: |s3_cp_icp|::VAL_CLASS_INTEGER, byte_size: 8u32, alignment: 8u16 }, loc_start: 0u64, loc_len: 1u64 }];
-    let param_locs: [|s3_cp_icp|::AbiLocationEntry; 1] = [|s3_cp_icp|::AbiLocationEntry { kind: |s3_cp_icp|::LOC_REGISTER, register_id: 0u32, value_byte_offset: 0u32, byte_size: 8u32, stack_byte_offset: 0u32, alignment: 8u16, ptr_kind: |s3_cp_icp|::PTR_REGISTER, ptr_alignment: 8u16, has_copy_stack_byte_offset: false, copy_stack_byte_offset: 0u32 }];
-    let decls: [|s3_cp_icp|::StructuralTypeDeclRow; 1] = [|s3_cp_icp|::StructuralTypeDeclRow { type_id: 10u64, shape_kind: |s3_cp_icp|::DECL_OTHER }];
-    mutable out_homes: [|s3_cp_icp|::ParameterHomeRecord; 2];
-    let homes_res: |s3_cp_icp|::ParameterHomesOutcome = |s3_cp_icp|::collect_parameter_homes(
+    let parameters: [|s3_cp_icp|::IncomingParamRow; 1] = [|s3_cp_icp|::IncomingParamRow { slot_id: 1u64, structural_type: 10u64, access: |s3_cp_icp|::ICP_ACCESS_OWNED, shape: |s3_cp_icp|::ValueShapeSpec { class_kind: |s3_cp_icp|::VAL_CLASS_INTEGER, byte_size: 8u32, alignment: 8u16 }, loc_start: 0u64, loc_len: 1u64 }];
+    let parameter_locations: [|s3_cp_icp|::AbiLocationEntry; 1] = [|s3_cp_icp|::AbiLocationEntry { kind: |s3_cp_icp|::LOC_REGISTER, register_id: 0u32, value_byte_offset: 0u32, byte_size: 8u32, stack_byte_offset: 0u32, alignment: 8u16, ptr_kind: |s3_cp_icp|::PTR_REGISTER, ptr_alignment: 8u16, has_copy_stack_byte_offset: false, copy_stack_byte_offset: 0u32 }];
+    let declarations: [|s3_cp_icp|::StructuralTypeDeclRow; 1] = [|s3_cp_icp|::StructuralTypeDeclRow { type_id: 10u64, shape_kind: |s3_cp_icp|::DECL_OTHER }];
+    mutable output_homes: [|s3_cp_icp|::ParameterHomeRecord; 2];
+    let homes_result: |s3_cp_icp|::ParameterHomesOutcome = |s3_cp_icp|::collect_parameter_homes(
         false,
         true,
-        @params[..],
-        @param_locs[..],
-        @decls[..],
-        @mutable out_homes[..]
+        @parameters[..],
+        @parameter_locations[..],
+        @declarations[..],
+        @mutable output_homes[..]
     );
-    require_ok(homes_res.status == |s3_cp_icp|::ICP_OK && homes_res.home_count == 0u64);
+    require_ok(homes_result.status == |s3_cp_icp|::ICP_OK && homes_result.home_count == 0u64);
 
     // 5. internal_calls: unique machine lookup + block view parameter validation
     let m_rows: [|s3_ic|::MachineIndexRow; 2] = [
@@ -1925,76 +1949,87 @@ public machine test_call_plans()
 
 public machine test_frame_contracts_and_operand_queries()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let ok_contract: |abf|::TargetContractOutcome = |abf|::canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_SYSV_AMD64);
-    let bad_contract: |abf|::TargetContractOutcome = |abf|::canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_AAPCS64);
+    let ok_contract: |allocate_bound_frame|::TargetContractOutcome = |allocate_bound_frame|::canonical_target_frame_contract(
+        |target_profile|::ARCH_X86_64,
+        |s3_fp|::ABI_SYSV_AMD64
+    );
+    let bad_contract: |allocate_bound_frame|::TargetContractOutcome = |allocate_bound_frame|::canonical_target_frame_contract(
+        |target_profile|::ARCH_X86_64,
+        |s3_fp|::ABI_AAPCS64
+    );
     require_ok(ok_contract.valid);
     require_ok(!bad_contract.valid);
 
     require_ok(|s3_fp|::frame_protocol_codec(|s3_fp|::ABI_SYSV_AMD64) != |s3_fp|::CODEC_NONE);
     require_ok(|s3_fp|::frame_protocol_codec(255u8) == |s3_fp|::CODEC_NONE);
 
-    mutable rows: [|ir|::RosterRow; 1];
-    mutable order_buf: [u64; 1];
-    mutable copy_buf: [|ir|::RosterRow; 1];
-    let built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 0u64, @mutable order_buf[..], @mutable copy_buf[..]);
+    mutable rows: [|instruction_roster|::RosterRow; 1];
+    mutable order_buffer: [u64; 1];
+    mutable copy_buffer: [|instruction_roster|::RosterRow; 1];
+    let built: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
+        @mutable rows[..],
+        0u64,
+        @mutable order_buffer[..],
+        @mutable copy_buffer[..]
+    );
     require_ok(built.ok && built.meta.len == 0u64);
 
-    let ok_slots: [|inv|::FrameSlotInterval; 2] = [
-        |inv|::FrameSlotInterval { slot_id: 0u64, offset: 0u64, size: 8u64 },
-        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 8u64, size: 8u64 }
+    let ok_slots: [|invariants|::FrameSlotInterval; 2] = [
+        |invariants|::FrameSlotInterval { slot_id: 0u64, offset: 0u64, size: 8u64 },
+        |invariants|::FrameSlotInterval { slot_id: 1u64, offset: 8u64, size: 8u64 }
     ];
-    let bad_slots: [|inv|::FrameSlotInterval; 2] = [
-        |inv|::FrameSlotInterval { slot_id: 0u64, offset: 0u64, size: 12u64 },
-        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 8u64, size: 8u64 }
+    let bad_slots: [|invariants|::FrameSlotInterval; 2] = [
+        |invariants|::FrameSlotInterval { slot_id: 0u64, offset: 0u64, size: 12u64 },
+        |invariants|::FrameSlotInterval { slot_id: 1u64, offset: 8u64, size: 8u64 }
     ];
-    mutable sort_buf: [|inv|::FrameSlotInterval; 2];
-    require_ok(|inv|::verify_frame_layout_disjointness(16u64, @ok_slots[..], @mutable sort_buf[..]).error == |inv|::INV_OK);
-    require_ok(|inv|::verify_frame_layout_disjointness(16u64, @bad_slots[..], @mutable sort_buf[..]).error != |inv|::INV_OK);
+    mutable sort_buffer: [|invariants|::FrameSlotInterval; 2];
+    require_ok(|invariants|::verify_frame_layout_disjointness(16u64, @ok_slots[..], @mutable sort_buffer[..]).error == |invariants|::INV_OK);
+    require_ok(|invariants|::verify_frame_layout_disjointness(16u64, @bad_slots[..], @mutable sort_buffer[..]).error != |invariants|::INV_OK);
 
-    require_ok(|pf|::is_zero_extended_u32_literal(false, 42u64));
-    require_ok(!|pf|::is_zero_extended_u32_literal(false, 4294967296u64));
+    require_ok(|physical_facts|::is_zero_extended_u32_literal(false, 42u64));
+    require_ok(!|physical_facts|::is_zero_extended_u32_literal(false, 4294967296u64));
 
-    require_ok(|psd|::architecture_linkage_bytes(true) == 8u32);
-    require_ok(|psd|::architecture_linkage_bytes(false) == 0u32);
-    require_ok(|psd|::is_valid_architecture(|psd|::ARCH_X86_64));
-    require_ok(!|psd|::is_valid_architecture(255u8));
+    require_ok(|physical_stack_demand|::architecture_linkage_bytes(true) == 8u32);
+    require_ok(|physical_stack_demand|::architecture_linkage_bytes(false) == 0u32);
+    require_ok(|physical_stack_demand|::is_valid_architecture(|physical_stack_demand|::ARCH_X86_64));
+    require_ok(!|physical_stack_demand|::is_valid_architecture(255u8));
 }
 
 public machine test_instruction_roster_stable_heapsort_with_scratch()
     satisfies AllocateRegistersTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Unsorted rows with duplicate instruction_id=20 verify O(N log N) stable block-order preservation.
-    mutable rows: [|ir|::RosterRow; 5];
-    rows[0u64] = |ir|::RosterRow {
+    mutable rows: [|instruction_roster|::RosterRow; 5];
+    rows[0u64] = |instruction_roster|::RosterRow {
         instruction_id: 20u32,
         block_index: 1u32,
         row_index: 0u32,
         terminator: false
     };
-    rows[1u64] = |ir|::RosterRow {
+    rows[1u64] = |instruction_roster|::RosterRow {
         instruction_id: 10u32,
         block_index: 0u32,
         row_index: 2u32,
         terminator: false
     };
-    rows[2u64] = |ir|::RosterRow {
+    rows[2u64] = |instruction_roster|::RosterRow {
         instruction_id: 20u32,
         block_index: 3u32,
         row_index: 1u32,
         terminator: true
     };
-    rows[3u64] = |ir|::RosterRow {
+    rows[3u64] = |instruction_roster|::RosterRow {
         instruction_id: 15u32,
         block_index: 2u32,
         row_index: 4u32,
         terminator: false
     };
-    rows[4u64] = |ir|::RosterRow {
+    rows[4u64] = |instruction_roster|::RosterRow {
         instruction_id: 20u32,
         block_index: 4u32,
         row_index: 5u32,
@@ -2002,41 +2037,51 @@ public machine test_instruction_roster_stable_heapsort_with_scratch()
     };
 
     mutable small_order: [u64; 3];
-    mutable copy_buf: [|ir|::RosterRow; 5];
-    let bad: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable small_order[..], @mutable copy_buf[..]);
+    mutable copy_buffer: [|instruction_roster|::RosterRow; 5];
+    let bad: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
+        @mutable rows[..],
+        5u64,
+        @mutable small_order[..],
+        @mutable copy_buffer[..]
+    );
     require_ok(!bad.ok);
 
-    mutable order_buf: [u64; 5];
-    let outcome: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable order_buf[..], @mutable copy_buf[..]);
+    mutable order_buffer: [u64; 5];
+    let outcome: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
+        @mutable rows[..],
+        5u64,
+        @mutable order_buffer[..],
+        @mutable copy_buffer[..]
+    );
     require_ok(outcome.ok && outcome.meta.len == 5u64 && !outcome.meta.unique_ids && !outcome.meta.has_dense_base);
     require_ok(rows[0u64].instruction_id == 10u32 && rows[1u64].instruction_id == 15u32);
     require_ok(rows[2u64].block_index == 1u32 && rows[3u64].block_index == 3u32 && rows[4u64].block_index == 4u32);
 
     // Dense unsorted unique ids [12, 10, 11] detect dense_base=10.
-    mutable dense_rows: [|ir|::RosterRow; 3];
-    dense_rows[0u64] = |ir|::RosterRow {
+    mutable dense_rows: [|instruction_roster|::RosterRow; 3];
+    dense_rows[0u64] = |instruction_roster|::RosterRow {
         instruction_id: 12u32,
         block_index: 2u32,
         row_index: 0u32,
         terminator: false
     };
-    dense_rows[1u64] = |ir|::RosterRow {
+    dense_rows[1u64] = |instruction_roster|::RosterRow {
         instruction_id: 10u32,
         block_index: 0u32,
         row_index: 0u32,
         terminator: false
     };
-    dense_rows[2u64] = |ir|::RosterRow {
+    dense_rows[2u64] = |instruction_roster|::RosterRow {
         instruction_id: 11u32,
         block_index: 1u32,
         row_index: 0u32,
         terminator: false
     };
-    let dres: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+    let dres: |instruction_roster|::RosterBuildResult = |instruction_roster|::build_instruction_roster_with_scratch(
         @mutable dense_rows[..],
         3u64,
-        @mutable order_buf[..],
-        @mutable copy_buf[..]
+        @mutable order_buffer[..],
+        @mutable copy_buffer[..]
     );
     require_ok(dres.ok && dres.meta.unique_ids && dres.meta.has_dense_base && dres.meta.dense_base == 10u32);
 }

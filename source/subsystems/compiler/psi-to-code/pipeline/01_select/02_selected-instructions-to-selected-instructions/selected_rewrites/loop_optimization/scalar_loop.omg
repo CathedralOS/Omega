@@ -2,9 +2,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/scalar_loop.rs`
 // using caller-owned dynamic slices and fail-closed rejection on aliasing or ordered hazards.
 
-use {selected_analyses_dataflow}/loop_optimization/dependence.omg as ld;
-use counted_loop.omg as cl;
-use widening.omg as wid;
+use {selected_analyses_dataflow}/loop_optimization/dependence.omg;
+use counted_loop.omg;
+use widening.omg;
 
 public const SCALAR_OP_OTHER: u16 = 0u16;
 public const SCALAR_OP_WRAPPING_ADD_I64: u16 = 1u16;
@@ -77,7 +77,7 @@ public data ScalarBlockRow [copy] {
     block_id: u32;
     inst_start: u64;
     inst_count: u64;
-    term_kind: |cl|::CountedTermKind;
+    term_kind: |counted_loop|::CountedTermKind;
     has_boundary_settlement: bool8;
     has_term_bindings: bool8;
     term_vreg_start: u64;
@@ -97,7 +97,7 @@ public data ScalarCountedLoop [copy] {
     induction_variable: u32;
     step: u64;
     step_instruction_index: u64;
-    bound: |cl|::LoopBound;
+    bound: |counted_loop|::LoopBound;
     reduction_start: u64;
     reduction_count: u64;
     has_ordered_carried_dependence: bool8;
@@ -202,11 +202,11 @@ public machine should_defer_tiny_unroll_to_loop_optimization(
     architecture: u8,
     body_block_count: u64,
     trip_count: u64,
-    body_insts: @[|wid|::WidenBodyInstRow],
+    body_insts: @[|widening|::WidenBodyInstRow],
     inst_count: u64,
     step_instruction_index: u64,
     has_step_instruction: bool8,
-    keys: @|wid|::WideningKeyAvail
+    keys: @|widening|::WideningKeyAvail
 ) -> bool8
     requires inst_count <= body_insts.length
     reaches none
@@ -218,37 +218,37 @@ public machine should_defer_tiny_unroll_to_loop_optimization(
     }
 
     machine scan(
-        insts: @[|wid|::WidenBodyInstRow],
+        instructions: @[|widening|::WidenBodyInstRow],
         count: u64,
-        step_idx: u64,
-        keys: @|wid|::WideningKeyAvail,
+        step_index: u64,
+        keys: @|widening|::WideningKeyAvail,
         index: u64,
         has_load: bool8,
         has_store: bool8
     ) -> bool8
-        requires count <= insts.length && index <= count
+        requires count <= instructions.length && index <= count
         reaches none
         terminates by count - index
     {
         let outcome: bool8 = match index < count {
             false -> has_load && has_store,
             true ->
-                match index == step_idx {
-                    true -> scan(insts, count, step_idx, keys, index + 1u64, has_load, has_store),
+                match index == step_index {
+                    true -> scan(instructions, count, step_index, keys, index + 1u64, has_load, has_store),
                     false -> {
-                        let row: |wid|::WidenBodyInstRow = insts[index];
-                        let spec: |wid|::WidenedInstructionSpec = |wid|::widen_lane_equivalent_instruction(row.op_tag, keys);
+                        let row: |widening|::WidenBodyInstRow = instructions[index];
+                        let spec: |widening|::WidenedInstructionSpec = |widening|::widen_lane_equivalent_instruction(row.op_tag, keys);
                         match spec.valid {
                             false -> false,
                             true ->
                                 scan(
-                                    insts,
+                                    instructions,
                                     count,
-                                    step_idx,
+                                    step_index,
                                     keys,
                                     index + 1u64,
-                                    has_load || row.op_tag == |wid|::OP_LOAD128_INDEXED,
-                                    has_store || row.op_tag == |wid|::OP_STORE128_INDEXED
+                                    has_load || row.op_tag == |widening|::OP_LOAD128_INDEXED,
+                                    has_store || row.op_tag == |widening|::OP_STORE128_INDEXED
                                 )
                         }
                     }
@@ -261,9 +261,9 @@ public machine should_defer_tiny_unroll_to_loop_optimization(
 public machine classify_scalar_loop(
     candidate: @ScalarCountedLoop,
     has_contract: bool8,
-    params: @[|ld|::StructuralParamRow],
+    params: @[|dependence|::StructuralParamRow],
     param_count: u64,
-    struct_types: @[|ld|::StructuralTypeRow],
+    struct_types: @[|dependence|::StructuralTypeRow],
     struct_type_count: u64,
     declared_locals: @[u64],
     local_count: u64,
@@ -282,13 +282,13 @@ public machine classify_scalar_loop(
         true -> {
             let wide_step: u64 = candidate.step * 2u64;
             let bound_ok: bool8 = match candidate.bound {
-                |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
-                |cl|::LoopBound::Constant { limit } -> limit >= wide_step
+                |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> true,
+                |counted_loop|::LoopBound::Constant { limit } -> limit >= wide_step
             };
             match bound_ok {
                 false -> ScalarLoopStrategyKind::KeepScalar,
                 true -> {
-                    let mem_independent: bool8 = match !candidate.has_stores {
+                    let memory_independent: bool8 = match !candidate.has_stores {
                         true -> true,
                         false ->
                             match candidate.has_overlapping_stride || !candidate.has_destination_place {
@@ -298,7 +298,7 @@ public machine classify_scalar_loop(
                                             && candidate.source_start <= source_place_total && candidate.source_count <= source_place_total - candidate.source_start {
                                         false -> false,
                                         true -> {
-                                            let verdict: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness_range(
+                                            let verdict: |dependence|::LoopDependenceVerdict = |dependence|::classify_stage03_disjointness_range(
                                                 has_contract,
                                                 params,
                                                 param_count,
@@ -311,12 +311,12 @@ public machine classify_scalar_loop(
                                                 candidate.source_start,
                                                 candidate.source_count
                                             );
-                                            |ld|::verdict_is_disjoint(verdict)
+                                            |dependence|::verdict_is_disjoint(verdict)
                                         }
                                     }
                             }
                     };
-                    match mem_independent {
+                    match memory_independent {
                         false -> ScalarLoopStrategyKind::KeepScalar,
                         true ->
                             match candidate.reduction_count > 0u64 && !candidate.has_ordered_carried_dependence {
@@ -401,22 +401,22 @@ machine find_block_by_id(
 }
 
 machine lookup_structural_place(
-    vregs: @[ScalarVregOriginRow],
-    vreg_count: u64,
-    target_vreg: u32,
+    virtual_registers: @[ScalarVregOriginRow],
+    virtual_register_count: u64,
+    target_virtual_register: u32,
     index: u64
 ) -> PlaceLookup
-    requires vreg_count <= vregs.length && index <= vreg_count
+    requires virtual_register_count <= virtual_registers.length && index <= virtual_register_count
     reaches none
-    terminates by vreg_count - index
+    terminates by virtual_register_count - index
 {
-    let outcome: PlaceLookup = match index < vreg_count {
+    let outcome: PlaceLookup = match index < virtual_register_count {
         false -> PlaceLookup { found: false, place: 0u64 },
         true -> {
-            let row: ScalarVregOriginRow = vregs[index];
-            match row.vreg == target_vreg {
+            let row: ScalarVregOriginRow = virtual_registers[index];
+            match row.vreg == target_virtual_register {
                 true -> PlaceLookup { found: row.has_structural_place, place: row.place },
-                false -> lookup_structural_place(vregs, vreg_count, target_vreg, index + 1u64)
+                false -> lookup_structural_place(virtual_registers, virtual_register_count, target_virtual_register, index + 1u64)
             }
         }
     };
@@ -431,7 +431,7 @@ data PlaceLookup [copy] {
 data ScalarHeaderMatch [copy] {
     matched: bool8;
     induction_variable: u32;
-    bound: |cl|::LoopBound;
+    bound: |counted_loop|::LoopBound;
     body_block: u32;
     exit_block: u32;
 }
@@ -462,28 +462,28 @@ data ReductionClassifyState [copy] {
 
 machine match_header_branch(
     header: ScalarBlockRow,
-    insts: @[ScalarInstRow],
-    inst_total: u64,
+    instructions: @[ScalarInstRow],
+    instruction_total: u64,
     operands: @[ScalarOperandRow],
-    op_total: u64
+    operand_total: u64
 ) -> ScalarHeaderMatch
-    requires inst_total <= insts.length && op_total <= operands.length
+    requires instruction_total <= instructions.length && operand_total <= operands.length
     reaches none
 {
     let none_m: ScalarHeaderMatch = ScalarHeaderMatch {
         matched: false,
         induction_variable: 0u32,
-        bound: |cl|::LoopBound::Constant { limit: 0u64 },
+        bound: |counted_loop|::LoopBound::Constant { limit: 0u64 },
         body_block: 0u32,
         exit_block: 0u32
     };
     let outcome: ScalarHeaderMatch = match header.term_kind {
-        |cl|::CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings, when_not_less_block, when_not_less_has_bindings } -> {
-            let hdr_ok: bool8 = !when_less_has_bindings && !when_not_less_has_bindings && header.inst_count == 1u64 && header.inst_start < inst_total;
-            match hdr_ok {
+        |counted_loop|::CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings, when_not_less_block, when_not_less_has_bindings } -> {
+            let header_ok: bool8 = !when_less_has_bindings && !when_not_less_has_bindings && header.inst_count == 1u64 && header.inst_start < instruction_total;
+            match header_ok {
                 false -> none_m,
                 true -> {
-                    let cmp: ScalarInstRow = insts[header.inst_start];
+                    let cmp: ScalarInstRow = instructions[header.inst_start];
                     match cmp.operand_start <= operands.length && cmp.operand_count <= operands.length - cmp.operand_start {
                         false -> none_m,
                         true -> match_cmp(cmp, operands, when_less_block, when_not_less_block, none_m)
@@ -491,10 +491,10 @@ machine match_header_branch(
                 }
             }
         },
-        |cl|::CountedTermKind::Jump { target_block as _, has_bindings as _ } -> none_m,
-        |cl|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
+        |counted_loop|::CountedTermKind::Jump { target_block as _, has_bindings as _ } -> none_m,
+        |counted_loop|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
             none_m,
-        |cl|::CountedTermKind::Other -> none_m
+        |counted_loop|::CountedTermKind::Other -> none_m
     };
     outcome
 
@@ -513,7 +513,7 @@ machine match_header_branch(
                 ScalarHeaderMatch {
                     matched: true,
                     induction_variable: operands[cmp.operand_start].vreg,
-                    bound: |cl|::LoopBound::Runtime { limit_vreg: operands[cmp.operand_start + 1u64].vreg },
+                    bound: |counted_loop|::LoopBound::Runtime { limit_vreg: operands[cmp.operand_start + 1u64].vreg },
                     body_block: body_block,
                     exit_block: exit_block
                 },
@@ -523,7 +523,7 @@ machine match_header_branch(
                         ScalarHeaderMatch {
                             matched: true,
                             induction_variable: operands[cmp.operand_start].vreg,
-                            bound: |cl|::LoopBound::Constant { limit: cmp.immediate_u64 },
+                            bound: |counted_loop|::LoopBound::Constant { limit: cmp.immediate_u64 },
                             body_block: body_block,
                             exit_block: exit_block
                         },
@@ -537,12 +537,15 @@ machine match_header_branch(
 machine find_induction_step(
     body: ScalarBlockRow,
     insts: @[ScalarInstRow],
-    inst_total: u64,
+    instruction_total: u64,
     operands: @[ScalarOperandRow],
     op_total: u64,
     induction_variable: u32
 ) -> ScalarStepMatch
-    requires inst_total <= insts.length && op_total <= operands.length && body.inst_start <= inst_total && body.inst_count <= inst_total - body.inst_start
+    requires instruction_total <= insts.length
+        && op_total <= operands.length
+        && body.inst_start <= instruction_total
+        && body.inst_count <= instruction_total - body.inst_start
     reaches none
 {
     let none_s: ScalarStepMatch = ScalarStepMatch { matched: false, step_index: 0u64, next_iv: 0u32, step: 0u64 };
@@ -553,16 +556,16 @@ machine find_induction_step(
 
     machine scan(
         body: ScalarBlockRow,
-        insts: @[ScalarInstRow],
+        instructions: @[ScalarInstRow],
         operands: @[ScalarOperandRow],
-        op_total: u64,
+        operand_total: u64,
         iv: u32,
         offset: u64,
         found: ScalarStepMatch
     ) -> ScalarStepMatch
-        requires body.inst_start <= insts.length
-            && body.inst_count <= insts.length - body.inst_start
-            && op_total <= operands.length
+        requires body.inst_start <= instructions.length
+            && body.inst_count <= instructions.length - body.inst_start
+            && operand_total <= operands.length
             && offset <= body.inst_count
         reaches none
         terminates by body.inst_count - offset
@@ -570,22 +573,22 @@ machine find_induction_step(
         let outcome: ScalarStepMatch = match offset < body.inst_count {
             false -> found,
             true -> {
-                let row: ScalarInstRow = insts[body.inst_start + offset];
-                match row.op_tag == SCALAR_OP_ADD_I64_IMM && row.offset_i64 > 0i64 && row.operand_count == 2u64 && op_total >= 2u64 && row.operand_start <= op_total - 2u64
+                let row: ScalarInstRow = instructions[body.inst_start + offset];
+                match row.op_tag == SCALAR_OP_ADD_I64_IMM && row.offset_i64 > 0i64 && row.operand_count == 2u64 && operand_total >= 2u64 && row.operand_start <= operand_total - 2u64
                         && operands.length >= 2u64 && row.operand_start <= operands.length - 2u64 {
-                    false -> scan(body, insts, operands, op_total, iv, offset + 1u64, found),
+                    false -> scan(body, instructions, operands, operand_total, iv, offset + 1u64, found),
                     true ->
                         match operands[row.operand_start].vreg == iv {
-                            false -> scan(body, insts, operands, op_total, iv, offset + 1u64, found),
+                            false -> scan(body, instructions, operands, operand_total, iv, offset + 1u64, found),
                             true ->
                                 match found.matched {
                                     true -> ScalarStepMatch { matched: false, step_index: 0u64, next_iv: 0u32, step: 0u64 },
                                     false ->
                                         scan(
                                             body,
-                                            insts,
+                                            instructions,
                                             operands,
-                                            op_total,
+                                            operand_total,
                                             iv,
                                             offset + 1u64,
                                             ScalarStepMatch {
@@ -607,21 +610,22 @@ machine find_induction_step(
 machine is_pure_binary_reduction_update(
     row: ScalarInstRow,
     operands: @[ScalarOperandRow],
-    op_total: u64,
+    operand_total: u64,
     accumulator: u32
 ) -> bool8
-    requires op_total <= operands.length
+    requires operand_total <= operands.length
     reaches none
 {
-    let outcome: bool8 = match row.operand_count == 3u64 && op_total >= 3u64 && row.operand_start <= op_total - 3u64 && operands.length >= 3u64
+    let outcome: bool8 = match row.operand_count == 3u64 && operand_total >= 3u64 && row.operand_start <= operand_total - 3u64 && operands.length >= 3u64
             && row.operand_start <= operands.length - 3u64 {
         false -> false,
         true -> {
-            let lhs: ScalarOperandRow = operands[row.operand_start];
-            let rhs: ScalarOperandRow = operands[row.operand_start + 1u64];
-            let dst: ScalarOperandRow = operands[row.operand_start + 2u64];
-            dst.access == |wid|::OP_ACCESS_DEF && dst.vreg == accumulator && lhs.access == |wid|::OP_ACCESS_USE && rhs.access == |wid|::OP_ACCESS_USE
-                && ((lhs.vreg == accumulator && rhs.vreg != accumulator) || (rhs.vreg == accumulator && lhs.vreg != accumulator))
+            let left_operand: ScalarOperandRow = operands[row.operand_start];
+            let right_operand: ScalarOperandRow = operands[row.operand_start + 1u64];
+            let destination: ScalarOperandRow = operands[row.operand_start + 2u64];
+            destination.access == |widening|::OP_ACCESS_DEF && destination.vreg == accumulator && left_operand.access == |widening|::OP_ACCESS_USE
+                && right_operand.access == |widening|::OP_ACCESS_USE && ((left_operand.vreg == accumulator && right_operand.vreg != accumulator)
+                || (right_operand.vreg == accumulator && left_operand.vreg != accumulator))
         }
     };
     outcome
@@ -631,7 +635,7 @@ machine has_use_of(
     operands: @[ScalarOperandRow],
     start: u64,
     count: u64,
-    target_vreg: u32,
+    target_virtual_register: u32,
     offset: u64
 ) -> bool8
     requires start <= operands.length && count <= operands.length - start && offset <= count
@@ -641,11 +645,11 @@ machine has_use_of(
     let outcome: bool8 = match offset < count {
         false -> false,
         true -> {
-            let op: ScalarOperandRow = operands[start + offset];
-            let is_use: bool8 = op.access == |wid|::OP_ACCESS_USE || op.access == |wid|::OP_ACCESS_USE_DEF;
-            match is_use && op.vreg == target_vreg {
+            let operand: ScalarOperandRow = operands[start + offset];
+            let is_use: bool8 = operand.access == |widening|::OP_ACCESS_USE || operand.access == |widening|::OP_ACCESS_USE_DEF;
+            match is_use && operand.vreg == target_virtual_register {
                 true -> true,
-                false -> has_use_of(operands, start, count, target_vreg, offset + 1u64)
+                false -> has_use_of(operands, start, count, target_virtual_register, offset + 1u64)
             }
         }
     };
@@ -665,8 +669,8 @@ machine any_operand_bad(
     let outcome: bool8 = match offset < count {
         false -> false,
         true -> {
-            let op: ScalarOperandRow = operands[start + offset];
-            match op.has_fixed_view || op.early_clobber {
+            let operand: ScalarOperandRow = operands[start + offset];
+            match operand.has_fixed_view || operand.early_clobber {
                 true -> true,
                 false -> any_operand_bad(operands, start, count, offset + 1u64)
             }
@@ -681,30 +685,30 @@ machine any_external_escape(
     header_block: u32,
     body_block: u32,
     insts: @[ScalarInstRow],
-    inst_total: u64,
+    instruction_total: u64,
     operands: @[ScalarOperandRow],
     op_total: u64,
     term_vregs: @[u32],
-    term_vreg_total: u64,
+    term_virtual_register_total: u64,
     defined_vregs: @[u32],
     defined_count: u64,
-    blk_idx: u64
+    block_index: u64
 ) -> bool8
     requires block_count <=
     blocks.length
-        && inst_total <= insts.length
+        && instruction_total <= insts.length
         && op_total <= operands.length
-        && term_vreg_total <= term_vregs.length
+        && term_virtual_register_total <= term_vregs.length
         && defined_count <= defined_vregs.length
-        && blk_idx <= block_count
+        && block_index <= block_count
     reaches none
-    terminates by block_count - blk_idx
+    terminates by block_count - block_index
 {
-    let outcome: bool8 = match blk_idx < block_count {
+    let outcome: bool8 = match block_index < block_count {
         false -> false,
         true -> {
-            let blk: ScalarBlockRow = blocks[blk_idx];
-            match blk.block_id == header_block || blk.block_id == body_block {
+            let block: ScalarBlockRow = blocks[block_index];
+            match block.block_id == header_block || block.block_id == body_block {
                 true ->
                     any_external_escape(
                         blocks,
@@ -712,24 +716,33 @@ machine any_external_escape(
                         header_block,
                         body_block,
                         insts,
-                        inst_total,
+                        instruction_total,
                         operands,
                         op_total,
                         term_vregs,
-                        term_vreg_total,
+                        term_virtual_register_total,
                         defined_vregs,
                         defined_count,
-                        blk_idx + 1u64
+                        block_index + 1u64
                     ),
                 false ->
-                    match blk.inst_start <= inst_total && blk.inst_count <= inst_total - blk.inst_start && blk.inst_start <= insts.length && blk.inst_count <= insts.length - blk.inst_start
-                            && blk.term_vreg_start <= term_vreg_total && blk.term_vreg_count <= term_vreg_total - blk.term_vreg_start && blk.term_vreg_start <= term_vregs.length
-                            && blk.term_vreg_count <= term_vregs.length - blk.term_vreg_start {
+                    match block.inst_start <= instruction_total && block.inst_count <= instruction_total - block.inst_start && block.inst_start <= insts.length
+                            && block.inst_count <= insts.length - block.inst_start && block.term_vreg_start <= term_virtual_register_total && block.term_vreg_count <= term_virtual_register_total - block.term_vreg_start
+                            && block.term_vreg_start <= term_vregs.length && block.term_vreg_count <= term_vregs.length - block.term_vreg_start {
                         false -> true,
                         true -> {
-                            let hit_inst: bool8 = scan_insts(insts, blk.inst_start, blk.inst_count, operands, op_total, defined_vregs, defined_count, 0u64);
-                            let hit_term: bool8 = scan_term_vregs(term_vregs, blk.term_vreg_start, blk.term_vreg_count, defined_vregs, defined_count, 0u64);
-                            match hit_inst || hit_term {
+                            let hit_instruction: bool8 = scan_insts(
+                                insts,
+                                block.inst_start,
+                                block.inst_count,
+                                operands,
+                                op_total,
+                                defined_vregs,
+                                defined_count,
+                                0u64
+                            );
+                            let hit_term: bool8 = scan_term_vregs(term_vregs, block.term_vreg_start, block.term_vreg_count, defined_vregs, defined_count, 0u64);
+                            match hit_instruction || hit_term {
                                 true -> true,
                                 false ->
                                     any_external_escape(
@@ -738,14 +751,14 @@ machine any_external_escape(
                                         header_block,
                                         body_block,
                                         insts,
-                                        inst_total,
+                                        instruction_total,
                                         operands,
                                         op_total,
                                         term_vregs,
-                                        term_vreg_total,
+                                        term_virtual_register_total,
                                         defined_vregs,
                                         defined_count,
-                                        blk_idx + 1u64
+                                        block_index + 1u64
                                     )
                             }
                         }
@@ -756,19 +769,19 @@ machine any_external_escape(
     outcome
 
     machine scan_insts(
-        insts: @[ScalarInstRow],
+        instructions: @[ScalarInstRow],
         start: u64,
         count: u64,
         operands: @[ScalarOperandRow],
-        op_total: u64,
-        defined_vregs: @[u32],
+        operand_total: u64,
+        defined_virtual_registers: @[u32],
         defined_count: u64,
         offset: u64
     ) -> bool8
-        requires start <= insts.length
-            && count <= insts.length - start
-            && op_total <= operands.length
-            && defined_count <= defined_vregs.length
+        requires start <= instructions.length
+            && count <= instructions.length - start
+            && operand_total <= operands.length
+            && defined_count <= defined_virtual_registers.length
             && offset <= count
         reaches none
         terminates by count - offset
@@ -776,14 +789,14 @@ machine any_external_escape(
         let outcome: bool8 = match offset < count {
             false -> false,
             true -> {
-                let row: ScalarInstRow = insts[start + offset];
-                match row.operand_start <= op_total && row.operand_count <= op_total - row.operand_start && row.operand_start <= operands.length
+                let row: ScalarInstRow = instructions[start + offset];
+                match row.operand_start <= operand_total && row.operand_count <= operand_total - row.operand_start && row.operand_start <= operands.length
                         && row.operand_count <= operands.length - row.operand_start {
                     false -> true,
                     true ->
-                        match scan_ops(operands, row.operand_start, row.operand_count, defined_vregs, defined_count, 0u64) {
+                        match scan_ops(operands, row.operand_start, row.operand_count, defined_virtual_registers, defined_count, 0u64) {
                             true -> true,
-                            false -> scan_insts(insts, start, count, operands, op_total, defined_vregs, defined_count, offset + 1u64)
+                            false -> scan_insts(instructions, start, count, operands, operand_total, defined_virtual_registers, defined_count, offset + 1u64)
                         }
                 }
             }
@@ -795,43 +808,46 @@ machine any_external_escape(
         operands: @[ScalarOperandRow],
         start: u64,
         count: u64,
-        defined_vregs: @[u32],
+        defined_virtual_registers: @[u32],
         defined_count: u64,
         offset: u64
     ) -> bool8
-        requires start <= operands.length && count <= operands.length - start && defined_count <= defined_vregs.length && offset <= count
+        requires start <= operands.length && count <= operands.length - start && defined_count <= defined_virtual_registers.length && offset <= count
         reaches none
         terminates by count - offset
     {
         let outcome: bool8 = match offset < count {
             false -> false,
             true ->
-                match u32_contains(defined_vregs, defined_count, operands[start + offset].vreg, 0u64) {
+                match u32_contains(defined_virtual_registers, defined_count, operands[start + offset].vreg, 0u64) {
                     true -> true,
-                    false -> scan_ops(operands, start, count, defined_vregs, defined_count, offset + 1u64)
+                    false -> scan_ops(operands, start, count, defined_virtual_registers, defined_count, offset + 1u64)
                 }
         };
         outcome
     }
 
     machine scan_term_vregs(
-        term_vregs: @[u32],
+        term_virtual_registers: @[u32],
         start: u64,
         count: u64,
-        defined_vregs: @[u32],
+        defined_virtual_registers: @[u32],
         defined_count: u64,
         offset: u64
     ) -> bool8
-        requires start <= term_vregs.length && count <= term_vregs.length - start && defined_count <= defined_vregs.length && offset <= count
+        requires start <= term_virtual_registers.length
+            && count <= term_virtual_registers.length - start
+            && defined_count <= defined_virtual_registers.length
+            && offset <= count
         reaches none
         terminates by count - offset
     {
         let outcome: bool8 = match offset < count {
             false -> false,
             true ->
-                match u32_contains(defined_vregs, defined_count, term_vregs[start + offset], 0u64) {
+                match u32_contains(defined_virtual_registers, defined_count, term_virtual_registers[start + offset], 0u64) {
                     true -> true,
-                    false -> scan_term_vregs(term_vregs, start, count, defined_vregs, defined_count, offset + 1u64)
+                    false -> scan_term_vregs(term_virtual_registers, start, count, defined_virtual_registers, defined_count, offset + 1u64)
                 }
         };
         outcome
@@ -841,7 +857,7 @@ machine any_external_escape(
 machine analyze_scalar_body(
     body: ScalarBlockRow,
     insts: @[ScalarInstRow],
-    inst_total: u64,
+    instruction_total: u64,
     operands: @[ScalarOperandRow],
     op_total: u64,
     vregs: @[ScalarVregOriginRow],
@@ -854,11 +870,11 @@ machine analyze_scalar_body(
     out_sources: @mutable [u64],
     source_base: u64
 ) -> ScalarBodyState
-    requires inst_total <= insts.length
+    requires instruction_total <= insts.length
         && op_total <= operands.length
         && vreg_count <= vregs.length
-        && body.inst_start <= inst_total
-        && body.inst_count <= inst_total - body.inst_start
+        && body.inst_start <= instruction_total
+        && body.inst_count <= instruction_total - body.inst_start
         && source_base <= out_sources.length
     reaches none
 {
@@ -896,48 +912,48 @@ machine analyze_scalar_body(
 
     machine scan_body(
         body: ScalarBlockRow,
-        insts: @[ScalarInstRow],
+        instructions: @[ScalarInstRow],
         operands: @[ScalarOperandRow],
-        op_total: u64,
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
+        operand_total: u64,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
         iv: u32,
         step: u64,
-        step_idx: u64,
+        step_index: u64,
         scratch_defined: @mutable [u32],
         scratch_carried: @mutable [u32],
-        out_sources: @mutable [u64],
-        st: ScalarBodyState,
+        output_sources: @mutable [u64],
+        scalar_body_state: ScalarBodyState,
         offset: u64
     ) -> ScalarBodyState
-        requires body.inst_start <= insts.length
-            && body.inst_count <= insts.length - body.inst_start
-            && op_total <= operands.length
-            && vreg_count <= vregs.length
+        requires body.inst_start <= instructions.length
+            && body.inst_count <= instructions.length - body.inst_start
+            && operand_total <= operands.length
+            && virtual_register_count <= virtual_registers.length
             && offset <= body.inst_count
         reaches none
         terminates by body.inst_count - offset
     {
         let outcome: ScalarBodyState = match offset < body.inst_count {
-            false -> st,
+            false -> scalar_body_state,
             true ->
-                match st.ok {
-                    false -> st,
+                match scalar_body_state.ok {
+                    false -> scalar_body_state,
                     true ->
                         scan_body_row(
                             body,
-                            insts,
+                            instructions,
                             operands,
-                            op_total,
-                            vregs,
-                            vreg_count,
+                            operand_total,
+                            virtual_registers,
+                            virtual_register_count,
                             iv,
                             step,
-                            step_idx,
+                            step_index,
                             scratch_defined,
                             scratch_carried,
-                            out_sources,
-                            st,
+                            output_sources,
+                            scalar_body_state,
                             offset
                         )
                 }
@@ -947,74 +963,83 @@ machine analyze_scalar_body(
 
     machine scan_body_row(
         body: ScalarBlockRow,
-        insts: @[ScalarInstRow],
+        instructions: @[ScalarInstRow],
         operands: @[ScalarOperandRow],
-        op_total: u64,
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
+        operand_total: u64,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
         iv: u32,
         step: u64,
-        step_idx: u64,
+        step_index: u64,
         scratch_defined: @mutable [u32],
         scratch_carried: @mutable [u32],
-        out_sources: @mutable [u64],
-        st: ScalarBodyState,
+        output_sources: @mutable [u64],
+        scalar_body_state: ScalarBodyState,
         offset: u64
     ) -> ScalarBodyState
-        requires body.inst_start <= insts.length
-            && body.inst_count <= insts.length - body.inst_start
-            && op_total <= operands.length
-            && vreg_count <= vregs.length
+        requires body.inst_start <= instructions.length
+            && body.inst_count <= instructions.length - body.inst_start
+            && operand_total <= operands.length
+            && virtual_register_count <= virtual_registers.length
             && offset < body.inst_count
         reaches none
     {
-        let row: ScalarInstRow = insts[body.inst_start + offset];
-        let outcome: ScalarBodyState = match row.operand_start <= op_total && row.operand_count <= op_total - row.operand_start && row.operand_start <= operands.length
+        let row: ScalarInstRow = instructions[body.inst_start + offset];
+        let outcome: ScalarBodyState = match row.operand_start <= operand_total && row.operand_count <= operand_total - row.operand_start && row.operand_start <= operands.length
                 && row.operand_count <= operands.length - row.operand_start && !row.has_work_or_edge_or_obligation && !row.is_call_or_barrier
                 && !row.may_trap && !row.has_implicits && !row.is_packed_vector {
-            false -> failed_body(st),
+            false -> failed_body(scalar_body_state),
             true ->
                 match any_operand_bad(operands, row.operand_start, row.operand_count, 0u64) {
-                    true -> failed_body(st),
+                    true -> failed_body(scalar_body_state),
                     false ->
-                        match offset == step_idx {
+                        match offset == step_index {
                             true ->
                                 scan_body(
                                     body,
-                                    insts,
+                                    instructions,
                                     operands,
-                                    op_total,
-                                    vregs,
-                                    vreg_count,
+                                    operand_total,
+                                    virtual_registers,
+                                    virtual_register_count,
                                     iv,
                                     step,
-                                    step_idx,
+                                    step_index,
                                     scratch_defined,
                                     scratch_carried,
-                                    out_sources,
-                                    st,
+                                    output_sources,
+                                    scalar_body_state,
                                     offset + 1u64
                                 ),
                             false -> {
-                                let st_mem: ScalarBodyState = check_mem_row(row, operands, vregs, vreg_count, iv, step, out_sources, st);
-                                let st_def: ScalarBodyState = match st_mem.ok {
-                                    false -> st_mem,
-                                    true -> track_defs(operands, row.operand_start, row.operand_count, iv, scratch_defined, scratch_carried, st_mem, 0u64)
+                                let st_memory: ScalarBodyState = check_mem_row(
+                                    row,
+                                    operands,
+                                    virtual_registers,
+                                    virtual_register_count,
+                                    iv,
+                                    step,
+                                    output_sources,
+                                    scalar_body_state
+                                );
+                                let st_definition: ScalarBodyState = match st_memory.ok {
+                                    false -> st_memory,
+                                    true -> track_defs(operands, row.operand_start, row.operand_count, iv, scratch_defined, scratch_carried, st_memory, 0u64)
                                 };
                                 scan_body(
                                     body,
-                                    insts,
+                                    instructions,
                                     operands,
-                                    op_total,
-                                    vregs,
-                                    vreg_count,
+                                    operand_total,
+                                    virtual_registers,
+                                    virtual_register_count,
                                     iv,
                                     step,
-                                    step_idx,
+                                    step_index,
                                     scratch_defined,
                                     scratch_carried,
-                                    out_sources,
-                                    st_def,
+                                    output_sources,
+                                    st_definition,
                                     offset + 1u64
                                 )
                             }
@@ -1027,42 +1052,59 @@ machine analyze_scalar_body(
     machine check_mem_row(
         row: ScalarInstRow,
         operands: @[ScalarOperandRow],
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
         iv: u32,
         step: u64,
-        out_sources: @mutable [u64],
-        st: ScalarBodyState
+        output_sources: @mutable [u64],
+        scalar_body_state: ScalarBodyState
     ) -> ScalarBodyState
-        requires row.operand_start <= operands.length && row.operand_count <= operands.length - row.operand_start && vreg_count <= vregs.length
+        requires row.operand_start <= operands.length
+            && row.operand_count <= operands.length - row.operand_start
+            && virtual_register_count <= virtual_registers.length
         reaches none
     {
         let overlap: bool8 = ((row.scale as u64) *| step) < (row.byte_size as u64);
         let outcome: ScalarBodyState = match row.op_tag == SCALAR_OP_LOAD_INDEXED {
             true ->
                 match row.operand_count == 3u64 && operands.length >= 3u64 && row.operand_start <= operands.length - 3u64 {
-                    false -> failed_body(st),
+                    false -> failed_body(scalar_body_state),
                     true ->
                         match operands[row.operand_start + 1u64].vreg == iv {
-                            false -> failed_body(st),
-                            true -> record_load_source(operands[row.operand_start].vreg, vregs, vreg_count, out_sources, st, overlap)
+                            false -> failed_body(scalar_body_state),
+                            true ->
+                                record_load_source(
+                                    operands[row.operand_start].vreg,
+                                    virtual_registers,
+                                    virtual_register_count,
+                                    output_sources,
+                                    scalar_body_state,
+                                    overlap
+                                )
                         }
                 },
             false ->
                 match row.op_tag == SCALAR_OP_STORE_INDEXED {
                     true ->
                         match row.operand_count == 3u64 && operands.length >= 3u64 && row.operand_start <= operands.length - 3u64 {
-                            false -> failed_body(st),
+                            false -> failed_body(scalar_body_state),
                             true ->
                                 match operands[row.operand_start + 1u64].vreg == iv {
-                                    false -> failed_body(st),
-                                    true -> record_store_dest(operands[row.operand_start].vreg, vregs, vreg_count, st, overlap)
+                                    false -> failed_body(scalar_body_state),
+                                    true ->
+                                        record_store_dest(
+                                            operands[row.operand_start].vreg,
+                                            virtual_registers,
+                                            virtual_register_count,
+                                            scalar_body_state,
+                                            overlap
+                                        )
                                 }
                         },
                     false ->
                         match row.memory_effect == MEM_EFFECT_WRITE || row.memory_effect == MEM_EFFECT_CALL_OR_BARRIER {
-                            true -> failed_body(st),
-                            false -> st
+                            true -> failed_body(scalar_body_state),
+                            false -> scalar_body_state
                         }
                 }
         };
@@ -1070,75 +1112,75 @@ machine analyze_scalar_body(
     }
 
     machine failed_body(
-        st: ScalarBodyState
+        scalar_body_state: ScalarBodyState
     ) -> ScalarBodyState
         reaches none
     {
         ScalarBodyState {
             ok: false,
-            defined_len: st.defined_len,
-            carried_len: st.carried_len,
-            has_stores: st.has_stores,
-            has_overlapping_stride: st.has_overlapping_stride,
-            has_dst_place: st.has_dst_place,
-            dst_place: st.dst_place,
-            source_len: st.source_len
+            defined_len: scalar_body_state.defined_len,
+            carried_len: scalar_body_state.carried_len,
+            has_stores: scalar_body_state.has_stores,
+            has_overlapping_stride: scalar_body_state.has_overlapping_stride,
+            has_dst_place: scalar_body_state.has_dst_place,
+            dst_place: scalar_body_state.dst_place,
+            source_len: scalar_body_state.source_len
         }
     }
 
     machine record_load_source(
-        base_vreg: u32,
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
-        out_sources: @mutable [u64],
-        st: ScalarBodyState,
+        base_virtual_register: u32,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
+        output_sources: @mutable [u64],
+        scalar_body_state: ScalarBodyState,
         overlap: bool8
     ) -> ScalarBodyState
-        requires vreg_count <= vregs.length
+        requires virtual_register_count <= virtual_registers.length
         reaches none
     {
-        let lookup: PlaceLookup = lookup_structural_place(vregs, vreg_count, base_vreg, 0u64);
-        let next_overlap: bool8 = st.has_overlapping_stride || overlap;
-        let outcome: ScalarBodyState = match lookup.found && st.source_len <= out_sources.length {
+        let lookup: PlaceLookup = lookup_structural_place(virtual_registers, virtual_register_count, base_virtual_register, 0u64);
+        let next_overlap: bool8 = scalar_body_state.has_overlapping_stride || overlap;
+        let outcome: ScalarBodyState = match lookup.found && scalar_body_state.source_len <= output_sources.length {
             false ->
                 ScalarBodyState {
-                    ok: st.ok,
-                    defined_len: st.defined_len,
-                    carried_len: st.carried_len,
-                    has_stores: st.has_stores,
+                    ok: scalar_body_state.ok,
+                    defined_len: scalar_body_state.defined_len,
+                    carried_len: scalar_body_state.carried_len,
+                    has_stores: scalar_body_state.has_stores,
                     has_overlapping_stride: next_overlap,
-                    has_dst_place: st.has_dst_place,
-                    dst_place: st.dst_place,
-                    source_len: st.source_len
+                    has_dst_place: scalar_body_state.has_dst_place,
+                    dst_place: scalar_body_state.dst_place,
+                    source_len: scalar_body_state.source_len
                 },
             true -> {
-                let already: bool8 = u64_contains(@out_sources[..], st.source_len, lookup.place, 0u64);
+                let already: bool8 = u64_contains(@output_sources[..], scalar_body_state.source_len, lookup.place, 0u64);
                 match already {
                     true ->
                         ScalarBodyState {
-                            ok: st.ok,
-                            defined_len: st.defined_len,
-                            carried_len: st.carried_len,
-                            has_stores: st.has_stores,
+                            ok: scalar_body_state.ok,
+                            defined_len: scalar_body_state.defined_len,
+                            carried_len: scalar_body_state.carried_len,
+                            has_stores: scalar_body_state.has_stores,
                             has_overlapping_stride: next_overlap,
-                            has_dst_place: st.has_dst_place,
-                            dst_place: st.dst_place,
-                            source_len: st.source_len
+                            has_dst_place: scalar_body_state.has_dst_place,
+                            dst_place: scalar_body_state.dst_place,
+                            source_len: scalar_body_state.source_len
                         },
                     false ->
-                        match st.source_len < out_sources.length {
-                            false -> failed_body(st),
+                        match scalar_body_state.source_len < output_sources.length {
+                            false -> failed_body(scalar_body_state),
                             true -> {
-                                out_sources[st.source_len] = lookup.place;
+                                output_sources[scalar_body_state.source_len] = lookup.place;
                                 ScalarBodyState {
-                                    ok: st.ok,
-                                    defined_len: st.defined_len,
-                                    carried_len: st.carried_len,
-                                    has_stores: st.has_stores,
+                                    ok: scalar_body_state.ok,
+                                    defined_len: scalar_body_state.defined_len,
+                                    carried_len: scalar_body_state.carried_len,
+                                    has_stores: scalar_body_state.has_stores,
                                     has_overlapping_stride: next_overlap,
-                                    has_dst_place: st.has_dst_place,
-                                    dst_place: st.dst_place,
-                                    source_len: st.source_len + 1u64
+                                    has_dst_place: scalar_body_state.has_dst_place,
+                                    dst_place: scalar_body_state.dst_place,
+                                    source_len: scalar_body_state.source_len + 1u64
                                 }
                             }
                         }
@@ -1149,32 +1191,32 @@ machine analyze_scalar_body(
     }
 
     machine record_store_dest(
-        base_vreg: u32,
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
-        st: ScalarBodyState,
+        base_virtual_register: u32,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
+        scalar_body_state: ScalarBodyState,
         overlap: bool8
     ) -> ScalarBodyState
-        requires vreg_count <= vregs.length
+        requires virtual_register_count <= virtual_registers.length
         reaches none
     {
-        let lookup: PlaceLookup = lookup_structural_place(vregs, vreg_count, base_vreg, 0u64);
-        let next_overlap: bool8 = st.has_overlapping_stride || overlap;
+        let lookup: PlaceLookup = lookup_structural_place(virtual_registers, virtual_register_count, base_virtual_register, 0u64);
+        let next_overlap: bool8 = scalar_body_state.has_overlapping_stride || overlap;
         let outcome: ScalarBodyState = match lookup.found {
-            false -> failed_body(st),
+            false -> failed_body(scalar_body_state),
             true ->
-                match !st.has_dst_place || st.dst_place == lookup.place {
-                    false -> failed_body(st),
+                match !scalar_body_state.has_dst_place || scalar_body_state.dst_place == lookup.place {
+                    false -> failed_body(scalar_body_state),
                     true ->
                         ScalarBodyState {
-                            ok: st.ok,
-                            defined_len: st.defined_len,
-                            carried_len: st.carried_len,
+                            ok: scalar_body_state.ok,
+                            defined_len: scalar_body_state.defined_len,
+                            carried_len: scalar_body_state.carried_len,
                             has_stores: true,
                             has_overlapping_stride: next_overlap,
                             has_dst_place: true,
                             dst_place: lookup.place,
-                            source_len: st.source_len
+                            source_len: scalar_body_state.source_len
                         }
                 }
         };
@@ -1188,7 +1230,7 @@ machine analyze_scalar_body(
         iv: u32,
         scratch_defined: @mutable [u32],
         scratch_carried: @mutable [u32],
-        st: ScalarBodyState,
+        scalar_body_state: ScalarBodyState,
         offset: u64
     ) -> ScalarBodyState
         requires start <= operands.length && count <= operands.length - start && offset <= count
@@ -1196,29 +1238,29 @@ machine analyze_scalar_body(
         terminates by count - offset
     {
         let outcome: ScalarBodyState = match offset < count {
-            false -> st,
+            false -> scalar_body_state,
             true -> {
-                let op: ScalarOperandRow = operands[start + offset];
-                let is_def: bool8 = op.access == |wid|::OP_ACCESS_DEF || op.access == |wid|::OP_ACCESS_USE_DEF;
-                match is_def {
-                    false -> track_defs(operands, start, count, iv, scratch_defined, scratch_carried, st, offset + 1u64),
+                let operand: ScalarOperandRow = operands[start + offset];
+                let is_definition: bool8 = operand.access == |widening|::OP_ACCESS_DEF || operand.access == |widening|::OP_ACCESS_USE_DEF;
+                match is_definition {
+                    false -> track_defs(operands, start, count, iv, scratch_defined, scratch_carried, scalar_body_state, offset + 1u64),
                     true ->
-                        match op.vreg == iv || st.defined_len > scratch_defined.length || st.carried_len > scratch_carried.length {
-                            true -> failed_body(st),
+                        match operand.vreg == iv || scalar_body_state.defined_len > scratch_defined.length || scalar_body_state.carried_len > scratch_carried.length {
+                            true -> failed_body(scalar_body_state),
                             false -> {
-                                let read_same: bool8 = has_use_of(operands, start, count, op.vreg, 0u64);
-                                let already_def: bool8 = u32_contains(@scratch_defined[..], st.defined_len, op.vreg, 0u64);
-                                let next_st: ScalarBodyState = match read_same && !already_def {
-                                    true -> add_carried(op.vreg, scratch_carried, st),
+                                let read_same: bool8 = has_use_of(operands, start, count, operand.vreg, 0u64);
+                                let already_definition: bool8 = u32_contains(@scratch_defined[..], scalar_body_state.defined_len, operand.vreg, 0u64);
+                                let next_state: ScalarBodyState = match read_same && !already_definition {
+                                    true -> add_carried(operand.vreg, scratch_carried, scalar_body_state),
                                     false ->
-                                        match already_def {
-                                            true -> st,
-                                            false -> add_defined(op.vreg, scratch_defined, st)
+                                        match already_definition {
+                                            true -> scalar_body_state,
+                                            false -> add_defined(operand.vreg, scratch_defined, scalar_body_state)
                                         }
                                 };
-                                match next_st.ok {
-                                    false -> next_st,
-                                    true -> track_defs(operands, start, count, iv, scratch_defined, scratch_carried, next_st, offset + 1u64)
+                                match next_state.ok {
+                                    false -> next_state,
+                                    true -> track_defs(operands, start, count, iv, scratch_defined, scratch_carried, next_state, offset + 1u64)
                                 }
                             }
                         }
@@ -1229,29 +1271,29 @@ machine analyze_scalar_body(
     }
 
     machine add_carried(
-        vreg: u32,
+        virtual_register: u32,
         scratch_carried: @mutable [u32],
-        st: ScalarBodyState
+        scalar_body_state: ScalarBodyState
     ) -> ScalarBodyState
-        requires st.carried_len <= scratch_carried.length
+        requires scalar_body_state.carried_len <= scratch_carried.length
         reaches none
     {
-        let outcome: ScalarBodyState = match u32_contains(@scratch_carried[..], st.carried_len, vreg, 0u64) {
-            true -> st,
+        let outcome: ScalarBodyState = match u32_contains(@scratch_carried[..], scalar_body_state.carried_len, virtual_register, 0u64) {
+            true -> scalar_body_state,
             false ->
-                match st.carried_len < scratch_carried.length {
-                    false -> failed_body(st),
+                match scalar_body_state.carried_len < scratch_carried.length {
+                    false -> failed_body(scalar_body_state),
                     true -> {
-                        scratch_carried[st.carried_len] = vreg;
+                        scratch_carried[scalar_body_state.carried_len] = virtual_register;
                         ScalarBodyState {
-                            ok: st.ok,
-                            defined_len: st.defined_len,
-                            carried_len: st.carried_len + 1u64,
-                            has_stores: st.has_stores,
-                            has_overlapping_stride: st.has_overlapping_stride,
-                            has_dst_place: st.has_dst_place,
-                            dst_place: st.dst_place,
-                            source_len: st.source_len
+                            ok: scalar_body_state.ok,
+                            defined_len: scalar_body_state.defined_len,
+                            carried_len: scalar_body_state.carried_len + 1u64,
+                            has_stores: scalar_body_state.has_stores,
+                            has_overlapping_stride: scalar_body_state.has_overlapping_stride,
+                            has_dst_place: scalar_body_state.has_dst_place,
+                            dst_place: scalar_body_state.dst_place,
+                            source_len: scalar_body_state.source_len
                         }
                     }
                 }
@@ -1260,26 +1302,26 @@ machine analyze_scalar_body(
     }
 
     machine add_defined(
-        vreg: u32,
+        virtual_register: u32,
         scratch_defined: @mutable [u32],
-        st: ScalarBodyState
+        scalar_body_state: ScalarBodyState
     ) -> ScalarBodyState
-        requires st.defined_len <= scratch_defined.length
+        requires scalar_body_state.defined_len <= scratch_defined.length
         reaches none
     {
-        let outcome: ScalarBodyState = match st.defined_len < scratch_defined.length {
-            false -> failed_body(st),
+        let outcome: ScalarBodyState = match scalar_body_state.defined_len < scratch_defined.length {
+            false -> failed_body(scalar_body_state),
             true -> {
-                scratch_defined[st.defined_len] = vreg;
+                scratch_defined[scalar_body_state.defined_len] = virtual_register;
                 ScalarBodyState {
-                    ok: st.ok,
-                    defined_len: st.defined_len + 1u64,
-                    carried_len: st.carried_len,
-                    has_stores: st.has_stores,
-                    has_overlapping_stride: st.has_overlapping_stride,
-                    has_dst_place: st.has_dst_place,
-                    dst_place: st.dst_place,
-                    source_len: st.source_len
+                    ok: scalar_body_state.ok,
+                    defined_len: scalar_body_state.defined_len + 1u64,
+                    carried_len: scalar_body_state.carried_len,
+                    has_stores: scalar_body_state.has_stores,
+                    has_overlapping_stride: scalar_body_state.has_overlapping_stride,
+                    has_dst_place: scalar_body_state.has_dst_place,
+                    dst_place: scalar_body_state.dst_place,
+                    source_len: scalar_body_state.source_len
                 }
             }
         };
@@ -1295,26 +1337,26 @@ data TouchCount [copy] {
 machine classify_carried_vregs(
     body: ScalarBlockRow,
     insts: @[ScalarInstRow],
-    inst_total: u64,
+    instruction_total: u64,
     operands: @[ScalarOperandRow],
     op_total: u64,
     step_idx: u64,
     carried: @[u32],
     carried_count: u64,
-    out_reductions: @mutable [CertifiedReductionAccumulator],
+    output_reductions: @mutable [CertifiedReductionAccumulator],
     red_base: u64,
     index: u64,
     has_ordered: bool8
 ) -> ReductionClassifyState
-    requires inst_total <= insts.length
+    requires instruction_total <= insts.length
         && op_total <= operands.length
-        && body.inst_start <= inst_total
-        && body.inst_count <= inst_total - body.inst_start
+        && body.inst_start <= instruction_total
+        && body.inst_count <= instruction_total - body.inst_start
         && body.inst_start <= insts.length
         && body.inst_count <= insts.length - body.inst_start
         && carried_count <= carried.length
         && index <= carried_count
-        && red_base <= out_reductions.length
+        && red_base <= output_reductions.length
     reaches none
     terminates by carried_count - index
 {
@@ -1332,60 +1374,60 @@ machine classify_carried_vregs(
                     classify_carried_vregs(
                         body,
                         insts,
-                        inst_total,
+                        instruction_total,
                         operands,
                         op_total,
                         step_idx,
                         carried,
                         carried_count,
-                        out_reductions,
+                        output_reductions,
                         red_base,
                         index + 1u64,
                         true
                     ),
                 true -> {
                     let row: ScalarInstRow = insts[body.inst_start + touch.last_offset];
-                    let op_lookup: ReductionOpLookup = reduction_op_from_tag(row.op_tag);
-                    match op_lookup.found && is_pure_binary_reduction_update(row, operands, op_total, target) {
+                    let operation_lookup: ReductionOpLookup = reduction_op_from_tag(row.op_tag);
+                    match operation_lookup.found && is_pure_binary_reduction_update(row, operands, op_total, target) {
                         false ->
                             classify_carried_vregs(
                                 body,
                                 insts,
-                                inst_total,
+                                instruction_total,
                                 operands,
                                 op_total,
                                 step_idx,
                                 carried,
                                 carried_count,
-                                out_reductions,
+                                output_reductions,
                                 red_base,
                                 index + 1u64,
                                 true
                             ),
                         true ->
-                            match red_base < out_reductions.length {
+                            match red_base < output_reductions.length {
                                 false -> ReductionClassifyState {
                                         red_len: red_base,
                                         has_ordered: has_ordered,
                                         capacity_ok: false
                                     },
                                 true -> {
-                                    out_reductions[red_base] = CertifiedReductionAccumulator {
+                                    output_reductions[red_base] = CertifiedReductionAccumulator {
                                         accumulator: target,
                                         instruction_index: touch.last_offset,
-                                        op: op_lookup.op,
+                                        op: operation_lookup.op,
                                         constraint_key: row.constraint_key
                                     };
                                     classify_carried_vregs(
                                         body,
                                         insts,
-                                        inst_total,
+                                        instruction_total,
                                         operands,
                                         op_total,
                                         step_idx,
                                         carried,
                                         carried_count,
-                                        out_reductions,
+                                        output_reductions,
                                         red_base + 1u64,
                                         index + 1u64,
                                         has_ordered
@@ -1401,18 +1443,18 @@ machine classify_carried_vregs(
 
     machine count_touching(
         body: ScalarBlockRow,
-        insts: @[ScalarInstRow],
+        instructions: @[ScalarInstRow],
         operands: @[ScalarOperandRow],
-        op_total: u64,
-        step_idx: u64,
+        operand_total: u64,
+        step_index: u64,
         target: u32,
         offset: u64,
         count: u64,
         last_offset: u64
     ) -> TouchCount
-        requires body.inst_start <= insts.length
-            && body.inst_count <= insts.length - body.inst_start
-            && op_total <= operands.length
+        requires body.inst_start <= instructions.length
+            && body.inst_count <= instructions.length - body.inst_start
+            && operand_total <= operands.length
             && offset <= body.inst_count
         reaches none
         terminates by body.inst_count - offset
@@ -1420,18 +1462,18 @@ machine classify_carried_vregs(
         let outcome: TouchCount = match offset < body.inst_count {
             false -> TouchCount { count: count, last_offset: last_offset },
             true ->
-                match offset == step_idx {
-                    true -> count_touching(body, insts, operands, op_total, step_idx, target, offset + 1u64, count, last_offset),
+                match offset == step_index {
+                    true -> count_touching(body, instructions, operands, operand_total, step_index, target, offset + 1u64, count, last_offset),
                     false -> {
-                        let row: ScalarInstRow = insts[body.inst_start + offset];
-                        let touches: bool8 = match row.operand_start <= op_total && row.operand_count <= op_total - row.operand_start && row.operand_start <= operands.length
-                                && row.operand_count <= operands.length - row.operand_start {
+                        let row: ScalarInstRow = instructions[body.inst_start + offset];
+                        let touches: bool8 = match row.operand_start <= operand_total && row.operand_count <= operand_total - row.operand_start
+                                && row.operand_start <= operands.length && row.operand_count <= operands.length - row.operand_start {
                             false -> true,
                             true -> row_mentions_vreg(operands, row.operand_start, row.operand_count, target, 0u64)
                         };
                         match touches {
-                            true -> count_touching(body, insts, operands, op_total, step_idx, target, offset + 1u64, count +| 1u64, offset),
-                            false -> count_touching(body, insts, operands, op_total, step_idx, target, offset + 1u64, count, last_offset)
+                            true -> count_touching(body, instructions, operands, operand_total, step_index, target, offset + 1u64, count +| 1u64, offset),
+                            false -> count_touching(body, instructions, operands, operand_total, step_index, target, offset + 1u64, count, last_offset)
                         }
                     }
                 }
@@ -1521,12 +1563,12 @@ public machine discover_counted_scalar_loops(
             false -> acc,
             true -> {
                 let inc: u64 = match blocks[index].term_kind {
-                    |cl|::CountedTermKind::Jump { target_block, has_bindings as _ } ->
+                    |counted_loop|::CountedTermKind::Jump { target_block, has_bindings as _ } ->
                         match target_block == target {
                             true -> 1u64,
                             false -> 0u64
                         },
-                    |cl|::CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings as _, when_not_less_block, when_not_less_has_bindings as _ } ->
+                    |counted_loop|::CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings as _, when_not_less_block, when_not_less_has_bindings as _ } ->
                         (
                             match when_less_block == target {
                                 true -> 1u64,
@@ -1538,7 +1580,7 @@ public machine discover_counted_scalar_loops(
                                 false -> 0u64
                             }
                         ),
-                    |cl|::CountedTermKind::BranchU64GreaterThan { when_greater_block, when_greater_has_bindings as _, when_le_block, when_le_has_bindings as _ } ->
+                    |counted_loop|::CountedTermKind::BranchU64GreaterThan { when_greater_block, when_greater_has_bindings as _, when_le_block, when_le_has_bindings as _ } ->
                         (
                             match when_greater_block == target {
                                 true -> 1u64,
@@ -1550,7 +1592,7 @@ public machine discover_counted_scalar_loops(
                                 false -> 0u64
                             }
                         ),
-                    |cl|::CountedTermKind::Other -> 0u64
+                    |counted_loop|::CountedTermKind::Other -> 0u64
                 };
                 count_preds(blocks, count, target, index + 1u64, acc +| inc)
             }
@@ -1574,14 +1616,14 @@ public machine discover_counted_scalar_loops(
         let outcome: u64 = match index < count {
             false -> count,
             true -> {
-                let blk: ScalarBlockRow = blocks[index];
-                let ok: bool8 = blk.block_id != body_id && !blk.has_term_bindings && match blk.term_kind {
-                    |cl|::CountedTermKind::Jump { target_block, has_bindings } -> target_block == header_id && !has_bindings,
-                    |cl|::CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
+                let block: ScalarBlockRow = blocks[index];
+                let ok: bool8 = block.block_id != body_id && !block.has_term_bindings && match block.term_kind {
+                    |counted_loop|::CountedTermKind::Jump { target_block, has_bindings } -> target_block == header_id && !has_bindings,
+                    |counted_loop|::CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
                         false,
-                    |cl|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
+                    |counted_loop|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
                         false,
-                    |cl|::CountedTermKind::Other -> false
+                    |counted_loop|::CountedTermKind::Other -> false
                 };
                 match ok {
                     true -> index,
@@ -1595,82 +1637,82 @@ public machine discover_counted_scalar_loops(
     machine scan_headers(
         blocks: @[ScalarBlockRow],
         block_count: u64,
-        insts: @[ScalarInstRow],
-        inst_total: u64,
+        instructions: @[ScalarInstRow],
+        instruction_total: u64,
         operands: @[ScalarOperandRow],
-        op_total: u64,
-        term_vregs: @[u32],
-        term_vreg_total: u64,
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
+        operand_total: u64,
+        term_virtual_registers: @[u32],
+        term_virtual_register_total: u64,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
         scratch_defined: @mutable [u32],
         scratch_carried: @mutable [u32],
-        out_loops: @mutable [ScalarCountedLoop],
-        out_reductions: @mutable [CertifiedReductionAccumulator],
-        out_sources: @mutable [u64],
-        hdr_idx: u64,
-        loop_len: u64,
-        red_len: u64,
-        src_len: u64
+        output_loops: @mutable [ScalarCountedLoop],
+        output_reductions: @mutable [CertifiedReductionAccumulator],
+        output_sources: @mutable [u64],
+        header_index: u64,
+        loop_length: u64,
+        red_length: u64,
+        source_length: u64
     ) -> DiscoverScalarResult
         requires block_count <=
         blocks.length
-            && inst_total <= insts.length
-            && op_total <= operands.length
-            && term_vreg_total <= term_vregs.length
-            && vreg_count <= vregs.length
-            && hdr_idx <= block_count
+            && instruction_total <= instructions.length
+            && operand_total <= operands.length
+            && term_virtual_register_total <= term_virtual_registers.length
+            && virtual_register_count <= virtual_registers.length
+            && header_index <= block_count
         reaches none
-        terminates by block_count - hdr_idx
+        terminates by block_count - header_index
     {
-        let outcome: DiscoverScalarResult = match hdr_idx < block_count {
+        let outcome: DiscoverScalarResult = match header_index < block_count {
             false -> DiscoverScalarResult {
-                    loop_count: loop_len,
-                    reduction_count: red_len,
-                    source_place_count: src_len
+                    loop_count: loop_length,
+                    reduction_count: red_length,
+                    source_place_count: source_length
                 },
             true -> {
-                let res: DiscoverScalarResult = try_header(
+                let discover_scalar_result: DiscoverScalarResult = try_header(
                     blocks,
                     block_count,
-                    insts,
-                    inst_total,
+                    instructions,
+                    instruction_total,
                     operands,
-                    op_total,
-                    term_vregs,
-                    term_vreg_total,
-                    vregs,
-                    vreg_count,
+                    operand_total,
+                    term_virtual_registers,
+                    term_virtual_register_total,
+                    virtual_registers,
+                    virtual_register_count,
                     scratch_defined,
                     scratch_carried,
-                    out_loops,
-                    out_reductions,
-                    out_sources,
-                    hdr_idx,
-                    loop_len,
-                    red_len,
-                    src_len
+                    output_loops,
+                    output_reductions,
+                    output_sources,
+                    header_index,
+                    loop_length,
+                    red_length,
+                    source_length
                 );
                 scan_headers(
                     blocks,
                     block_count,
-                    insts,
-                    inst_total,
+                    instructions,
+                    instruction_total,
                     operands,
-                    op_total,
-                    term_vregs,
-                    term_vreg_total,
-                    vregs,
-                    vreg_count,
+                    operand_total,
+                    term_virtual_registers,
+                    term_virtual_register_total,
+                    virtual_registers,
+                    virtual_register_count,
                     scratch_defined,
                     scratch_carried,
-                    out_loops,
-                    out_reductions,
-                    out_sources,
-                    hdr_idx + 1u64,
-                    res.loop_count,
-                    res.reduction_count,
-                    res.source_place_count
+                    output_loops,
+                    output_reductions,
+                    output_sources,
+                    header_index + 1u64,
+                    discover_scalar_result.loop_count,
+                    discover_scalar_result.reduction_count,
+                    discover_scalar_result.source_place_count
                 )
             }
         };
@@ -1680,74 +1722,75 @@ public machine discover_counted_scalar_loops(
     machine try_header(
         blocks: @[ScalarBlockRow],
         block_count: u64,
-        insts: @[ScalarInstRow],
-        inst_total: u64,
+        instructions: @[ScalarInstRow],
+        instruction_total: u64,
         operands: @[ScalarOperandRow],
-        op_total: u64,
-        term_vregs: @[u32],
-        term_vreg_total: u64,
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
+        operand_total: u64,
+        term_virtual_registers: @[u32],
+        term_virtual_register_total: u64,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
         scratch_defined: @mutable [u32],
         scratch_carried: @mutable [u32],
-        out_loops: @mutable [ScalarCountedLoop],
-        out_reductions: @mutable [CertifiedReductionAccumulator],
-        out_sources: @mutable [u64],
-        hdr_idx: u64,
-        loop_len: u64,
-        red_len: u64,
-        src_len: u64
+        output_loops: @mutable [ScalarCountedLoop],
+        output_reductions: @mutable [CertifiedReductionAccumulator],
+        output_sources: @mutable [u64],
+        header_index: u64,
+        loop_length: u64,
+        red_length: u64,
+        source_length: u64
     ) -> DiscoverScalarResult
         requires block_count <=
         blocks.length
-            && inst_total <= insts.length
-            && op_total <= operands.length
-            && term_vreg_total <= term_vregs.length
-            && vreg_count <= vregs.length
-            && hdr_idx < block_count
+            && instruction_total <= instructions.length
+            && operand_total <= operands.length
+            && term_virtual_register_total <= term_virtual_registers.length
+            && virtual_register_count <= virtual_registers.length
+            && header_index < block_count
         reaches none
     {
         let same: DiscoverScalarResult = DiscoverScalarResult {
-            loop_count: loop_len,
-            reduction_count: red_len,
-            source_place_count: src_len
+            loop_count: loop_length,
+            reduction_count: red_length,
+            source_place_count: source_length
         };
-        let header: ScalarBlockRow = blocks[hdr_idx];
+        let header: ScalarBlockRow = blocks[header_index];
         let pred_ok: bool8 = !header.has_boundary_settlement && !header.has_term_bindings && count_preds(blocks, block_count, header.block_id, 0u64, 0u64) == 2u64;
         let outcome: DiscoverScalarResult = match pred_ok {
             false -> same,
             true -> {
-                let hm: ScalarHeaderMatch = match_header_branch(header, insts, inst_total, operands, op_total);
-                let body_idx: u64 = find_block_by_id(blocks, block_count, hm.body_block, 0u64);
-                let pre_idx: u64 = find_preheader(blocks, block_count, header.block_id, hm.body_block, 0u64);
+                let hm: ScalarHeaderMatch = match_header_branch(header, instructions, instruction_total, operands, operand_total);
+                let body_index: u64 = find_block_by_id(blocks, block_count, hm.body_block, 0u64);
+                let pre_index: u64 = find_preheader(blocks, block_count, header.block_id, hm.body_block, 0u64);
                 let shape_ok: bool8 = hm.matched && hm.body_block != header.block_id && hm.exit_block != header.block_id && hm.body_block != hm.exit_block
-                    && body_idx < block_count && pre_idx < block_count && loop_len < out_loops.length && red_len <= out_reductions.length && src_len <= out_sources.length;
+                    && body_index < block_count && pre_index < block_count && loop_length < output_loops.length && red_length <= output_reductions.length
+                    && source_length <= output_sources.length;
                 match shape_ok {
                     false -> same,
                     true ->
                         try_body(
                             blocks,
                             block_count,
-                            insts,
-                            inst_total,
+                            instructions,
+                            instruction_total,
                             operands,
-                            op_total,
-                            term_vregs,
-                            term_vreg_total,
-                            vregs,
-                            vreg_count,
+                            operand_total,
+                            term_virtual_registers,
+                            term_virtual_register_total,
+                            virtual_registers,
+                            virtual_register_count,
                             scratch_defined,
                             scratch_carried,
-                            out_loops,
-                            out_reductions,
-                            out_sources,
+                            output_loops,
+                            output_reductions,
+                            output_sources,
                             header.block_id,
-                            blocks[pre_idx].block_id,
-                            blocks[body_idx],
+                            blocks[pre_index].block_id,
+                            blocks[body_index],
                             hm,
-                            loop_len,
-                            red_len,
-                            src_len
+                            loop_length,
+                            red_length,
+                            source_length
                         )
                 }
             }
@@ -1758,78 +1801,78 @@ public machine discover_counted_scalar_loops(
     machine try_body(
         blocks: @[ScalarBlockRow],
         block_count: u64,
-        insts: @[ScalarInstRow],
-        inst_total: u64,
+        instructions: @[ScalarInstRow],
+        instruction_total: u64,
         operands: @[ScalarOperandRow],
-        op_total: u64,
-        term_vregs: @[u32],
-        term_vreg_total: u64,
-        vregs: @[ScalarVregOriginRow],
-        vreg_count: u64,
+        operand_total: u64,
+        term_virtual_registers: @[u32],
+        term_virtual_register_total: u64,
+        virtual_registers: @[ScalarVregOriginRow],
+        virtual_register_count: u64,
         scratch_defined: @mutable [u32],
         scratch_carried: @mutable [u32],
-        out_loops: @mutable [ScalarCountedLoop],
-        out_reductions: @mutable [CertifiedReductionAccumulator],
-        out_sources: @mutable [u64],
+        output_loops: @mutable [ScalarCountedLoop],
+        output_reductions: @mutable [CertifiedReductionAccumulator],
+        output_sources: @mutable [u64],
         header_id: u32,
         preheader_id: u32,
         body: ScalarBlockRow,
         hm: ScalarHeaderMatch,
-        loop_len: u64,
-        red_len: u64,
-        src_len: u64
+        loop_length: u64,
+        red_length: u64,
+        source_length: u64
     ) -> DiscoverScalarResult
         requires block_count <=
         blocks.length
-            && inst_total <= insts.length
-            && op_total <= operands.length
-            && term_vreg_total <= term_vregs.length
-            && vreg_count <= vregs.length
-            && loop_len < out_loops.length
-            && red_len <= out_reductions.length
-            && src_len <= out_sources.length
+            && instruction_total <= instructions.length
+            && operand_total <= operands.length
+            && term_virtual_register_total <= term_virtual_registers.length
+            && virtual_register_count <= virtual_registers.length
+            && loop_length < output_loops.length
+            && red_length <= output_reductions.length
+            && source_length <= output_sources.length
         reaches none
     {
         let same: DiscoverScalarResult = DiscoverScalarResult {
-            loop_count: loop_len,
-            reduction_count: red_len,
-            source_place_count: src_len
+            loop_count: loop_length,
+            reduction_count: red_length,
+            source_place_count: source_length
         };
         let body_latch_ok: bool8 = !body.has_boundary_settlement && !body.has_term_bindings && count_preds(blocks, block_count, body.block_id, 0u64, 0u64) == 1u64
             && match body.term_kind {
-            |cl|::CountedTermKind::Jump { target_block, has_bindings } -> target_block == header_id && !has_bindings,
-            |cl|::CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
+            |counted_loop|::CountedTermKind::Jump { target_block, has_bindings } -> target_block == header_id && !has_bindings,
+            |counted_loop|::CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
                 false,
-            |cl|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
+            |counted_loop|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
                 false,
-            |cl|::CountedTermKind::Other -> false
-        } && body.inst_start <= inst_total && body.inst_count <= inst_total - body.inst_start;
+            |counted_loop|::CountedTermKind::Other -> false
+        } && body.inst_start <= instruction_total && body.inst_count <= instruction_total - body.inst_start;
         let outcome: DiscoverScalarResult = match body_latch_ok {
             false -> same,
             true -> {
-                let sm: ScalarStepMatch = find_induction_step(body, insts, inst_total, operands, op_total, hm.induction_variable);
+                let sm: ScalarStepMatch = find_induction_step(body, instructions, instruction_total, operands, operand_total, hm.induction_variable);
                 let step_ok: bool8 = sm.matched && sm.step > 0u64 && sm.next_iv == hm.induction_variable && sm.step <= 9223372036854775807u64;
                 match step_ok {
                     false -> same,
                     true -> {
                         let bst: ScalarBodyState = analyze_scalar_body(
                             body,
-                            insts,
-                            inst_total,
+                            instructions,
+                            instruction_total,
                             operands,
-                            op_total,
-                            vregs,
-                            vreg_count,
+                            operand_total,
+                            virtual_registers,
+                            virtual_register_count,
                             hm.induction_variable,
                             sm.step,
                             sm.step_index,
                             scratch_defined,
                             scratch_carried,
-                            out_sources,
-                            src_len
+                            output_sources,
+                            source_length
                         );
-                        match bst.ok && bst.defined_len <= scratch_defined.length && bst.carried_len <= scratch_carried.length && body.inst_start <= insts.length
-                                && body.inst_count <= insts.length - body.inst_start && red_len <= out_reductions.length {
+                        match bst.ok && bst.defined_len <= scratch_defined.length && bst.carried_len <= scratch_carried.length && body.inst_start <= instructions.length
+                                && body.inst_count <= instructions.length - body.inst_start && red_length <= output_reductions.length {
                             false -> same,
                             true ->
                                 match any_external_escape(
@@ -1837,12 +1880,12 @@ public machine discover_counted_scalar_loops(
                                         block_count,
                                         header_id,
                                         body.block_id,
-                                        insts,
-                                        inst_total,
+                                        instructions,
+                                        instruction_total,
                                         operands,
-                                        op_total,
-                                        term_vregs,
-                                        term_vreg_total,
+                                        operand_total,
+                                        term_virtual_registers,
+                                        term_virtual_register_total,
                                         @scratch_defined[..],
                                         bst.defined_len,
                                         0u64
@@ -1851,21 +1894,21 @@ public machine discover_counted_scalar_loops(
                                     false ->
                                         finish_try_body(
                                             body,
-                                            insts,
-                                            inst_total,
+                                            instructions,
+                                            instruction_total,
                                             operands,
-                                            op_total,
+                                            operand_total,
                                             scratch_carried,
-                                            out_loops,
-                                            out_reductions,
+                                            output_loops,
+                                            output_reductions,
                                             header_id,
                                             preheader_id,
                                             hm,
                                             sm,
                                             bst,
-                                            loop_len,
-                                            red_len,
-                                            src_len,
+                                            loop_length,
+                                            red_length,
+                                            source_length,
                                             same
                                         )
                                 }
@@ -1879,52 +1922,52 @@ public machine discover_counted_scalar_loops(
 
     machine finish_try_body(
         body: ScalarBlockRow,
-        insts: @[ScalarInstRow],
-        inst_total: u64,
+        instructions: @[ScalarInstRow],
+        instruction_total: u64,
         operands: @[ScalarOperandRow],
-        op_total: u64,
+        operand_total: u64,
         scratch_carried: @mutable [u32],
-        out_loops: @mutable [ScalarCountedLoop],
-        out_reductions: @mutable [CertifiedReductionAccumulator],
+        output_loops: @mutable [ScalarCountedLoop],
+        output_reductions: @mutable [CertifiedReductionAccumulator],
         header_id: u32,
         preheader_id: u32,
         hm: ScalarHeaderMatch,
         sm: ScalarStepMatch,
         bst: ScalarBodyState,
-        loop_len: u64,
-        red_len: u64,
-        src_len: u64,
+        loop_length: u64,
+        red_length: u64,
+        source_length: u64,
         same: DiscoverScalarResult
     ) -> DiscoverScalarResult
-        requires inst_total <= insts.length
-            && op_total <= operands.length
-            && body.inst_start <= inst_total
-            && body.inst_count <= inst_total - body.inst_start
-            && body.inst_start <= insts.length
-            && body.inst_count <= insts.length - body.inst_start
+        requires instruction_total <= instructions.length
+            && operand_total <= operands.length
+            && body.inst_start <= instruction_total
+            && body.inst_count <= instruction_total - body.inst_start
+            && body.inst_start <= instructions.length
+            && body.inst_count <= instructions.length - body.inst_start
             && bst.carried_len <= scratch_carried.length
-            && loop_len < out_loops.length
-            && red_len <= out_reductions.length
+            && loop_length < output_loops.length
+            && red_length <= output_reductions.length
         reaches none
     {
         let rcs: ReductionClassifyState = classify_carried_vregs(
             body,
-            insts,
-            inst_total,
+            instructions,
+            instruction_total,
             operands,
-            op_total,
+            operand_total,
             sm.step_index,
             @scratch_carried[..],
             bst.carried_len,
-            out_reductions,
-            red_len,
+            output_reductions,
+            red_length,
             0u64,
             false
         );
         let outcome: DiscoverScalarResult = match rcs.capacity_ok {
             false -> same,
             true -> {
-                out_loops[loop_len] = ScalarCountedLoop {
+                output_loops[loop_length] = ScalarCountedLoop {
                     preheader_block: preheader_id,
                     header_block: header_id,
                     body_block: body.block_id,
@@ -1932,18 +1975,18 @@ public machine discover_counted_scalar_loops(
                     step: sm.step,
                     step_instruction_index: sm.step_index,
                     bound: hm.bound,
-                    reduction_start: red_len,
-                    reduction_count: rcs.red_len -| red_len,
+                    reduction_start: red_length,
+                    reduction_count: rcs.red_len -| red_length,
                     has_ordered_carried_dependence: rcs.has_ordered,
                     has_stores: bst.has_stores,
                     has_overlapping_stride: bst.has_overlapping_stride,
                     has_destination_place: bst.has_dst_place,
                     destination_place: bst.dst_place,
-                    source_start: src_len,
-                    source_count: bst.source_len -| src_len
+                    source_start: source_length,
+                    source_count: bst.source_len -| source_length
                 };
                 DiscoverScalarResult {
-                    loop_count: loop_len + 1u64,
+                    loop_count: loop_length + 1u64,
                     reduction_count: rcs.red_len,
                     source_place_count: bst.source_len
                 }
@@ -1997,23 +2040,23 @@ public machine plan_scalar_loop_cfg(
         true -> {
             let wide_step: u64 = candidate.step * 2u64;
             let is_runtime: bool8 = match candidate.bound {
-                |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
-                |cl|::LoopBound::Constant { limit as _ } -> false
+                |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> true,
+                |counted_loop|::LoopBound::Constant { limit as _ } -> false
             };
-            let init_blk: u32 = next_block_id;
+            let init_block: u32 = next_block_id;
             let after_init: u32 = match has_red {
                 true -> next_block_id + 1u32,
                 false -> next_block_id
             };
-            let guard_blk: u32 = after_init;
-            let rem_blk: u32 = after_init + 1u32;
-            let body_blk: u32 = match is_runtime {
+            let guard_block: u32 = after_init;
+            let remaining_count_block: u32 = after_init + 1u32;
+            let body_block: u32 = match is_runtime {
                 true -> after_init + 2u32,
                 false -> after_init + 1u32
             };
-            let combine_blk: u32 = body_blk + 1u32;
+            let combine_block: u32 = body_block + 1u32;
             match candidate.bound {
-                |cl|::LoopBound::Runtime { limit_vreg as _ } ->
+                |counted_loop|::LoopBound::Runtime { limit_vreg as _ } ->
                     ScalarLoopCfgPlan {
                         valid: true,
                         strategy: strategy,
@@ -2022,24 +2065,24 @@ public machine plan_scalar_loop_cfg(
                         wide_step_offset: wide_step as i32,
                         has_reduction_init: has_red,
                         reduction_init_block: match has_red {
-                            true -> init_blk,
+                            true -> init_block,
                             false -> 0u32
                         },
-                        wide_guard_block: guard_blk,
+                        wide_guard_block: guard_block,
                         has_wide_rem: true,
-                        wide_rem_block: rem_blk,
-                        wide_body_block: body_blk,
+                        wide_rem_block: remaining_count_block,
+                        wide_body_block: body_block,
                         has_reduction_combine: has_red,
                         reduction_combine_block: match has_red {
-                            true -> combine_blk,
+                            true -> combine_block,
                             false -> 0u32
                         },
                         entry_target_block: match has_red {
-                            true -> init_blk,
-                            false -> guard_blk
+                            true -> init_block,
+                            false -> guard_block
                         },
                         guard_exit_target_block: match has_red {
-                            true -> combine_blk,
+                            true -> combine_block,
                             false -> candidate.header_block
                         },
                         constant_exclusive_cutoff: 0u64,
@@ -2048,7 +2091,7 @@ public machine plan_scalar_loop_cfg(
                             false -> 0u64
                         }
                     },
-                |cl|::LoopBound::Constant { limit } ->
+                |counted_loop|::LoopBound::Constant { limit } ->
                     match limit >= wide_step && (limit - wide_step) < 18446744073709551615u64 {
                         false -> invalid,
                         true ->
@@ -2060,24 +2103,24 @@ public machine plan_scalar_loop_cfg(
                                 wide_step_offset: wide_step as i32,
                                 has_reduction_init: has_red,
                                 reduction_init_block: match has_red {
-                                    true -> init_blk,
+                                    true -> init_block,
                                     false -> 0u32
                                 },
-                                wide_guard_block: guard_blk,
+                                wide_guard_block: guard_block,
                                 has_wide_rem: false,
                                 wide_rem_block: 0u32,
-                                wide_body_block: body_blk,
+                                wide_body_block: body_block,
                                 has_reduction_combine: has_red,
                                 reduction_combine_block: match has_red {
-                                    true -> combine_blk,
+                                    true -> combine_block,
                                     false -> 0u32
                                 },
                                 entry_target_block: match has_red {
-                                    true -> init_blk,
-                                    false -> guard_blk
+                                    true -> init_block,
+                                    false -> guard_block
                                 },
                                 guard_exit_target_block: match has_red {
-                                    true -> combine_blk,
+                                    true -> combine_block,
                                     false -> candidate.header_block
                                 },
                                 constant_exclusive_cutoff: (limit - wide_step) + 1u64,

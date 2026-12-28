@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use product/declarations/imported_member.omg as imported;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
@@ -14,14 +14,14 @@ public trait ImportedMemberTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) reaches |os_vm|::OsPageMemory crashes? Trap;
+public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_product<const Test: MemberTest>()
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable product: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
@@ -126,7 +126,7 @@ machine collect(
     missing: @mutable |imported|::MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let bound: [|imported|::Page; 3] = pages(member, 3);
     |imported|::collect_local(roots, build_file, "app", @bound[..], product, missing, output)
@@ -136,7 +136,7 @@ public machine test_only_the_selected_local_product_supplies_the_executed_roots(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ImportedMemberTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let main: u32 = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
@@ -173,7 +173,7 @@ public machine test_equal_names_bind_to_their_own_entry_modules(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ImportedMemberTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let primary: u32 = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
@@ -209,7 +209,7 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ImportedMemberTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     _ = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);

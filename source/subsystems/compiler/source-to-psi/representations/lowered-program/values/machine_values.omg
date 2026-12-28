@@ -182,11 +182,11 @@ public machine mv_get_slices(
                                 row: mv_read_section_row(rows, p_start, p_len, offset)
                             },
                         false -> {
-                            let tail_idx: u64 = offset - p_len;
-                            match tail_idx < o_len {
+                            let tail_index: u64 = offset - p_len;
+                            match tail_index < o_len {
                                 true -> ValueLookupResult {
                                         found: true,
-                                        row: mv_read_section_row(rows, o_start, o_len, tail_idx)
+                                        row: mv_read_section_row(rows, o_start, o_len, tail_index)
                                     },
                                 false -> ValueLookupResult { found: false, row: empty }
                             }
@@ -235,7 +235,7 @@ public machine mv_push_slices(
             match o_sec.len <= 18446744073709551614u64 && p_sec.len <= 18446744073709551614u64 - o_sec.len {
                 false -> 0u64,
                 true -> {
-                    let cur_len: u64 = p_sec.len + o_sec.len;
+                    let current_length: u64 = p_sec.len + o_sec.len;
                     let use_produced: bool8 = o_sec.len == 0u64 && !value_row_is_storage_observation(row);
                     let target_sec_id: u64 = match use_produced {
                         true -> mv.produced_section,
@@ -244,47 +244,47 @@ public machine mv_push_slices(
                     let target_sec: ValueSectionHeader = sections[target_sec_id];
                     let t_start: u64 = target_sec.start;
                     let t_len: u64 = target_sec.len;
-                    let cur_row_len: u64 = meta.row_len;
-                    match t_start <= cur_row_len && t_len <= cur_row_len - t_start && t_start <= rows.length && t_len <= rows.length - t_start {
+                    let current_row_length: u64 = meta.row_len;
+                    match t_start <= current_row_length && t_len <= current_row_length - t_start && t_start <= rows.length && t_len <= rows.length - t_start {
                         false -> 0u64,
                         true -> {
                             let unique_owned: bool8 = target_sec_id != MV_EMPTY_SECTION_ID && target_sec.ref_count <= 1u32;
-                            let at_frontier: bool8 = t_start + t_len == cur_row_len;
+                            let at_frontier: bool8 = t_start + t_len == current_row_length;
                             match unique_owned && at_frontier {
                                 true ->
-                                    match cur_row_len < rows.length {
+                                    match current_row_length < rows.length {
                                         false -> 0u64,
                                         true -> {
-                                            rows[cur_row_len] = row;
+                                            rows[current_row_length] = row;
                                             sections[target_sec_id].len = t_len + 1u64;
-                                            meta.row_len = cur_row_len + 1u64;
-                                            cur_len + 1u64
+                                            meta.row_len = current_row_length + 1u64;
+                                            current_length + 1u64
                                         }
                                     },
                                 false -> {
-                                    let avail: u64 = rows.length - cur_row_len;
+                                    let avail: u64 = rows.length - current_row_length;
                                     match avail > 0u64 && t_len < avail {
                                         false -> 0u64,
                                         true -> {
-                                            let new_end: u64 = cur_row_len + t_len;
+                                            let new_end: u64 = current_row_length + t_len;
                                             match unique_owned {
                                                 true -> {
-                                                    copy_slab_rows(rows, t_start, cur_row_len, t_len, 0u64);
+                                                    copy_slab_rows(rows, t_start, current_row_length, t_len, 0u64);
                                                     rows[new_end] = row;
-                                                    sections[target_sec_id].start = cur_row_len;
+                                                    sections[target_sec_id].start = current_row_length;
                                                     sections[target_sec_id].len = t_len + 1u64;
                                                     meta.row_len = new_end + 1u64;
-                                                    cur_len + 1u64
+                                                    current_length + 1u64
                                                 },
                                                 false ->
                                                     match meta.section_count < sections.length {
                                                         false -> 0u64,
                                                         true -> {
                                                             let next_sec_id: u64 = meta.section_count;
-                                                            copy_slab_rows(rows, t_start, cur_row_len, t_len, 0u64);
+                                                            copy_slab_rows(rows, t_start, current_row_length, t_len, 0u64);
                                                             rows[new_end] = row;
                                                             sections[next_sec_id] = ValueSectionHeader {
-                                                                start: cur_row_len,
+                                                                start: current_row_length,
                                                                 len: t_len + 1u64,
                                                                 ref_count: 1u32
                                                             };
@@ -298,7 +298,7 @@ public machine mv_push_slices(
                                                                     mv.observation_tail_section = next_sec_id;
                                                                 }
                                                             };
-                                                            cur_len + 1u64
+                                                            current_length + 1u64
                                                         }
                                                     }
                                             }
@@ -339,17 +339,17 @@ public machine mv_set_slices(
                         true -> mv.produced_section,
                         false -> mv.observation_tail_section
                     };
-                    let local_idx: u64 = match in_produced {
+                    let local_index: u64 = match in_produced {
                         true -> offset,
                         false -> offset - p_sec.len
                     };
                     let target_sec: ValueSectionHeader = sections[target_sec_id];
-                    match target_sec.start <= rows.length && target_sec.len <= rows.length - target_sec.start && local_idx < target_sec.len {
+                    match target_sec.start <= rows.length && target_sec.len <= rows.length - target_sec.start && local_index < target_sec.len {
                         false -> false,
                         true ->
                             match target_sec_id != MV_EMPTY_SECTION_ID && target_sec.ref_count <= 1u32 {
                                 true -> {
-                                    rows[target_sec.start + local_idx] = row;
+                                    rows[target_sec.start + local_index] = row;
                                     true
                                 },
                                 false ->
@@ -359,7 +359,7 @@ public machine mv_set_slices(
                                             let next_sec_id: u64 = meta.section_count;
                                             let new_start: u64 = meta.row_len;
                                             copy_slab_rows(rows, target_sec.start, new_start, target_sec.len, 0u64);
-                                            rows[new_start + local_idx] = row;
+                                            rows[new_start + local_index] = row;
                                             sections[next_sec_id] = ValueSectionHeader { start: new_start, len: target_sec.len, ref_count: 1u32 };
                                             meta.section_count = next_sec_id + 1u64;
                                             meta.row_len = new_start + target_sec.len;
@@ -484,12 +484,12 @@ machine probe_intern_section_slot(
     let outcome: u64 = match steps_remaining == 0u64 {
         true -> intern_slots.length,
         false -> {
-            let cand: u64 = intern_slots[slot_index];
-            match cand == 0u64 {
+            let candidate: u64 = intern_slots[slot_index];
+            match candidate == 0u64 {
                 true -> slot_index,
                 false -> {
-                    let is_match: bool8 = match cand < meta.section_count {
-                        true -> sections_equal_slices(rows, sections[cand], target_sec),
+                    let is_match: bool8 = match candidate < meta.section_count {
+                        true -> sections_equal_slices(rows, sections[candidate], target_sec),
                         false -> false
                     };
                     match is_match {
@@ -530,7 +530,7 @@ machine share_one_section_slices(
                         true -> sec_id,
                         false -> {
                             let start_slot: u64 = hash_section_rows_slice(rows, target_sec.start, target_sec.len, intern_slots.length);
-                            let slot_idx: u64 = probe_intern_section_slot(
+                            let slot_index: u64 = probe_intern_section_slot(
                                 meta,
                                 @sections[..],
                                 rows,
@@ -539,10 +539,10 @@ machine share_one_section_slices(
                                 start_slot,
                                 intern_slots.length
                             );
-                            match slot_idx < intern_slots.length {
+                            match slot_index < intern_slots.length {
                                 false -> sec_id,
                                 true -> {
-                                    let existing: u64 = intern_slots[slot_idx];
+                                    let existing: u64 = intern_slots[slot_index];
                                     match existing > 0u64 && existing < meta.section_count {
                                         true -> {
                                             sections[existing].ref_count = sections[existing].ref_count +% 1u32;
@@ -551,7 +551,7 @@ machine share_one_section_slices(
                                         false ->
                                             match existing == 0u64 {
                                                 true -> {
-                                                    intern_slots[slot_idx] = sec_id;
+                                                    intern_slots[slot_index] = sec_id;
                                                     meta.interned_count = meta.interned_count +% 1u64;
                                                     sections[sec_id].ref_count = sections[sec_id].ref_count +% 1u32;
                                                     sec_id

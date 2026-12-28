@@ -19,8 +19,8 @@ enum Op {
     Jcc(u8, Label),
 }
 
-fn encode_bytes(regs: [u8; 8]) -> Result<Vec<u8>, Error> {
-    let [lb, lc, rb, rc, cursor, lbyte, rbyte, result] = regs;
+fn encode_bytes(registers: [u8; 8]) -> Result<Vec<u8>, Error> {
+    let [lb, lc, rb, rc, cursor, lbyte, rbyte, result] = registers;
     let stream = [
         (None, Op::Zero(cursor)),
         (None, Op::Zero(lbyte)),
@@ -57,7 +57,7 @@ fn request(
     operands: &[RegisterViewId],
     displacement: u32,
 ) -> Result<[u8; 8], Error> {
-    let regs = byte_loop_registers::<8>(
+    let registers = byte_loop_registers::<8>(
         physical,
         alternative,
         Family::CompareByteSequences,
@@ -65,10 +65,10 @@ fn request(
         4,
     )?;
     // Reject rsp (code 4) as the cursor because SIB index 4 encodes "no index".
-    if displacement != 0 || regs[4] == 4 {
+    if displacement != 0 || registers[4] == 4 {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(regs)
+    Ok(registers)
 }
 
 fn finish(
@@ -96,8 +96,8 @@ pub(in super::super) fn encode(
     operands: &[RegisterViewId],
     displacement: u32,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = request(physical, alternative, operands, displacement)?;
-    finish(physical, operands, &encode_bytes(regs)?)
+    let registers = request(physical, alternative, operands, displacement)?;
+    finish(physical, operands, &encode_bytes(registers)?)
 }
 
 pub(in super::super) fn validate(
@@ -107,7 +107,7 @@ pub(in super::super) fn validate(
     displacement: u32,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = request(physical, alternative, operands, displacement)?;
-    check_canonical(&encode_bytes(regs)?, bytes)?;
+    let registers = request(physical, alternative, operands, displacement)?;
+    check_canonical(&encode_bytes(registers)?, bytes)?;
     finish(physical, operands, bytes)
 }

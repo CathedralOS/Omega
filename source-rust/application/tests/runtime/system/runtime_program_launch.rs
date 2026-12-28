@@ -15,7 +15,7 @@ fn library_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library")
 }
 
-fn omega_bin() -> PathBuf {
+fn omega_executable() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_omega"))
 }
 
@@ -28,25 +28,25 @@ fn show(output: &Output) -> String {
     )
 }
 
-fn run_omega(cwd: &Path, args: &[&str]) -> Output {
-    Command::new(omega_bin())
-        .current_dir(cwd)
+fn run_omega(working_directory: &Path, arguments: &[&str]) -> Output {
+    Command::new(omega_executable())
+        .current_dir(working_directory)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .env_remove("OMEGA_ARTIFACT_STORE_BASE")
-        .args(args)
+        .args(arguments)
         .output()
         .unwrap()
 }
 
 fn build_probe(root: &Path, name: &str) -> PathBuf {
-    let src = root.join(format!("{name}.rs"));
-    let exe = if cfg!(windows) {
+    let source_path = root.join(format!("{name}.rs"));
+    let executable_path = if cfg!(windows) {
         root.join(format!("{name}.exe"))
     } else {
         root.join(name)
     };
     fs::write(
-        &src,
+        &source_path,
         r#"use std::{env, fs, io::{self, Write}, process, thread, time::Duration};
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -95,13 +95,13 @@ fn main() {
     let status = Command::new("rustc")
         .arg("--edition=2021")
         .arg("-O")
-        .arg(&src)
+        .arg(&source_path)
         .arg("-o")
-        .arg(&exe)
+        .arg(&executable_path)
         .status()
         .expect("rustc must compile test probe executable");
     assert!(status.success(), "rustc failed building probe");
-    exe
+    executable_path
 }
 
 const MAIN_SOURCE: &str = r#"use {omega}/language/core/process/program_launch.omg as authority;
@@ -285,11 +285,11 @@ machine build(builder: @mutable BuildPlan) {
 
 #[test]
 fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
-    let dir = TemporaryDirectory::create("run-program-launch", false).unwrap();
-    let root = dir.path();
-    let tools_dir = root.join("tools");
-    fs::create_dir(&tools_dir).unwrap();
-    let _probe = build_probe(&tools_dir, "probe");
+    let directory = TemporaryDirectory::create("run-program-launch", false).unwrap();
+    let root = directory.path();
+    let tools_directory = root.join("tools");
+    fs::create_dir(&tools_directory).unwrap();
+    let _probe = build_probe(&tools_directory, "probe");
 
     fs::write(root.join("main.omg"), MAIN_SOURCE).unwrap();
     fs::write(root.join("build.omg"), LAUNCH_BUILD).unwrap();
@@ -298,9 +298,9 @@ fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
     // Positive: source `omega run --run-allow ProgramLaunch` exercises launch_captured
     // metrics, truncation, non-zero exit, mapped-directory read/write, guest timeout,
     // and launch_program without per-executable micro-flags.
-    let ok = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
-    assert!(ok.status.success(), "{}", show(&ok));
-    assert_eq!(ok.stdout, b"PASS", "{}", show(&ok));
+    let allowed_output = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
+    assert!(allowed_output.status.success(), "{}", show(&allowed_output));
+    assert_eq!(allowed_output.stdout, b"PASS", "{}", show(&allowed_output));
     assert_eq!(
         fs::read(root.join("receipt.txt")).unwrap(),
         b"packed",
@@ -319,9 +319,9 @@ fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
     );
 
     // Negative twin 2: calling an executable outside mapped directories refuses at runtime before starting.
-    let empty_dir = root.join("empty");
-    fs::create_dir(&empty_dir).unwrap();
-    let empty_mount = format!("{}::/", empty_dir.display());
+    let empty_directory = root.join("empty");
+    fs::create_dir(&empty_directory).unwrap();
+    let empty_mount = format!("{}::/", empty_directory.display());
     let missing_grant = run_omega(
         root,
         &[
@@ -350,9 +350,9 @@ fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
     );
 
     // Positive: saved `.psi` (contained route without `--trusted-artifact`) works with `--run-allow ProgramLaunch`.
-    let psi_dir = root.join("psi_pkg");
-    fs::create_dir(&psi_dir).unwrap();
-    let simple_src = r#"use {omega}/language/core/process/program_launch.omg as authority;
+    let psi_directory = root.join("psi_pkg");
+    fs::create_dir(&psi_directory).unwrap();
+    let simple_source = r#"use {omega}/language/core/process/program_launch.omg as authority;
 use {system}/program_launch/program_launch.omg as plaunch;
 
 machine main()
@@ -393,14 +393,14 @@ terminates? {
     machine failed() crashes? Trap terminates? { crash Trap; }
 }
 "#;
-    fs::write(psi_dir.join("main.omg"), simple_src).unwrap();
-    fs::write(psi_dir.join("build.omg"), LAUNCH_BUILD).unwrap();
-    let emit = run_omega(&psi_dir, &["--emit-psi", "simple.psi", "build.omg"]);
+    fs::write(psi_directory.join("main.omg"), simple_source).unwrap();
+    fs::write(psi_directory.join("build.omg"), LAUNCH_BUILD).unwrap();
+    let emit = run_omega(&psi_directory, &["--emit-psi", "simple.psi", "build.omg"]);
     assert!(emit.status.success(), "{}", show(&emit));
 
-    let tools_mount = format!("{}::/tools", tools_dir.display());
+    let tools_mount = format!("{}::/tools", tools_directory.display());
     let run_psi = run_omega(
-        &psi_dir,
+        &psi_directory,
         &[
             "run",
             "--run-allow",
@@ -414,11 +414,11 @@ terminates? {
     assert!(run_psi.stderr.is_empty(), "{}", show(&run_psi));
 
     // Negative twin 4: saved `.psi` without `--run-allow ProgramLaunch` refuses before entry.
-    let psi_no_allow = run_omega(&psi_dir, &["run", "simple.psi"]);
+    let psi_no_allow = run_omega(&psi_directory, &["run", "simple.psi"]);
     assert!(!psi_no_allow.status.success(), "{}", show(&psi_no_allow));
-    let psi_no_allow_err = String::from_utf8_lossy(&psi_no_allow.stderr);
+    let psi_no_allow_error = String::from_utf8_lossy(&psi_no_allow.stderr);
     assert!(
-        psi_no_allow_err.contains("ProgramLaunch") || psi_no_allow_err.contains("UNAVAILABLE"),
+        psi_no_allow_error.contains("ProgramLaunch") || psi_no_allow_error.contains("UNAVAILABLE"),
         "{}",
         show(&psi_no_allow)
     );
@@ -426,11 +426,11 @@ terminates? {
 
 #[test]
 fn build_cannot_use_runtime_program_launch_grants() {
-    let dir = TemporaryDirectory::create("run-build-isolation", false).unwrap();
-    let root = dir.path();
-    let tools_dir = root.join("tools");
-    fs::create_dir(&tools_dir).unwrap();
-    let _probe = build_probe(&tools_dir, "probe");
+    let directory = TemporaryDirectory::create("run-build-isolation", false).unwrap();
+    let root = directory.path();
+    let tools_directory = root.join("tools");
+    fs::create_dir(&tools_directory).unwrap();
+    let _probe = build_probe(&tools_directory, "probe");
 
     fs::write(root.join("main.omg"), "machine main() {}\n").unwrap();
     fs::write(
@@ -507,14 +507,14 @@ fn runtime_launcher_round_trips_exact_arguments_to_a_native_omega_reader() {
     } else {
         "indexed_arguments"
     });
-    let tools_dir = root.join("tools");
-    fs::create_dir(&tools_dir).unwrap();
+    let tools_directory = root.join("tools");
+    fs::create_dir(&tools_directory).unwrap();
     let reader_name = if cfg!(windows) {
         "reader.exe"
     } else {
         "reader"
     };
-    fs::copy(&image, tools_dir.join(reader_name)).unwrap();
+    fs::copy(&image, tools_directory.join(reader_name)).unwrap();
     fs::copy(
         fixtures.join("launcher_round_trip/main.omg"),
         root.join("main.omg"),
@@ -527,8 +527,8 @@ fn runtime_launcher_round_trips_exact_arguments_to_a_native_omega_reader() {
 
 #[test]
 fn omega_run_passes_guest_arguments_after_double_dash() {
-    let dir = TemporaryDirectory::create("run-guest-args", false).unwrap();
-    let root = dir.path();
+    let directory = TemporaryDirectory::create("run-guest-args", false).unwrap();
+    let root = directory.path();
     fs::write(
         root.join("args.omg"),
         r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -570,7 +570,7 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
 
     // Windows target quotes arguments containing spaces.
-    let win = run_omega(
+    let windows_output = run_omega(
         root,
         &[
             "run",
@@ -583,17 +583,17 @@ machine build(builder: @mutable BuildPlan) {
             "two words",
         ],
     );
-    assert!(win.status.success(), "{}", show(&win));
+    assert!(windows_output.status.success(), "{}", show(&windows_output));
     assert_eq!(
-        String::from_utf8_lossy(&win.stdout),
+        String::from_utf8_lossy(&windows_output.stdout),
         r#"omega-program.exe run --only "two words""#,
         "{}",
-        show(&win)
+        show(&windows_output)
     );
 
     // Linux and macOS targets join argv tokens via `/proc/self/cmdline` and `KERN_PROCARGS2`.
     for target in ["linux_x86_64", "macos_arm64"] {
-        let out = run_omega(
+        let command_output = run_omega(
             root,
             &[
                 "run",
@@ -606,32 +606,36 @@ machine build(builder: @mutable BuildPlan) {
                 "floor",
             ],
         );
-        assert!(out.status.success(), "target={target}: {}", show(&out));
+        assert!(
+            command_output.status.success(),
+            "target={target}: {}",
+            show(&command_output)
+        );
         assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&command_output.stdout),
             "omega-program run --only floor",
             "target={target}: {}",
-            show(&out)
+            show(&command_output)
         );
     }
 }
 
 #[test]
 fn runtime_program_launch_passes_artifact_store_base_only_when_granted() {
-    let dir = TemporaryDirectory::create("run-program-artifact-store", false).unwrap();
-    let root = dir.path();
-    let store_dir = root.join("artifact-store");
-    let tools_dir = root.join("tools");
-    fs::create_dir_all(&store_dir).unwrap();
-    fs::create_dir_all(&tools_dir).unwrap();
-    let src = root.join("env_probe.rs");
-    let exe = if cfg!(windows) {
-        tools_dir.join("env_probe.exe")
+    let directory = TemporaryDirectory::create("run-program-artifact-store", false).unwrap();
+    let root = directory.path();
+    let store_directory = root.join("artifact-store");
+    let tools_directory = root.join("tools");
+    fs::create_dir_all(&store_directory).unwrap();
+    fs::create_dir_all(&tools_directory).unwrap();
+    let source_path = root.join("env_probe.rs");
+    let executable_path = if cfg!(windows) {
+        tools_directory.join("env_probe.exe")
     } else {
-        tools_dir.join("env_probe")
+        tools_directory.join("env_probe")
     };
     fs::write(
-        &src,
+        &source_path,
         r#"use std::{env, fs, process};
 fn main() {
     match env::var_os("OMEGA_ARTIFACT_STORE_BASE") {
@@ -655,8 +659,8 @@ fn main() {
     .unwrap();
     let status = Command::new("rustc")
         .args(["-O", "-o"])
-        .arg(&exe)
-        .arg(&src)
+        .arg(&executable_path)
+        .arg(&source_path)
         .status()
         .expect("rustc must compile env probe executable");
     assert!(status.success(), "rustc failed building env probe");
@@ -715,7 +719,7 @@ machine build(builder: @mutable BuildPlan) {
     )
     .unwrap();
 
-    let missing_dir = root.join("missing-store");
+    let missing_directory = root.join("missing-store");
     let observed_path = root.join("observed.txt");
     let emit = run_omega(root, &["--emit-psi", "env_check.psi", "build.omg"]);
     assert!(emit.status.success(), "{}", show(&emit));
@@ -729,24 +733,24 @@ machine build(builder: @mutable BuildPlan) {
     assert_eq!(fs::read_to_string(&observed_path).unwrap(), "EMPTY");
 
     // With OMEGA_ARTIFACT_STORE_BASE pointing at an existing directory, child receives ONLY canonical OMEGA_ARTIFACT_STORE_BASE.
-    let granted = Command::new(omega_bin())
+    let granted = Command::new(omega_executable())
         .current_dir(root)
         .env("OMEGA_LIBRARY_ROOT", library_root())
-        .env("OMEGA_ARTIFACT_STORE_BASE", &store_dir)
+        .env("OMEGA_ARTIFACT_STORE_BASE", &store_directory)
         .args(["run", "--run-allow", "ProgramLaunch", "env_check.psi"])
         .output()
         .unwrap();
     assert!(granted.status.success(), "{}", show(&granted));
     assert_eq!(
         fs::read_to_string(&observed_path).unwrap(),
-        store_dir.canonicalize().unwrap().to_string_lossy()
+        store_directory.canonicalize().unwrap().to_string_lossy()
     );
 
     // Non-existent artifact store directory is not forwarded into child env.
-    let missing = Command::new(omega_bin())
+    let missing = Command::new(omega_executable())
         .current_dir(root)
         .env("OMEGA_LIBRARY_ROOT", library_root())
-        .env("OMEGA_ARTIFACT_STORE_BASE", &missing_dir)
+        .env("OMEGA_ARTIFACT_STORE_BASE", &missing_directory)
         .args(["run", "--run-allow", "ProgramLaunch", "env_check.psi"])
         .output()
         .unwrap();
@@ -756,14 +760,14 @@ machine build(builder: @mutable BuildPlan) {
 
 #[test]
 fn runtime_program_launch_allows_mapped_directory_executables_without_whitelist() {
-    let dir = TemporaryDirectory::create("runtime-launch-mapped", false).unwrap();
-    let root = dir.path();
-    let bin_dir = root.join("bin");
-    fs::create_dir(&bin_dir).unwrap();
-    let probe = build_probe(&bin_dir, "probe");
+    let directory = TemporaryDirectory::create("runtime-launch-mapped", false).unwrap();
+    let root = directory.path();
+    let binary_directory = root.join("bin");
+    fs::create_dir(&binary_directory).unwrap();
+    let probe = build_probe(&binary_directory, "probe");
     let probe_name = probe.file_name().unwrap().to_str().unwrap();
 
-    let main_src = format!(
+    let main_source = format!(
         r#"use {{omega}}/language/core/process/program_launch.omg as authority;
 use {{omega}}/language/core/authority/process_authority.omg as proc_auth;
 use {{system}}/console/console.omg as console;
@@ -796,7 +800,7 @@ terminates? {{
 }}
 "#
     );
-    fs::write(root.join("main.omg"), main_src).unwrap();
+    fs::write(root.join("main.omg"), main_source).unwrap();
     fs::write(
         root.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
@@ -825,14 +829,19 @@ machine build(builder: @mutable BuildPlan) {
 
     // Positive: `--run-allow ProgramLaunch` alone (no `--run-program` flags) launches an
     // executable inside the default mapped directory (`/` -> `root`).
-    let ok = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
-    assert!(ok.status.success(), "{}", show(&ok));
-    assert_eq!(String::from_utf8_lossy(&ok.stdout), "PASS", "{}", show(&ok));
+    let allowed_output = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
+    assert!(allowed_output.status.success(), "{}", show(&allowed_output));
+    assert_eq!(
+        String::from_utf8_lossy(&allowed_output.stdout),
+        "PASS",
+        "{}",
+        show(&allowed_output)
+    );
 
     // Negative twin: restricting mapped directories to an empty dir refuses `/bin/<probe>`.
-    let empty_dir = root.join("empty");
-    fs::create_dir(&empty_dir).unwrap();
-    let mount_arg = format!("{}::/", empty_dir.display());
+    let empty_directory = root.join("empty");
+    fs::create_dir(&empty_directory).unwrap();
+    let mount_argument = format!("{}::/", empty_directory.display());
     let denied = run_omega(
         root,
         &[
@@ -840,7 +849,7 @@ machine build(builder: @mutable BuildPlan) {
             "--run-allow",
             "ProgramLaunch",
             "--run-directories-readonly",
-            &mount_arg,
+            &mount_argument,
             "build.omg",
         ],
     );
@@ -853,22 +862,22 @@ machine build(builder: @mutable BuildPlan) {
 
 #[test]
 fn runtime_program_launch_captured_with_env_applies_overrides_clears_ambient_and_sets_cwd() {
-    let dir = TemporaryDirectory::create("runtime-launch-env-cwd", false).unwrap();
-    let root = dir.path();
-    let bin_dir = root.join("bin");
-    let sub_dir = root.join("sub");
-    fs::create_dir(&bin_dir).unwrap();
-    fs::create_dir(&sub_dir).unwrap();
-    fs::write(sub_dir.join("sub_marker.txt"), b"inside-sub").unwrap();
+    let directory = TemporaryDirectory::create("runtime-launch-env-cwd", false).unwrap();
+    let root = directory.path();
+    let binary_directory = root.join("bin");
+    let subdirectory = root.join("sub");
+    fs::create_dir(&binary_directory).unwrap();
+    fs::create_dir(&subdirectory).unwrap();
+    fs::write(subdirectory.join("sub_marker.txt"), b"inside-sub").unwrap();
 
-    let probe_src = bin_dir.join("env_cwd_probe.rs");
-    let probe_exe = bin_dir.join(if cfg!(windows) {
+    let probe_source = binary_directory.join("env_cwd_probe.rs");
+    let probe_executable = binary_directory.join(if cfg!(windows) {
         "env_cwd_probe.exe"
     } else {
         "env_cwd_probe"
     });
     fs::write(
-        &probe_src,
+        &probe_source,
         r#"use std::{env, fs, io::{self, Write}, process};
 fn main() {
     let mode = env::args().nth(1).unwrap_or_default();
@@ -907,15 +916,15 @@ fn main() {
     let status = Command::new("rustc")
         .arg("--edition=2021")
         .arg("-O")
-        .arg(&probe_src)
+        .arg(&probe_source)
         .arg("-o")
-        .arg(&probe_exe)
+        .arg(&probe_executable)
         .status()
         .expect("rustc must compile env_cwd_probe");
     assert!(status.success(), "rustc failed building env_cwd_probe");
-    let probe_name = probe_exe.file_name().unwrap().to_str().unwrap();
+    let probe_name = probe_executable.file_name().unwrap().to_str().unwrap();
 
-    let main_src = format!(
+    let main_source = format!(
         r#"use {{omega}}/language/core/process/program_launch.omg as authority;
 use {{omega}}/language/core/authority/process_authority.omg as proc_auth;
 use {{system}}/console/console.omg as console;
@@ -974,10 +983,10 @@ terminates? {{
 }}
 "#
     );
-    fs::write(root.join("main.omg"), main_src).unwrap();
+    fs::write(root.join("main.omg"), main_source).unwrap();
     fs::write(root.join("build.omg"), LAUNCH_BUILD).unwrap();
 
-    let ok = Command::new(omega_bin())
+    let allowed_output = Command::new(omega_executable())
         .current_dir(root)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .env_remove("OMEGA_ARTIFACT_STORE_BASE")
@@ -985,11 +994,16 @@ terminates? {{
         .args(["run", "--run-allow", "ProgramLaunch", "build.omg"])
         .output()
         .unwrap();
-    assert!(ok.status.success(), "{}", show(&ok));
-    assert_eq!(String::from_utf8_lossy(&ok.stdout), "PASS", "{}", show(&ok));
+    assert!(allowed_output.status.success(), "{}", show(&allowed_output));
+    assert_eq!(
+        String::from_utf8_lossy(&allowed_output.stdout),
+        "PASS",
+        "{}",
+        show(&allowed_output)
+    );
 
     // Negative twin: escaping working_directory must be refused fail-closed.
-    let escape_src = format!(
+    let escape_source = format!(
         r#"use {{omega}}/language/core/process/program_launch.omg as authority;
 use {{system}}/program_launch/program_launch.omg as plaunch;
 
@@ -1014,13 +1028,13 @@ terminates? {{
 }}
 "#
     );
-    let neg_dir = root.join("neg");
-    fs::create_dir(&neg_dir).unwrap();
-    fs::write(neg_dir.join("main.omg"), escape_src).unwrap();
-    fs::write(neg_dir.join("build.omg"), LAUNCH_BUILD).unwrap();
+    let negative_directory = root.join("neg");
+    fs::create_dir(&negative_directory).unwrap();
+    fs::write(negative_directory.join("main.omg"), escape_source).unwrap();
+    fs::write(negative_directory.join("build.omg"), LAUNCH_BUILD).unwrap();
     let mount_root = format!("{}::/", root.display());
     let escaped = run_omega(
-        &neg_dir,
+        &negative_directory,
         &[
             "run",
             "--run-allow",

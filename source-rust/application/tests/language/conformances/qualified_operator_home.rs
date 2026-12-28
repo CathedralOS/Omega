@@ -103,11 +103,11 @@ fn operator_independent_composition_and_predicate_result_overloads_run_across_pa
     let scratch = stage_customer();
     let units_path = scratch.path().join("provider/units/units.omg");
     let provider_main_path = scratch.path().join("provider/main.omg");
-    let provider_ops_path = scratch.path().join("provider/operations/operations.omg");
-    let app_main_path = scratch.path().join("app/main.omg");
+    let provider_operations_path = scratch.path().join("provider/operations/operations.omg");
+    let application_main_path = scratch.path().join("app/main.omg");
     let base_units = std::fs::read_to_string(&units_path).unwrap();
     std::fs::write(&provider_main_path, "use units/units.omg;\n").unwrap();
-    std::fs::write(&provider_ops_path, "// unused in this test\n").unwrap();
+    std::fs::write(&provider_operations_path, "// unused in this test\n").unwrap();
 
     let extra_units = r#"
 public machine + Distance::add(
@@ -136,7 +136,7 @@ public machine > Positive::greater(left: u32 in Positive, right: u32) -> bool8 {
     (left as -Positive) > right
 }
 "#;
-    let app_main = r#"
+    let application_main = r#"
 use {measure}/units/units.omg;
 
 machine pass_combined(value: u32 in |units|::u32::Distance & |units|::u32::Span)
@@ -167,7 +167,7 @@ machine main() crashes? Trap {
 
     // 1. Two operator-owning qualifications compose and predicate result overloads
     //    select cleanly across packages, both before and after adding a comparison.
-    std::fs::write(&app_main_path, app_main).unwrap();
+    std::fs::write(&application_main_path, application_main).unwrap();
     for suffix in ["", comparison_operator] {
         std::fs::write(
             &units_path,
@@ -208,7 +208,7 @@ machine main() {
         format!("{base_units}\n{extra_units}\n{bad_predicate}"),
     )
     .unwrap();
-    std::fs::write(&app_main_path, bad_main).unwrap();
+    std::fs::write(&application_main_path, bad_main).unwrap();
     let refused = run(scratch.path());
     assert!(
         !refused.status.success(),

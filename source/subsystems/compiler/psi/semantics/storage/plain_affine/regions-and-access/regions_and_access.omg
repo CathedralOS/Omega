@@ -2,10 +2,10 @@
 // `access_and_erased`, `region_tree_and_meet`, `residence_and_decomposition`, and `resident_contents`,
 // including all 22 unbounded caller-slice APIs.
 
-use access_and_erased.omg as acc;
-use region_tree_and_meet.omg as reg;
-use residence_and_decomposition.omg as rd;
-use resident_contents.omg as rc;
+use access_and_erased.omg;
+use region_tree_and_meet.omg;
+use residence_and_decomposition.omg;
+use resident_contents.omg;
 
 // 1. access_and_erased.omg
 public machine raa_classify_unavailable_at(
@@ -14,97 +14,104 @@ public machine raa_classify_unavailable_at(
     initializing: bool8,
     available: bool8
 ) -> u64 {
-    |acc|::classify_unavailable_at(tracked, has_region, initializing, available)
+    |access_and_erased|::classify_unavailable_at(tracked, has_region, initializing, available)
 }
 
 public machine raa_classify_erased_component_disposition(
     is_erased_relevance: bool8,
     field_type_kind: u8
 ) -> u8
-    reaches none {
-    |acc|::classify_erased_component_disposition(is_erased_relevance, field_type_kind)
+    reaches none
+{
+    |access_and_erased|::classify_erased_component_disposition(is_erased_relevance, field_type_kind)
 }
 
 // 2. region_tree_and_meet.omg
 public machine raa_region_header_new(
     available: bool8
-) -> |reg|::RegionHeader {
-    |reg|::region_header_new(available)
+) -> |region_tree_and_meet|::RegionHeader {
+    |region_tree_and_meet|::region_header_new(available)
 }
 
 public machine raa_region_available_child_slice(
-    handle: |reg|::RegionHeader,
-    children: @[|reg|::ChildSlot],
-    seg: u64
+    handle: |region_tree_and_meet|::RegionHeader,
+    children: @[|region_tree_and_meet|::ChildSlot],
+    segment: u64
 ) -> bool8 {
-    |reg|::region_available_child_slice(handle, children, seg)
+    |region_tree_and_meet|::region_available_child_slice(handle, children, segment)
 }
 
 public machine raa_region_set_child_slice(
-    handle: @mutable |reg|::RegionHeader,
-    children: @mutable [|reg|::ChildSlot],
-    seg: u64,
+    handle: @mutable |region_tree_and_meet|::RegionHeader,
+    children: @mutable [|region_tree_and_meet|::ChildSlot],
+    segment: u64,
     available: bool8
 ) -> u64
-    ensures handle.child_len <= children.length || result == |reg|::REGION_ERR_CORRUPT_LEN {
-    |reg|::region_set_child_slice(handle, children, seg, available)
+    ensures handle.child_len <= children.length || result == |region_tree_and_meet|::REGION_ERR_CORRUPT_LEN
+{
+    |region_tree_and_meet|::region_set_child_slice(handle, children, segment, available)
 }
 
 public machine raa_region_partition_root_slice(
-    handle: @mutable |reg|::RegionHeader
+    handle: @mutable |region_tree_and_meet|::RegionHeader
 ) -> u64 {
-    |reg|::region_partition_root_slice(handle)
+    |region_tree_and_meet|::region_partition_root_slice(handle)
 }
 
 public machine raa_region_intersection_slice(
-    mine_h: @mutable |reg|::RegionHeader,
-    mine_children: @mutable [|reg|::ChildSlot],
-    other_h: |reg|::RegionHeader,
-    other_children: @[|reg|::ChildSlot]
+    mine_h: @mutable |region_tree_and_meet|::RegionHeader,
+    mine_children: @mutable [|region_tree_and_meet|::ChildSlot],
+    other_h: |region_tree_and_meet|::RegionHeader,
+    other_children: @[|region_tree_and_meet|::ChildSlot]
 ) -> u64
-    ensures mine_h.child_len <= mine_children.length || result == |reg|::REGION_ERR_CORRUPT_LEN {
-    |reg|::region_intersection_slice(mine_h, mine_children, other_h, other_children)
+    ensures mine_h.child_len <= mine_children.length || result == |region_tree_and_meet|::REGION_ERR_CORRUPT_LEN
+{
+    |region_tree_and_meet|::region_intersection_slice(mine_h, mine_children, other_h, other_children)
 }
 
 // 3. residence_and_decomposition.omg
 public machine raa_compare_descriptor_position(
-    left: |rd|::DescriptorPosition,
-    right: |rd|::DescriptorPosition
+    left: |residence_and_decomposition|::DescriptorPosition,
+    right: |residence_and_decomposition|::DescriptorPosition
 ) -> i8 {
-    |rd|::compare_descriptor_position(left, right)
+    |residence_and_decomposition|::compare_descriptor_position(left, right)
 }
 
 public machine raa_compare_path_slice(
     left: @[u64],
     right: @[u64]
 ) -> i8
-    reaches none {
-    |rd|::compare_path_slice(left, right)
+    reaches none
+{
+    |residence_and_decomposition|::compare_path_slice(left, right)
 }
 
 public machine raa_path_starts_with_slice(
     full_path: @[u64],
     prefix_path: @[u64]
 ) -> bool8
-    reaches none {
-    |rd|::path_starts_with_slice(full_path, prefix_path)
+    reaches none
+{
+    |residence_and_decomposition|::path_starts_with_slice(full_path, prefix_path)
 }
 
 public machine raa_residence_insert_position_slice(
-    live_positions: @mutable [|rd|::DescriptorPosition],
+    live_positions: @mutable [|residence_and_decomposition|::DescriptorPosition],
     live_count: @mutable u64,
-    position: |rd|::DescriptorPosition
+    position: |residence_and_decomposition|::DescriptorPosition
 ) -> bool8
-    reaches none {
-    |rd|::residence_insert_position_slice(live_positions, live_count, position)
+    reaches none
+{
+    |residence_and_decomposition|::residence_insert_position_slice(live_positions, live_count, position)
 }
 
 public machine raa_residence_is_live_at_slice(
-    live_positions: @[|rd|::DescriptorPosition],
-    query_position: |rd|::DescriptorPosition
+    live_positions: @[|residence_and_decomposition|::DescriptorPosition],
+    query_position: |residence_and_decomposition|::DescriptorPosition
 ) -> bool8
-    reaches none {
-    |rd|::residence_is_live_at_slice(live_positions, query_position)
+    reaches none
+{
+    |residence_and_decomposition|::residence_is_live_at_slice(live_positions, query_position)
 }
 
 public machine raa_insert_unique_place_slice(
@@ -112,54 +119,59 @@ public machine raa_insert_unique_place_slice(
     place_count: @mutable u64,
     place_id: u64
 ) -> bool8
-    reaches none {
-    |rd|::insert_unique_place_slice(places, place_count, place_id)
+    reaches none
+{
+    |residence_and_decomposition|::insert_unique_place_slice(places, place_count, place_id)
 }
 
 public machine raa_decomposition_protect_slice(
     kind: @mutable u8,
-    field_spans: @mutable [|rd|::PathSpan],
+    field_spans: @mutable [|residence_and_decomposition|::PathSpan],
     field_count: @mutable u64,
     segment_pool: @mutable [u64],
     segment_used: @mutable u64,
     has_path: bool8,
     path_segments: @[u64]
 )
-    reaches none {
-    |rd|::decomposition_protect_slice(kind, field_spans, field_count, segment_pool, segment_used, has_path, path_segments)
+    reaches none
+{
+    |residence_and_decomposition|::decomposition_protect_slice(kind, field_spans, field_count, segment_pool, segment_used, has_path, path_segments)
 }
 
 public machine raa_decomposition_requires_conservation_at_slice(
     kind: u8,
-    field_spans: @[|rd|::PathSpan],
+    field_spans: @[|residence_and_decomposition|::PathSpan],
     segment_pool: @[u64],
     query_segments: @[u64]
 ) -> bool8
-    reaches none {
-    |rd|::decomposition_requires_conservation_at_slice(kind, field_spans, segment_pool, query_segments)
+    reaches none
+{
+    |residence_and_decomposition|::decomposition_requires_conservation_at_slice(kind, field_spans, segment_pool, query_segments)
 }
 
 public machine raa_delegated_cleanup_covers_field_slice(
-    delegated_spans: @[|rd|::PathSpan],
+    delegated_spans: @[|residence_and_decomposition|::PathSpan],
     segment_pool: @[u64],
     field_segments: @[u64]
 ) -> bool8
-    reaches none {
-    |rd|::delegated_cleanup_covers_field_slice(delegated_spans, segment_pool, field_segments)
+    reaches none
+{
+    |residence_and_decomposition|::delegated_cleanup_covers_field_slice(delegated_spans, segment_pool, field_segments)
 }
 
 public machine raa_find_open_window_slice(
     has_vacant_resident: bool8,
     vacant_resident_place: u64,
     has_current_position: bool8,
-    current_position: |rd|::DescriptorPosition,
-    residences: @[|rd|::ResidenceSpan],
-    live_positions: @[|rd|::DescriptorPosition],
-    regions: @[|rd|::RegionWindowStatus],
+    current_position: |residence_and_decomposition|::DescriptorPosition,
+    residences: @[|residence_and_decomposition|::ResidenceSpan],
+    live_positions: @[|residence_and_decomposition|::DescriptorPosition],
+    regions: @[|residence_and_decomposition|::RegionWindowStatus],
     placed_transfers: bool8
-) -> |rd|::OpenWindowResult
-    reaches none {
-    |rd|::find_open_window_slice(
+) -> |residence_and_decomposition|::OpenWindowResult
+    reaches none
+{
+    |residence_and_decomposition|::find_open_window_slice(
         has_vacant_resident,
         vacant_resident_place,
         has_current_position,
@@ -172,99 +184,108 @@ public machine raa_find_open_window_slice(
 }
 
 public machine raa_residence_is_pinned_at_block_entry_slice(
-    residences: @[|rd|::ResidenceSpan],
-    live_positions: @[|rd|::DescriptorPosition],
+    residences: @[|residence_and_decomposition|::ResidenceSpan],
+    live_positions: @[|residence_and_decomposition|::DescriptorPosition],
     target_place_id: u64,
     target_block_id: u64
 ) -> bool8
-    reaches none {
-    |rd|::residence_is_pinned_at_block_entry_slice(residences, live_positions, target_place_id, target_block_id)
+    reaches none
+{
+    |residence_and_decomposition|::residence_is_pinned_at_block_entry_slice(residences, live_positions, target_place_id, target_block_id)
 }
 
 public machine raa_reference_backing_record_slice(
-    entries: @mutable [|rd|::ReferenceBackingSpan],
+    entries: @mutable [|residence_and_decomposition|::ReferenceBackingSpan],
     entry_count: @mutable u64,
     place_pool: @mutable [u64],
     place_used: @mutable u64,
-    position: |rd|::DescriptorPosition,
+    position: |residence_and_decomposition|::DescriptorPosition,
     place_id: u64
 ) -> bool8
-    reaches none {
-    |rd|::reference_backing_record_slice(entries, entry_count, place_pool, place_used, position, place_id)
+    reaches none
+{
+    |residence_and_decomposition|::reference_backing_record_slice(entries, entry_count, place_pool, place_used, position, place_id)
 }
 
 public machine raa_reference_backing_lookup_slice(
-    entries: @[|rd|::ReferenceBackingSpan],
-    place_pool_len: u64,
-    position: |rd|::DescriptorPosition
-) -> |rd|::BackingLookupResult
-    reaches none {
-    |rd|::reference_backing_lookup_slice(entries, place_pool_len, position)
+    entries: @[|residence_and_decomposition|::ReferenceBackingSpan],
+    place_pool_length: u64,
+    position: |residence_and_decomposition|::DescriptorPosition
+) -> |residence_and_decomposition|::BackingLookupResult
+    reaches none
+{
+    |residence_and_decomposition|::reference_backing_lookup_slice(entries, place_pool_length, position)
 }
 
 // 4. resident_contents.omg
 public machine raa_slot_same_location(
-    left: |rc|::ResidentSlot,
-    right: |rc|::ResidentSlot
+    left: |resident_contents|::ResidentSlot,
+    right: |resident_contents|::ResidentSlot
 ) -> bool8 {
-    |rc|::slot_same_location(left, right)
+    |resident_contents|::slot_same_location(left, right)
 }
 
 public machine raa_rc_get_slice(
-    entries: @[|rc|::ResidentEntry],
+    entries: @[|resident_contents|::ResidentEntry],
     byte_length: u64,
-    slot: |rc|::ResidentSlot
+    slot: |resident_contents|::ResidentSlot
 ) -> u64
     reaches none
-    ensures result <= entries.length {
-    |rc|::rc_get_slice(entries, byte_length, slot)
+    ensures result <= entries.length
+{
+    |resident_contents|::rc_get_slice(entries, byte_length, slot)
 }
 
 public machine raa_rc_insert_slice(
-    entries: @mutable [|rc|::ResidentEntry],
+    entries: @mutable [|resident_contents|::ResidentEntry],
     length: @mutable u64,
-    entry: |rc|::ResidentEntry
+    entry: |resident_contents|::ResidentEntry
 ) -> bool8
-    reaches none {
-    |rc|::rc_insert_slice(entries, length, entry)
+    reaches none
+{
+    |resident_contents|::rc_insert_slice(entries, length, entry)
 }
 
 public machine raa_rc_remove_slice(
-    entries: @mutable [|rc|::ResidentEntry],
+    entries: @mutable [|resident_contents|::ResidentEntry],
     length: @mutable u64,
-    slot: |rc|::ResidentSlot
+    slot: |resident_contents|::ResidentSlot
 ) -> bool8
-    reaches none {
-    |rc|::rc_remove_slice(entries, length, slot)
+    reaches none
+{
+    |resident_contents|::rc_remove_slice(entries, length, slot)
 }
 
 public machine raa_rc_vacant_owner_slice(
-    entries: @[|rc|::ResidentEntry],
+    entries: @[|resident_contents|::ResidentEntry],
     length: u64
-) -> |rc|::VacantOwnerResult
-    reaches none {
-    |rc|::rc_vacant_owner_slice(entries, length)
+) -> |resident_contents|::VacantOwnerResult
+    reaches none
+{
+    |resident_contents|::rc_vacant_owner_slice(entries, length)
 }
 
 public machine raa_rc_meet_agrees_slice(
-    left_slice: @[|rc|::ResidentEntry],
-    a_len: u64,
-    bytes: @[|rc|::ResidentEntry],
-    b_len: u64,
+    left_slice: @[|resident_contents|::ResidentEntry],
+    left_length: u64,
+    bytes: @[|resident_contents|::ResidentEntry],
+    right_length: u64,
     claims: @[u64]
 ) -> u8
-    reaches none {
-    |rc|::rc_meet_agrees_slice(left_slice, a_len, bytes, b_len, claims)
+    reaches none
+{
+    |resident_contents|::rc_meet_agrees_slice(left_slice, left_length, bytes, right_length, claims)
 }
 
 public machine raa_rc_expose_owner_slice(
-    entries: @mutable [|rc|::ResidentEntry],
+    entries: @mutable [|resident_contents|::ResidentEntry],
     length: @mutable u64,
     may_replace: bool8,
     place: u64,
     has_seg: bool8,
-    seg: u64
+    segment: u64
 ) -> u8
-    reaches none {
-    |rc|::rc_expose_owner_slice(entries, length, may_replace, place, has_seg, seg)
+    reaches none
+{
+    |resident_contents|::rc_expose_owner_slice(entries, length, may_replace, place, has_seg, segment)
 }

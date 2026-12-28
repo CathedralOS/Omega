@@ -322,8 +322,8 @@ fn specialize_zero_bytes(
     let cursor = (w0 & 0x1f) as u8;
     let count = ((w1 >> 16) & 0x1f) as u8;
     let destination = ((w3 >> 16) & 0x1f) as u8;
-    let regs = [destination, count, cursor];
-    if regs.iter().any(|&reg| reg >= 31)
+    let registers = [destination, count, cursor];
+    if registers.iter().any(|&reg| reg >= 31)
         || destination == count
         || destination == cursor
         || count == cursor
@@ -429,12 +429,12 @@ pub fn specialize_aarch64_vector_byte_loop(
     let scratch = (w3 & 0x1f) as u8;
     let source = ((w3 >> 5) & 0x1f) as u8;
     let destination = ((w6 >> 5) & 0x1f) as u8;
-    let regs = [source, destination, count, cursor, scratch];
-    if regs.iter().any(|&reg| reg >= 31) {
+    let registers = [source, destination, count, cursor, scratch];
+    if registers.iter().any(|&reg| reg >= 31) {
         return None;
     }
-    for index in 0..regs.len() {
-        if regs[index + 1..].contains(&regs[index]) {
+    for index in 0..registers.len() {
+        if registers[index + 1..].contains(&registers[index]) {
             return None;
         }
     }
@@ -531,9 +531,13 @@ mod tests {
         variant: 0,
     };
 
-    fn canonical(src: u8, dst: u8, count: u8, cur: u8, scratch: u8) -> Vec<u8> {
+    fn canonical(source: u8, destination: u8, count: u8, cur: u8, scratch: u8) -> Vec<u8> {
         enc::to_bytes(&encode_vector_copy_bytes_words(
-            src, dst, count, cur, scratch,
+            source,
+            destination,
+            count,
+            cur,
+            scratch,
         ))
     }
 
@@ -724,34 +728,34 @@ mod tests {
                 assert_eq!(bytes.len(), 0);
             }
 
-            let src_off = 64usize;
-            let dst_off = 64usize + size as usize + 64;
-            let total = dst_off + size as usize + 64;
+            let source_offset = 64usize;
+            let destination_offset = 64usize + size as usize + 64;
+            let total = destination_offset + size as usize + 64;
             let mut mem: Vec<u8> = (0..total).map(|i| ((i * 37 + 13) & 0xff) as u8).collect();
             let orig = mem.clone();
-            let mut regs = [0u64; 31];
-            regs[2] = src_off as u64;
-            regs[0] = dst_off as u64;
-            regs[1] = size;
-            regs[3] = 0xdead_beef;
-            regs[4] = 0xcafe_babe;
-            let out_regs = exec_a64(&bytes, &mut mem, regs);
-            assert_eq!(out_regs[0], dst_off as u64);
+            let mut registers = [0u64; 31];
+            registers[2] = source_offset as u64;
+            registers[0] = destination_offset as u64;
+            registers[1] = size;
+            registers[3] = 0xdead_beef;
+            registers[4] = 0xcafe_babe;
+            let out_regs = exec_a64(&bytes, &mut mem, registers);
+            assert_eq!(out_regs[0], destination_offset as u64);
             assert_eq!(out_regs[1], size);
-            assert_eq!(out_regs[2], src_off as u64);
+            assert_eq!(out_regs[2], source_offset as u64);
             assert_eq!(
-                &mem[dst_off..dst_off + size as usize],
-                &orig[src_off..src_off + size as usize],
+                &mem[destination_offset..destination_offset + size as usize],
+                &orig[source_offset..source_offset + size as usize],
                 "mismatch for size={size}"
             );
             assert_eq!(
-                &mem[..dst_off],
-                &orig[..dst_off],
+                &mem[..destination_offset],
+                &orig[..destination_offset],
                 "prefix clobbered size={size}"
             );
             assert_eq!(
-                &mem[dst_off + size as usize..],
-                &orig[dst_off + size as usize..],
+                &mem[destination_offset + size as usize..],
+                &orig[destination_offset + size as usize..],
                 "suffix clobbered size={size}"
             );
         }
@@ -772,19 +776,20 @@ mod tests {
                         .map(|res| res.changed),
                     Some(true)
                 );
-                let src_off = 96i64;
-                let dst_off = src_off + delta;
+                let source_offset = 96i64;
+                let destination_offset = source_offset + delta;
                 let mut mem: Vec<u8> = (0..256).map(|i| ((i * 53 + 7) & 0xff) as u8).collect();
                 let mut expected = mem.clone();
-                let slice: Vec<u8> =
-                    expected[src_off as usize..(src_off + size as i64) as usize].to_vec();
-                expected[dst_off as usize..(dst_off + size as i64) as usize]
+                let slice: Vec<u8> = expected
+                    [source_offset as usize..(source_offset + size as i64) as usize]
+                    .to_vec();
+                expected[destination_offset as usize..(destination_offset + size as i64) as usize]
                     .copy_from_slice(&slice);
-                let mut regs = [0u64; 31];
-                regs[2] = src_off as u64;
-                regs[0] = dst_off as u64;
-                regs[1] = size;
-                exec_a64(&bytes, &mut mem, regs);
+                let mut registers = [0u64; 31];
+                registers[2] = source_offset as u64;
+                registers[0] = destination_offset as u64;
+                registers[1] = size;
+                exec_a64(&bytes, &mut mem, registers);
                 assert_eq!(mem, expected, "overlap failed size={size} delta={delta}");
             }
         }
@@ -816,9 +821,14 @@ mod tests {
         variant: 0,
     };
 
-    fn run_zero_bytes(words: &[u32], dst_addr: usize, count_val: u64, mem: &mut [u8]) {
+    fn run_zero_bytes(
+        words: &[u32],
+        destination_address: usize,
+        count_val: u64,
+        memory: &mut [u8],
+    ) {
         let mut regs = [0u64; 31];
-        regs[1] = dst_addr as u64;
+        regs[1] = destination_address as u64;
         regs[2] = count_val;
         regs[3] = 0xdead_beef;
         let read_r = |r: usize, regs: &[u64; 31]| if r == 31 { 0 } else { regs[r] };
@@ -853,19 +863,19 @@ mod tests {
             } else if w & 0xffc0_0000 == 0x9100_0000 {
                 let rd = (w & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let imm = u64::from((w >> 10) & 0xfff);
-                regs[rd] = read_r(rn, &regs).wrapping_add(imm);
+                let immediate = u64::from((w >> 10) & 0xfff);
+                regs[rd] = read_r(rn, &regs).wrapping_add(immediate);
             } else if w & 0xffc0_0000 == 0xd100_0000 {
                 let rd = (w & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let imm = u64::from((w >> 10) & 0xfff);
-                regs[rd] = read_r(rn, &regs).wrapping_sub(imm);
+                let immediate = u64::from((w >> 10) & 0xfff);
+                regs[rd] = read_r(rn, &regs).wrapping_sub(immediate);
             } else if w & 0xffc0_0000 == 0xb100_0000 {
                 let rd = (w & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let imm = u64::from((w >> 10) & 0xfff);
+                let immediate = u64::from((w >> 10) & 0xfff);
                 let a = read_r(rn, &regs);
-                let (res, carry) = a.overflowing_add(imm);
+                let (res, carry) = a.overflowing_add(immediate);
                 if rd < 31 {
                     regs[rd] = res;
                 }
@@ -875,9 +885,9 @@ mod tests {
                 flag_v = false;
             } else if w & 0xffc0_001f == 0xf100_001f {
                 let rn = ((w >> 5) & 31) as usize;
-                let imm = u64::from((w >> 10) & 0xfff);
+                let immediate = u64::from((w >> 10) & 0xfff);
                 let a = read_r(rn, &regs);
-                let (res, borrow) = a.overflowing_sub(imm);
+                let (res, borrow) = a.overflowing_sub(immediate);
                 flag_n = (res as i64) < 0;
                 flag_z = res == 0;
                 flag_c = !borrow;
@@ -913,39 +923,42 @@ mod tests {
                 let rt1 = (w & 31) as usize;
                 let rt2 = ((w >> 10) & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let addr = (read_r(rn, &regs) as i64 + imm7) as usize;
-                mem[addr..addr + 8].copy_from_slice(&read_r(rt1, &regs).to_le_bytes());
-                mem[addr + 8..addr + 16].copy_from_slice(&read_r(rt2, &regs).to_le_bytes());
+                let address = (read_r(rn, &regs) as i64 + imm7) as usize;
+                memory[address..address + 8].copy_from_slice(&read_r(rt1, &regs).to_le_bytes());
+                memory[address + 8..address + 16]
+                    .copy_from_slice(&read_r(rt2, &regs).to_le_bytes());
             } else if w & 0xffc0_0000 == 0xf900_0000 {
-                let imm = (((w >> 10) & 0xfff) * 8) as usize;
+                let immediate = (((w >> 10) & 0xfff) * 8) as usize;
                 let rt = (w & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let addr = read_r(rn, &regs) as usize + imm;
-                mem[addr..addr + 8].copy_from_slice(&read_r(rt, &regs).to_le_bytes());
+                let address = read_r(rn, &regs) as usize + immediate;
+                memory[address..address + 8].copy_from_slice(&read_r(rt, &regs).to_le_bytes());
             } else if w & 0xffc0_0000 == 0xb900_0000 {
-                let imm = (((w >> 10) & 0xfff) * 4) as usize;
+                let immediate = (((w >> 10) & 0xfff) * 4) as usize;
                 let rt = (w & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let addr = read_r(rn, &regs) as usize + imm;
-                mem[addr..addr + 4].copy_from_slice(&(read_r(rt, &regs) as u32).to_le_bytes());
+                let address = read_r(rn, &regs) as usize + immediate;
+                memory[address..address + 4]
+                    .copy_from_slice(&(read_r(rt, &regs) as u32).to_le_bytes());
             } else if w & 0xffc0_0000 == 0x7900_0000 {
-                let imm = (((w >> 10) & 0xfff) * 2) as usize;
+                let immediate = (((w >> 10) & 0xfff) * 2) as usize;
                 let rt = (w & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let addr = read_r(rn, &regs) as usize + imm;
-                mem[addr..addr + 2].copy_from_slice(&(read_r(rt, &regs) as u16).to_le_bytes());
+                let address = read_r(rn, &regs) as usize + immediate;
+                memory[address..address + 2]
+                    .copy_from_slice(&(read_r(rt, &regs) as u16).to_le_bytes());
             } else if w & 0xffc0_0000 == 0x3900_0000 {
-                let imm = ((w >> 10) & 0xfff) as usize;
+                let immediate = ((w >> 10) & 0xfff) as usize;
                 let rt = (w & 31) as usize;
                 let rn = ((w >> 5) & 31) as usize;
-                let addr = read_r(rn, &regs) as usize + imm;
-                mem[addr] = read_r(rt, &regs) as u8;
+                let address = read_r(rn, &regs) as usize + immediate;
+                memory[address] = read_r(rt, &regs) as u8;
             } else {
                 panic!("unsupported instruction word {w:#010x} at pc={pc}");
             }
             pc = next_pc;
         }
-        assert_eq!(regs[1], dst_addr as u64);
+        assert_eq!(regs[1], destination_address as u64);
         assert_eq!(regs[2], count_val);
     }
 

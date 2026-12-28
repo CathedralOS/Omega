@@ -113,13 +113,13 @@ fn contains_any_inductive(arena: &TermArena, root: TermHandle, base: u32, num_mu
 }
 
 fn unwind_app(arena: &TermArena, mut term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
-    let mut args = Vec::new();
+    let mut arguments = Vec::new();
     while let Term::Apply { function, argument } = *arena.node(term) {
-        args.push(argument);
+        arguments.push(argument);
         term = function;
     }
-    args.reverse();
-    (term, args)
+    arguments.reverse();
+    (term, arguments)
 }
 
 fn check_inductive_head(
@@ -131,12 +131,12 @@ fn check_inductive_head(
     expected_target: Option<usize>,
     index_counts: &[usize],
     level_arity: u32,
-    num_params: usize,
-    depth_after_params: usize,
+    parameter_count: usize,
+    depth_after_parameters: usize,
     budget: &mut Budget,
     wrong_head_error: CoreError,
 ) -> Result<(usize, Vec<TermHandle>), CoreError> {
-    let (head, args) = unwind_app(arena, term);
+    let (head, arguments) = unwind_app(arena, term);
     let Term::Constant {
         declaration,
         levels,
@@ -156,17 +156,17 @@ fn check_inductive_head(
         return Err(wrong_head_error);
     }
     let num_indices = index_counts[matched_m];
-    if args.len() != num_params + num_indices {
+    if arguments.len() != parameter_count + num_indices {
         return Err(wrong_head_error);
     }
-    for (p, &arg) in args[..num_params].iter().enumerate() {
-        let expected_var = (depth_after_params + (num_params - 1 - p)) as u32;
-        let arg_whnf = weak_head_normalize(arena, signature, arg, budget)?;
-        if !matches!(arena.node(arg_whnf), Term::Variable(v) if *v == expected_var) {
+    for (p, &arg) in arguments[..parameter_count].iter().enumerate() {
+        let expected_var = (depth_after_parameters + (parameter_count - 1 - p)) as u32;
+        let argument_whnf = weak_head_normalize(arena, signature, arg, budget)?;
+        if !matches!(arena.node(argument_whnf), Term::Variable(v) if *v == expected_var) {
             return Err(CoreError::InductiveParameterMismatch);
         }
     }
-    let indices = args[num_params..].to_vec();
+    let indices = arguments[parameter_count..].to_vec();
     for &index_term in &indices {
         if contains_any_inductive(arena, index_term, base, num_mutual) {
             return Err(CoreError::NonStrictlyPositiveOccurrence);
@@ -211,25 +211,25 @@ pub(crate) fn check_inductive_block(
         declaration: position,
         error: CoreError::LevelOverflow,
     })?;
-    let param_count = num_params as usize;
+    let parameter_count = num_params as usize;
 
     // 1. Validate all `M` inductive type formers `I_0 .. I_{M-1}` in the preceding signature.
-    let mut param_types: Vec<TermHandle> = Vec::new();
+    let mut parameter_types: Vec<TermHandle> = Vec::new();
     let mut all_index_types: Vec<Vec<TermHandle>> = Vec::with_capacity(nm);
     let mut inductive_levels: Vec<Level> = Vec::with_capacity(nm);
 
     for mutual_index_usize in 0..nm {
         let ind_pos = position + mutual_index_usize;
-        let inductive_decl = &declarations[ind_pos];
+        let inductive_declaration = &declarations[ind_pos];
         let expected_kind = DeclarationKind::Inductive {
             num_mutual,
             mutual_index: mutual_index_usize as u32,
             num_params,
             num_constructors,
         };
-        if inductive_decl.kind != expected_kind
-            || inductive_decl.body.is_some()
-            || inductive_decl.level_arity != level_arity
+        if inductive_declaration.kind != expected_kind
+            || inductive_declaration.body.is_some()
+            || inductive_declaration.level_arity != level_arity
         {
             return Err(SignatureCheckError {
                 declaration: ind_pos,
@@ -239,9 +239,9 @@ pub(crate) fn check_inductive_block(
         let (params_m, index_types_m, level_m) = (|| {
             let mut context =
                 Context::with_level_arity(level_arity).with_signature(signature.clone());
-            infer_sort(arena, &context, inductive_decl.ty, budget)?;
+            infer_sort(arena, &context, inductive_declaration.ty, budget)?;
             let mut binders = Vec::new();
-            let mut current = inductive_decl.ty;
+            let mut current = inductive_declaration.ty;
             loop {
                 let head = weak_head_normalize(arena, context.signature(), current, budget)?;
                 match arena.node(head) {
@@ -253,11 +253,11 @@ pub(crate) fn check_inductive_block(
                         current = codomain;
                     }
                     Term::Sort(Sort::Type(level)) => {
-                        if binders.len() < param_count {
+                        if binders.len() < parameter_count {
                             return Err(CoreError::InductiveParameterMismatch);
                         }
                         let level = level.clone();
-                        let index_types = binders.split_off(param_count);
+                        let index_types = binders.split_off(parameter_count);
                         return Ok((binders, index_types, level));
                     }
                     Term::Sort(Sort::Strict(_))
@@ -294,15 +294,16 @@ pub(crate) fn check_inductive_block(
         })?;
 
         if mutual_index_usize == 0 {
-            param_types = params_m;
+            parameter_types = params_m;
         } else {
             // Verify uniform parameters match `I_0`'s parameter telescope.
             (|| {
                 let mut context =
                     Context::with_level_arity(level_arity).with_signature(signature.clone());
-                for (&expected_param, &actual_param) in param_types.iter().zip(params_m.iter()) {
-                    let param_sort = infer_sort(arena, &context, expected_param, budget)?;
-                    let sort_term = arena.insert(Term::Sort(param_sort));
+                for (&expected_param, &actual_param) in parameter_types.iter().zip(params_m.iter())
+                {
+                    let parameter_sort = infer_sort(arena, &context, expected_param, budget)?;
+                    let sort_term = arena.insert(Term::Sort(parameter_sort));
                     let same = convert_retaining(
                         arena,
                         &context,
@@ -339,11 +340,11 @@ pub(crate) fn check_inductive_block(
     let mut parsed_ctors = Vec::with_capacity(nc);
     for ctor_index in 0..nc {
         let ctor_pos = position + nm + ctor_index;
-        let ctor_decl = &declarations[ctor_pos];
+        let ctor_declaration = &declarations[ctor_pos];
         let DeclarationKind::Constructor {
             inductive,
             constructor_index,
-        } = ctor_decl.kind
+        } = ctor_declaration.kind
         else {
             return Err(SignatureCheckError {
                 declaration: ctor_pos,
@@ -353,8 +354,8 @@ pub(crate) fn check_inductive_block(
         if constructor_index != ctor_index as u32
             || inductive < base
             || inductive >= base.saturating_add(num_mutual)
-            || ctor_decl.body.is_some()
-            || ctor_decl.level_arity != level_arity
+            || ctor_declaration.body.is_some()
+            || ctor_declaration.level_arity != level_arity
         {
             return Err(SignatureCheckError {
                 declaration: ctor_pos,
@@ -367,17 +368,17 @@ pub(crate) fn check_inductive_block(
         let parsed = (|| {
             let mut context =
                 Context::with_level_arity(level_arity).with_signature(signature.clone());
-            infer_sort(arena, &context, ctor_decl.ty, budget)?;
+            infer_sort(arena, &context, ctor_declaration.ty, budget)?;
 
             // Check uniform parameters match `I_0`'s parameter telescope.
-            let mut current = ctor_decl.ty;
-            for &expected_param in &param_types {
+            let mut current = ctor_declaration.ty;
+            for &expected_param in &parameter_types {
                 let head = weak_head_normalize(arena, context.signature(), current, budget)?;
                 let Term::Pi { domain, codomain } = *arena.node(head) else {
                     return Err(CoreError::InductiveParameterMismatch);
                 };
-                let param_sort = infer_sort(arena, &context, expected_param, budget)?;
-                let sort_term = arena.insert(Term::Sort(param_sort));
+                let parameter_sort = infer_sort(arena, &context, expected_param, budget)?;
+                let sort_term = arena.insert(Term::Sort(parameter_sort));
                 let same = convert_retaining(
                     arena,
                     &context,
@@ -409,7 +410,7 @@ pub(crate) fn check_inductive_block(
                         Some(target_m),
                         &index_counts,
                         level_arity,
-                        param_count,
+                        parameter_count,
                         field_types.len(),
                         budget,
                         CoreError::InvalidConstructorReturnType,
@@ -458,7 +459,7 @@ pub(crate) fn check_inductive_block(
                                 None,
                                 &index_counts,
                                 level_arity,
-                                param_count,
+                                parameter_count,
                                 field_index + arg_binders.len(),
                                 budget,
                                 CoreError::NonStrictlyPositiveOccurrence,
@@ -492,29 +493,29 @@ pub(crate) fn check_inductive_block(
     // 4. Compute canonical recursor types and verify all `M` recursor declarations.
     for mutual_index_usize in 0..nm {
         let rec_pos = position + nm + nc + mutual_index_usize;
-        let rec_decl = &declarations[rec_pos];
-        if rec_decl.kind
+        let rec_declaration = &declarations[rec_pos];
+        if rec_declaration.kind
             != (DeclarationKind::Recursor {
                 inductive: base + mutual_index_usize as u32,
             })
-            || rec_decl.body.is_some()
-            || rec_decl.level_arity != rec_level_arity
+            || rec_declaration.body.is_some()
+            || rec_declaration.level_arity != rec_level_arity
         {
             return Err(SignatureCheckError {
                 declaration: rec_pos,
                 error: CoreError::InvalidInductiveDeclaration,
             });
         }
-        let expected_rec_ty = build_recursor_type(
+        let expected_rec_type = build_recursor_type(
             arena,
             base,
             mutual_index_usize,
             level_arity,
-            &param_types,
+            &parameter_types,
             &all_index_types,
             &parsed_ctors,
         );
-        if !arena.structurally_equal(rec_decl.ty, expected_rec_ty) {
+        if !arena.structurally_equal(rec_declaration.ty, expected_rec_type) {
             return Err(SignatureCheckError {
                 declaration: rec_pos,
                 error: CoreError::InvalidRecursorType,
@@ -532,7 +533,7 @@ pub(crate) fn check_inductive_block(
             ConstructorInfo {
                 inductive: base + parsed.target_inductive as u32,
                 constructor_index: c,
-                num_params: param_count,
+                num_params: parameter_count,
                 num_fields: parsed.field_types.len(),
             },
         );
@@ -542,16 +543,16 @@ pub(crate) fn check_inductive_block(
     }
     let shared_rules = Arc::new(rules);
     for (m, &ni) in index_counts.iter().enumerate() {
-        let rec_idx = base + num_mutual + num_constructors + m as u32;
+        let rec_index = base + num_mutual + num_constructors + m as u32;
         signature.push(declarations[position + nm + nc + m].clone());
         signature.register_recursor(
-            rec_idx,
+            rec_index,
             RecursorInfo {
                 inductive: base + m as u32,
                 block_base: base,
                 num_mutual: nm,
                 inductive_level_arity: level_arity,
-                num_params: param_count,
+                num_params: parameter_count,
                 num_indices: ni,
                 num_minors: nc,
                 rules: Arc::clone(&shared_rules),
@@ -567,12 +568,12 @@ fn build_recursor_type(
     base: u32,
     target_m: usize,
     level_arity: u32,
-    param_types: &[TermHandle],
+    parameter_types: &[TermHandle],
     all_index_types: &[Vec<TermHandle>],
     ctors: &[ParsedConstructor],
 ) -> TermHandle {
     let nm = all_index_types.len();
-    let param_count = param_types.len();
+    let parameter_count = parameter_types.len();
     let nc = ctors.len();
     let id_levels = identity_levels(level_arity);
     let motive_sort = arena.insert(Term::Sort(Sort::Type(Level::Parameter(level_arity))));
@@ -586,35 +587,35 @@ fn build_recursor_type(
             declaration: base + mutual_index_usize as u32,
             levels: id_levels.clone(),
         });
-        let mut major_ty = ind_const;
-        for param_index in 0..param_count {
+        let mut major_type = ind_const;
+        for parameter_index in 0..parameter_count {
             let p_var = arena.insert(Term::Variable(
-                (ni_m + mutual_index_usize + (param_count - 1 - param_index)) as u32,
+                (ni_m + mutual_index_usize + (parameter_count - 1 - parameter_index)) as u32,
             ));
-            major_ty = arena.insert(Term::Apply {
-                function: major_ty,
+            major_type = arena.insert(Term::Apply {
+                function: major_type,
                 argument: p_var,
             });
         }
         for index_position in 0..ni_m {
             let i_var = arena.insert(Term::Variable((ni_m - 1 - index_position) as u32));
-            major_ty = arena.insert(Term::Apply {
-                function: major_ty,
+            major_type = arena.insert(Term::Apply {
+                function: major_type,
                 argument: i_var,
             });
         }
-        let mut ty = arena.insert(Term::Pi {
-            domain: major_ty,
+        let mut type_term = arena.insert(Term::Pi {
+            domain: major_type,
             codomain: motive_sort,
         });
         for (b, &idx_ty) in index_types_m.iter().enumerate().rev() {
-            let shifted_idx = shift(arena, idx_ty, b as u32, mutual_index_usize as u32);
-            ty = arena.insert(Term::Pi {
-                domain: shifted_idx,
-                codomain: ty,
+            let shifted_index = shift(arena, idx_ty, b as u32, mutual_index_usize as u32);
+            type_term = arena.insert(Term::Pi {
+                domain: shifted_index,
+                codomain: type_term,
             });
         }
-        motive_tys.push(ty);
+        motive_tys.push(type_term);
     }
 
     // Build minor types `Minor_0 .. Minor_{K-1}`.
@@ -641,9 +642,9 @@ fn build_recursor_type(
             declaration: base + (nm + c) as u32,
             levels: id_levels.clone(),
         });
-        for param_index in 0..param_count {
+        for parameter_index in 0..parameter_count {
             let p_var = arena.insert(Term::Variable(
-                (nr + nf + extra as usize + (param_count - 1 - param_index)) as u32,
+                (nr + nf + extra as usize + (parameter_count - 1 - parameter_index)) as u32,
             ));
             ctor_app = arena.insert(Term::Apply {
                 function: ctor_app,
@@ -670,51 +671,52 @@ fn build_recursor_type(
             let after_j = ((nf - field_index_usize) + recursive_pos) as u32;
 
             // IH codomain: P_{rec_m} idx'_0..idx'_{ni-1} (f_j x_0..x_{r-1})
-            let mut ih = arena.insert(Term::Variable(
+            let mut induction_hypothesis = arena.insert(Term::Variable(
                 (binder_count + recursive_pos + nf + c + (nm - 1 - rec.target_inductive)) as u32,
             ));
             for &idx_arg in &rec.index_args {
-                let s1 = shift(
+                let shifted_term_1 = shift(
                     arena,
                     idx_arg,
                     (binder_count + field_index_usize) as u32,
                     extra,
                 );
-                let s2 = shift(arena, s1, binder_count as u32, after_j);
-                ih = arena.insert(Term::Apply {
-                    function: ih,
-                    argument: s2,
+                let shifted_term_2 = shift(arena, shifted_term_1, binder_count as u32, after_j);
+                induction_hypothesis = arena.insert(Term::Apply {
+                    function: induction_hypothesis,
+                    argument: shifted_term_2,
                 });
             }
             let mut f_app = arena.insert(Term::Variable(
                 (binder_count + recursive_pos + (nf - 1 - field_index_usize)) as u32,
             ));
-            for arg_index in 0..binder_count {
-                let x_var = arena.insert(Term::Variable((binder_count - 1 - arg_index) as u32));
+            for argument_index in 0..binder_count {
+                let x_var =
+                    arena.insert(Term::Variable((binder_count - 1 - argument_index) as u32));
                 f_app = arena.insert(Term::Apply {
                     function: f_app,
                     argument: x_var,
                 });
             }
-            ih = arena.insert(Term::Apply {
-                function: ih,
+            induction_hypothesis = arena.insert(Term::Apply {
+                function: induction_hypothesis,
                 argument: f_app,
             });
-            for (arg_index, &arg_dom) in rec.arg_binders.iter().enumerate().rev() {
-                let s1 = shift(
+            for (argument_index, &arg_dom) in rec.arg_binders.iter().enumerate().rev() {
+                let shifted_term_1 = shift(
                     arena,
                     arg_dom,
-                    (arg_index + field_index_usize) as u32,
+                    (argument_index + field_index_usize) as u32,
                     extra,
                 );
-                let s2 = shift(arena, s1, arg_index as u32, after_j);
-                ih = arena.insert(Term::Pi {
-                    domain: s2,
-                    codomain: ih,
+                let shifted_term_2 = shift(arena, shifted_term_1, argument_index as u32, after_j);
+                induction_hypothesis = arena.insert(Term::Pi {
+                    domain: shifted_term_2,
+                    codomain: induction_hypothesis,
                 });
             }
             minor = arena.insert(Term::Pi {
-                domain: ih,
+                domain: induction_hypothesis,
                 codomain: minor,
             });
         }
@@ -753,9 +755,9 @@ fn build_recursor_type(
         declaration: base + target_m as u32,
         levels: id_levels,
     });
-    for param_index in 0..param_count {
+    for parameter_index in 0..parameter_count {
         let p_var = arena.insert(Term::Variable(
-            (ni + m_and_minors as usize + (param_count - 1 - param_index)) as u32,
+            (ni + m_and_minors as usize + (parameter_count - 1 - parameter_index)) as u32,
         ));
         major_domain = arena.insert(Term::Apply {
             function: major_domain,
@@ -775,9 +777,9 @@ fn build_recursor_type(
     });
 
     for (b, &idx_ty) in target_index_types.iter().enumerate().rev() {
-        let shifted_idx = shift(arena, idx_ty, b as u32, m_and_minors);
+        let shifted_index = shift(arena, idx_ty, b as u32, m_and_minors);
         result = arena.insert(Term::Pi {
-            domain: shifted_idx,
+            domain: shifted_index,
             codomain: result,
         });
     }
@@ -794,7 +796,7 @@ fn build_recursor_type(
             codomain: result,
         });
     }
-    for &param_ty in param_types.iter().rev() {
+    for &param_ty in parameter_types.iter().rev() {
         result = arena.insert(Term::Pi {
             domain: param_ty,
             codomain: result,
@@ -811,16 +813,18 @@ pub(crate) fn match_constructor(
     major_whnf: TermHandle,
 ) -> Option<(usize, Vec<TermHandle>)> {
     let mut head = major_whnf;
-    let mut arg_count = 0usize;
+    let mut argument_count = 0usize;
     while let Term::Apply { function, .. } = *arena.node(head) {
-        arg_count += 1;
+        argument_count += 1;
         head = function;
     }
     let Term::Constant { declaration, .. } = *arena.node(head) else {
         return None;
     };
     let cinfo = signature.get_constructor(declaration)?;
-    if cinfo.inductive != recursor.inductive || arg_count != cinfo.num_params + cinfo.num_fields {
+    if cinfo.inductive != recursor.inductive
+        || argument_count != cinfo.num_params + cinfo.num_fields
+    {
         return None;
     }
     if cinfo.num_fields == 0 {
@@ -876,16 +880,16 @@ pub(crate) fn reduce_recursor(
     rec_levels: &[Level],
     recursor: &RecursorInfo,
     rec_prefix: Option<TermHandle>,
-    rec_args: &[TermHandle],
+    rec_arguments: &[TermHandle],
     ctor_index: usize,
     ctor_fields: &[TermHandle],
 ) -> Result<TermHandle, CoreError> {
-    let param_count = recursor.num_params;
+    let parameter_count = recursor.num_params;
     let nm = recursor.num_mutual;
     let nc = recursor.num_minors;
-    let prefix_len = param_count + nm + nc;
-    let params = &rec_args[..param_count];
-    let minors = &rec_args[param_count + nm..prefix_len];
+    let prefix_len = parameter_count + nm + nc;
+    let parameters = &rec_arguments[..parameter_count];
+    let minors = &rec_arguments[parameter_count + nm..prefix_len];
     let inductive_levels = &rec_levels[..recursor.inductive_level_arity as usize];
     let rule = &recursor.rules[ctor_index];
 
@@ -915,7 +919,7 @@ pub(crate) fn reduce_recursor(
     };
     target_prefixes[(recursor.inductive - recursor.block_base) as usize] = rec_prefix;
 
-    let mut subst_args: Vec<TermHandle> = Vec::new();
+    let mut subst_arguments: Vec<TermHandle> = Vec::new();
     for rec_field in &rule.recursive_fields {
         let field_index_usize = rec_field.field_index;
         let binder_count = rec_field.arg_binders.len();
@@ -929,7 +933,7 @@ pub(crate) fn reduce_recursor(
                     declaration: target_rec_decl,
                     levels: rec_levels.to_vec(),
                 });
-                for &arg in &rec_args[..prefix_len] {
+                for &arg in &rec_arguments[..prefix_len] {
                     prefix = arena.insert(Term::Apply {
                         function: prefix,
                         argument: arg,
@@ -942,13 +946,13 @@ pub(crate) fn reduce_recursor(
 
         let needs_subst = !rec_field.index_args.is_empty() || !rec_field.arg_binders.is_empty();
         if needs_subst {
-            subst_args.clear();
-            subst_args.reserve(param_count + field_index_usize);
-            subst_args.extend_from_slice(params);
-            subst_args.extend_from_slice(&ctor_fields[..field_index_usize]);
+            subst_arguments.clear();
+            subst_arguments.reserve(parameter_count + field_index_usize);
+            subst_arguments.extend_from_slice(parameters);
+            subst_arguments.extend_from_slice(&ctor_fields[..field_index_usize]);
         }
 
-        let mut ih = if binder_count == 0 {
+        let mut induction_hypothesis = if binder_count == 0 {
             base_prefix
         } else {
             shift(arena, base_prefix, 0, binder_count as u32)
@@ -961,10 +965,11 @@ pub(crate) fn reduce_recursor(
                         arity: recursor.inductive_level_arity,
                     }
                 })?;
-            let inst_idx = instantiate_under(arena, leveled, binder_count, &subst_args);
-            ih = arena.insert(Term::Apply {
-                function: ih,
-                argument: inst_idx,
+            let instantiated_index_term =
+                instantiate_under(arena, leveled, binder_count, &subst_arguments);
+            induction_hypothesis = arena.insert(Term::Apply {
+                function: induction_hypothesis,
+                argument: instantiated_index_term,
             });
         }
         let mut child = if binder_count == 0 {
@@ -972,15 +977,15 @@ pub(crate) fn reduce_recursor(
         } else {
             shift(arena, field_val, 0, binder_count as u32)
         };
-        for arg_index in 0..binder_count {
-            let x_var = arena.insert(Term::Variable((binder_count - 1 - arg_index) as u32));
+        for argument_index in 0..binder_count {
+            let x_var = arena.insert(Term::Variable((binder_count - 1 - argument_index) as u32));
             child = arena.insert(Term::Apply {
                 function: child,
                 argument: x_var,
             });
         }
-        ih = arena.insert(Term::Apply {
-            function: ih,
+        induction_hypothesis = arena.insert(Term::Apply {
+            function: induction_hypothesis,
             argument: child,
         });
 
@@ -992,16 +997,16 @@ pub(crate) fn reduce_recursor(
                         arity: recursor.inductive_level_arity,
                     }
                 })?;
-            let dom = instantiate_under(arena, leveled, m, &subst_args);
-            ih = arena.insert(Term::Lambda {
+            let dom = instantiate_under(arena, leveled, m, &subst_arguments);
+            induction_hypothesis = arena.insert(Term::Lambda {
                 domain: dom,
-                body: ih,
+                body: induction_hypothesis,
             });
         }
 
         result = arena.insert(Term::Apply {
             function: result,
-            argument: ih,
+            argument: induction_hypothesis,
         });
     }
 
@@ -1014,8 +1019,8 @@ pub fn declare_inductive_family(
     arena: &mut TermArena,
     base: u32,
     level_arity: u32,
-    num_params: u32,
-    inductive_ty: TermHandle,
+    parameter_count: u32,
+    inductive_type: TermHandle,
     constructor_tys: &[TermHandle],
 ) -> Vec<Declaration> {
     let ctors: Vec<(usize, TermHandle)> = constructor_tys.iter().map(|&ty| (0, ty)).collect();
@@ -1023,8 +1028,8 @@ pub fn declare_inductive_family(
         arena,
         base,
         level_arity,
-        num_params,
-        &[inductive_ty],
+        parameter_count,
+        &[inductive_type],
         &ctors,
     )
 }
@@ -1046,7 +1051,7 @@ pub fn declare_mutual_inductive_family(
     let nc = constructors.len();
     let param_count = num_params as usize;
 
-    let mut param_types = Vec::new();
+    let mut parameter_types = Vec::new();
     let mut all_index_types = Vec::with_capacity(nm);
     let mut split = param_count;
     for (m, &ind_ty) in inductive_tys.iter().enumerate() {
@@ -1060,7 +1065,7 @@ pub fn declare_mutual_inductive_family(
         let index_types = binders.split_off(split_count);
         if m == 0 {
             split = split_count;
-            param_types = binders;
+            parameter_types = binders;
         }
         all_index_types.push(index_types);
     }
@@ -1088,7 +1093,7 @@ pub fn declare_mutual_inductive_family(
                     arg_binders.push(ad);
                     fcur = ac;
                 }
-                let (head, args) = unwind_app(arena, fcur);
+                let (head, arguments) = unwind_app(arena, fcur);
                 let rec_m = if let Term::Constant { declaration, .. } = *arena.node(head)
                     && declaration >= base
                     && declaration < base + nm as u32
@@ -1097,8 +1102,8 @@ pub fn declare_mutual_inductive_family(
                 } else {
                     0
                 };
-                let index_args = if args.len() >= split {
-                    args[split..].to_vec()
+                let index_args = if arguments.len() >= split {
+                    arguments[split..].to_vec()
                 } else {
                     Vec::new()
                 };
@@ -1112,9 +1117,9 @@ pub fn declare_mutual_inductive_family(
             field_types.push(domain);
             current = codomain;
         }
-        let (_, args) = unwind_app(arena, current);
-        let output_indices = if args.len() >= split {
-            args[split..].to_vec()
+        let (_, arguments) = unwind_app(arena, current);
+        let output_indices = if arguments.len() >= split {
+            arguments[split..].to_vec()
         } else {
             Vec::new()
         };
@@ -1151,7 +1156,7 @@ pub fn declare_mutual_inductive_family(
             base,
             mutual_index_usize,
             level_arity,
-            &param_types,
+            &parameter_types,
             &all_index_types,
             &parsed_ctors,
         );

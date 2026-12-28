@@ -8,7 +8,7 @@
 // - `WindowsWaitRaw.state`: `0` = still running, `1` = exited (`exit_code` valid),
 //   `< 0` = negated Win32 error code.
 
-use console_process/console_process.omg as cp;
+use console_process/console_process.omg;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 public const WIN_ERR_FILE_NOT_FOUND: u32 = 2;
@@ -114,21 +114,22 @@ public boundary trait WindowsConsoleProcessHost {
 
 public machine windows_process_error_to_kind(
     code: u32
-) -> |cp|::ProcessErrorKind
-    reaches none {
+) -> |console_process|::ProcessErrorKind
+    reaches none
+{
     transition code {
-        2 -> |cp|::ProcessErrorKind::NotFound,
-        3 -> |cp|::ProcessErrorKind::NotFound,
-        267 -> |cp|::ProcessErrorKind::NotFound,
-        5 -> |cp|::ProcessErrorKind::PermissionDenied,
-        6 -> |cp|::ProcessErrorKind::Closed,
-        8 -> |cp|::ProcessErrorKind::ResourceExhausted,
-        14 -> |cp|::ProcessErrorKind::ResourceExhausted,
-        87 -> |cp|::ProcessErrorKind::InvalidInput,
-        109 -> |cp|::ProcessErrorKind::BrokenPipe,
-        232 -> |cp|::ProcessErrorKind::BrokenPipe,
-        233 -> |cp|::ProcessErrorKind::BrokenPipe,
-        995 -> |cp|::ProcessErrorKind::Interrupted,
-        _ -> |cp|::ProcessErrorKind::Other
+        2 -> |console_process|::ProcessErrorKind::NotFound,
+        3 -> |console_process|::ProcessErrorKind::NotFound,
+        267 -> |console_process|::ProcessErrorKind::NotFound,
+        5 -> |console_process|::ProcessErrorKind::PermissionDenied,
+        6 -> |console_process|::ProcessErrorKind::Closed,
+        8 -> |console_process|::ProcessErrorKind::ResourceExhausted,
+        14 -> |console_process|::ProcessErrorKind::ResourceExhausted,
+        87 -> |console_process|::ProcessErrorKind::InvalidInput,
+        109 -> |console_process|::ProcessErrorKind::BrokenPipe,
+        232 -> |console_process|::ProcessErrorKind::BrokenPipe,
+        233 -> |console_process|::ProcessErrorKind::BrokenPipe,
+        995 -> |console_process|::ProcessErrorKind::Interrupted,
+        _ -> |console_process|::ProcessErrorKind::Other
     }
 }

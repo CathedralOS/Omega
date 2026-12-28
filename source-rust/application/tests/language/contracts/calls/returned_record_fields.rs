@@ -53,7 +53,7 @@ fn a_returned_field_still_requires_the_callees_precondition() {
 
 #[test]
 fn a_clause_call_proves_its_requirement_from_prior_conditions() {
-    let helper = "machine positive(n: u8) -> u8 requires n > 0u8 { n }";
+    let helper_source = "machine positive(n: u8) -> u8 requires n > 0u8 { n }";
     for (clauses, accepted) in [
         ("requires n >= 2u8 ensures positive(n) == result", true),
         ("requires n > 0u8 ensures positive(n) == result", true),
@@ -65,7 +65,7 @@ fn a_clause_call_proves_its_requirement_from_prior_conditions() {
         ("ensures positive(n) == result", false),
     ] {
         let source = format!(
-            "{helper}\npublic machine observe(n: u8) -> u8 {clauses} {{ n }}\nmachine main() {{}}"
+            "{helper_source}\npublic machine observe(n: u8) -> u8 {clauses} {{ n }}\nmachine main() {{}}"
         );
         let (output, report) = program::invoke(&source, &["--check"]);
         assert_eq!(output.status.success(), accepted, "{clauses}: {report}");

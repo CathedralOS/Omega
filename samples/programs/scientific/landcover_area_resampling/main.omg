@@ -24,7 +24,8 @@ machine number(
     main: @mutable Main,
     value: i32 in |numeric_policy|::Wrapping
 )
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput
+{
     |console|::Console::write_byte((value / 100 % 10 + 48) as - |numeric_policy|::Wrapping);
     |console|::Console::write_byte((value / 10 % 10 + 48) as - |numeric_policy|::Wrapping);
     |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
@@ -35,7 +36,8 @@ machine fraction(
     numerator: i32 in |numeric_policy|::Wrapping,
     denominator: i32 in |numeric_policy|::Wrapping
 )
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput
+{
     number(main, numerator);
     |console|::Console::write("/");
     number(main, denominator);
@@ -47,7 +49,8 @@ machine main(
 )
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     |console|::Console::write_line("LANDCOVER exact planar area; enter fixture 1..6 (7..9 invalid)");
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.input[..]);
     transition read {
@@ -59,7 +62,8 @@ machine main(
         main: @mutable Main,
         count: u64
     )
-        terminates? {
+        terminates?
+    {
         transition count == 2 {
             true -> parse(main),
             false -> invalid(main)
@@ -69,7 +73,8 @@ machine main(
     machine parse(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         transition main.input[0] >= 49 && main.input[0] <= 57 && main.input[1] == 10 {
             true -> setup(main),
             false -> invalid(main)
@@ -79,7 +84,8 @@ machine main(
     machine setup(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         |catalog|::configure(@mutable main.config, main.input[0]);
         transition main.config.grid.width > 0 && main.config.grid.width <= 4 && main.config.grid.height > 0 && main.config.grid.height <= 4 && main.config.grid.columns > 0
                 && main.config.grid.columns <= 4 && main.config.grid.rows > 0 && main.config.grid.rows <= 4 && main.config.grid.x >= 0 && main.config.grid.x <= 8
@@ -93,7 +99,8 @@ machine main(
     machine start(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.column = (0 as + |numeric_policy|::Wrapping);
         main.row = (0 as + |numeric_policy|::Wrapping);
         main.outside_total = (0 as + |numeric_policy|::Wrapping);
@@ -111,13 +118,14 @@ machine main(
     machine cell(
         main: @mutable Main
     )
-        terminates? {
-        let first_value: i32 in |numeric_policy|::Wrapping = main.config.grid.x + main.column * main.config.grid.width;
-        let second_value: i32 in |numeric_policy|::Wrapping = main.config.grid.y + main.row * main.config.grid.height;
+        terminates?
+    {
+        let cell_x: i32 in |numeric_policy|::Wrapping = main.config.grid.x + main.column * main.config.grid.width;
+        let cell_y: i32 in |numeric_policy|::Wrapping = main.config.grid.y + main.row * main.config.grid.height;
         |resampling|::resample(
             @mutable main.cell,
-            first_value,
-            second_value,
+            cell_x,
+            cell_y,
             main.config.grid.width,
             main.config.grid.height,
             main.config.a,
@@ -135,7 +143,8 @@ machine main(
     machine report(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         // Stage immutable report values before borrowing the complete context.
         let row: i32 in |numeric_policy|::Wrapping = main.row;
         let column: i32 in |numeric_policy|::Wrapping = main.column;
@@ -173,7 +182,8 @@ machine main(
     machine next_row(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.column = (0 as + |numeric_policy|::Wrapping);
         main.row = main.row + 1;
         transition main.row < main.config.grid.rows {
@@ -253,7 +263,8 @@ machine main(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -1,9 +1,9 @@
 // A plan has one canonical identity. Its report key is a compact lookup
 // coordinate. Exact evidence stays with the selected plan and full digest.
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use model/service_schemas.omg as ss;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use model/service_schemas.omg;
 
 // Ordering comparison results (mirrors `std::cmp::Ordering`).
 public const CMP_LESS: i8 = -1i8;
@@ -83,14 +83,14 @@ public machine empty_short_text(
 
 public machine try_make_short_text(
     source: @[u8],
-    out: @mutable ShortText
+    output: @mutable ShortText
 ) -> bool8 {
     let outcome: bool8 = match source.length <= MAX_SHORT_TEXT {
         false -> false,
         true -> {
             mutable bytes: [u8; 64];
             copy_prefix(@mutable bytes[..], source, source.length, 0u64);
-            $out = ShortText { bytes: bytes, len: source.length };
+            $output = ShortText { bytes: bytes, len: source.length };
             true
         }
     };
@@ -142,11 +142,11 @@ public machine cmp_bytes(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> i8 {
-    let min_len: u64 = match left_slice.length <= bytes.length {
+    let minimum_length: u64 = match left_slice.length <= bytes.length {
         true -> left_slice.length,
         false -> bytes.length
     };
-    scan(left_slice, bytes, min_len, 0u64)
+    scan(left_slice, bytes, minimum_length, 0u64)
 
     machine scan(
         left_slice: @[u8],
@@ -220,11 +220,11 @@ machine cmp_lifetime_parts(
 ) -> i8
     requires a_len <= left_slice.length && b_len <= bytes.length
 {
-    let min_len: u64 = match a_len <= b_len {
+    let minimum_length: u64 = match a_len <= b_len {
         true -> a_len,
         false -> b_len
     };
-    scan(left_slice, bytes, a_len, b_len, min_len, 0u64)
+    scan(left_slice, bytes, a_len, b_len, minimum_length, 0u64)
 
     machine scan(
         left_slice: @[u32],
@@ -266,13 +266,13 @@ public machine cmp_plan_row_canonical(
     left: @ProviderPlanRowRecord,
     right: @ProviderPlanRowRecord
 ) -> i8 {
-    let c0: i8 = cmp_short_text(@left.method, @right.method);
-    let outcome: i8 = match c0 != CMP_EQUAL {
-        true -> c0,
+    let comparison_short_text_result: i8 = cmp_short_text(@left.method, @right.method);
+    let outcome: i8 = match comparison_short_text_result != CMP_EQUAL {
+        true -> comparison_short_text_result,
         false -> {
-            let c1: i8 = cmp_short_text(@left.requirement_identity, @right.requirement_identity);
-            match c1 != CMP_EQUAL {
-                true -> c1,
+            let comparison_short_text_result_2: i8 = cmp_short_text(@left.requirement_identity, @right.requirement_identity);
+            match comparison_short_text_result_2 != CMP_EQUAL {
+                true -> comparison_short_text_result_2,
                 false ->
                     match left.lifetime_partition_len <= MAX_LIFETIME_PARTS && right.lifetime_partition_len <= MAX_LIFETIME_PARTS {
                         false -> CMP_INVALID,
@@ -295,14 +295,14 @@ public machine same_selected_provider(
     left: @ProviderPlanHeader,
     right: @ProviderPlanHeader
 ) -> bool8 {
-    let decl_eq: bool8 = left.has_provider_declaration == right.has_provider_declaration && (!left.has_provider_declaration || cmp_short_text(
+    let declaration_eq: bool8 = left.has_provider_declaration == right.has_provider_declaration && (!left.has_provider_declaration || cmp_short_text(
         @left.provider_declaration,
         @right.provider_declaration
     ) == CMP_EQUAL);
     cmp_short_text(@left.provider_type, @right.provider_type) == CMP_EQUAL && cmp_optional_digest32(
         @left.provider_type_package_identity,
         @right.provider_type_package_identity
-    ) == CMP_EQUAL && decl_eq && cmp_short_text(@left.provider_application, @right.provider_application) == CMP_EQUAL
+    ) == CMP_EQUAL && declaration_eq && cmp_short_text(@left.provider_application, @right.provider_application) == CMP_EQUAL
 }
 
 // Mirrors `ProviderPlan::selection_order_with_fingerprints`.
@@ -312,21 +312,24 @@ public machine selection_order_with_fingerprints(
     right: @ProviderPlanHeader,
     right_fingerprint: u64
 ) -> i8 {
-    let c0: i8 = cmp_short_text(@left.name, @right.name);
-    let outcome: i8 = match c0 != CMP_EQUAL {
-        true -> c0,
+    let comparison_short_text_result: i8 = cmp_short_text(@left.name, @right.name);
+    let outcome: i8 = match comparison_short_text_result != CMP_EQUAL {
+        true -> comparison_short_text_result,
         false -> {
-            let c1: i8 = cmp_optional_digest32(@left.origin_package_identity, @right.origin_package_identity);
-            match c1 != CMP_EQUAL {
-                true -> c1,
+            let comparison_optional_digest32_result: i8 = cmp_optional_digest32(@left.origin_package_identity, @right.origin_package_identity);
+            match comparison_optional_digest32_result != CMP_EQUAL {
+                true -> comparison_optional_digest32_result,
                 false -> {
-                    let c2: i8 = cmp_optional_digest32(@left.provider_type_package_identity, @right.provider_type_package_identity);
-                    match c2 != CMP_EQUAL {
-                        true -> c2,
+                    let comparison_optional_digest32_result_2: i8 = cmp_optional_digest32(
+                        @left.provider_type_package_identity,
+                        @right.provider_type_package_identity
+                    );
+                    match comparison_optional_digest32_result_2 != CMP_EQUAL {
+                        true -> comparison_optional_digest32_result_2,
                         false -> {
-                            let c3: i8 = cmp_optional_digest32(@left.trait_package_identity, @right.trait_package_identity);
-                            match c3 != CMP_EQUAL {
-                                true -> c3,
+                            let comparison_optional_digest32_result_3: i8 = cmp_optional_digest32(@left.trait_package_identity, @right.trait_package_identity);
+                            match comparison_optional_digest32_result_3 != CMP_EQUAL {
+                                true -> comparison_optional_digest32_result_3,
                                 false ->
                                     match left_fingerprint < right_fingerprint {
                                         true -> CMP_LESS,
@@ -347,81 +350,81 @@ public machine selection_order_with_fingerprints(
 }
 
 machine encode_short_text(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     target: @ShortText
 ) {
     let count: u64 = match target.len <= MAX_SHORT_TEXT {
         true -> target.len,
         false -> MAX_SHORT_TEXT
     };
-    |dde|::dde_bytes(enc, @target.bytes[0u64..count]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @target.bytes[0u64..count]);
 }
 
 machine encode_optional_package_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     id: @OptionalDigest32
 ) {
     match id.present {
         true -> {
-            |dde|::dde_byte(enc, 1u8);
-            |dde|::dde_raw(enc, @id.digest[..]);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 1u8);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @id.digest[..]);
         },
-        false -> |dde|::dde_byte(enc, 0u8)
+        false -> |digest_encoder|::dde_byte(domain_digest_encoder, 0u8)
     };
 }
 
 // Complete 5-variant `ProviderBinding` canonical BLAKE3 encoding mirroring `digest_encoder.rs::provider_binding`.
 public machine encode_provider_binding(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     target: @[u8],
     right: @ProviderBindingRecord
 ) -> bool8 {
     let outcome: bool8 = match provider_binding_record_is_well_formed(right) {
         false -> false,
-        true -> write_binding(enc, target, right)
+        true -> write_binding(domain_digest_encoder, target, right)
     };
     outcome
 }
 
 machine write_binding(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     target: @[u8],
     right: @ProviderBindingRecord
 ) -> bool8 {
     let outcome: bool8 = match right.kind {
         0u8 -> {
-            |dde|::dde_byte(enc, 0u8);
-            |dde|::dde_bytes(enc, target);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, target);
             let locator_ok: bool8 = match right.locator_kind {
                 0u8 -> {
-                    |dde|::dde_byte(enc, 0u8);
-                    encode_short_text(enc, @right.locator_first);
-                    encode_short_text(enc, @right.locator_second);
+                    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+                    encode_short_text(domain_digest_encoder, @right.locator_first);
+                    encode_short_text(domain_digest_encoder, @right.locator_second);
                     true
                 },
                 1u8 -> {
-                    |dde|::dde_byte(enc, 1u8);
-                    encode_short_text(enc, @right.locator_first);
-                    |dde|::dde_u16(enc, right.ordinal);
+                    |digest_encoder|::dde_byte(domain_digest_encoder, 1u8);
+                    encode_short_text(domain_digest_encoder, @right.locator_first);
+                    |digest_encoder|::dde_u16(domain_digest_encoder, right.ordinal);
                     true
                 },
                 2u8 -> {
-                    |dde|::dde_byte(enc, 2u8);
-                    encode_short_text(enc, @right.locator_first);
-                    encode_short_text(enc, @right.locator_second);
-                    encode_short_text(enc, @right.locator_third);
+                    |digest_encoder|::dde_byte(domain_digest_encoder, 2u8);
+                    encode_short_text(domain_digest_encoder, @right.locator_first);
+                    encode_short_text(domain_digest_encoder, @right.locator_second);
+                    encode_short_text(domain_digest_encoder, @right.locator_third);
                     true
                 },
                 3u8 -> {
-                    |dde|::dde_byte(enc, 3u8);
-                    encode_short_text(enc, @right.locator_first);
-                    encode_short_text(enc, @right.locator_second);
+                    |digest_encoder|::dde_byte(domain_digest_encoder, 3u8);
+                    encode_short_text(domain_digest_encoder, @right.locator_first);
+                    encode_short_text(domain_digest_encoder, @right.locator_second);
                     true
                 },
                 4u8 -> {
-                    |dde|::dde_byte(enc, 4u8);
-                    encode_short_text(enc, @right.locator_first);
-                    encode_short_text(enc, @right.locator_second);
+                    |digest_encoder|::dde_byte(domain_digest_encoder, 4u8);
+                    encode_short_text(domain_digest_encoder, @right.locator_first);
+                    encode_short_text(domain_digest_encoder, @right.locator_second);
                     true
                 },
                 _ -> false
@@ -429,32 +432,32 @@ machine write_binding(
             match locator_ok {
                 false -> false,
                 true -> {
-                    |dde|::dde_bytes(enc, @right.receipt_digest[..]);
+                    |digest_encoder|::dde_bytes(domain_digest_encoder, @right.receipt_digest[..]);
                     true
                 }
             }
         },
         8u8 -> {
-            |dde|::dde_byte(enc, 8u8);
-            |dde|::dde_bytes(enc, target);
-            |dde|::dde_bytes(enc, @right.selector_digest[..]);
-            |dde|::dde_bytes(enc, @right.receipt_digest[..]);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 8u8);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, target);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, @right.selector_digest[..]);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, @right.receipt_digest[..]);
             true
         },
         2u8 -> {
-            |dde|::dde_byte(enc, 2u8);
-            |dde|::dde_i64(enc, right.number_or_slot);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 2u8);
+            |digest_encoder|::dde_i64(domain_digest_encoder, right.number_or_slot);
             true
         },
         3u8 -> {
-            |dde|::dde_byte(enc, 3u8);
-            |dde|::dde_bytes(enc, target);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 3u8);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, target);
             true
         },
         7u8 -> {
-            |dde|::dde_byte(enc, 7u8);
-            |dde|::dde_bytes(enc, target);
-            encode_optional_package_identity(enc, @right.package_identity);
+            |digest_encoder|::dde_byte(domain_digest_encoder, 7u8);
+            |digest_encoder|::dde_bytes(domain_digest_encoder, target);
+            encode_optional_package_identity(domain_digest_encoder, @right.package_identity);
             true
         },
         _ -> false
@@ -633,20 +636,20 @@ machine sort_row_indices(
 public machine report_key(
     digest: @[u8; 32]
 ) -> u64 {
-    |cb|::u64_from_le_bytes(digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7])
+    |codec_bytes|::u64_from_le_bytes(digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7])
 }
 
 // The service layer owns the canonical receiver applications, methods,
 // calling suffixes and declared type signatures. The same contract bytes
 // feed the v10 schema and the inlined contract in the v8 plan.
 machine encode_contract(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     header: @ProviderPlanHeader,
     tables: @[u8]
 ) {
-    encode_short_text(enc, @header.trait_name);
-    encode_optional_package_identity(enc, @header.trait_package_identity);
-    |dde|::dde_raw(enc, tables);
+    encode_short_text(domain_digest_encoder, @header.trait_name);
+    encode_optional_package_identity(domain_digest_encoder, @header.trait_package_identity);
+    |digest_encoder|::dde_raw(domain_digest_encoder, tables);
 }
 
 machine encode_plan(
@@ -654,11 +657,11 @@ machine encode_plan(
     tables: @[u8],
     rows: @[ProviderPlanRowRecord],
     order_scratch: @mutable [u64],
-    enc: @mutable |dde|::DomainDigestEncoder
+    enc: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> [u8; 32]
     requires rows.length <= order_scratch.length
 {
-    |ss|::provider_plan_encoder_init(enc);
+    |service_schemas|::provider_plan_encoder_init(enc);
     encode_short_text(enc, @header.name);
     encode_short_text(enc, @header.provider_type);
     encode_short_text(enc, @header.provider_application);
@@ -667,23 +670,23 @@ machine encode_plan(
     encode_contract(enc, header, tables);
 
     sort_row_indices(rows, rows.length, order_scratch);
-    |dde|::dde_len(enc, rows.length);
+    |digest_encoder|::dde_len(enc, rows.length);
     encode_rows(rows, @order_scratch[..], rows.length, 0u64, enc);
     encode_optional_package_identity(enc, @header.origin_package_identity);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_finish(enc)
 
     machine encode_lifetimes(
         parts: @[u32],
         byte_length: u64,
         index: u64,
-        enc: @mutable |dde|::DomainDigestEncoder
+        enc: @mutable |digest_encoder|::DomainDigestEncoder
     )
         requires byte_length <= parts.length && index <= byte_length
         terminates by byte_length - index
     {
         match index < byte_length {
             true -> {
-                |dde|::dde_u64(enc, parts[index] as u64);
+                |digest_encoder|::dde_u64(enc, parts[index] as u64);
                 encode_lifetimes(parts, byte_length, index + 1u64, enc)
             },
             false -> done()
@@ -698,7 +701,7 @@ machine encode_plan(
         ord: @[u64],
         count: u64,
         index: u64,
-        enc: @mutable |dde|::DomainDigestEncoder
+        enc: @mutable |digest_encoder|::DomainDigestEncoder
     )
         requires count <= rows.length && count <= ord.length && index <= count
         terminates by count - index
@@ -714,18 +717,18 @@ machine encode_plan(
                         encode_short_text(enc, @row.declared_requirement_identity);
                         match row.has_calling_signature {
                             true -> {
-                                |dde|::dde_byte(enc, 1u8);
-                                |dde|::dde_u64(enc, row.calling_signature);
+                                |digest_encoder|::dde_byte(enc, 1u8);
+                                |digest_encoder|::dde_u64(enc, row.calling_signature);
                             },
-                            false -> |dde|::dde_byte(enc, 0u8)
+                            false -> |digest_encoder|::dde_byte(enc, 0u8)
                         };
                         let lp: u64 = match row.lifetime_partition_len <= MAX_LIFETIME_PARTS {
                             true -> row.lifetime_partition_len,
                             false -> MAX_LIFETIME_PARTS
                         };
-                        |dde|::dde_len(enc, lp);
+                        |digest_encoder|::dde_len(enc, lp);
                         encode_lifetimes(@row.lifetime_partition[..], lp, 0u64, enc);
-                        |dde|::dde_u64(enc, row.admitted_same_stack_bytes);
+                        |digest_encoder|::dde_u64(enc, row.admitted_same_stack_bytes);
                         match row.binding_target.len <= MAX_SHORT_TEXT {
                             true -> {
                                 _ = write_binding(enc, @row.binding_target.bytes[..row.binding_target.len], @row.binding);
@@ -766,9 +769,9 @@ machine provider_plan_header_and_rows_are_well_formed(
     header: @ProviderPlanHeader,
     rows: @[ProviderPlanRowRecord]
 ) -> bool8 {
-    let hdr_ok: bool8 = header.name.len <= MAX_SHORT_TEXT && header.provider_type.len <= MAX_SHORT_TEXT && header.provider_application.len <= MAX_SHORT_TEXT
+    let header_ok: bool8 = header.name.len <= MAX_SHORT_TEXT && header.provider_type.len <= MAX_SHORT_TEXT && header.provider_application.len <= MAX_SHORT_TEXT
         && (!header.has_provider_declaration || header.provider_declaration.len <= MAX_SHORT_TEXT) && header.target.len <= MAX_SHORT_TEXT && header.trait_name.len <= MAX_SHORT_TEXT;
-    transition hdr_ok {
+    transition header_ok {
         true -> check_rows(rows, 0u64),
         false -> false
     }
@@ -802,21 +805,21 @@ public machine provider_plan_identity(
     tables: @[u8],
     rows: @[ProviderPlanRowRecord],
     order: @mutable [u64],
-    enc: @mutable |dde|::DomainDigestEncoder,
-    out: @mutable [u8; 32]
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    output_bytes: @mutable [u8; 32]
 ) -> bool8 {
     mutable zero: [u8; 32];
-    $out = zero;
+    $output_bytes = zero;
     let outcome: bool8 = match {
         tables.length < 16u64 || rows.length > order.length || !provider_plan_header_and_rows_are_well_formed(header, rows) -> false,
         _ -> {
-            |ss|::service_schema_encoder_init(enc);
-            encode_contract(enc, header, tables);
-            let received: [u8; 32] = |dde|::dde_finish(enc);
+            |service_schemas|::service_schema_encoder_init(domain_digest_encoder);
+            encode_contract(domain_digest_encoder, header, tables);
+            let received: [u8; 32] = |digest_encoder|::dde_finish(domain_digest_encoder);
             match cmp_bytes(@received[..], @header.schema_digest[..]) == CMP_EQUAL {
                 false -> false,
                 true -> {
-                    $out = encode_plan(header, tables, rows, order, enc);
+                    $output_bytes = encode_plan(header, tables, rows, order, domain_digest_encoder);
                     true
                 }
             }

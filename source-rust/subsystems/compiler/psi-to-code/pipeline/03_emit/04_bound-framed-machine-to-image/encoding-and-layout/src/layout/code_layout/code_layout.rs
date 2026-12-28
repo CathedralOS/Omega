@@ -348,7 +348,11 @@ mod seen_machine_set_tests {
             let sparse_raw = 10_000 + offset * 7;
             assert!(seen.insert(MachineId::new(sparse_raw).unwrap()));
         }
-        assert!(seen.overflow_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        assert!(
+            seen.overflow_slots
+                .as_ref()
+                .is_some_and(|slots| slots.len() >= 64)
+        );
         for offset in [0u64, 15, 24, 47] {
             let sparse_raw = 10_000 + offset * 7;
             assert!(!seen.insert(MachineId::new(sparse_raw).unwrap()));

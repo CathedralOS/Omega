@@ -2,7 +2,7 @@
 // installation records (IDT, GDT, TSS, stack lease rows, arrival rows).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/installed_interrupt_geometry.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 // Derivation error codes.
 public const INT_GEOM_OK: u8 = 0u8;
@@ -113,7 +113,7 @@ public machine derive_installed_interrupt_layout(
                         true -> err_layout(INT_GEOM_ERR_ARRIVAL_RECORD),
                         _ -> {
                             let frame_bad: bool8 = inp.frame_case_count != 3u32 || !inp.frame_all_cases_empty || inp.frame_tag_byte_offset != 0u32
-                                || (inp.frame_tag_byte_size as u64) != |tp|::CASE_TAG_BYTE_SIZE;
+                                || (inp.frame_tag_byte_size as u64) != |target_profile|::CASE_TAG_BYTE_SIZE;
                             match frame_bad {
                                 true -> err_layout(INT_GEOM_ERR_ARRIVAL_FRAME),
                                 _ -> {

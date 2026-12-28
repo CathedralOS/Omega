@@ -9,7 +9,8 @@ public trait ControlCycleTests {
 machine check(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition !condition {
         true -> {
             crash Trap;
@@ -20,28 +21,29 @@ machine check(
 
 public machine test_cycles_keep_sorted_ids_and_original_block_slots()
     satisfies ControlCycleTests::run
-    crashes? Trap {
-    mutable ws_ranges: [|graph|::MachineBlockIndexRange; 1];
-    mutable ws_index: [|graph|::MachineBlockIndexEntry; 16];
-    mutable ws_marks: [u8; 16];
-    mutable ws_leaders: [u64; 16];
-    mutable ws_cursors: [u64; 16];
-    mutable ws_incoming: [u64; 16];
+    crashes? Trap
+{
+    mutable workspace_ranges: [|graph|::MachineBlockIndexRange; 1];
+    mutable workspace_index: [|graph|::MachineBlockIndexEntry; 16];
+    mutable workspace_marks: [u8; 16];
+    mutable workspace_leaders: [u64; 16];
+    mutable workspace_cursors: [u64; 16];
+    mutable workspace_incoming: [u64; 16];
     mutable workspace: |cycles|::Workspace = |cycles|::Workspace {
-        ranges: @mutable ws_ranges[..],
-        index: @mutable ws_index[..],
-        marks: @mutable ws_marks[..],
-        leaders: @mutable ws_leaders[..],
-        cursors: @mutable ws_cursors[..],
-        incoming: @mutable ws_incoming[..]
+        ranges: @mutable workspace_ranges[..],
+        index: @mutable workspace_index[..],
+        marks: @mutable workspace_marks[..],
+        leaders: @mutable workspace_leaders[..],
+        cursors: @mutable workspace_cursors[..],
+        incoming: @mutable workspace_incoming[..]
     };
-    mutable reg_offsets: [u64; 17];
-    mutable reg_members: [u64; 16];
-    mutable reg_slots: [u64; 16];
+    mutable region_offsets: [u64; 17];
+    mutable region_members: [u64; 16];
+    mutable region_slots: [u64; 16];
     mutable regions: |cycles|::Regions = |cycles|::Regions {
-        offsets: @mutable reg_offsets[..],
-        members: @mutable reg_members[..],
-        slots: @mutable reg_slots[..]
+        offsets: @mutable region_offsets[..],
+        members: @mutable region_members[..],
+        slots: @mutable region_slots[..]
     };
     let blocks: [u64; 6] = [50, 70, 10, 20, 30, 90];
     let offsets: [u64; 7] = [0, 4, 5, 6, 7, 8, 9];
@@ -67,28 +69,29 @@ public machine test_cycles_keep_sorted_ids_and_original_block_slots()
 
 public machine test_unreachable_predecessor_cannot_join_a_cycle()
     satisfies ControlCycleTests::run
-    crashes? Trap {
-    mutable ws_ranges: [|graph|::MachineBlockIndexRange; 1];
-    mutable ws_index: [|graph|::MachineBlockIndexEntry; 16];
-    mutable ws_marks: [u8; 16];
-    mutable ws_leaders: [u64; 16];
-    mutable ws_cursors: [u64; 16];
-    mutable ws_incoming: [u64; 16];
+    crashes? Trap
+{
+    mutable workspace_ranges: [|graph|::MachineBlockIndexRange; 1];
+    mutable workspace_index: [|graph|::MachineBlockIndexEntry; 16];
+    mutable workspace_marks: [u8; 16];
+    mutable workspace_leaders: [u64; 16];
+    mutable workspace_cursors: [u64; 16];
+    mutable workspace_incoming: [u64; 16];
     mutable workspace: |cycles|::Workspace = |cycles|::Workspace {
-        ranges: @mutable ws_ranges[..],
-        index: @mutable ws_index[..],
-        marks: @mutable ws_marks[..],
-        leaders: @mutable ws_leaders[..],
-        cursors: @mutable ws_cursors[..],
-        incoming: @mutable ws_incoming[..]
+        ranges: @mutable workspace_ranges[..],
+        index: @mutable workspace_index[..],
+        marks: @mutable workspace_marks[..],
+        leaders: @mutable workspace_leaders[..],
+        cursors: @mutable workspace_cursors[..],
+        incoming: @mutable workspace_incoming[..]
     };
-    mutable reg_offsets: [u64; 17];
-    mutable reg_members: [u64; 16];
-    mutable reg_slots: [u64; 16];
+    mutable region_offsets: [u64; 17];
+    mutable region_members: [u64; 16];
+    mutable region_slots: [u64; 16];
     mutable regions: |cycles|::Regions = |cycles|::Regions {
-        offsets: @mutable reg_offsets[..],
-        members: @mutable reg_members[..],
-        slots: @mutable reg_slots[..]
+        offsets: @mutable region_offsets[..],
+        members: @mutable region_members[..],
+        slots: @mutable region_slots[..]
     };
     mutable blocks: [u64; 2] = [10, 20];
     let offsets: [u64; 3] = [0, 1, 2];
@@ -104,28 +107,29 @@ public machine test_unreachable_predecessor_cannot_join_a_cycle()
 
 public machine test_cycle_capacity_and_active_prefix()
     satisfies ControlCycleTests::run
-    crashes? Trap {
-    mutable ws_ranges: [|graph|::MachineBlockIndexRange; 1];
-    mutable ws_index: [|graph|::MachineBlockIndexEntry; 2];
-    mutable ws_marks: [u8; 2];
-    mutable ws_leaders: [u64; 2];
-    mutable ws_cursors: [u64; 2];
-    mutable ws_incoming: [u64; 2];
+    crashes? Trap
+{
+    mutable workspace_ranges: [|graph|::MachineBlockIndexRange; 1];
+    mutable workspace_index: [|graph|::MachineBlockIndexEntry; 2];
+    mutable workspace_marks: [u8; 2];
+    mutable workspace_leaders: [u64; 2];
+    mutable workspace_cursors: [u64; 2];
+    mutable workspace_incoming: [u64; 2];
     mutable workspace: |cycles|::Workspace = |cycles|::Workspace {
-        ranges: @mutable ws_ranges[..],
-        index: @mutable ws_index[..],
-        marks: @mutable ws_marks[..],
-        leaders: @mutable ws_leaders[..],
-        cursors: @mutable ws_cursors[..],
-        incoming: @mutable ws_incoming[..]
+        ranges: @mutable workspace_ranges[..],
+        index: @mutable workspace_index[..],
+        marks: @mutable workspace_marks[..],
+        leaders: @mutable workspace_leaders[..],
+        cursors: @mutable workspace_cursors[..],
+        incoming: @mutable workspace_incoming[..]
     };
-    mutable reg_offsets: [u64; 3];
-    mutable reg_members: [u64; 2];
-    mutable reg_slots: [u64; 2];
+    mutable region_offsets: [u64; 3];
+    mutable region_members: [u64; 2];
+    mutable region_slots: [u64; 2];
     mutable regions: |cycles|::Regions = |cycles|::Regions {
-        offsets: @mutable reg_offsets[..],
-        members: @mutable reg_members[..],
-        slots: @mutable reg_slots[..]
+        offsets: @mutable region_offsets[..],
+        members: @mutable region_members[..],
+        slots: @mutable region_slots[..]
     };
     mutable blocks: [u64; 3];
     let offsets: [u64; 2] = [0, 1];

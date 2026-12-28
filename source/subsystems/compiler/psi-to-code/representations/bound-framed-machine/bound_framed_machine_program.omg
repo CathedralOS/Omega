@@ -339,16 +339,16 @@ public machine bound_program_frames_aligned_16(
 
     machine scan_functions(
         functions: @[BoundFunctionEntry],
-        func_index: u64,
+        function_index: u64,
         limit: u64
     ) -> bool8
-        requires func_index <= limit && limit <= functions.length
-        terminates by limit - func_index
+        requires function_index <= limit && limit <= functions.length
+        terminates by limit - function_index
     {
-        let outcome: bool8 = match func_index < limit {
+        let outcome: bool8 = match function_index < limit {
             true ->
-                match (functions[func_index].frame_size_bytes & 15u64) == 0u64 {
-                    true -> scan_functions(functions, func_index + 1u64, limit),
+                match (functions[function_index].frame_size_bytes & 15u64) == 0u64 {
+                    true -> scan_functions(functions, function_index + 1u64, limit),
                     false -> false
                 },
             false -> true

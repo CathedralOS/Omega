@@ -968,53 +968,53 @@ machine hex_nibble(
 
 machine skip_whitespace(
     text: @[u8],
-    byte_pos: u64
+    byte_position: u64
 ) -> u64
-    requires byte_pos <= text.length
-    ensures result >= byte_pos && result <= text.length
-    terminates by text.length - byte_pos
+    requires byte_position <= text.length
+    ensures result >= byte_position && result <= text.length
+    terminates by text.length - byte_position
 {
-    let outcome: u64 = match byte_pos < text.length {
+    let outcome: u64 = match byte_position < text.length {
         true -> {
-            match is_ascii_whitespace(text[byte_pos]) {
-                true -> skip_whitespace(text, byte_pos + 1),
-                false -> byte_pos
+            match is_ascii_whitespace(text[byte_position]) {
+                true -> skip_whitespace(text, byte_position + 1),
+                false -> byte_position
             }
         },
-        false -> byte_pos
+        false -> byte_position
     };
     outcome
 }
 
 machine scan_atom_end(
     text: @[u8],
-    byte_pos: u64,
+    byte_position: u64,
     count: u64
 ) -> u64
-    requires byte_pos <= text.length, count <= 65
-    ensures result >= byte_pos && result <= text.length
-    terminates by text.length - byte_pos
+    requires byte_position <= text.length, count <= 65
+    ensures result >= byte_position && result <= text.length
+    terminates by text.length - byte_position
 {
-    let outcome: u64 = match byte_pos < text.length && count < 65 {
+    let outcome: u64 = match byte_position < text.length && count < 65 {
         true -> {
-            match is_ascii_graphic_nonquote(text[byte_pos]) {
-                true -> scan_atom_end(text, byte_pos + 1, count + 1),
-                false -> byte_pos
+            match is_ascii_graphic_nonquote(text[byte_position]) {
+                true -> scan_atom_end(text, byte_position + 1, count + 1),
+                false -> byte_position
             }
         },
-        false -> byte_pos
+        false -> byte_position
     };
     outcome
 }
 
 public machine next_atom(
     text: @[u8],
-    byte_pos: u64
+    byte_position: u64
 ) -> SliceResult
-    requires byte_pos <= text.length
+    requires byte_position <= text.length
     ensures result.start <= result.end && result.end <= text.length
 {
-    let start: u64 = skip_whitespace(text, byte_pos);
+    let start: u64 = skip_whitespace(text, byte_position);
     let end: u64 = scan_atom_end(text, start, 0);
     let byte_length: u64 = end - start;
     transition byte_length == 0 || byte_length > 64 {
@@ -1096,36 +1096,37 @@ machine quoted_error(
 machine scan_quoted_loop(
     text: @[u8],
     enc_start: u64,
-    byte_pos: u64,
+    byte_position: u64,
     decoded_length: u64
 ) -> QuotedResult
-    requires enc_start <= byte_pos, byte_pos <= text.length, decoded_length <= byte_pos - enc_start
+    requires enc_start <= byte_position, byte_position <= text.length, decoded_length <= byte_position - enc_start
     ensures result.encoded_start <= result.encoded_end && result.encoded_end <= text.length && result.next_pos <= text.length
-    terminates by text.length - byte_pos
+    terminates by text.length - byte_position
 {
-    let outcome: QuotedResult = match byte_pos < text.length {
-        false -> quoted_error(ERR_UNEXPECTED_END, enc_start, byte_pos),
+    let outcome: QuotedResult = match byte_position < text.length {
+        false -> quoted_error(ERR_UNEXPECTED_END, enc_start, byte_position),
         true -> {
-            let remaining_bytes: @[u8] = @text[byte_pos..text.length];
+            let remaining_bytes: @[u8] = @text[byte_position..text.length];
             let byte_value: u8 = remaining_bytes[0];
             match {
                 byte_value == 34 ->
                     QuotedResult {
                         status: ERR_OK,
                         encoded_start: enc_start,
-                        encoded_end: byte_pos,
+                        encoded_end: byte_position,
                         decoded_len: decoded_length,
-                        next_pos: byte_pos + 1
+                        next_pos: byte_position + 1
                     },
-                byte_value != 92 && byte_value >= 32 && byte_value <= 126 -> scan_quoted_loop(text, enc_start, byte_pos + 1, decoded_length + 1),
-                byte_value != 92 -> quoted_error(ERR_INVALID_VALUE, enc_start, byte_pos),
+                byte_value != 92 && byte_value >= 32 && byte_value <= 126 -> scan_quoted_loop(text, enc_start, byte_position + 1, decoded_length + 1),
+                byte_value != 92 -> quoted_error(ERR_INVALID_VALUE, enc_start, byte_position),
                 // Escapes: `\"`, `\\` or `\xNN`.
                 remaining_bytes.length < 2 -> quoted_error(ERR_UNEXPECTED_END, enc_start, text.length),
-                remaining_bytes[1] == 34 || remaining_bytes[1] == 92 -> scan_quoted_loop(text, enc_start, byte_pos + 2, decoded_length + 1),
-                remaining_bytes[1] != 120 -> quoted_error(ERR_INVALID_VALUE, enc_start, byte_pos),
+                remaining_bytes[1] == 34 || remaining_bytes[1] == 92 -> scan_quoted_loop(text, enc_start, byte_position + 2, decoded_length + 1),
+                remaining_bytes[1] != 120 -> quoted_error(ERR_INVALID_VALUE, enc_start, byte_position),
                 remaining_bytes.length < 4 -> quoted_error(ERR_UNEXPECTED_END, enc_start, text.length),
-                is_hex_nibble(remaining_bytes[2]) && is_hex_nibble(remaining_bytes[3]) -> scan_quoted_loop(text, enc_start, byte_pos + 4, decoded_length + 1),
-                _ -> quoted_error(ERR_INVALID_VALUE, enc_start, byte_pos)
+                is_hex_nibble(remaining_bytes[2]) && is_hex_nibble(remaining_bytes[3]) ->
+                    scan_quoted_loop(text, enc_start, byte_position + 4, decoded_length + 1),
+                _ -> quoted_error(ERR_INVALID_VALUE, enc_start, byte_position)
             }
         }
     };
@@ -1134,12 +1135,12 @@ machine scan_quoted_loop(
 
 public machine scan_quoted(
     text: @[u8],
-    byte_pos: u64
+    byte_position: u64
 ) -> QuotedResult
-    requires byte_pos <= text.length
+    requires byte_position <= text.length
     ensures result.encoded_start <= result.encoded_end && result.encoded_end <= text.length && result.next_pos <= text.length
 {
-    let start: u64 = skip_whitespace(text, byte_pos);
+    let start: u64 = skip_whitespace(text, byte_position);
     let outcome: QuotedResult = match start < text.length {
         true -> {
             match text[start] == 34 {
@@ -1185,22 +1186,22 @@ machine copy_slice_into(
 
 machine decode_quoted_slice_into(
     encoded_bytes: @[u8],
-    byte_pos: u64,
+    byte_position: u64,
     output: @mutable [u8],
-    output_pos: u64
+    output_position: u64
 ) -> u64
-    requires byte_pos <= encoded_bytes.length, output_pos <= output.length
+    requires byte_position <= encoded_bytes.length, output_position <= output.length
     ensures result <= output.length
-    terminates by encoded_bytes.length - byte_pos
+    terminates by encoded_bytes.length - byte_position
 {
-    let outcome: u64 = match byte_pos < encoded_bytes.length && output_pos < output.length {
+    let outcome: u64 = match byte_position < encoded_bytes.length && output_position < output.length {
         true -> {
-            let remaining_bytes: @[u8] = @encoded_bytes[byte_pos..encoded_bytes.length];
+            let remaining_bytes: @[u8] = @encoded_bytes[byte_position..encoded_bytes.length];
             let byte_value: u8 = remaining_bytes[0];
             match byte_value != 92 {
                 true -> {
-                    output[output_pos] = byte_value;
-                    decode_quoted_slice_into(encoded_bytes, byte_pos + 1, output, output_pos + 1)
+                    output[output_position] = byte_value;
+                    decode_quoted_slice_into(encoded_bytes, byte_position + 1, output, output_position + 1)
                 },
                 false -> {
                     match remaining_bytes.length >= 2 {
@@ -1208,8 +1209,8 @@ machine decode_quoted_slice_into(
                             let escaped_byte: u8 = remaining_bytes[1];
                             match escaped_byte != 120 {
                                 true -> {
-                                    output[output_pos] = escaped_byte;
-                                    decode_quoted_slice_into(encoded_bytes, byte_pos + 2, output, output_pos + 1)
+                                    output[output_position] = escaped_byte;
+                                    decode_quoted_slice_into(encoded_bytes, byte_position + 2, output, output_position + 1)
                                 },
                                 false -> {
                                     match remaining_bytes.length >= 4 {
@@ -1217,20 +1218,20 @@ machine decode_quoted_slice_into(
                                             let high_word: U64Result = hex_nibble(remaining_bytes[2]);
                                             let low_word: U64Result = hex_nibble(remaining_bytes[3]);
                                             let parsed_value: u8 = (high_word.value * 16 + low_word.value) as u8;
-                                            output[output_pos] = parsed_value;
-                                            decode_quoted_slice_into(encoded_bytes, byte_pos + 4, output, output_pos + 1)
+                                            output[output_position] = parsed_value;
+                                            decode_quoted_slice_into(encoded_bytes, byte_position + 4, output, output_position + 1)
                                         },
-                                        false -> output_pos
+                                        false -> output_position
                                     }
                                 }
                             }
                         },
-                        false -> output_pos
+                        false -> output_position
                     }
                 }
             }
         },
-        false -> output_pos
+        false -> output_position
     };
     outcome
 }
@@ -1452,9 +1453,9 @@ machine text_reserve(
     count: u64,
     output_capacity: u64
 ) -> u64 {
-    let outcome: u64 = match count > U64_MAX_VAL - state.out_len {
-        true -> ERR_LENGTH_OVERFLOW,
-        false -> {
+    let outcome: u64 = match count > U64_MAX_VAL -
+    state.out_len {
+        true -> ERR_LENGTH_OVERFLOW, false -> {
             let required: u64 = state.out_len + count;
             match required > state.limits.maximum_bytes {
                 true -> ERR_INPUT_TOO_LARGE,
@@ -1487,7 +1488,8 @@ machine text_reserve(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1643,9 +1645,9 @@ machine text_open_scope(
     text: @[u8],
     state: @mutable TextDecoderState
 ) -> u64 {
-    let outcome: u64 = match state.pos <= text.length {
-        false -> ERR_UNEXPECTED_END,
-        true -> {
+    let outcome: u64 = match
+    state.pos <= text.length {
+        false -> ERR_UNEXPECTED_END, true -> {
             let brace: SliceResult = next_atom(text, state.pos);
             match brace.status != ERR_OK {
                 true -> brace.status,
@@ -1666,7 +1668,8 @@ machine text_open_scope(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1731,9 +1734,9 @@ machine decode_quoted_field(
     output: @mutable [u8],
     is_fixed: bool8
 ) -> u64 {
-    let outcome: u64 = match state.pos <= text.length {
-        false -> ERR_UNEXPECTED_END,
-        true -> {
+    let outcome: u64 = match
+    state.pos <= text.length {
+        false -> ERR_UNEXPECTED_END, true -> {
             let quoted_scan: QuotedResult = scan_quoted(text, state.pos);
             match quoted_scan.status != ERR_OK {
                 true -> quoted_scan.status,
@@ -1744,7 +1747,8 @@ machine decode_quoted_field(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 
     // Reserves the whole field, then writes its optional length prefix and payload.
@@ -1816,9 +1820,9 @@ machine take_atom(
 ) -> SliceResult
     ensures result.start <= result.end && result.end <= text.length
 {
-    let outcome: SliceResult = match state.pos <= text.length {
-        false -> SliceResult { status: ERR_UNEXPECTED_END, start: 0, end: 0 },
-        true -> {
+    let outcome: SliceResult = match
+    state.pos <= text.length {
+        false -> SliceResult { status: ERR_UNEXPECTED_END, start: 0, end: 0 }, true -> {
             let atom: SliceResult = next_atom(text, state.pos);
             match atom.status != ERR_OK {
                 true -> atom,
@@ -1828,7 +1832,8 @@ machine take_atom(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -2045,13 +2050,14 @@ machine decode_text_token(
     machine close_scope(
         state: @mutable TextDecoderState
     ) -> u64 {
-        let outcome: u64 = match state.depth == 0 {
-            true -> ERR_INVALID_VALUE,
-            false -> {
+        let outcome: u64 = match
+        state.depth == 0 {
+            true -> ERR_INVALID_VALUE, false -> {
                 state.depth = state.depth - 1;
                 ERR_OK
             }
-        };
+        }
+        ;
         outcome
     }
 
@@ -2126,20 +2132,20 @@ machine text_to_binary_loop(
     text: @[u8],
     state: @mutable TextDecoderState,
     output: @mutable [u8],
-    byte_pos: u64
+    byte_position: u64
 ) -> u64
-    requires byte_pos <= text.length
-    terminates by text.length - byte_pos
+    requires byte_position <= text.length
+    terminates by text.length - byte_position
 {
-    let outcome: u64 = match state.pos <= text.length && state.pos >= byte_pos {
-        false -> ERR_UNEXPECTED_END,
-        true -> {
-            let next_pos: u64 = skip_whitespace(text, state.pos);
-            state.pos = next_pos;
-            match next_pos == text.length {
+    let outcome: u64 = match
+    state.pos <= text.length && state.pos >= byte_position {
+        false -> ERR_UNEXPECTED_END, true -> {
+            let next_position: u64 = skip_whitespace(text, state.pos);
+            state.pos = next_position;
+            match next_position == text.length {
                 true -> ERR_OK,
                 false -> {
-                    let token: SliceResult = next_atom(text, next_pos);
+                    let token: SliceResult = next_atom(text, next_position);
                     match token.status != ERR_OK {
                         true -> token.status,
                         false -> {
@@ -2148,11 +2154,11 @@ machine text_to_binary_loop(
                             match step != ERR_OK {
                                 true -> step,
                                 false -> {
-                                    let after_pos: u64 = state.pos;
-                                    match after_pos <= text.length {
+                                    let after_position: u64 = state.pos;
+                                    match after_position <= text.length {
                                         true -> {
-                                            match text.length - after_pos < text.length - byte_pos {
-                                                true -> text_to_binary_loop(text, state, output, after_pos),
+                                            match text.length - after_position < text.length - byte_position {
+                                                true -> text_to_binary_loop(text, state, output, after_position),
                                                 false -> ERR_INVALID_VALUE
                                             }
                                         },
@@ -2165,7 +2171,8 @@ machine text_to_binary_loop(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 

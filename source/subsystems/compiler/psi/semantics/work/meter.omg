@@ -1,10 +1,10 @@
 // WorkUsage, WorkBudgetExhausted, WorkMeterError, and WorkMeter.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/work/src/lib.rs` 1:1.
 
-use {omega_record_storage}/limits.omg as lim;
-use {omega_record_storage}/writer.omg as rw;
-use {omega_record_storage}/reader.omg as rr;
-use schedule.omg as sch;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/writer.omg;
+use {omega_record_storage}/reader.omg;
+use schedule.omg;
 use attribution.omg as attr;
 
 // WorkMeterError status codes.
@@ -22,14 +22,14 @@ public const WORK_ERR_RECORD: u8 = 9u8;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public data WorkUsage {
-    schedule: |sch|::WorkScheduleIdentity;
+    schedule: |schedule|::WorkScheduleIdentity;
     total_units: u64;
     attribution: |attr|::WorkAttributionMap;
 }
 
 public data WorkBudgetExhausted [copy] {
-    schedule: |sch|::WorkScheduleIdentity;
-    site: |sch|::WorkChargeSite;
+    schedule: |schedule|::WorkScheduleIdentity;
+    site: |schedule|::WorkChargeSite;
     required_units: u64;
     remaining_units: u64;
     work_used: u64;
@@ -38,7 +38,7 @@ public data WorkBudgetExhausted [copy] {
 public data ChargeOutcome [copy] {
     error: u8;
     exhausted: WorkBudgetExhausted;
-    failed_site: |sch|::WorkChargeSite;
+    failed_site: |schedule|::WorkChargeSite;
 }
 
 // External payment source state (mirrors `WorkPayment` trait for bounded/refusable payers).
@@ -49,7 +49,7 @@ public data PaymentSource [copy] {
 }
 
 public data WorkMeter {
-    schedule: |sch|::WorkSchedule;
+    schedule: |schedule|::WorkSchedule;
     has_budget: bool8;
     track_sites: bool8;
     work_remaining: u64;
@@ -103,11 +103,11 @@ machine payment_try_pay(
 
 machine outcome_ok(
 ) -> ChargeOutcome {
-    let empty_site: |sch|::WorkChargeSite = |sch|::site_operation(0u64);
+    let empty_site: |schedule|::WorkChargeSite = |schedule|::site_operation(0u64);
     ChargeOutcome {
         error: WORK_OK,
         exhausted: WorkBudgetExhausted {
-            schedule: |sch|::work_schedule_current().identity,
+            schedule: |schedule|::work_schedule_current().identity,
             site: empty_site,
             required_units: 0u64,
             remaining_units: 0u64,
@@ -119,12 +119,12 @@ machine outcome_ok(
 
 machine outcome_err(
     code: u8,
-    site: |sch|::WorkChargeSite
+    site: |schedule|::WorkChargeSite
 ) -> ChargeOutcome {
     ChargeOutcome {
         error: code,
         exhausted: WorkBudgetExhausted {
-            schedule: |sch|::work_schedule_current().identity,
+            schedule: |schedule|::work_schedule_current().identity,
             site: site,
             required_units: 0u64,
             remaining_units: 0u64,
@@ -136,7 +136,7 @@ machine outcome_err(
 
 public machine usage_init(
     unit_value: @mutable WorkUsage,
-    schedule: |sch|::WorkScheduleIdentity
+    schedule: |schedule|::WorkScheduleIdentity
 ) {
     unit_value.schedule = schedule;
     unit_value.total_units = 0u64;
@@ -145,7 +145,7 @@ public machine usage_init(
 
 public machine usage_at(
     unit_value: @WorkUsage,
-    site: |sch|::WorkChargeSite
+    site: |schedule|::WorkChargeSite
 ) -> |attr|::WorkAttributionLookup {
     |attr|::attr_map_get(@unit_value.attribution, site)
 }
@@ -162,17 +162,17 @@ public machine usage_eq(
 
 public machine work_usage_write(
     unit_value: @WorkUsage,
-    writer: @mutable |rw|::RecordWriter,
-    out: @mutable [u8]
-) -> |lim|::RecordStatus {
-    let s1: |lim|::RecordStatus = |rw|::rw_write_nonzero_u64(writer, out, unit_value.schedule.marker);
-    let outcome: |lim|::RecordStatus = match s1.code != |lim|::REC_OK {
-        true -> s1,
+    writer: @mutable |writer|::RecordWriter,
+    output_bytes: @mutable [u8]
+) -> |limits|::RecordStatus {
+    let marker_write_status: |limits|::RecordStatus = |writer|::rw_write_nonzero_u64(writer, output_bytes, unit_value.schedule.marker);
+    let outcome: |limits|::RecordStatus = match marker_write_status.code != |limits|::REC_OK {
+        true -> marker_write_status,
         false -> {
-            let s2: |lim|::RecordStatus = |rw|::rw_write_u64(writer, out, unit_value.total_units);
-            match s2.code != |lim|::REC_OK {
-                true -> s2,
-                false -> |attr|::attr_map_write(@unit_value.attribution, writer, out)
+            let total_units_write_status: |limits|::RecordStatus = |writer|::rw_write_u64(writer, output_bytes, unit_value.total_units);
+            match total_units_write_status.code != |limits|::REC_OK {
+                true -> total_units_write_status,
+                false -> |attr|::attr_map_write(@unit_value.attribution, writer, output_bytes)
             }
         }
     };
@@ -181,21 +181,21 @@ public machine work_usage_write(
 
 public machine work_usage_read(
     unit_value: @mutable WorkUsage,
-    reader: @mutable |rr|::RecordReader,
+    reader: @mutable |reader|::RecordReader,
     bytes: @[u8]
 ) -> u8 {
-    let sched_r: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
-    let outcome: u8 = match sched_r.status.code != |lim|::REC_OK {
+    let sched_r: |reader|::ReadU64Res = |reader|::rr_read_nonzero_u64(reader, bytes);
+    let outcome: u8 = match sched_r.status.code != |limits|::REC_OK {
         true -> WORK_ERR_RECORD,
         false -> {
-            let total_r: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
-            match total_r.status.code != |lim|::REC_OK {
+            let total_r: |reader|::ReadU64Res = |reader|::rr_read_u64(reader, bytes);
+            match total_r.status.code != |limits|::REC_OK {
                 true -> WORK_ERR_RECORD,
                 false -> {
-                    unit_value.schedule = |sch|::work_schedule_identity_new(sched_r.value);
+                    unit_value.schedule = |schedule|::work_schedule_identity_new(sched_r.value);
                     unit_value.total_units = total_r.value;
-                    let attr_res: u8 = |attr|::attr_map_read(@mutable unit_value.attribution, reader, bytes);
-                    match attr_res == |attr|::ATTR_OK {
+                    let attr_result: u8 = |attr|::attr_map_read(@mutable unit_value.attribution, reader, bytes);
+                    match attr_result == |attr|::ATTR_OK {
                         true -> WORK_OK,
                         false -> WORK_ERR_RECORD
                     }
@@ -235,7 +235,7 @@ public machine meter_init_with_payment(
     has_budget: bool8,
     work_remaining: u64
 ) {
-    let sched: |sch|::WorkSchedule = |sch|::work_schedule_current();
+    let sched: |schedule|::WorkSchedule = |schedule|::work_schedule_current();
     mask.schedule = sched;
     mask.has_budget = has_budget;
     mask.track_sites = true;
@@ -268,8 +268,8 @@ public machine meter_charge_operation(
     op_id: u64,
     op_kind: u8
 ) -> ChargeOutcome {
-    let units: u64 = |sch|::schedule_operation_units(mask.schedule, op_kind);
-    meter_charge_site(mask, |sch|::site_operation(op_id), units)
+    let units: u64 = |schedule|::schedule_operation_units(mask.schedule, op_kind);
+    meter_charge_site(mask, |schedule|::site_operation(op_id), units)
 }
 
 // Charge a single-edge terminator (`Jump`, `Return`, `ReturnUnit`, `ReturnStructural`,
@@ -280,11 +280,11 @@ public machine meter_charge_terminator(
     term_kind: u8,
     single_edge_id: u64
 ) -> ChargeOutcome {
-    let outcome: ChargeOutcome = match !|sch|::terminator_is_single_edge(term_kind) {
-        true -> outcome_err(WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED, |sch|::site_edge(single_edge_id)),
+    let outcome: ChargeOutcome = match !|schedule|::terminator_is_single_edge(term_kind) {
+        true -> outcome_err(WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED, |schedule|::site_edge(single_edge_id)),
         false -> {
-            let units: u64 = |sch|::schedule_terminator_units(mask.schedule, term_kind);
-            meter_charge_site(mask, |sch|::site_edge(single_edge_id), units)
+            let units: u64 = |schedule|::schedule_terminator_units(mask.schedule, term_kind);
+            meter_charge_site(mask, |schedule|::site_edge(single_edge_id), units)
         }
     };
     outcome
@@ -298,10 +298,10 @@ public machine meter_charge_edge(
     owned_edges: @[u64]
 ) -> ChargeOutcome {
     let outcome: ChargeOutcome = match !contains_edge(owned_edges, edge_id, 0u64) {
-        true -> outcome_err(WORK_ERR_EDGE_NOT_OWNED, |sch|::site_edge(edge_id)),
+        true -> outcome_err(WORK_ERR_EDGE_NOT_OWNED, |schedule|::site_edge(edge_id)),
         false -> {
-            let units: u64 = |sch|::schedule_terminator_units(mask.schedule, term_kind);
-            meter_charge_site(mask, |sch|::site_edge(edge_id), units)
+            let units: u64 = |schedule|::schedule_terminator_units(mask.schedule, term_kind);
+            meter_charge_site(mask, |schedule|::site_edge(edge_id), units)
         }
     };
     outcome
@@ -331,10 +331,10 @@ public machine meter_charge_edge(
 // updates dense/sparse attribution, then commits total_units and work_remaining.
 public machine meter_charge_site(
     mask: @mutable WorkMeter,
-    site: |sch|::WorkChargeSite,
+    site: |schedule|::WorkChargeSite,
     units: u64
 ) -> ChargeOutcome {
-    let outcome: ChargeOutcome = match !|sch|::site_is_valid(site) || site.id == 0u64 {
+    let outcome: ChargeOutcome = match !|schedule|::site_is_valid(site) || site.id == 0u64 {
         true -> outcome_err(WORK_ERR_INVALID_SITE, site),
         false -> {
             match mask.has_budget && mask.work_remaining < units {
@@ -365,7 +365,7 @@ public machine meter_charge_site(
                                                 true -> WORK_OK,
                                                 false -> WORK_ERR_PAYMENT_REFUSED
                                             },
-                                        site.kind == |sch|::SITE_OPERATION -> charge_op(mask, site.id, raw, units),
+                                        site.kind == |schedule|::SITE_OPERATION -> charge_op(mask, site.id, raw, units),
                                         _ -> charge_ed(mask, site.id, raw, units)
                                     };
                                     match attr_err != WORK_OK {
@@ -410,14 +410,14 @@ public machine meter_charge_site(
             true -> {
                 match raw < mask.usage.attribution.op_len && mask.usage.attribution.operations[raw].executions > 0u64 {
                     true -> {
-                        let current: |sch|::WorkAttribution = mask.usage.attribution.operations[raw];
+                        let current: |schedule|::WorkAttribution = mask.usage.attribution.operations[raw];
                         match current.executions == MAX_U64 || current.units > MAX_U64 - units {
                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                             false -> {
                                 match !payment_try_pay(@mutable mask.payment, units) {
                                     true -> WORK_ERR_PAYMENT_REFUSED,
                                     false -> {
-                                        mask.usage.attribution.operations[raw] = |sch|::WorkAttribution {
+                                        mask.usage.attribution.operations[raw] = |schedule|::WorkAttribution {
                                             executions: current.executions + 1u64,
                                             units: current.units + units
                                         };
@@ -433,7 +433,7 @@ public machine meter_charge_site(
                             true -> WORK_ERR_PAYMENT_REFUSED,
                             false -> {
                                 _ = grow_op_dense(mask, raw + 1u64);
-                                mask.usage.attribution.operations[raw] = |sch|::WorkAttribution { executions: 1u64, units: units };
+                                mask.usage.attribution.operations[raw] = |schedule|::WorkAttribution { executions: 1u64, units: units };
                                 mask.usage.attribution.populated = next_pop;
                                 WORK_OK
                             }
@@ -482,7 +482,7 @@ public machine meter_charge_site(
                             false -> {
                                 mask.usage.attribution.sparse_ops[0u64] = |attr|::SparseAttributionEntry {
                                     id: id,
-                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                    row: |schedule|::WorkAttribution { executions: 1u64, units: units }
                                 };
                                 mask.usage.attribution.sparse_op_len = 1u64;
                                 mask.usage.attribution.populated = next_pop;
@@ -494,7 +494,7 @@ public machine meter_charge_site(
                         let tail_index: u64 = length - 1u64;
                         match mask.usage.attribution.sparse_ops[tail_index].id == id {
                             true -> {
-                                let current: |sch|::WorkAttribution = mask.usage.attribution.sparse_ops[tail_index].row;
+                                let current: |schedule|::WorkAttribution = mask.usage.attribution.sparse_ops[tail_index].row;
                                 match current.executions >= MAX_U64 {
                                     true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                                     false -> {
@@ -506,7 +506,7 @@ public machine meter_charge_site(
                                                 match !payment_try_pay(@mutable mask.payment, units) {
                                                     true -> WORK_ERR_PAYMENT_REFUSED,
                                                     false -> {
-                                                        mask.usage.attribution.sparse_ops[tail_index].row = |sch|::WorkAttribution {
+                                                        mask.usage.attribution.sparse_ops[tail_index].row = |schedule|::WorkAttribution {
                                                             executions: next_exec,
                                                             units: next_units
                                                         };
@@ -530,7 +530,7 @@ public machine meter_charge_site(
                                                     false -> {
                                                         mask.usage.attribution.sparse_ops[length] = |attr|::SparseAttributionEntry {
                                                             id: id,
-                                                            row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                            row: |schedule|::WorkAttribution { executions: 1u64, units: units }
                                                         };
                                                         mask.usage.attribution.sparse_op_len = length + 1u64;
                                                         mask.usage.attribution.populated = next_pop;
@@ -550,7 +550,7 @@ public machine meter_charge_site(
                                             true -> {
                                                 match slot < |attr|::SPARSE_SITE_CAP {
                                                     true -> {
-                                                        let current_value: |sch|::WorkAttribution = mask.usage.attribution.sparse_ops[slot].row;
+                                                        let current_value: |schedule|::WorkAttribution = mask.usage.attribution.sparse_ops[slot].row;
                                                         match current_value.executions >= MAX_U64 {
                                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                                                             false -> {
@@ -562,7 +562,7 @@ public machine meter_charge_site(
                                                                         match !payment_try_pay(@mutable mask.payment, units) {
                                                                             true -> WORK_ERR_PAYMENT_REFUSED,
                                                                             false -> {
-                                                                                mask.usage.attribution.sparse_ops[slot].row = |sch|::WorkAttribution {
+                                                                                mask.usage.attribution.sparse_ops[slot].row = |schedule|::WorkAttribution {
                                                                                     executions: next_exec,
                                                                                     units: next_units
                                                                                 };
@@ -588,7 +588,7 @@ public machine meter_charge_site(
                                                                 |attr|::sparse_shift_right(@mutable mask.usage.attribution.sparse_ops[..], slot, length);
                                                                 mask.usage.attribution.sparse_ops[slot] = |attr|::SparseAttributionEntry {
                                                                     id: id,
-                                                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                                    row: |schedule|::WorkAttribution { executions: 1u64, units: units }
                                                                 };
                                                                 mask.usage.attribution.sparse_op_len = length + 1u64;
                                                                 mask.usage.attribution.populated = next_pop;
@@ -622,14 +622,14 @@ public machine meter_charge_site(
             true -> {
                 match raw < mask.usage.attribution.edge_len && mask.usage.attribution.edges[raw].executions > 0u64 {
                     true -> {
-                        let current: |sch|::WorkAttribution = mask.usage.attribution.edges[raw];
+                        let current: |schedule|::WorkAttribution = mask.usage.attribution.edges[raw];
                         match current.executions == MAX_U64 || current.units > MAX_U64 - units {
                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                             false -> {
                                 match !payment_try_pay(@mutable mask.payment, units) {
                                     true -> WORK_ERR_PAYMENT_REFUSED,
                                     false -> {
-                                        mask.usage.attribution.edges[raw] = |sch|::WorkAttribution {
+                                        mask.usage.attribution.edges[raw] = |schedule|::WorkAttribution {
                                             executions: current.executions + 1u64,
                                             units: current.units + units
                                         };
@@ -645,7 +645,7 @@ public machine meter_charge_site(
                             true -> WORK_ERR_PAYMENT_REFUSED,
                             false -> {
                                 _ = grow_edge_dense(mask, raw + 1u64);
-                                mask.usage.attribution.edges[raw] = |sch|::WorkAttribution { executions: 1u64, units: units };
+                                mask.usage.attribution.edges[raw] = |schedule|::WorkAttribution { executions: 1u64, units: units };
                                 mask.usage.attribution.populated = next_pop;
                                 WORK_OK
                             }
@@ -694,7 +694,7 @@ public machine meter_charge_site(
                             false -> {
                                 mask.usage.attribution.sparse_edges[0u64] = |attr|::SparseAttributionEntry {
                                     id: id,
-                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                    row: |schedule|::WorkAttribution { executions: 1u64, units: units }
                                 };
                                 mask.usage.attribution.sparse_edge_len = 1u64;
                                 mask.usage.attribution.populated = next_pop;
@@ -706,7 +706,7 @@ public machine meter_charge_site(
                         let tail_index: u64 = length - 1u64;
                         match mask.usage.attribution.sparse_edges[tail_index].id == id {
                             true -> {
-                                let current: |sch|::WorkAttribution = mask.usage.attribution.sparse_edges[tail_index].row;
+                                let current: |schedule|::WorkAttribution = mask.usage.attribution.sparse_edges[tail_index].row;
                                 match current.executions >= MAX_U64 {
                                     true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                                     false -> {
@@ -718,7 +718,7 @@ public machine meter_charge_site(
                                                 match !payment_try_pay(@mutable mask.payment, units) {
                                                     true -> WORK_ERR_PAYMENT_REFUSED,
                                                     false -> {
-                                                        mask.usage.attribution.sparse_edges[tail_index].row = |sch|::WorkAttribution {
+                                                        mask.usage.attribution.sparse_edges[tail_index].row = |schedule|::WorkAttribution {
                                                             executions: next_exec,
                                                             units: next_units
                                                         };
@@ -742,7 +742,7 @@ public machine meter_charge_site(
                                                     false -> {
                                                         mask.usage.attribution.sparse_edges[length] = |attr|::SparseAttributionEntry {
                                                             id: id,
-                                                            row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                            row: |schedule|::WorkAttribution { executions: 1u64, units: units }
                                                         };
                                                         mask.usage.attribution.sparse_edge_len = length + 1u64;
                                                         mask.usage.attribution.populated = next_pop;
@@ -762,7 +762,7 @@ public machine meter_charge_site(
                                             true -> {
                                                 match slot < |attr|::SPARSE_SITE_CAP {
                                                     true -> {
-                                                        let current_value: |sch|::WorkAttribution = mask.usage.attribution.sparse_edges[slot].row;
+                                                        let current_value: |schedule|::WorkAttribution = mask.usage.attribution.sparse_edges[slot].row;
                                                         match current_value.executions >= MAX_U64 {
                                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                                                             false -> {
@@ -774,7 +774,7 @@ public machine meter_charge_site(
                                                                         match !payment_try_pay(@mutable mask.payment, units) {
                                                                             true -> WORK_ERR_PAYMENT_REFUSED,
                                                                             false -> {
-                                                                                mask.usage.attribution.sparse_edges[slot].row = |sch|::WorkAttribution {
+                                                                                mask.usage.attribution.sparse_edges[slot].row = |schedule|::WorkAttribution {
                                                                                     executions: next_exec,
                                                                                     units: next_units
                                                                                 };
@@ -800,7 +800,7 @@ public machine meter_charge_site(
                                                                 |attr|::sparse_shift_right(@mutable mask.usage.attribution.sparse_edges[..], slot, length);
                                                                 mask.usage.attribution.sparse_edges[slot] = |attr|::SparseAttributionEntry {
                                                                     id: id,
-                                                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                                    row: |schedule|::WorkAttribution { executions: 1u64, units: units }
                                                                 };
                                                                 mask.usage.attribution.sparse_edge_len = length + 1u64;
                                                                 mask.usage.attribution.populated = next_pop;

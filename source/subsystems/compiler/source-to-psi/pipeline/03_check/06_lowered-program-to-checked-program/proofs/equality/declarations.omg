@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Stage 06 mathematical equality declaration resolution, refusal classification,
 // budget helpers, and discharge hypothesis filtering.
 //
@@ -551,27 +551,27 @@ public machine local_count_summands(
 ) -> |rearrangement|::SummandCountResult
     requires byte_length <= nodes.length
 {
-    let selected_outcome: |rearrangement|::SummandCountResult = match |dyn|::allocate_zeroed::<|rearrangement|::SummandFrame>((byte_length +| 1u64) *| 2u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: |rearrangement|::SummandCountResult = match |dynamic_buffer|::allocate_zeroed::<|rearrangement|::SummandFrame>((byte_length +| 1u64) *| 2u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |rearrangement|::SummandCountResult { ok: false, count: 0u64 }
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_stack } -> {
-            mutable stack: |dyn|::DynamicBuffer<|rearrangement|::SummandFrame> = move created_stack;
-            match |dyn|::allocate_zeroed::<u64>((byte_length +| 1u64) *| 2u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|rearrangement|::SummandFrame>(move stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_stack } -> {
+            mutable stack: |dynamic_buffer|::DynamicBuffer<|rearrangement|::SummandFrame> = move created_stack;
+            match |dynamic_buffer|::allocate_zeroed::<u64>((byte_length +| 1u64) *| 2u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|rearrangement|::SummandFrame>(move stack);
                     |rearrangement|::SummandCountResult { ok: false, count: 0u64 }
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_results } -> {
-                    mutable results: |dyn|::DynamicBuffer<u64> = move created_results;
-                    match |dyn|::allocate_zeroed::<|abstraction|::EqPair>((byte_length +| 1u64) *| 2u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u64>(move results);
-                            |dyn|::release::<|rearrangement|::SummandFrame>(move stack);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_results } -> {
+                    mutable results: |dynamic_buffer|::DynamicBuffer<u64> = move created_results;
+                    match |dynamic_buffer|::allocate_zeroed::<|abstraction|::EqPair>((byte_length +| 1u64) *| 2u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move results);
+                            |dynamic_buffer|::release::<|rearrangement|::SummandFrame>(move stack);
                             |rearrangement|::SummandCountResult { ok: false, count: 0u64 }
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as created_eq_stack } -> {
-                            mutable eq_stack: |dyn|::DynamicBuffer<|abstraction|::EqPair> = move created_eq_stack;
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_eq_stack } -> {
+                            mutable eq_stack: |dynamic_buffer|::DynamicBuffer<|abstraction|::EqPair> = move created_eq_stack;
                             let outcome: |rearrangement|::SummandCountResult = |rearrangement|::count_summands_with_scratch(
                                 nodes,
                                 byte_length,
@@ -579,13 +579,13 @@ public machine local_count_summands(
                                 inner_op,
                                 expands_mode,
                                 root,
-                                |dyn|::as_mut_slice::<|rearrangement|::SummandFrame>(@mutable stack),
-                                |dyn|::as_mut_slice::<u64>(@mutable results),
-                                |dyn|::as_mut_slice::<|abstraction|::EqPair>(@mutable eq_stack)
+                                |dynamic_buffer|::as_mut_slice::<|rearrangement|::SummandFrame>(@mutable stack),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable results),
+                                |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable eq_stack)
                             );
-                            |dyn|::release::<|abstraction|::EqPair>(move eq_stack);
-                            |dyn|::release::<u64>(move results);
-                            |dyn|::release::<|rearrangement|::SummandFrame>(move stack);
+                            |dynamic_buffer|::release::<|abstraction|::EqPair>(move eq_stack);
+                            |dynamic_buffer|::release::<u64>(move results);
+                            |dynamic_buffer|::release::<|rearrangement|::SummandFrame>(move stack);
                             outcome
                         }
                     }
@@ -2521,22 +2521,22 @@ machine fnv_mix_u64(
 public machine hash_named_key(
     key: NamedKey
 ) -> u64 {
-    let h0: u64 = 14695981039346656037u64;
-    let h1: u64 = fnv_mix_u64(h0, key.kind as u64);
-    let h2: u64 = fnv_mix_u64(h1, key.primary_id);
-    let h3: u64 = fnv_mix_u64(h2, key.secondary_id);
-    let h4: u64 = fnv_mix_u64(h3, key.path_hash);
+    let first_hash_state: u64 = 14695981039346656037u64;
+    let second_hash_state: u64 = fnv_mix_u64(first_hash_state, key.kind as u64);
+    let third_hash_state: u64 = fnv_mix_u64(second_hash_state, key.primary_id);
+    let fourth_hash_state: u64 = fnv_mix_u64(third_hash_state, key.secondary_id);
+    let fifth_hash_state: u64 = fnv_mix_u64(fourth_hash_state, key.path_hash);
     let supplier_flag: u64 = match key.supplier.has_supplier {
         true -> 1u64,
         false -> 0u64
     };
-    let h5: u64 = fnv_mix_u64(h4, supplier_flag);
-    let h6: u64 = fnv_mix_u64(h5, key.supplier.arena_index);
-    let h7: u64 = fnv_mix_u64(h6, key.supplier.generation);
-    let h8: u64 = fnv_mix_u64(h7, key.carrier.kind as u64);
-    let h9: u64 = fnv_mix_u64(h8, key.carrier.structural_type_id);
-    let h10: u64 = fnv_mix_u64(h9, key.carrier.field_id);
-    fnv_mix_u64(h10, key.carrier.erased_identity)
+    let sixth_hash_state: u64 = fnv_mix_u64(fifth_hash_state, supplier_flag);
+    let seventh_hash_state: u64 = fnv_mix_u64(sixth_hash_state, key.supplier.arena_index);
+    let eighth_hash_state: u64 = fnv_mix_u64(seventh_hash_state, key.supplier.generation);
+    let ninth_hash_state: u64 = fnv_mix_u64(eighth_hash_state, key.carrier.kind as u64);
+    let tenth_hash_state: u64 = fnv_mix_u64(ninth_hash_state, key.carrier.structural_type_id);
+    let eleventh_hash_state: u64 = fnv_mix_u64(tenth_hash_state, key.carrier.field_id);
+    fnv_mix_u64(eleventh_hash_state, key.carrier.erased_identity)
 }
 
 // 1:1 port of `NamedEntryIndex::insert_with_hash` in `declarations.rs`:
@@ -2864,11 +2864,11 @@ public machine record_declaration_insert(
     record_id: u64,
     declaration_handle: u64
 ) -> bool8 {
-    let snap: RecordDeclarationTableState = RecordDeclarationTableState {
+    let record_declaration_table_state: RecordDeclarationTableState = RecordDeclarationTableState {
         entry_count: table.entry_count,
         using_open_slots: table.using_open_slots
     };
-    let existing: RecordDeclarationLookup = record_declaration_lookup(snap, @entries[..], @slots[..], record_id);
+    let existing: RecordDeclarationLookup = record_declaration_lookup(record_declaration_table_state, @entries[..], @slots[..], record_id);
     let outcome: bool8 = match existing.found {
         true ->
             match existing.entry_index < entries.length {

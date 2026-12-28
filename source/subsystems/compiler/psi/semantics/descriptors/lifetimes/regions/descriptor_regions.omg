@@ -313,14 +313,14 @@ machine compare_paths(
     resolved: bool8
 ) -> i8 {
     let left_start: u64 = left.start;
-    let left_len: u64 = left.len;
+    let left_length: u64 = left.len;
     let right_start: u64 = right.start;
-    let right_len: u64 = right.len;
+    let right_length: u64 = right.len;
     let outcome: i8 = match {
-        left_start > segments.length || left_len > segments.length - left_start -> INVALID_PATH_ORDER,
-        right_start > segments.length || right_len > segments.length - right_start -> INVALID_PATH_ORDER,
-        !resolved && !valid_segments(@segments[left_start..left_start + left_len], 0, false) -> INVALID_PATH_ORDER,
-        _ -> compare(@segments[left_start..left_start + left_len], @segments[right_start..right_start + right_len], 0, resolved)
+        left_start > segments.length || left_length > segments.length - left_start -> INVALID_PATH_ORDER,
+        right_start > segments.length || right_length > segments.length - right_start -> INVALID_PATH_ORDER,
+        !resolved && !valid_segments(@segments[left_start..left_start + left_length], 0, false) -> INVALID_PATH_ORDER,
+        _ -> compare(@segments[left_start..left_start + left_length], @segments[right_start..right_start + right_length], 0, resolved)
     };
     outcome
 

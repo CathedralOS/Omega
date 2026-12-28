@@ -617,8 +617,8 @@ mod static_record_instance_tests {
 
     #[test]
     fn exact_static_record_instances_do_not_cross_receiver_application_or_requirement() {
-        let symbol = |n| SymbolHandle::from_parts(n, 1);
-        let machine = |n| MachineId::new(n).unwrap();
+        let symbol = |symbol_index| SymbolHandle::from_parts(symbol_index, 1);
+        let machine = |machine_index| MachineId::new(machine_index).unwrap();
         let binding = |parameter, instance| StaticRecordBinding {
             parameter: symbol(parameter),
             owner: symbol(1),

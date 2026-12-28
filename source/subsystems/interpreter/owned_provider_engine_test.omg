@@ -3,20 +3,20 @@
 // description binding, `#28267` policy/carrier/custody enforcement) and
 // `frame_get_scalar` / `frame_get_place` `max_id` fast-paths.
 
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as crash_wire;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use memory/owned_provider_policy.omg as fixed_image;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use boundaries.omg as bounds;
-use engine.omg as eng;
-use engine/owned_provider_boundary.omg as owned_prov;
+use engine.omg;
+use engine/owned_provider_boundary.omg;
 use engine_test.omg as fixtures;
-use instructions/values.omg as vals;
-use memory/storage.omg as st;
+use instructions/values.omg as scalar_values;
+use memory/storage.omg;
 
 public trait OwnedProviderEngineTests {
     machine run(
@@ -43,10 +43,10 @@ machine expect_true(
 machine write_structural_result_op_prefix(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    op_id: u64,
+    operation_id: u64,
     place_id: u64
 ) {
-    _ = |wire|::write_id(writer, buffer, op_id);
+    _ = |wire|::write_id(writer, buffer, operation_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
     _ = |wire|::write_u8(writer, buffer, 2u8);
@@ -76,7 +76,7 @@ machine write_load_provider_boundary_call_block(
     block_id: u64,
     boundary_id: u64,
     image_place_id: u64,
-    desc_place_id: u64,
+    descriptor_place_id: u64,
     result_place_id: u64
 ) {
     _ = |wire|::write_u32(writer, buffer, 1u32);
@@ -92,7 +92,7 @@ machine write_load_provider_boundary_call_block(
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 2u32);
     write_whole_arg(writer, buffer, image_place_id);
-    write_whole_arg(writer, buffer, desc_place_id);
+    write_whole_arg(writer, buffer, descriptor_place_id);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     _ = |wire|::write_bool(writer, buffer, false);
@@ -116,15 +116,15 @@ machine write_trap_crash_routes(
 machine make_valid_candidate(
     boundary_id: u64,
     image_bytes: @[u8],
-    desc_bytes: @[u8],
+    descriptor_bytes: @[u8],
     requirement_id: u64,
     target_profile: u8,
     exported_machine_id: u64
-) -> |st|::OwnedProviderCandidate {
-    |st|::OwnedProviderCandidate {
+) -> |storage|::OwnedProviderCandidate {
+    |storage|::OwnedProviderCandidate {
         boundary_id: boundary_id,
-        image_digest: |owned_prov|::compute_bytes_digest(image_bytes),
-        description_digest: |owned_prov|::compute_bytes_digest(desc_bytes),
+        image_digest: |owned_provider_boundary|::compute_bytes_digest(image_bytes),
+        description_digest: |owned_provider_boundary|::compute_bytes_digest(descriptor_bytes),
         expected_requirement_id: requirement_id,
         expected_target_profile: target_profile,
         exported_machine_id: exported_machine_id,
@@ -169,27 +169,28 @@ machine make_valid_candidate(
 
 machine step_loop(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
-) -> |eng|::RunEvent
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState
+) -> |engine|::RunEvent
     terminates?
 {
-    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    let selected_outcome: |eng|::RunEvent = match vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
-        true -> |eng|::RunEvent::CompleteUnit,
+    let frames: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
+    let selected_outcome: |engine|::RunEvent = match interpreter.frame_depth == 0u64 || interpreter.frame_depth > frames.length {
+        true -> |engine|::RunEvent::CompleteUnit,
         false -> {
-            let fidx: u64 = vm.frame_depth - 1u64;
-            let active_frame: |st|::CallFrame = frames[fidx];
-            let outcome: |eng|::OpOutcome = match {
-                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
-                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
-                _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
+            let frame_index: u64 = interpreter.frame_depth - 1u64;
+            let active_frame: |storage|::CallFrame = frames[frame_index];
+            let outcome: |engine|::OpOutcome = match {
+                active_frame.cleanup_mode != |storage|::CLEANUP_NONE ->
+                    |engine|::continue_cleanup_actions(semantic, summary, tables, catalog_buffers, interpreter, frame_index),
+                active_frame.ops_remaining > 0u64 -> |engine|::exec_one_op(semantic, summary, tables, catalog_buffers, interpreter),
+                _ -> |engine|::exec_terminator(semantic, summary, tables, catalog_buffers, interpreter)
             };
             match outcome.kind >= 2u8 {
                 true -> outcome.event,
-                false -> step_loop(semantic, summary, tables, catalog_bufs, vm)
+                false -> step_loop(semantic, summary, tables, catalog_buffers, interpreter)
             }
         }
     };
@@ -197,96 +198,96 @@ machine step_loop(
 }
 
 machine bind_semantic_slice_place(
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     place_id: u64,
     offset: u64,
     length: u64
 ) -> bool8 {
-    let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+    let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
         owned_multiplicity: 0,
         access: |tags|::ACCESS_SHARED_BORROW,
-        kind: |st|::PLACE_BYTES_SEMANTIC,
-        layout: |st|::plain_layout(),
-        root_id: |st|::fresh_root_id(vm),
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        layout: |storage|::plain_layout(),
+        root_id: |storage|::fresh_root_id(interpreter),
         type_id: 22u64,
         offset: offset,
         len: length,
         cap: length,
-        path: |st|::empty_path()
+        path: |storage|::empty_path()
     };
-    |st|::frame_set_place(vm, place_id, binding)
+    |storage|::frame_set_place(interpreter, place_id, binding)
 }
 
 machine run_load_provider_once(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     semantic: @[u8],
-    blocks_off: u64,
+    blocks_offset: u64,
     blocks_end: u64,
-    empty_off: u64,
-    crash_routes_off: u64,
+    empty_offset: u64,
+    crash_routes_offset: u64,
     has_crash_routes: bool8,
-    image_off: u64,
-    image_len: u64,
-    desc_off: u64,
-    desc_len: u64,
-    candidate: |st|::OwnedProviderCandidate,
+    image_offset: u64,
+    image_length: u64,
+    descriptor_offset: u64,
+    descriptor_length: u64,
+    candidate: |storage|::OwnedProviderCandidate,
     install_candidate: bool8,
     contained: bool8,
     contained_ok: bool8
-) -> |eng|::RunEvent
+) -> |engine|::RunEvent
     terminates?
     crashes? Trap
 {
-    |st|::reset_interpreter_state(@mutable bufs.vm);
-    bufs.vm.contained = contained;
-    let cat_237: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_237[0u64].boundary_id = 71u64;
-    let cat_238: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_238[0u64].identity = 0u32;
-    let cat_239: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_239[0u64].has_crash_routes = has_crash_routes;
-    let cat_240: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_240[0u64].crash_routes_start = crash_routes_off;
-    let cat_241: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_241[0u64].body.machine_id = 1u64;
-    let cat_242: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_242[0u64].body.entry_block = 10u64;
-    let cat_243: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_243[0u64].body.blocks_start = blocks_off;
-    let cat_244: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_244[0u64].body.blocks_end = blocks_end;
-    let cat_245: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_245[0u64].body.start = 0u64;
-    let cat_246: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_246[0u64].body.structural_places_start = 0u64;
-    let cat_247: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_247[0u64].body.structural_places_end = 0u64;
-    let cat_248: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_248[0u64].body.structural_place_count = 0u64;
-    let cat_249: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_249[0u64].contract.parameters_start = empty_off;
-    let cat_250: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_250[0u64].contract.structural_parameters_start = empty_off;
-    let cat_251: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_251[0u64].contract.scalar_parameter_count = 0u64;
-    let cat_252: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_252[0u64].contract.structural_parameter_count = 0u64;
+    |storage|::reset_interpreter_state(@mutable buffers.vm);
+    buffers.vm.contained = contained;
+    let boundary_rows_for_boundary_id_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_for_boundary_id_at_0[0u64].boundary_id = 71u64;
+    let boundary_rows_for_identity_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_for_identity_at_0[0u64].identity = 0u32;
+    let boundary_rows_for_has_crash_routes_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_for_has_crash_routes_at_0[0u64].has_crash_routes = has_crash_routes;
+    let boundary_rows_for_crash_routes_start_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_for_crash_routes_start_at_0[0u64].crash_routes_start = crash_routes_offset;
+    let machine_rows_for_machine_id_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_machine_id_at_0[0u64].body.machine_id = 1u64;
+    let machine_rows_for_entry_block_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_entry_block_at_0[0u64].body.entry_block = 10u64;
+    let machine_rows_for_blocks_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_blocks_start_at_0[0u64].body.blocks_start = blocks_offset;
+    let machine_rows_for_blocks_end_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_blocks_end_at_0[0u64].body.blocks_end = blocks_end;
+    let machine_rows_for_body_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_body_start_at_0[0u64].body.start = 0u64;
+    let machine_rows_for_structural_places_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_start_at_0[0u64].body.structural_places_start = 0u64;
+    let machine_rows_for_structural_places_end_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_places_end_at_0[0u64].body.structural_places_end = 0u64;
+    let machine_rows_for_structural_place_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_place_count_at_0[0u64].body.structural_place_count = 0u64;
+    let machine_rows_for_parameters_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_parameters_start_at_0[0u64].contract.parameters_start = empty_offset;
+    let machine_rows_for_structural_parameters_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_parameters_start_at_0[0u64].contract.structural_parameters_start = empty_offset;
+    let machine_rows_for_scalar_parameter_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_scalar_parameter_count_at_0[0u64].contract.scalar_parameter_count = 0u64;
+    let machine_rows_for_structural_parameter_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_structural_parameter_count_at_0[0u64].contract.structural_parameter_count = 0u64;
 
-    mutable summary: |mi|::ModuleSummary = |mi|::ModuleSummary { .. };
+    mutable summary: |module_inspection|::ModuleSummary = |module_inspection|::ModuleSummary { .. };
     summary.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     summary.counts.machine_count = 1u64;
     summary.counts.boundary_machine_count = 1u64;
 
-    expect_true(|st|::install_host_boundary_slot(@mutable bufs.vm, 71u64, |bounds|::HOST_BOUNDARY_PROVIDER_LOAD, contained_ok));
+    expect_true(|storage|::install_host_boundary_slot(@mutable buffers.vm, 71u64, |bounds|::HOST_BOUNDARY_PROVIDER_LOAD, contained_ok));
     match install_candidate {
-        true -> expect_true(|st|::install_owned_provider_candidate(@mutable bufs.vm, candidate)),
+        true -> expect_true(|storage|::install_owned_provider_candidate(@mutable buffers.vm, candidate)),
         false -> {}
     };
 
-    expect_true(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-    expect_true(bind_semantic_slice_place(@mutable bufs.vm, 100u64, image_off, image_len));
-    expect_true(bind_semantic_slice_place(@mutable bufs.vm, 101u64, desc_off, desc_len));
-    step_loop(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+    expect_true(|engine|::init(semantic, @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+    expect_true(bind_semantic_slice_place(@mutable buffers.vm, 100u64, image_offset, image_length));
+    expect_true(bind_semantic_slice_place(@mutable buffers.vm, 101u64, descriptor_offset, descriptor_length));
+    step_loop(semantic, @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
 }
 
 public machine test_load_provider_boundary_positive_and_fail_closed_twins(
@@ -296,182 +297,182 @@ public machine test_load_provider_boundary_positive_and_fail_closed_twins(
     terminates?
     crashes? Trap
 {
-    mutable sem_buf: [u8; 512];
+    mutable sem_buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = writer.offset;
-    _ = |wire|::write_u32(@mutable writer, @mutable sem_buf[..], 0u32);
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable sem_buffer[..], 0u32);
 
-    let img_a_off: u64 = writer.offset;
+    let img_a_offset: u64 = writer.offset;
     let img_a: @[u8] = "PSITERM-PROVIDER-IMAGE-ALPHA-V1";
-    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buf[..], img_a);
-    let desc_a_off: u64 = writer.offset;
-    let desc_a: @[u8] = "COMPONENT-DESC-ALPHA-V1";
-    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buf[..], desc_a);
-    let img_b_off: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buffer[..], img_a);
+    let descriptor_a_offset: u64 = writer.offset;
+    let descriptor_a: @[u8] = "COMPONENT-DESC-ALPHA-V1";
+    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buffer[..], descriptor_a);
+    let img_b_offset: u64 = writer.offset;
     let img_b: @[u8] = "PSITERM-PROVIDER-IMAGE-BETA-V2!";
-    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buf[..], img_b);
+    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buffer[..], img_b);
 
-    let crash_off: u64 = write_trap_crash_routes(@mutable writer, @mutable sem_buf[..]);
-    let blocks_off: u64 = writer.offset;
-    write_load_provider_boundary_call_block(@mutable writer, @mutable sem_buf[..], 10u64, 71u64, 100u64, 101u64, 200u64);
+    let crash_offset: u64 = write_trap_crash_routes(@mutable writer, @mutable sem_buffer[..]);
+    let blocks_offset: u64 = writer.offset;
+    write_load_provider_boundary_call_block(@mutable writer, @mutable sem_buffer[..], 10u64, 71u64, 100u64, 101u64, 200u64);
     let blocks_end: u64 = writer.offset;
-    expect_true(blocks_end <= sem_buf.length);
+    expect_true(blocks_end <= sem_buffer.length);
 
-    let valid_a: |st|::OwnedProviderCandidate = make_valid_candidate(71u64, img_a, desc_a, 901u64, 1u8, 444u64);
+    let valid_a: |storage|::OwnedProviderCandidate = make_valid_candidate(71u64, img_a, descriptor_a, 901u64, 1u8, 444u64);
 
     // 1. Positive twin: valid image + matching description + admitted policy returns Provider<R>.
-    let ok_ev: |eng|::RunEvent = run_load_provider_once(
+    let ok_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         true,
-        img_a_off,
+        img_a_offset,
         img_a.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         valid_a,
         true,
         false,
         false
     );
-    expect_true(ok_ev in |eng|::RunEvent::CompleteUnit);
+    expect_true(ok_ev in |engine|::RunEvent::CompleteUnit);
     expect_true(bufs.vm.owned_provider_count == 1u64);
-    let installed_lookup: |st|::IndexLookupResult = |st|::find_owned_provider_by_era_pin(@bufs.vm, 1u64);
+    let installed_lookup: |storage|::IndexLookupResult = |storage|::find_owned_provider_by_era_pin(@bufs.vm, 1u64);
     expect_true(installed_lookup.found && installed_lookup.index == 0u64);
-    let slots_ro: @[|st|::OwnedProviderSlot] = |st|::opt_as_slice::<|st|::OwnedProviderSlot>(@bufs.vm.owned_providers);
-    expect_true(slots_ro.length >= 1u64 && slots_ro[0u64].exported_machine_id == 444u64 && !slots_ro[0u64].retired);
+    let slots_read_only: @[|storage|::OwnedProviderSlot] = |storage|::opt_as_slice::<|storage|::OwnedProviderSlot>(@bufs.vm.owned_providers);
+    expect_true(slots_read_only.length >= 1u64 && slots_read_only[0u64].exported_machine_id == 444u64 && !slots_read_only[0u64].retired);
 
     // 2. Negative twin A: description for image A paired with image B fails closed with Trap (0 installed).
-    let swap_ev: |eng|::RunEvent = run_load_provider_once(
+    let swap_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         true,
-        img_b_off,
+        img_b_offset,
         img_b.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         valid_a,
         true,
         false,
         false
     );
-    expect_true(swap_ev in |eng|::RunEvent::Crashed);
+    expect_true(swap_ev in |engine|::RunEvent::Crashed);
     expect_true(bufs.vm.owned_provider_count == 0u64);
 
     // 3. Negative twin B: forged construction origin / dropped exclusion fails closed with Trap.
-    mutable forged: |st|::OwnedProviderCandidate = valid_a;
+    mutable forged: |storage|::OwnedProviderCandidate = valid_a;
     forged.policy_input.construction_origin = |fixed_image|::PROVIDER_ORIGIN_STRUCT_LITERAL;
-    let forged_ev: |eng|::RunEvent = run_load_provider_once(
+    let forged_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         true,
-        img_a_off,
+        img_a_offset,
         img_a.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         forged,
         true,
         false,
         false
     );
-    expect_true(forged_ev in |eng|::RunEvent::Crashed);
+    expect_true(forged_ev in |engine|::RunEvent::Crashed);
     expect_true(bufs.vm.owned_provider_count == 0u64);
 
-    mutable dropped_excl: |st|::OwnedProviderCandidate = valid_a;
+    mutable dropped_excl: |storage|::OwnedProviderCandidate = valid_a;
     dropped_excl.policy_input.exclusions_preserved = false;
-    let excl_ev: |eng|::RunEvent = run_load_provider_once(
+    let excl_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         true,
-        img_a_off,
+        img_a_offset,
         img_a.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         dropped_excl,
         true,
         false,
         false
     );
-    expect_true(excl_ev in |eng|::RunEvent::Crashed);
+    expect_true(excl_ev in |engine|::RunEvent::Crashed);
     expect_true(bufs.vm.owned_provider_count == 0u64);
 
     // 4. Negative twin C: unmet import obligation fails closed with Trap.
-    mutable unmet_imp: |st|::OwnedProviderCandidate = valid_a;
+    mutable unmet_imp: |storage|::OwnedProviderCandidate = valid_a;
     unmet_imp.import_count = 1u64;
-    let imp_ev: |eng|::RunEvent = run_load_provider_once(
+    let imp_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         true,
-        img_a_off,
+        img_a_offset,
         img_a.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         unmet_imp,
         true,
         false,
         false
     );
-    expect_true(imp_ev in |eng|::RunEvent::Crashed);
+    expect_true(imp_ev in |engine|::RunEvent::Crashed);
     expect_true(bufs.vm.owned_provider_count == 0u64);
 
     // 5. Negative twin D: boundary without declared `crashes? Trap` route refuses undeclared crash.
-    let undeclared_ev: |eng|::RunEvent = run_load_provider_once(
+    let undeclared_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         false,
-        img_b_off,
+        img_b_offset,
         img_b.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         valid_a,
         true,
         false,
         false
     );
-    expect_true(undeclared_ev in |eng|::RunEvent::Malformed);
+    expect_true(undeclared_ev in |engine|::RunEvent::Malformed);
 
     // 6. Negative twin E: contained mode without contained_ok refuses before dispatch.
-    let contained_ev: |eng|::RunEvent = run_load_provider_once(
+    let contained_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         true,
-        img_a_off,
+        img_a_offset,
         img_a.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         valid_a,
         true,
         true,
         false
     );
-    expect_true(contained_ev in |eng|::RunEvent::SynchronizationRefused);
+    expect_true(contained_ev in |engine|::RunEvent::SynchronizationRefused);
 }
 
 public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_paths(
@@ -481,84 +482,102 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
     terminates?
     crashes? Trap
 {
-    mutable sem_buf: [u8; 512];
+    mutable sem_buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off: u64 = writer.offset;
-    _ = |wire|::write_u32(@mutable writer, @mutable sem_buf[..], 0u32);
-    let img_a_off: u64 = writer.offset;
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable sem_buffer[..], 0u32);
+    let img_a_offset: u64 = writer.offset;
     let img_a: @[u8] = "PROVIDER-IMAGE-ONE";
-    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buf[..], img_a);
-    let desc_a_off: u64 = writer.offset;
-    let desc_a: @[u8] = "PROVIDER-DESC-ONE";
-    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buf[..], desc_a);
+    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buffer[..], img_a);
+    let descriptor_a_offset: u64 = writer.offset;
+    let descriptor_a: @[u8] = "PROVIDER-DESC-ONE";
+    _ = |wire|::write_bytes(@mutable writer, @mutable sem_buffer[..], descriptor_a);
     let img_b: @[u8] = "PROVIDER-IMAGE-TWO";
-    let desc_b: @[u8] = "PROVIDER-DESC-TWO";
-    let crash_off: u64 = write_trap_crash_routes(@mutable writer, @mutable sem_buf[..]);
-    let blocks_off: u64 = writer.offset;
-    write_load_provider_boundary_call_block(@mutable writer, @mutable sem_buf[..], 10u64, 71u64, 100u64, 101u64, 200u64);
+    let descriptor_b: @[u8] = "PROVIDER-DESC-TWO";
+    let crash_offset: u64 = write_trap_crash_routes(@mutable writer, @mutable sem_buffer[..]);
+    let blocks_offset: u64 = writer.offset;
+    write_load_provider_boundary_call_block(@mutable writer, @mutable sem_buffer[..], 10u64, 71u64, 100u64, 101u64, 200u64);
     let blocks_end: u64 = writer.offset;
-    expect_true(blocks_end <= sem_buf.length);
+    expect_true(blocks_end <= sem_buffer.length);
 
-    let cand_a: |st|::OwnedProviderCandidate = make_valid_candidate(71u64, img_a, desc_a, 901u64, 1u8, 444u64);
-    let cand_b: |st|::OwnedProviderCandidate = make_valid_candidate(71u64, img_b, desc_b, 901u64, 1u8, 555u64);
+    let cand_a: |storage|::OwnedProviderCandidate = make_valid_candidate(71u64, img_a, descriptor_a, 901u64, 1u8, 444u64);
+    let cand_b: |storage|::OwnedProviderCandidate = make_valid_candidate(71u64, img_b, descriptor_b, 901u64, 1u8, 555u64);
 
-    let load_ev: |eng|::RunEvent = run_load_provider_once(
+    let load_ev: |engine|::RunEvent = run_load_provider_once(
         bufs,
-        @sem_buf[..blocks_end],
-        blocks_off,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
         blocks_end,
-        empty_off,
-        crash_off,
+        empty_offset,
+        crash_offset,
         true,
-        img_a_off,
+        img_a_offset,
         img_a.length,
-        desc_a_off,
-        desc_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
         cand_a,
         true,
         false,
         false
     );
-    expect_true(load_ev in |eng|::RunEvent::CompleteUnit);
-    expect_true(|st|::install_owned_provider_candidate(@mutable bufs.vm, cand_b));
+    expect_true(load_ev in |engine|::RunEvent::CompleteUnit);
+    expect_true(|storage|::install_owned_provider_candidate(@mutable bufs.vm, cand_b));
 
     // Borrow + extracted callable loan block replacement and retirement (BA1-04).
-    expect_true(|owned_prov|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    expect_true(|owned_prov|::begin_provider_borrow(@mutable bufs.vm, 1u64, true) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    let blocked_replace: |owned_prov|::ProviderReplaceOutcome = |owned_prov|::replace_owned_provider(@mutable bufs.vm, 1u64, 71u64, img_b, desc_b);
+    expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, true) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    let blocked_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
+        @mutable bufs.vm,
+        1u64,
+        71u64,
+        img_b,
+        descriptor_b
+    );
     expect_true(blocked_replace.status == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN && blocked_replace.new_era_pin == 0u64);
-    expect_true(|owned_prov|::retire_owned_provider(@mutable bufs.vm, 1u64) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 1u64) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
 
     // End loans: tampered replacement still refuses and leaves era 1 active.
-    expect_true(|owned_prov|::end_provider_borrow(@mutable bufs.vm, 1u64, true));
-    expect_true(|owned_prov|::end_provider_borrow(@mutable bufs.vm, 1u64, false));
-    let bad_replace: |owned_prov|::ProviderReplaceOutcome = |owned_prov|::replace_owned_provider(@mutable bufs.vm, 1u64, 71u64, img_b, desc_a);
+    expect_true(|owned_provider_boundary|::end_provider_borrow(@mutable bufs.vm, 1u64, true));
+    expect_true(|owned_provider_boundary|::end_provider_borrow(@mutable bufs.vm, 1u64, false));
+    let bad_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
+        @mutable bufs.vm,
+        1u64,
+        71u64,
+        img_b,
+        descriptor_a
+    );
     expect_true(bad_replace.status == |fixed_image|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED);
 
     // Valid quiescent replacement installs era 2 and retires era 1.
-    let ok_replace: |owned_prov|::ProviderReplaceOutcome = |owned_prov|::replace_owned_provider(@mutable bufs.vm, 1u64, 71u64, img_b, desc_b);
+    let ok_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
+        @mutable bufs.vm,
+        1u64,
+        71u64,
+        img_b,
+        descriptor_b
+    );
     expect_true(ok_replace.status == |fixed_image|::PROVIDER_CUSTODY_OK && ok_replace.new_era_pin == 2u64 && ok_replace.exported_machine_id == 555u64);
-    expect_true(|owned_prov|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
+    expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
 
     // Once-only retirement of era 2.
-    expect_true(|owned_prov|::retire_owned_provider(@mutable bufs.vm, 2u64) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    expect_true(|owned_prov|::retire_owned_provider(@mutable bufs.vm, 2u64) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
+    expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 2u64) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 2u64) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
 
     // Regression twin for `frame_get_scalar` / `frame_get_place` `max_id` fast-path.
-    mutable summary: |mi|::ModuleSummary = |mi|::ModuleSummary { .. };
+    mutable summary: |module_inspection|::ModuleSummary = |module_inspection|::ModuleSummary { .. };
     summary.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     summary.counts.machine_count = 1u64;
     summary.counts.boundary_machine_count = 1u64;
-    expect_true(|eng|::init(@sem_buf[..blocks_end], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-    expect_true(|st|::frame_set_scalar(@mutable bufs.vm, 7u64, |vals|::u64_val(123u64)));
-    expect_true(|st|::frame_set_scalar(@mutable bufs.vm, 25u64, |vals|::u64_val(456u64)));
-    expect_true(!|st|::frame_get_scalar(@bufs.vm, 26u64).found);
-    expect_true(!|st|::frame_get_scalar(@bufs.vm, 0u64).found);
-    let got7: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 7u64);
-    let got25: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 25u64);
+    expect_true(|engine|::init(@sem_buffer[..blocks_end], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |engine|::INIT_OK);
+    expect_true(|storage|::frame_set_scalar(@mutable bufs.vm, 7u64, |scalar_values|::u64_val(123u64)));
+    expect_true(|storage|::frame_set_scalar(@mutable bufs.vm, 25u64, |scalar_values|::u64_val(456u64)));
+    expect_true(!|storage|::frame_get_scalar(@bufs.vm, 26u64).found);
+    expect_true(!|storage|::frame_get_scalar(@bufs.vm, 0u64).found);
+    let got7: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(@bufs.vm, 7u64);
+    let got25: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(@bufs.vm, 25u64);
     expect_true(got7.found && got7.val.lo == 123u64 && got25.found && got25.val.lo == 456u64);
-    expect_true(bind_semantic_slice_place(@mutable bufs.vm, 15u64, img_a_off, img_a.length));
-    expect_true(!|st|::frame_get_place(@bufs.vm, 16u64).found);
-    expect_true(!|st|::frame_get_place(@bufs.vm, 0u64).found);
-    expect_true(|st|::frame_get_place(@bufs.vm, 15u64).found);
+    expect_true(bind_semantic_slice_place(@mutable bufs.vm, 15u64, img_a_offset, img_a.length));
+    expect_true(!|storage|::frame_get_place(@bufs.vm, 16u64).found);
+    expect_true(!|storage|::frame_get_place(@bufs.vm, 0u64).found);
+    expect_true(|storage|::frame_get_place(@bufs.vm, 15u64).found);
 }

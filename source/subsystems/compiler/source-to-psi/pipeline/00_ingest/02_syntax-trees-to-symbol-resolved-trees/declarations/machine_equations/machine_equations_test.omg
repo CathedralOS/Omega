@@ -1,5 +1,5 @@
-use argument_closure_and_scan.omg as acs;
-use argument_types_and_projections.omg as atp;
+use argument_closure_and_scan.omg;
+use argument_types_and_projections.omg;
 use machine_equations.omg as entrypoints;
 
 public trait MachineEquationsTests {
@@ -54,31 +54,31 @@ public machine test_argument_closure_lattice_and_fixed_array_lengths()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    let absent: u32 = |acs|::ME_ABSENT;
+    let absent: u32 = |argument_closure_and_scan|::ME_ABSENT;
     // Symbols:
     //   0: closed data u8
     //   1: const declaration LEN
     //   2: open TypeParameter T (TypeBinder)
     //   3: open TypeParameter N (ConstBinder)
-    let symbols: [|acs|::SymbolEntry; 4] = [
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_OTHER,
-            binder_closure: |acs|::CLOSURE_CLOSED,
+    let symbols: [|argument_closure_and_scan|::SymbolEntry; 4] = [
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_OTHER,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CLOSED,
             has_structural_equations: false
         },
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_CONST_DECL,
-            binder_closure: |acs|::CLOSURE_CLOSED,
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_CONST_DECL,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CLOSED,
             has_structural_equations: false
         },
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_TYPE_PARAM,
-            binder_closure: |acs|::CLOSURE_TYPE_BINDER,
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_TYPE_BINDER,
             has_structural_equations: false
         },
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_TYPE_PARAM,
-            binder_closure: |acs|::CLOSURE_CONST_BINDER,
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CONST_BINDER,
             has_structural_equations: false
         }
     ];
@@ -88,9 +88,9 @@ public machine test_argument_closure_lattice_and_fixed_array_lengths()
     //   2: Named(T) -> TypeBinder
     //   3: FixedArray([T; LEN]) -> TypeBinder
     //   4: FixedArray([T; N]) -> ConstBinder
-    let type_refs: [|acs|::ResolvedTypeRefNode; 5] = [
-        |acs|::ResolvedTypeRefNode {
-            kind: |acs|::TREF_NAMED,
+    let type_refs: [|argument_closure_and_scan|::ResolvedTypeRefNode; 5] = [
+        |argument_closure_and_scan|::ResolvedTypeRefNode {
+            kind: |argument_closure_and_scan|::TREF_NAMED,
             symbol: 0u32,
             child_ref: absent,
             length_kind: 0u32,
@@ -98,17 +98,17 @@ public machine test_argument_closure_lattice_and_fixed_array_lengths()
             arg_start: 0u32,
             arg_count: 0u32
         },
-        |acs|::ResolvedTypeRefNode {
-            kind: |acs|::TREF_FIXED_ARRAY,
+        |argument_closure_and_scan|::ResolvedTypeRefNode {
+            kind: |argument_closure_and_scan|::TREF_FIXED_ARRAY,
             symbol: absent,
             child_ref: 0u32,
-            length_kind: |acs|::LEN_CONST_PARAM,
+            length_kind: |argument_closure_and_scan|::LEN_CONST_PARAM,
             length_symbol: 1u32,
             arg_start: 0u32,
             arg_count: 0u32
         },
-        |acs|::ResolvedTypeRefNode {
-            kind: |acs|::TREF_NAMED,
+        |argument_closure_and_scan|::ResolvedTypeRefNode {
+            kind: |argument_closure_and_scan|::TREF_NAMED,
             symbol: 2u32,
             child_ref: absent,
             length_kind: 0u32,
@@ -116,135 +116,135 @@ public machine test_argument_closure_lattice_and_fixed_array_lengths()
             arg_start: 0u32,
             arg_count: 0u32
         },
-        |acs|::ResolvedTypeRefNode {
-            kind: |acs|::TREF_FIXED_ARRAY,
+        |argument_closure_and_scan|::ResolvedTypeRefNode {
+            kind: |argument_closure_and_scan|::TREF_FIXED_ARRAY,
             symbol: absent,
             child_ref: 2u32,
-            length_kind: |acs|::LEN_CONST_PARAM,
+            length_kind: |argument_closure_and_scan|::LEN_CONST_PARAM,
             length_symbol: 1u32,
             arg_start: 0u32,
             arg_count: 0u32
         },
-        |acs|::ResolvedTypeRefNode {
-            kind: |acs|::TREF_FIXED_ARRAY,
+        |argument_closure_and_scan|::ResolvedTypeRefNode {
+            kind: |argument_closure_and_scan|::TREF_FIXED_ARRAY,
             symbol: absent,
             child_ref: 2u32,
-            length_kind: |acs|::LEN_CONST_PARAM,
+            length_kind: |argument_closure_and_scan|::LEN_CONST_PARAM,
             length_symbol: 3u32,
             arg_start: 0u32,
             arg_count: 0u32
         }
     ];
-    let args: [|acs|::StaticArgNode; 3] = [
-        |acs|::StaticArgNode {
+    let arguments: [|argument_closure_and_scan|::StaticArgNode; 3] = [
+        |argument_closure_and_scan|::StaticArgNode {
             symbol: absent,
             type_ref: 1u32,
             child_arg_start: 0u32,
             child_arg_count: 0u32
         },
-        |acs|::StaticArgNode {
+        |argument_closure_and_scan|::StaticArgNode {
             symbol: absent,
             type_ref: 3u32,
             child_arg_start: 0u32,
             child_arg_count: 0u32
         },
-        |acs|::StaticArgNode {
+        |argument_closure_and_scan|::StaticArgNode {
             symbol: absent,
             type_ref: 4u32,
             child_arg_start: 0u32,
             child_arg_count: 0u32
         }
     ];
-    let arg_handles: [u32; 3] = [0u32, 1u32, 2u32];
-    let type_arg_handles: [u32; 1] = [absent];
-    mutable worklist: [|acs|::ClosureWorkItem; 16];
+    let argument_handles: [u32; 3] = [0u32, 1u32, 2u32];
+    let type_argument_handles: [u32; 1] = [absent];
+    mutable worklist: [|argument_closure_and_scan|::ClosureWorkItem; 16];
 
     assert_eq_u32(
-        |acs|::classify_selected_arguments(
+        |argument_closure_and_scan|::classify_selected_arguments(
             0u32,
             1u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CLOSURE_CLOSED
+        |argument_closure_and_scan|::CLOSURE_CLOSED
     );
     assert_eq_u32(
-        |acs|::classify_selected_arguments(
+        |argument_closure_and_scan|::classify_selected_arguments(
             1u32,
             1u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CLOSURE_TYPE_BINDER
+        |argument_closure_and_scan|::CLOSURE_TYPE_BINDER
     );
     assert_eq_u32(
-        |acs|::classify_selected_arguments(
+        |argument_closure_and_scan|::classify_selected_arguments(
             2u32,
             1u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CLOSURE_CONST_BINDER
+        |argument_closure_and_scan|::CLOSURE_CONST_BINDER
     );
 
     // Undersized worklist, exhausted step budget, and out-of-bounds arg spans must fail closed to CLOSURE_CONST_BINDER.
-    mutable tiny_worklist: [|acs|::ClosureWorkItem; 1];
+    mutable tiny_worklist: [|argument_closure_and_scan|::ClosureWorkItem; 1];
     assert_eq_u32(
-        |acs|::classify_selected_arguments(
+        |argument_closure_and_scan|::classify_selected_arguments(
             0u32,
             2u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable tiny_worklist[..],
             32u64
         ),
-        |acs|::CLOSURE_CONST_BINDER
+        |argument_closure_and_scan|::CLOSURE_CONST_BINDER
     );
     assert_eq_u32(
-        |acs|::classify_selected_arguments(
+        |argument_closure_and_scan|::classify_selected_arguments(
             0u32,
             1u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             0u64
         ),
-        |acs|::CLOSURE_CONST_BINDER
+        |argument_closure_and_scan|::CLOSURE_CONST_BINDER
     );
     assert_eq_u32(
-        |acs|::classify_selected_arguments(
+        |argument_closure_and_scan|::classify_selected_arguments(
             2u32,
             3u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CLOSURE_CONST_BINDER
+        |argument_closure_and_scan|::CLOSURE_CONST_BINDER
     );
 }
 
@@ -253,55 +253,55 @@ public machine test_decide_call_completion_routing()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    let absent: u32 = |acs|::ME_ABSENT;
+    let absent: u32 = |argument_closure_and_scan|::ME_ABSENT;
     // Symbols:
     //   0: closed type u32
     //   1: open TypeBinder T
     //   2: open ConstBinder N
     //   3: machine with unsolved structural equations
-    let symbols: [|acs|::SymbolEntry; 4] = [
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_OTHER,
-            binder_closure: |acs|::CLOSURE_CLOSED,
+    let symbols: [|argument_closure_and_scan|::SymbolEntry; 4] = [
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_OTHER,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CLOSED,
             has_structural_equations: false
         },
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_TYPE_PARAM,
-            binder_closure: |acs|::CLOSURE_TYPE_BINDER,
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_TYPE_BINDER,
             has_structural_equations: false
         },
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_TYPE_PARAM,
-            binder_closure: |acs|::CLOSURE_CONST_BINDER,
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_TYPE_PARAM,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CONST_BINDER,
             has_structural_equations: false
         },
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_MACHINE,
-            binder_closure: |acs|::CLOSURE_CLOSED,
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_MACHINE,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CLOSED,
             has_structural_equations: true
         }
     ];
-    let type_refs: [|acs|::ResolvedTypeRefNode; 1] = [|acs|::ResolvedTypeRefNode { kind: |acs|::TREF_UNIT, symbol: absent, child_ref: absent, length_kind: 0u32, length_symbol: absent, arg_start: 0u32, arg_count: 0u32 }];
-    let args: [|acs|::StaticArgNode; 4] = [
-        |acs|::StaticArgNode {
+    let type_refs: [|argument_closure_and_scan|::ResolvedTypeRefNode; 1] = [|argument_closure_and_scan|::ResolvedTypeRefNode { kind: |argument_closure_and_scan|::TREF_UNIT, symbol: absent, child_ref: absent, length_kind: 0u32, length_symbol: absent, arg_start: 0u32, arg_count: 0u32 }];
+    let arguments: [|argument_closure_and_scan|::StaticArgNode; 4] = [
+        |argument_closure_and_scan|::StaticArgNode {
             symbol: 0u32,
             type_ref: absent,
             child_arg_start: 0u32,
             child_arg_count: 0u32
         },
-        |acs|::StaticArgNode {
+        |argument_closure_and_scan|::StaticArgNode {
             symbol: 1u32,
             type_ref: absent,
             child_arg_start: 0u32,
             child_arg_count: 0u32
         },
-        |acs|::StaticArgNode {
+        |argument_closure_and_scan|::StaticArgNode {
             symbol: 2u32,
             type_ref: absent,
             child_arg_start: 0u32,
             child_arg_count: 0u32
         },
-        |acs|::StaticArgNode {
+        |argument_closure_and_scan|::StaticArgNode {
             symbol: 3u32,
             type_ref: absent,
             child_arg_start: 0u32,
@@ -309,109 +309,109 @@ public machine test_decide_call_completion_routing()
         }
     ];
     // Slices: [0] closed partial, [1, 0] complete TypeBinder, [2, 0] complete ConstBinder, [1] partial TypeBinder, [3] noncall machine arg
-    let arg_handles: [u32; 7] = [0u32, 1u32, 0u32, 2u32, 0u32, 1u32, 3u32];
-    let type_arg_handles: [u32; 1] = [absent];
-    let callee_params: [|acs|::MachineParamSpec; 2] = [
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_TYPE,
+    let argument_handles: [u32; 7] = [0u32, 1u32, 0u32, 2u32, 0u32, 1u32, 3u32];
+    let type_argument_handles: [u32; 1] = [absent];
+    let callee_parameters: [|argument_closure_and_scan|::MachineParamSpec; 2] = [
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_TYPE,
             mentioned_in_signature_or_eq: false
         },
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_CONST,
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_CONST,
             mentioned_in_signature_or_eq: false
         }
     ];
-    mutable worklist: [|acs|::ClosureWorkItem; 16];
+    mutable worklist: [|argument_closure_and_scan|::ClosureWorkItem; 16];
 
     // Closed partial tuple (1 of 2 args) -> COMPLETE
     assert_eq_u32(
-        |acs|::decide_call_completion(
+        |argument_closure_and_scan|::decide_call_completion(
             true,
             2u64,
-            @callee_params[..],
+            @callee_parameters[..],
             0u32,
             1u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CALL_DECISION_COMPLETE
+        |argument_closure_and_scan|::CALL_DECISION_COMPLETE
     );
     // Complete tuple with open TypeBinder (2 of 2 args) -> SKIP (stays for predicate checker)
     assert_eq_u32(
-        |acs|::decide_call_completion(
+        |argument_closure_and_scan|::decide_call_completion(
             true,
             2u64,
-            @callee_params[..],
+            @callee_parameters[..],
             1u32,
             2u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CALL_DECISION_SKIP
+        |argument_closure_and_scan|::CALL_DECISION_SKIP
     );
     // Complete tuple with open ConstBinder -> ERR_OPEN_BINDER
     assert_eq_u32(
-        |acs|::decide_call_completion(
+        |argument_closure_and_scan|::decide_call_completion(
             true,
             2u64,
-            @callee_params[..],
+            @callee_parameters[..],
             3u32,
             2u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CALL_DECISION_ERR_OPEN_BINDER
+        |argument_closure_and_scan|::CALL_DECISION_ERR_OPEN_BINDER
     );
     // Partial tuple with open TypeBinder -> ERR_OPEN_BINDER
     assert_eq_u32(
-        |acs|::decide_call_completion(
+        |argument_closure_and_scan|::decide_call_completion(
             true,
             2u64,
-            @callee_params[..],
+            @callee_parameters[..],
             5u32,
             1u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CALL_DECISION_ERR_OPEN_BINDER
+        |argument_closure_and_scan|::CALL_DECISION_ERR_OPEN_BINDER
     );
     // Non-requirement static arg selecting structural-equation machine -> ERR_NONCALL_ARG
     assert_eq_u32(
-        |acs|::decide_call_completion(
+        |argument_closure_and_scan|::decide_call_completion(
             true,
             2u64,
-            @callee_params[..],
+            @callee_parameters[..],
             6u32,
             1u32,
-            @arg_handles[..],
-            @args[..],
+            @argument_handles[..],
+            @arguments[..],
             @type_refs[..],
-            @type_arg_handles[..],
+            @type_argument_handles[..],
             @symbols[..],
             @mutable worklist[..],
             32u64
         ),
-        |acs|::CALL_DECISION_ERR_NONCALL_ARG
+        |argument_closure_and_scan|::CALL_DECISION_ERR_NONCALL_ARG
     );
 }
 
@@ -420,52 +420,67 @@ public machine test_plan_equation_positions()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    let direct_params: [|acs|::MachineParamSpec; 3] = [
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_TYPE,
+    let direct_parameters: [|argument_closure_and_scan|::MachineParamSpec; 3] = [
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_TYPE,
             mentioned_in_signature_or_eq: false
         },
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_CONST,
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_CONST,
             mentioned_in_signature_or_eq: false
         },
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_VALUE,
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_VALUE,
             mentioned_in_signature_or_eq: false
         }
     ];
     mutable positions: [u32; 4];
-    let direct: |acs|::PositionPlanResult = |acs|::plan_equation_positions(@direct_params[..], 2u64, 1u64, @mutable positions[..]);
-    assert_eq_u32(direct.status, |acs|::PLAN_OK);
+    let direct: |argument_closure_and_scan|::PositionPlanResult = |argument_closure_and_scan|::plan_equation_positions(
+        @direct_parameters[..],
+        2u64,
+        1u64,
+        @mutable positions[..]
+    );
+    assert_eq_u32(direct.status, |argument_closure_and_scan|::PLAN_OK);
     assert_eq_u64(direct.prefix_count, 1u64);
     assert_eq_u64(direct.equation_param_count, 3u64);
     assert_eq_bool(direct.all_positions_direct, true);
 
     // Mixed with explicit Machine param at index 0 (supplied in prefix_count=2)
-    let mixed_params: [|acs|::MachineParamSpec; 3] = [
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_MACHINE,
+    let mixed_parameters: [|argument_closure_and_scan|::MachineParamSpec; 3] = [
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_MACHINE,
             mentioned_in_signature_or_eq: false
         },
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_TYPE,
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_TYPE,
             mentioned_in_signature_or_eq: false
         },
-        |acs|::MachineParamSpec {
-            kind: |acs|::PARAM_KIND_CONST,
+        |argument_closure_and_scan|::MachineParamSpec {
+            kind: |argument_closure_and_scan|::PARAM_KIND_CONST,
             mentioned_in_signature_or_eq: false
         }
     ];
-    let mixed_ok: |acs|::PositionPlanResult = |acs|::plan_equation_positions(@mixed_params[..], 2u64, 0u64, @mutable positions[..]);
-    assert_eq_u32(mixed_ok.status, |acs|::PLAN_OK);
+    let mixed_ok: |argument_closure_and_scan|::PositionPlanResult = |argument_closure_and_scan|::plan_equation_positions(
+        @mixed_parameters[..],
+        2u64,
+        0u64,
+        @mutable positions[..]
+    );
+    assert_eq_u32(mixed_ok.status, |argument_closure_and_scan|::PLAN_OK);
     assert_eq_u64(mixed_ok.equation_param_count, 2u64);
     assert_eq_bool(mixed_ok.all_positions_direct, false);
     assert_eq_u32(positions[0u64], 1u32);
     assert_eq_u32(positions[1u64], 2u32);
 
     // Omitting the Machine param at index 0 (prefix_count = 0) rejects with PLAN_ERR_MISSING_NON_EQ_ARG
-    let missing_non_eq: |acs|::PositionPlanResult = |acs|::plan_equation_positions(@mixed_params[..], 0u64, 0u64, @mutable positions[..]);
-    assert_eq_u32(missing_non_eq.status, |acs|::PLAN_ERR_MISSING_NON_EQ_ARG);
+    let missing_non_eq: |argument_closure_and_scan|::PositionPlanResult = |argument_closure_and_scan|::plan_equation_positions(
+        @mixed_parameters[..],
+        0u64,
+        0u64,
+        @mutable positions[..]
+    );
+    assert_eq_u32(missing_non_eq.status, |argument_closure_and_scan|::PLAN_ERR_MISSING_NON_EQ_ARG);
     assert_eq_u32(missing_non_eq.offending_index, 0u32);
 }
 
@@ -474,23 +489,23 @@ public machine test_standalone_noncall_machine_selection()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    let symbols: [|acs|::SymbolEntry; 2] = [
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_MACHINE,
-            binder_closure: |acs|::CLOSURE_CLOSED,
+    let symbols: [|argument_closure_and_scan|::SymbolEntry; 2] = [
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_MACHINE,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CLOSED,
             has_structural_equations: false
         },
-        |acs|::SymbolEntry {
-            kind: |acs|::SYM_KIND_MACHINE,
-            binder_closure: |acs|::CLOSURE_CLOSED,
+        |argument_closure_and_scan|::SymbolEntry {
+            kind: |argument_closure_and_scan|::SYM_KIND_MACHINE,
+            binder_closure: |argument_closure_and_scan|::CLOSURE_CLOSED,
             has_structural_equations: true
         }
     ];
     let call_callees: [u64; 3] = [10u64, 42u64, 100u64];
 
-    assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(42u64, 1u32, @call_callees[..], @symbols[..]), false);
-    assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(55u64, 1u32, @call_callees[..], @symbols[..]), true);
-    assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(55u64, 0u32, @call_callees[..], @symbols[..]), false);
+    assert_eq_bool(|argument_closure_and_scan|::is_standalone_noncall_machine_selection(42u64, 1u32, @call_callees[..], @symbols[..]), false);
+    assert_eq_bool(|argument_closure_and_scan|::is_standalone_noncall_machine_selection(55u64, 1u32, @call_callees[..], @symbols[..]), true);
+    assert_eq_bool(|argument_closure_and_scan|::is_standalone_noncall_machine_selection(55u64, 0u32, @call_callees[..], @symbols[..]), false);
 }
 
 // 5. Iterative argument type closure accepts closed const-length arrays and generic args and rejects open binders.
@@ -498,10 +513,10 @@ public machine test_argument_type_closure_iterative()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    let nodes: [|atp|::ArgTypeNode; 5] = [
+    let nodes: [|argument_types_and_projections|::ArgTypeNode; 5] = [
         // 0: Named(u32) closed nominal data
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_NAMED,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_NAMED,
             is_open_binder: false,
             is_nominal_data: true,
             symbol_id: 10u32,
@@ -511,8 +526,8 @@ public machine test_argument_type_closure_iterative()
             extra_count: 0u32
         },
         // 1: Named(T) open binder
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_NAMED,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_NAMED,
             is_open_binder: true,
             is_nominal_data: false,
             symbol_id: 11u32,
@@ -522,19 +537,19 @@ public machine test_argument_type_closure_iterative()
             extra_count: 0u32
         },
         // 2: FixedArray([u32; CONST_N]) -> closed
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_FIXED_ARRAY,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_FIXED_ARRAY,
             is_open_binder: false,
             is_nominal_data: false,
             symbol_id: 0u32,
             child: 0u32,
-            array_len_kind: |atp|::ALEN_CONST_DECL,
+            array_len_kind: |argument_types_and_projections|::ALEN_CONST_DECL,
             extra_start: 0u32,
             extra_count: 0u32
         },
         // 3: Generic(Box<[u32; CONST_N]>) -> closed
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_GENERIC,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_GENERIC,
             is_open_binder: false,
             is_nominal_data: false,
             symbol_id: 20u32,
@@ -544,8 +559,8 @@ public machine test_argument_type_closure_iterative()
             extra_count: 1u32
         },
         // 4: Generic(Pair<u32, T>) -> open
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_GENERIC,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_GENERIC,
             is_open_binder: false,
             is_nominal_data: false,
             symbol_id: 21u32,
@@ -558,8 +573,8 @@ public machine test_argument_type_closure_iterative()
     let extras: [u32; 3] = [2u32, 0u32, 1u32];
     mutable worklist: [u32; 8];
 
-    assert_eq_bool(|atp|::is_type_closed_iterative(@nodes[..], @extras[..], 3u32, @mutable worklist[..]), true);
-    assert_eq_bool(|atp|::is_type_closed_iterative(@nodes[..], @extras[..], 4u32, @mutable worklist[..]), false);
+    assert_eq_bool(|argument_types_and_projections|::is_type_closed_iterative(@nodes[..], @extras[..], 3u32, @mutable worklist[..]), true);
+    assert_eq_bool(|argument_types_and_projections|::is_type_closed_iterative(@nodes[..], @extras[..], 4u32, @mutable worklist[..]), false);
 }
 
 // 6. Closed nominal owner peels Reference/Constrained wrappers and rejects constrained open-domain args.
@@ -567,10 +582,10 @@ public machine test_closed_nominal_owner_resolution()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    let nodes: [|atp|::ArgTypeNode; 4] = [
+    let nodes: [|argument_types_and_projections|::ArgTypeNode; 4] = [
         // 0: Named(Record) nominal data, sym 42
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_NAMED,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_NAMED,
             is_open_binder: false,
             is_nominal_data: true,
             symbol_id: 42u32,
@@ -580,8 +595,8 @@ public machine test_closed_nominal_owner_resolution()
             extra_count: 0u32
         },
         // 1: Named(T) open binder
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_NAMED,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_NAMED,
             is_open_binder: true,
             is_nominal_data: false,
             symbol_id: 99u32,
@@ -591,8 +606,8 @@ public machine test_closed_nominal_owner_resolution()
             extra_count: 0u32
         },
         // 2: Reference(@Record) -> closed nominal owner 42
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_REFERENCE,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_REFERENCE,
             is_open_binder: false,
             is_nominal_data: false,
             symbol_id: 0u32,
@@ -602,8 +617,8 @@ public machine test_closed_nominal_owner_resolution()
             extra_count: 0u32
         },
         // 3: Constrained(Record where Domain<T>) -> nominal leaf 42, but open domain arg -> rejected!
-        |atp|::ArgTypeNode {
-            kind: |atp|::ATYPE_CONSTRAINED,
+        |argument_types_and_projections|::ArgTypeNode {
+            kind: |argument_types_and_projections|::ATYPE_CONSTRAINED,
             is_open_binder: false,
             is_nominal_data: false,
             symbol_id: 0u32,
@@ -616,11 +631,21 @@ public machine test_closed_nominal_owner_resolution()
     let extras: [u32; 1] = [1u32];
     mutable worklist: [u32; 8];
 
-    let ok_owner: |atp|::NominalOwnerOutcome = |atp|::resolve_closed_nominal_owner(@nodes[..], @extras[..], 2u32, @mutable worklist[..]);
+    let ok_owner: |argument_types_and_projections|::NominalOwnerOutcome = |argument_types_and_projections|::resolve_closed_nominal_owner(
+        @nodes[..],
+        @extras[..],
+        2u32,
+        @mutable worklist[..]
+    );
     assert_eq_bool(ok_owner.found, true);
     assert_eq_u32(ok_owner.owner_symbol, 42u32);
 
-    let open_constrained: |atp|::NominalOwnerOutcome = |atp|::resolve_closed_nominal_owner(@nodes[..], @extras[..], 3u32, @mutable worklist[..]);
+    let open_constrained: |argument_types_and_projections|::NominalOwnerOutcome = |argument_types_and_projections|::resolve_closed_nominal_owner(
+        @nodes[..],
+        @extras[..],
+        3u32,
+        @mutable worklist[..]
+    );
     assert_eq_bool(open_constrained.found, false);
 }
 
@@ -629,11 +654,26 @@ public machine test_member_projection_routing()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    assert_eq_bool(|atp|::classify_member_projection_route(true, true, false, false) == |atp|::PROJ_ROUTE_DIRECT_MEMBER_SYMBOL, true);
-    assert_eq_bool(|atp|::classify_member_projection_route(false, true, true, true) == |atp|::PROJ_ROUTE_NONE, true);
-    assert_eq_bool(|atp|::classify_member_projection_route(false, false, false, true) == |atp|::PROJ_ROUTE_NONE, true);
-    assert_eq_bool(|atp|::classify_member_projection_route(false, false, true, false) == |atp|::PROJ_ROUTE_NAMED_FIELD, true);
-    assert_eq_bool(|atp|::classify_member_projection_route(false, false, true, true) == |atp|::PROJ_ROUTE_GENERIC_EQUATION_FIELD, true);
+    assert_eq_bool(
+        |argument_types_and_projections|::classify_member_projection_route(true, true, false, false) == |argument_types_and_projections|::PROJ_ROUTE_DIRECT_MEMBER_SYMBOL,
+        true
+    );
+    assert_eq_bool(
+        |argument_types_and_projections|::classify_member_projection_route(false, true, true, true) == |argument_types_and_projections|::PROJ_ROUTE_NONE,
+        true
+    );
+    assert_eq_bool(
+        |argument_types_and_projections|::classify_member_projection_route(false, false, false, true) == |argument_types_and_projections|::PROJ_ROUTE_NONE,
+        true
+    );
+    assert_eq_bool(
+        |argument_types_and_projections|::classify_member_projection_route(false, false, true, false) == |argument_types_and_projections|::PROJ_ROUTE_NAMED_FIELD,
+        true
+    );
+    assert_eq_bool(
+        |argument_types_and_projections|::classify_member_projection_route(false, false, true, true) == |argument_types_and_projections|::PROJ_ROUTE_GENERIC_EQUATION_FIELD,
+        true
+    );
 }
 
 // 8. Single-pass structural equation validation preserves recovery-over-kind diagnostic priority.
@@ -641,34 +681,43 @@ public machine test_single_pass_structural_equation_validation()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    let eqs_priority: [|acs|::StructuralEquationFlags; 2] = [
-        |acs|::StructuralEquationFlags {
+    let eqs_priority: [|argument_closure_and_scan|::StructuralEquationFlags; 2] = [
+        |argument_closure_and_scan|::StructuralEquationFlags {
             defines_structure: true,
             requires_argument_recovery: false,
             kind_is_valid: false
         },
-        |acs|::StructuralEquationFlags {
+        |argument_closure_and_scan|::StructuralEquationFlags {
             defines_structure: true,
             requires_argument_recovery: true,
             kind_is_valid: true
         }
     ];
-    assert_eq_bool(|acs|::validate_machine_structural_equations_single_pass(@eqs_priority[..], true) == |acs|::DECL_VALID_ERR_RECOVERY_DISALLOWED, true);
-    assert_eq_bool(|acs|::validate_machine_structural_equations_single_pass(@eqs_priority[..], false) == |acs|::DECL_VALID_ERR_INVALID_KIND, true);
+    assert_eq_bool(
+        |argument_closure_and_scan|::validate_machine_structural_equations_single_pass(@eqs_priority[..], true) == |argument_closure_and_scan|::DECL_VALID_ERR_RECOVERY_DISALLOWED,
+        true
+    );
+    assert_eq_bool(
+        |argument_closure_and_scan|::validate_machine_structural_equations_single_pass(@eqs_priority[..], false) == |argument_closure_and_scan|::DECL_VALID_ERR_INVALID_KIND,
+        true
+    );
 
-    let eqs_ok: [|acs|::StructuralEquationFlags; 2] = [
-        |acs|::StructuralEquationFlags {
+    let eqs_ok: [|argument_closure_and_scan|::StructuralEquationFlags; 2] = [
+        |argument_closure_and_scan|::StructuralEquationFlags {
             defines_structure: false,
             requires_argument_recovery: true,
             kind_is_valid: false
         },
-        |acs|::StructuralEquationFlags {
+        |argument_closure_and_scan|::StructuralEquationFlags {
             defines_structure: true,
             requires_argument_recovery: false,
             kind_is_valid: true
         }
     ];
-    assert_eq_bool(|acs|::validate_machine_structural_equations_single_pass(@eqs_ok[..], true) == |acs|::DECL_VALID_OK, true);
+    assert_eq_bool(
+        |argument_closure_and_scan|::validate_machine_structural_equations_single_pass(@eqs_ok[..], true) == |argument_closure_and_scan|::DECL_VALID_OK,
+        true
+    );
 }
 
 // 9. Constructor application gate handles direct integer width path and pre-allocation arity checks.
@@ -676,23 +725,50 @@ public machine test_constructor_application_arity_fast_paths()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    assert_eq_bool(|acs|::classify_constructor_application_gate(true, true, false, 1u64, 1u64) == |acs|::CTOR_ARITY_ERR_LIFETIMES, true);
-    assert_eq_bool(|acs|::classify_constructor_application_gate(false, true, false, 0u64, 1u64) == |acs|::CTOR_ARITY_OK_INTEGER_DIRECT, true);
-    assert_eq_bool(|acs|::classify_constructor_application_gate(false, true, false, 0u64, 2u64) == |acs|::CTOR_ARITY_ERR_MISMATCH, true);
-    assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, true, 2u64, 2u64) == |acs|::CTOR_ARITY_ERR_LIFETIMES, true);
-    assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, false, 2u64, 3u64) == |acs|::CTOR_ARITY_ERR_MISMATCH, true);
-    assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, false, 2u64, 2u64) == |acs|::CTOR_ARITY_OK_DATA_PARAMS, true);
+    assert_eq_bool(
+        |argument_closure_and_scan|::classify_constructor_application_gate(true, true, false, 1u64, 1u64) == |argument_closure_and_scan|::CTOR_ARITY_ERR_LIFETIMES,
+        true
+    );
+    assert_eq_bool(
+        |argument_closure_and_scan|::classify_constructor_application_gate(false, true, false, 0u64, 1u64) == |argument_closure_and_scan|::CTOR_ARITY_OK_INTEGER_DIRECT,
+        true
+    );
+    assert_eq_bool(
+        |argument_closure_and_scan|::classify_constructor_application_gate(false, true, false, 0u64, 2u64) == |argument_closure_and_scan|::CTOR_ARITY_ERR_MISMATCH,
+        true
+    );
+    assert_eq_bool(
+        |argument_closure_and_scan|::classify_constructor_application_gate(false, false, true, 2u64, 2u64) == |argument_closure_and_scan|::CTOR_ARITY_ERR_LIFETIMES,
+        true
+    );
+    assert_eq_bool(
+        |argument_closure_and_scan|::classify_constructor_application_gate(false, false, false, 2u64, 3u64) == |argument_closure_and_scan|::CTOR_ARITY_ERR_MISMATCH,
+        true
+    );
+    assert_eq_bool(
+        |argument_closure_and_scan|::classify_constructor_application_gate(false, false, false, 2u64, 2u64) == |argument_closure_and_scan|::CTOR_ARITY_OK_DATA_PARAMS,
+        true
+    );
 }
 
 public machine test_wired_all_machine_equations_entrypoints()
     satisfies MachineEquationsTests::run
     crashes? Trap
 {
-    assert_eq_u32(|entrypoints|::machine_equations_join_closure(|acs|::CLOSURE_CLOSED, |acs|::CLOSURE_TYPE_BINDER), |acs|::CLOSURE_TYPE_BINDER);
+    assert_eq_u32(
+        |entrypoints|::machine_equations_join_closure(|argument_closure_and_scan|::CLOSURE_CLOSED, |argument_closure_and_scan|::CLOSURE_TYPE_BINDER),
+        |argument_closure_and_scan|::CLOSURE_TYPE_BINDER
+    );
     assert_eq_bool(
-        |entrypoints|::machine_equations_classify_constructor_application_gate(false, false, false, 2u64, 2u64) == |acs|::CTOR_ARITY_OK_DATA_PARAMS,
+        |entrypoints|::machine_equations_classify_constructor_application_gate(false, false, false, 2u64, 2u64) == |argument_closure_and_scan|::CTOR_ARITY_OK_DATA_PARAMS,
         true
     );
-    assert_eq_bool(|entrypoints|::machine_equations_classify_member_projection_route(true, false, false, false) == |atp|::PROJ_ROUTE_DIRECT_MEMBER_SYMBOL, true);
-    assert_eq_bool(|entrypoints|::machine_equations_classify_member_projection_route(false, false, false, false) == |atp|::PROJ_ROUTE_NONE, true);
+    assert_eq_bool(
+        |entrypoints|::machine_equations_classify_member_projection_route(true, false, false, false) == |argument_types_and_projections|::PROJ_ROUTE_DIRECT_MEMBER_SYMBOL,
+        true
+    );
+    assert_eq_bool(
+        |entrypoints|::machine_equations_classify_member_projection_route(false, false, false, false) == |argument_types_and_projections|::PROJ_ROUTE_NONE,
+        true
+    );
 }

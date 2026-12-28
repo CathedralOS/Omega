@@ -2,7 +2,7 @@
 // selected successor only when the CFG marks that choice as dominating.
 use engine/check_workspace.omg as flow;
 use proofs/bounds/arithmetic/branch_bounds.omg as branches;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_search}/translation.omg as graph;
@@ -12,12 +12,12 @@ use {stage06_discharge_knowledge_index}/knowledge_index.omg as knowledge;
 use engine/proof_terms.omg as terms;
 
 public machine relation_kind(
-    relation: |ir|::ParameterRelation
+    relation: |lowered_program|::ParameterRelation
 ) -> u64 {
     transition relation {
-        |ir|::ParameterRelation::Equal -> |tables|::PROP_EQUAL,
-        |ir|::ParameterRelation::Less -> |tables|::PROP_LESS_THAN,
-        |ir|::ParameterRelation::LessOrEqual -> |tables|::PROP_LESS_OR_EQUAL
+        |lowered_program|::ParameterRelation::Equal -> |tables|::PROP_EQUAL,
+        |lowered_program|::ParameterRelation::Less -> |tables|::PROP_LESS_THAN,
+        |lowered_program|::ParameterRelation::LessOrEqual -> |tables|::PROP_LESS_OR_EQUAL
     }
 }
 
@@ -55,13 +55,13 @@ public data SourceRows [copy] {
 }
 
 public machine sources(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     machine_id: u32,
     guards: bool8
 ) -> SourceRows {
     let indexed: bool8 = match guards {
-        true -> |ir|::guard_index_ready(program),
-        false -> |ir|::comparison_index_ready(program)
+        true -> |lowered_program|::guard_index_ready(program),
+        false -> |lowered_program|::comparison_index_ready(program)
     };
     let limit: u64 = match guards {
         true -> program.guard_count,
@@ -69,32 +69,32 @@ public machine sources(
     };
     let first: u64 = match {
         !indexed -> limit,
-        guards -> |ir|::first_guard_for_machine(program, machine_id),
-        _ -> |ir|::first_comparison_for_owner(program, (machine_id as u64) -| 1u64)
+        guards -> |lowered_program|::first_guard_for_machine(program, machine_id),
+        _ -> |lowered_program|::first_comparison_for_owner(program, (machine_id as u64) -| 1u64)
     };
     SourceRows { indexed: indexed, guards: guards, first: first, limit: limit }
 }
 
 machine next_row(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     source: SourceRows,
     slot: u64
 ) -> u64 {
     transition {
         !source.indexed -> slot -| 1u64,
-        source.guards -> |ir|::next_guard_for_machine(program, slot),
-        _ -> |ir|::next_comparison_for_owner(program, slot)
+        source.guards -> |lowered_program|::next_guard_for_machine(program, slot),
+        _ -> |lowered_program|::next_comparison_for_owner(program, slot)
     }
 }
 
 public machine source_count(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     source: SourceRows
 ) -> u64 {
     count_rows(program, source, source.first, source.limit)
 
     machine count_rows(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         source: SourceRows,
         slot: u64,
         remaining: u64
@@ -112,7 +112,7 @@ public machine source_count(
 }
 
 public machine entry_relations(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     problem: @mutable |terms|::Problem,
     cells: @mutable [|graph|::Cell],
     rows: @mutable [|knowledge|::IndexedRow],
@@ -128,7 +128,7 @@ public machine entry_relations(
             problem.index.failed = true;
         },
         _ -> {
-            let pair: |ir|::ParameterComparison = |ir|::comparisons_at(program, slot - 1u64);
+            let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot - 1u64);
             match pair.owner == (problem.machine_id as u64) -| 1u64 && pair.carrier == problem.carrier {
                 false -> {},
                 true -> {
@@ -144,10 +144,10 @@ public machine entry_relations(
 }
 
 machine subject(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     problem: @mutable |terms|::Problem,
     cells: @mutable [|graph|::Cell],
-    value: |ir|::GuardSubject
+    value: |lowered_program|::GuardSubject
 ) -> |graph|::Endpoint {
     |terms|::parameter(program, problem, cells, value.local, value.field, 0u32, value.is_length)
 }
@@ -166,13 +166,13 @@ machine join(
 }
 
 machine guard_fact(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     problem: @mutable |terms|::Problem,
     cells: @mutable [|graph|::Cell],
-    predicate: |ir|::ScalarGuard
+    predicate: |lowered_program|::ScalarGuard
 ) -> u32 {
     let outcome: u32 = match predicate {
-        |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+        |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
             match upper_prefix == 0u32 {
                 false -> |graph|::INVALID,
                 true -> {
@@ -181,7 +181,7 @@ machine guard_fact(
                     comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, first, second)
                 }
             },
-        |ir|::ScalarGuard::LengthBound { value, collection, strict } -> {
+        |lowered_program|::ScalarGuard::LengthBound { value, collection, strict } -> {
             let first: |graph|::Endpoint = subject(program, problem, cells, value);
             let second: |graph|::Endpoint = |terms|::parameter(program, problem, cells, collection.local, collection.field, 0u32, true);
             comparison(
@@ -195,7 +195,7 @@ machine guard_fact(
                 second
             )
         },
-        |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
+        |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
             let left: |graph|::Endpoint = subject(program, problem, cells, first);
             let right: |graph|::Endpoint = subject(program, problem, cells, second);
             let low: |graph|::Endpoint = |terms|::literal(problem, cells, first_max);
@@ -204,20 +204,20 @@ machine guard_fact(
             let second_arm: u32 = comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, right, high);
             join(problem, cells, |tables|::PROP_DISJUNCTION, first_arm, second_arm)
         },
-        |ir|::ScalarGuard::Affine { .. } -> |graph|::INVALID,
-        |ir|::ScalarGuard::EmbeddedSum { .. } -> |graph|::INVALID,
-        |ir|::ScalarGuard::Window { .. } -> |graph|::INVALID,
-        |ir|::ScalarGuard::DifferenceBound { .. } -> |graph|::INVALID,
-        |ir|::ScalarGuard::NotEqual { .. } -> |graph|::INVALID,
-        |ir|::ScalarGuard::NoWrap { .. } -> |graph|::INVALID,
-        |ir|::ScalarGuard::LinearRelation { .. } -> |graph|::INVALID,
-        |ir|::ScalarGuard::SubConstUpper { .. } -> |graph|::INVALID
+        |lowered_program|::ScalarGuard::Affine { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::Window { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::DifferenceBound { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::NotEqual { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::NoWrap { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::LinearRelation { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::SubConstUpper { .. } -> |graph|::INVALID
     };
     outcome
 }
 
 public machine entry_guards(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     problem: @mutable |terms|::Problem,
     cells: @mutable [|graph|::Cell],
     rows: @mutable [|knowledge|::IndexedRow],
@@ -233,7 +233,7 @@ public machine entry_guards(
             problem.index.failed = true;
         },
         _ -> {
-            let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
+            let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
             match guard.machine_id == problem.machine_id && guard.carrier == problem.carrier {
                 false -> {},
                 true -> {
@@ -247,7 +247,7 @@ public machine entry_guards(
 }
 
 machine edge_atom(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
@@ -258,15 +258,15 @@ machine edge_atom(
     second: u32,
     positive: bool8
 ) -> u32 {
-    let equality: bool8 = (operation == |ir|::OP_EQ && positive) || (operation == |ir|::OP_NE && !positive);
-    let less: bool8 = operation == |ir|::OP_LT || operation == |ir|::OP_LE;
-    let greater: bool8 = operation == |ir|::OP_GT || operation == |ir|::OP_GE;
+    let equality: bool8 = (operation == |lowered_program|::OP_EQ && positive) || (operation == |lowered_program|::OP_NE && !positive);
+    let less: bool8 = operation == |lowered_program|::OP_LT || operation == |lowered_program|::OP_LE;
+    let greater: bool8 = operation == |lowered_program|::OP_GT || operation == |lowered_program|::OP_GE;
     let outcome: u32 = match !equality && !less && !greater {
         true -> |graph|::INVALID,
         false -> {
             let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, first, false, false, 0i64);
             let right: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, second, false, false, 0i64);
-            let strict: bool8 = (operation == |ir|::OP_LT || operation == |ir|::OP_GT) == positive;
+            let strict: bool8 = (operation == |lowered_program|::OP_LT || operation == |lowered_program|::OP_GT) == positive;
             let kind: u64 = match strict {
                 true -> |tables|::PROP_LESS_THAN,
                 false -> |tables|::PROP_LESS_OR_EQUAL
@@ -282,7 +282,7 @@ machine edge_atom(
 }
 
 machine edge_fact(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
@@ -291,14 +291,14 @@ machine edge_fact(
     branch: |branches|::Branch,
     positive: bool8
 ) -> u32 {
-    let outcome: u32 = match branch.op == |ir|::OP_LOG_AND || branch.op == |ir|::OP_LOG_OR {
+    let outcome: u32 = match branch.op == |lowered_program|::OP_LOG_AND || branch.op == |lowered_program|::OP_LOG_OR {
         false -> edge_atom(program, facts, verdict, workspace, problem, cells, branch.op, branch.left_value, branch.right_value, positive),
         true -> {
-            let first: |ir|::LoweredInst = |terms|::instruction(program, branch.left_value);
-            let second: |ir|::LoweredInst = |terms|::instruction(program, branch.right_value);
+            let first: |lowered_program|::LoweredInst = |terms|::instruction(program, branch.left_value);
+            let second: |lowered_program|::LoweredInst = |terms|::instruction(program, branch.right_value);
             let left: u32 = edge_atom(program, facts, verdict, workspace, problem, cells, first.op, first.arg_a, first.arg_b, positive);
             let right: u32 = edge_atom(program, facts, verdict, workspace, problem, cells, second.op, second.arg_a, second.arg_b, positive);
-            let kind: u64 = match (branch.op == |ir|::OP_LOG_AND) == positive {
+            let kind: u64 = match (branch.op == |lowered_program|::OP_LOG_AND) == positive {
                 true -> |tables|::PROP_CONJUNCTION,
                 false -> |tables|::PROP_DISJUNCTION
             };
@@ -309,7 +309,7 @@ machine edge_fact(
 }
 
 public machine dominating_edges(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,

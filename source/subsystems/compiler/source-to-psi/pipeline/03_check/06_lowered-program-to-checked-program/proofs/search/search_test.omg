@@ -1,8 +1,8 @@
 // Tests for Stage 06 proof-search fact indexing tables and rule reachability.
 
-use fact_tables.omg as ft;
-use reach.omg as rch;
-use search.omg as ep;
+use fact_tables.omg;
+use reach.omg;
+use search.omg;
 use splitting.omg as spl;
 use structural.omg as strct;
 use translation.omg as graph;
@@ -28,9 +28,9 @@ machine assert_true(
 
 machine mk_val_leaf(
     id: u64
-) -> |ft|::ScalarLeaf {
-    |ft|::ScalarLeaf {
-        kind: |ft|::LEAF_VALUE,
+) -> |fact_tables|::ScalarLeaf {
+    |fact_tables|::ScalarLeaf {
+        kind: |fact_tables|::LEAF_VALUE,
         is_integer: true,
         payload: id,
         extra: 0u64
@@ -39,9 +39,9 @@ machine mk_val_leaf(
 
 machine mk_lit_leaf(
     value: u64
-) -> |ft|::ScalarLeaf {
-    |ft|::ScalarLeaf {
-        kind: |ft|::LEAF_INT_LIT,
+) -> |fact_tables|::ScalarLeaf {
+    |fact_tables|::ScalarLeaf {
+        kind: |fact_tables|::LEAF_INT_LIT,
         is_integer: true,
         payload: value,
         extra: 0u64
@@ -50,9 +50,9 @@ machine mk_lit_leaf(
 
 machine mk_complex_leaf(
     tag: u64
-) -> |ft|::ScalarLeaf {
-    |ft|::ScalarLeaf {
-        kind: |ft|::LEAF_COMPLEX,
+) -> |fact_tables|::ScalarLeaf {
+    |fact_tables|::ScalarLeaf {
+        kind: |fact_tables|::LEAF_COMPLEX,
         is_integer: true,
         payload: tag,
         extra: 0u64
@@ -61,10 +61,10 @@ machine mk_complex_leaf(
 
 machine mk_cmp(
     kind: u64,
-    left: |ft|::ScalarLeaf,
-    right: |ft|::ScalarLeaf
-) -> |ft|::PropNode {
-    |ft|::PropNode {
+    left: |fact_tables|::ScalarLeaf,
+    right: |fact_tables|::ScalarLeaf
+) -> |fact_tables|::PropNode {
+    |fact_tables|::PropNode {
         kind: kind,
         left: left,
         right: right,
@@ -79,57 +79,57 @@ public machine test_implication_and_exact_fact_tables()
     satisfies SearchTests::run
     crashes? Trap
 {
-    let zero_leaf: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+    let zero_leaf: |fact_tables|::ScalarLeaf = mk_lit_leaf(0u64);
     // Nodes:
     //   0: Equal(v1, v2)
     //   1: LessThan(v1, 10)
     //   2: Implication(1 -> 0)
     //   3: Equal(complex(7), v2)  (not hash-eligible -> fallback bucket)
     //   4: Truth
-    let nodes: [|ft|::PropNode; 5] = [
-        mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(1u64), mk_val_leaf(2u64)),
-        mk_cmp(|ft|::PROP_LESS_THAN, mk_val_leaf(1u64), mk_lit_leaf(10u64)),
-        |ft|::PropNode {
-            kind: |ft|::PROP_IMPLICATION,
+    let nodes: [|fact_tables|::PropNode; 5] = [
+        mk_cmp(|fact_tables|::PROP_EQUAL, mk_val_leaf(1u64), mk_val_leaf(2u64)),
+        mk_cmp(|fact_tables|::PROP_LESS_THAN, mk_val_leaf(1u64), mk_lit_leaf(10u64)),
+        |fact_tables|::PropNode {
+            kind: |fact_tables|::PROP_IMPLICATION,
             left: zero_leaf,
             right: zero_leaf,
             premise_or_start: 1u64,
             conclusion_or_len: 0u64,
             complete_visit: true
         },
-        mk_cmp(|ft|::PROP_EQUAL, mk_complex_leaf(7u64), mk_val_leaf(2u64)),
-        mk_cmp(|ft|::PROP_TRUTH, zero_leaf, zero_leaf)
+        mk_cmp(|fact_tables|::PROP_EQUAL, mk_complex_leaf(7u64), mk_val_leaf(2u64)),
+        mk_cmp(|fact_tables|::PROP_TRUTH, zero_leaf, zero_leaf)
     ];
     let fact_nodes: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
 
-    mutable imp_table: [|ft|::KeyOrdinal; 4];
-    let imp_len: u64 = |ft|::build_implication_conclusions(@nodes[..], @fact_nodes[..], 4u64, @mutable imp_table[..]);
-    assert_true(imp_len == 1u64);
+    mutable imp_table: [|fact_tables|::KeyOrdinal; 4];
+    let imp_length: u64 = |fact_tables|::build_implication_conclusions(@nodes[..], @fact_nodes[..], 4u64, @mutable imp_table[..]);
+    assert_true(imp_length == 1u64);
 
     // Commutative match: query Equal(v2, v1) matches Implication concluding Equal(v1, v2)!
-    let swapped_eq: |ft|::PropNode = mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(2u64), mk_val_leaf(1u64));
-    let rng: |ft|::RangeU64 = |ft|::implication_candidates(@imp_table[..], imp_len, swapped_eq);
+    let swapped_eq: |fact_tables|::PropNode = mk_cmp(|fact_tables|::PROP_EQUAL, mk_val_leaf(2u64), mk_val_leaf(1u64));
+    let rng: |fact_tables|::RangeU64 = |fact_tables|::implication_candidates(@imp_table[..], imp_length, swapped_eq);
     assert_true(rng.start == 0u64);
     assert_true(rng.end == 1u64);
     assert_true(imp_table[0u64].ordinal == 1u64);
 
     // Non-matching conclusion returns empty range.
-    let unrelated: |ft|::PropNode = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(5u64));
-    let empty_rng: |ft|::RangeU64 = |ft|::implication_candidates(@imp_table[..], imp_len, unrelated);
+    let unrelated: |fact_tables|::PropNode = mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(5u64));
+    let empty_rng: |fact_tables|::RangeU64 = |fact_tables|::implication_candidates(@imp_table[..], imp_length, unrelated);
     assert_true(empty_rng.start == empty_rng.end);
 
     // ExactFacts finds hashed leaf facts, fallback non-leaf facts, and rejects absent goals.
-    mutable exact_table: [|ft|::KeyOrdinal; 4];
-    let exact_len: u64 = |ft|::build_exact_facts(@nodes[..], @fact_nodes[..], 4u64, @mutable exact_table[..]);
-    assert_true(exact_len == 4u64);
-    let f_lt: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], nodes[1u64]);
+    mutable exact_table: [|fact_tables|::KeyOrdinal; 4];
+    let exact_length: u64 = |fact_tables|::build_exact_facts(@nodes[..], @fact_nodes[..], 4u64, @mutable exact_table[..]);
+    assert_true(exact_length == 4u64);
+    let f_lt: u64 = |fact_tables|::exact_fact_find(@exact_table[..], exact_length, @nodes[..], @fact_nodes[..], nodes[1u64]);
     assert_true(f_lt == 0u64);
-    let f_complex: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], nodes[3u64]);
+    let f_complex: u64 = |fact_tables|::exact_fact_find(@exact_table[..], exact_length, @nodes[..], @fact_nodes[..], nodes[3u64]);
     assert_true(f_complex == 2u64);
-    let f_truth: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], nodes[4u64]);
+    let f_truth: u64 = |fact_tables|::exact_fact_find(@exact_table[..], exact_length, @nodes[..], @fact_nodes[..], nodes[4u64]);
     assert_true(f_truth == 3u64);
-    let f_miss: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], unrelated);
-    assert_true(f_miss == |ft|::INVALID_U64);
+    let f_miss: u64 = |fact_tables|::exact_fact_find(@exact_table[..], exact_length, @nodes[..], @fact_nodes[..], unrelated);
+    assert_true(f_miss == |fact_tables|::INVALID_U64);
 }
 
 // 2. Unanimous disjunction direct bounds + BoundFacts ordinal-preserving CSR merge cursor.
@@ -137,25 +137,25 @@ public machine test_unanimous_disjunction_and_bound_merge()
     satisfies SearchTests::run
     crashes? Trap
 {
-    let third_value: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+    let third_value: |fact_tables|::ScalarLeaf = mk_lit_leaf(0u64);
     // Arm 0 = Conjunction(v1 >= 0, v2 <= 5)  [v1 has lower, v2 has upper]
     // Arm 1 = Conjunction(v1 == 3, v2 >= 1)  [v1 has lower+upper, v2 has lower only]
     // Unanimous across both arms: v1 (both arms have lower!), NOT v2 (upper vs lower)!
-    let nodes: [|ft|::PropNode; 6] = [
-        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(1u64)),
-        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(2u64), mk_lit_leaf(5u64)),
-        mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(3u64)),
-        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(1u64), mk_val_leaf(2u64)),
-        |ft|::PropNode {
-            kind: |ft|::PROP_CONJUNCTION,
+    let nodes: [|fact_tables|::PropNode; 6] = [
+        mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(1u64)),
+        mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_val_leaf(2u64), mk_lit_leaf(5u64)),
+        mk_cmp(|fact_tables|::PROP_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(3u64)),
+        mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_lit_leaf(1u64), mk_val_leaf(2u64)),
+        |fact_tables|::PropNode {
+            kind: |fact_tables|::PROP_CONJUNCTION,
             left: third_value,
             right: third_value,
             premise_or_start: 0u64,
             conclusion_or_len: 2u64,
             complete_visit: true
         },
-        |ft|::PropNode {
-            kind: |ft|::PROP_CONJUNCTION,
+        |fact_tables|::PropNode {
+            kind: |fact_tables|::PROP_CONJUNCTION,
             left: third_value,
             right: third_value,
             premise_or_start: 2u64,
@@ -167,46 +167,94 @@ public machine test_unanimous_disjunction_and_bound_merge()
     let children: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
     mutable stack: [u64; 16];
     mutable cands: [u64; 8];
-    mutable cand_lower: [bool8; 8];
-    mutable cand_upper: [bool8; 8];
+    mutable candidate_lower: [bool8; 8];
+    mutable candidate_upper: [bool8; 8];
     mutable arm_lower: [bool8; 8];
     mutable arm_upper: [bool8; 8];
     mutable visited: [bool8; 8];
-    mutable out: [u64; 8];
-    let count: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+    mutable output_buffer: [u64; 8];
+    let count: u64 = |fact_tables|::unanimous_disjunction_bound_values_with_scratch(
         @nodes[..],
         @children[..],
         4u64,
         6u64,
         @mutable stack[..],
         @mutable cands[..],
-        @mutable cand_lower[..],
-        @mutable cand_upper[..],
+        @mutable candidate_lower[..],
+        @mutable candidate_upper[..],
         @mutable arm_lower[..],
         @mutable arm_upper[..],
         @mutable visited[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
     assert_true(count == 1u64);
-    assert_true(out[0u64] == 1u64);
+    assert_true(output_buffer[0u64] == 1u64);
 
     // BoundFacts ordinal merge: local for v1 = [1, 4, 7], fallback = [2, 4, 9] -> merged [1, 2, 4, 7, 9] (4 deduped!).
     let offsets: [u64; 3] = [0u64, 0u64, 3u64];
     let local_facts: [u64; 3] = [1u64, 4u64, 7u64];
     let fallback: [u64; 3] = [2u64, 4u64, 9u64];
-    let c0: |ft|::BoundFactCursor = |ft|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
-    let first_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, c0);
-    assert_true(first_value.present && first_value.fact_index == 1u64);
-    let second_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, first_value.cursor);
-    assert_true(second_value.present && second_value.fact_index == 2u64);
-    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, second_value.cursor);
-    assert_true(r2.present && r2.fact_index == 4u64);
-    let r3: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r2.cursor);
-    assert_true(r3.present && r3.fact_index == 7u64);
-    let r4: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r3.cursor);
-    assert_true(r4.present && r4.fact_index == 9u64);
-    let r5: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r4.cursor);
-    assert_true(!r5.present);
+    let bound_fact_cursor: |fact_tables|::BoundFactCursor = |fact_tables|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
+    let first_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @local_facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        2u64,
+        bound_fact_cursor
+    );
+    assert_true(first_next_bound_result.present && first_next_bound_result.fact_index == 1u64);
+    let second_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @local_facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        2u64,
+        first_next_bound_result.cursor
+    );
+    assert_true(second_next_bound_result.present && second_next_bound_result.fact_index == 2u64);
+    let third_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @local_facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        2u64,
+        second_next_bound_result.cursor
+    );
+    assert_true(third_next_bound_result.present && third_next_bound_result.fact_index == 4u64);
+    let fourth_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @local_facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        2u64,
+        third_next_bound_result.cursor
+    );
+    assert_true(fourth_next_bound_result.present && fourth_next_bound_result.fact_index == 7u64);
+    let fifth_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @local_facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        2u64,
+        fourth_next_bound_result.cursor
+    );
+    assert_true(fifth_next_bound_result.present && fifth_next_bound_result.fact_index == 9u64);
+    let sixth_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @local_facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        2u64,
+        fifth_next_bound_result.cursor
+    );
+    assert_true(!sixth_next_bound_result.present);
 }
 
 // 3. ProofSearchActivity continuation budget threshold transitions.
@@ -214,12 +262,12 @@ public machine test_search_activity_budgets()
     satisfies SearchTests::run
     crashes? Trap
 {
-    let first_arg: |ft|::ProofSearchActivity = |ft|::activity_with_mode(|ft|::MODE_FULL);
-    assert_true(|ft|::activity_index_expansion_terms(first_arg) == |ft|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS);
-    assert_true(|ft|::activity_has_constant_search_budget(first_arg));
+    let first_proof_search_activity: |fact_tables|::ProofSearchActivity = |fact_tables|::activity_with_mode(|fact_tables|::MODE_FULL);
+    assert_true(|fact_tables|::activity_index_expansion_terms(first_proof_search_activity) == |fact_tables|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS);
+    assert_true(|fact_tables|::activity_has_constant_search_budget(first_proof_search_activity));
 
-    let partial: |ft|::ProofSearchActivity = |ft|::ProofSearchActivity {
-        mode: |ft|::MODE_FULL,
+    let partial: |fact_tables|::ProofSearchActivity = |fact_tables|::ProofSearchActivity {
+        mode: |fact_tables|::MODE_FULL,
         has_index_limit: true,
         index_expansion_terms: 128u64,
         started: 5u64,
@@ -227,27 +275,27 @@ public machine test_search_activity_budgets()
         stack_depth: 0u64,
         on_fresh_stack: false
     };
-    assert_true(!|ft|::activity_has_constant_search_budget(partial));
-    let cont: |ft|::ProofSearchActivity = |ft|::activity_continuation(partial);
+    assert_true(!|fact_tables|::activity_has_constant_search_budget(partial));
+    let cont: |fact_tables|::ProofSearchActivity = |fact_tables|::activity_continuation(partial);
     assert_true(cont.started == 0u64);
     assert_true(cont.exhausted_steps == 1000u64);
-    assert_true(|ft|::activity_index_expansion_terms(cont) == 128u64);
+    assert_true(|fact_tables|::activity_index_expansion_terms(cont) == 128u64);
 
-    let spent: |ft|::ProofSearchActivity = |ft|::ProofSearchActivity {
-        mode: |ft|::MODE_FULL,
+    let spent: |fact_tables|::ProofSearchActivity = |fact_tables|::ProofSearchActivity {
+        mode: |fact_tables|::MODE_FULL,
         has_index_limit: true,
         index_expansion_terms: 128u64,
         started: 3u64,
-        exhausted_steps: |ft|::EXHAUSTED_SCOPE_ALLOWANCE,
+        exhausted_steps: |fact_tables|::EXHAUSTED_SCOPE_ALLOWANCE,
         stack_depth: 0u64,
         on_fresh_stack: false
     };
-    let fin: |ft|::FinishContinuationResult = |ft|::activity_finish_continuation(partial, spent);
-    assert_true(fin.crossed_threshold);
-    assert_true(|ft|::activity_has_constant_search_budget(fin.activity));
-    let merged: |ft|::ProofSearchActivity = |ft|::activity_merge(partial, spent);
+    let finish_continuation_result: |fact_tables|::FinishContinuationResult = |fact_tables|::activity_finish_continuation(partial, spent);
+    assert_true(finish_continuation_result.crossed_threshold);
+    assert_true(|fact_tables|::activity_has_constant_search_budget(finish_continuation_result.activity));
+    let merged: |fact_tables|::ProofSearchActivity = |fact_tables|::activity_merge(partial, spent);
     assert_true(merged.started == 8u64);
-    let indep: |ft|::ProofSearchActivity = |ft|::activity_independent_scope(fin.activity);
+    let indep: |fact_tables|::ProofSearchActivity = |fact_tables|::activity_independent_scope(finish_continuation_result.activity);
     assert_true(indep.exhausted_steps == 0u64);
 }
 
@@ -256,10 +304,10 @@ public machine test_reach_beyond_rules()
     satisfies SearchTests::run
     crashes? Trap
 {
-    assert_true(|rch|::is_contiguous_low_bit_mask(0u64));
-    assert_true(|rch|::is_contiguous_low_bit_mask(63u64));
-    assert_true(|rch|::is_contiguous_low_bit_mask(|rch|::INVALID_VAL));
-    assert_true(!|rch|::is_contiguous_low_bit_mask(10u64));
+    assert_true(|reach|::is_contiguous_low_bit_mask(0u64));
+    assert_true(|reach|::is_contiguous_low_bit_mask(63u64));
+    assert_true(|reach|::is_contiguous_low_bit_mask(|reach|::INVALID_VAL));
+    assert_true(!|reach|::is_contiguous_low_bit_mask(10u64));
 
     // Terms:
     //   0: Value(0) [scalar input x]
@@ -269,33 +317,33 @@ public machine test_reach_beyond_rules()
     //   4: WrapAdd(0, 1) [wrapping_within_carrier = true]
     //   5: Literal(8)
     //   6: ExactRem(0, 5) [x % 8]
-    let terms: [|rch|::TermDef; 7] = [
-        |rch|::TermDef {
-            op: |rch|::OP_VALUE,
+    let terms: [|reach|::TermDef; 7] = [
+        |reach|::TermDef {
+            op: |reach|::OP_VALUE,
             is_fixed_non_address: true,
             is_signed: false,
-            lhs_term: |rch|::INVALID_VAL,
-            rhs_term: |rch|::INVALID_VAL,
+            lhs_term: |reach|::INVALID_VAL,
+            rhs_term: |reach|::INVALID_VAL,
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_LITERAL,
+        |reach|::TermDef {
+            op: |reach|::OP_LITERAL,
             is_fixed_non_address: true,
             is_signed: false,
-            lhs_term: |rch|::INVALID_VAL,
-            rhs_term: |rch|::INVALID_VAL,
+            lhs_term: |reach|::INVALID_VAL,
+            rhs_term: |reach|::INVALID_VAL,
             value_or_lit: 63u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_BIT_AND,
+        |reach|::TermDef {
+            op: |reach|::OP_BIT_AND,
             is_fixed_non_address: true,
             is_signed: false,
             lhs_term: 0u64,
@@ -303,11 +351,11 @@ public machine test_reach_beyond_rules()
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_BIT_XOR,
+        |reach|::TermDef {
+            op: |reach|::OP_BIT_XOR,
             is_fixed_non_address: true,
             is_signed: false,
             lhs_term: 0u64,
@@ -315,11 +363,11 @@ public machine test_reach_beyond_rules()
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_WRAP_ADD,
+        |reach|::TermDef {
+            op: |reach|::OP_WRAP_ADD,
             is_fixed_non_address: true,
             is_signed: false,
             lhs_term: 0u64,
@@ -327,23 +375,23 @@ public machine test_reach_beyond_rules()
             value_or_lit: 0u64,
             wrapping_within_carrier: true,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_LITERAL,
+        |reach|::TermDef {
+            op: |reach|::OP_LITERAL,
             is_fixed_non_address: true,
             is_signed: false,
-            lhs_term: |rch|::INVALID_VAL,
-            rhs_term: |rch|::INVALID_VAL,
+            lhs_term: |reach|::INVALID_VAL,
+            rhs_term: |reach|::INVALID_VAL,
             value_or_lit: 8u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_EXACT_REM,
+        |reach|::TermDef {
+            op: |reach|::OP_EXACT_REM,
             is_fixed_non_address: true,
             is_signed: false,
             lhs_term: 0u64,
@@ -351,8 +399,8 @@ public machine test_reach_beyond_rules()
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: true,
-            rhs_lower_sign: |rch|::SIGN_GREATER,
-            rhs_upper_sign: |rch|::SIGN_GREATER
+            rhs_lower_sign: |reach|::SIGN_GREATER,
+            rhs_upper_sign: |reach|::SIGN_GREATER
         }
     ];
     // Values:
@@ -362,75 +410,75 @@ public machine test_reach_beyond_rules()
     //   3: v3 = x ^ 63    (landed literal -> NOT beyond rules!)
     //   4: v4 = x +% 63   (wrapping_within_carrier = true -> NOT beyond rules!)
     //   5: v5 = x % 8     (admitted by exact_unconstrained_remainder!)
-    let values: [|rch|::ValueReachInfo; 6] = [
-        |rch|::ValueReachInfo {
+    let values: [|reach|::ValueReachInfo; 6] = [
+        |reach|::ValueReachInfo {
             is_scalar_input: true,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_EQUAL,
+            lower_sign: |reach|::SIGN_EQUAL,
             has_upper_bound: true
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: true,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         }
     ];
-    let defs: [|rch|::ValueDefinition; 5] = [
-        |rch|::ValueDefinition { subject_value: 1u64, rhs_term: 2u64, from_axiom: true },
-        |rch|::ValueDefinition { subject_value: 2u64, rhs_term: 3u64, from_axiom: true },
-        |rch|::ValueDefinition { subject_value: 3u64, rhs_term: 3u64, from_axiom: true },
-        |rch|::ValueDefinition { subject_value: 4u64, rhs_term: 4u64, from_axiom: true },
-        |rch|::ValueDefinition { subject_value: 5u64, rhs_term: 6u64, from_axiom: true }
+    let definitions: [|reach|::ValueDefinition; 5] = [
+        |reach|::ValueDefinition { subject_value: 1u64, rhs_term: 2u64, from_axiom: true },
+        |reach|::ValueDefinition { subject_value: 2u64, rhs_term: 3u64, from_axiom: true },
+        |reach|::ValueDefinition { subject_value: 3u64, rhs_term: 3u64, from_axiom: true },
+        |reach|::ValueDefinition { subject_value: 4u64, rhs_term: 4u64, from_axiom: true },
+        |reach|::ValueDefinition { subject_value: 5u64, rhs_term: 6u64, from_axiom: true }
     ];
-    let mask_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 1u64, is_literal_bound_on_input: false, masked_uses: 1u64, mask_value: 63u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL, }];
-    let rem_uses: [|rch|::FactInputUse; 2] = [
-        |rch|::FactInputUse {
+    let mask_uses: [|reach|::FactInputUse; 1] = [|reach|::FactInputUse { input_value: 0u64, total_uses: 1u64, is_literal_bound_on_input: false, masked_uses: 1u64, mask_value: 63u64, rem_uses: 0u64, rem_rhs_term: |reach|::INVALID_VAL, }];
+    let rem_uses: [|reach|::FactInputUse; 2] = [
+        |reach|::FactInputUse {
             input_value: 0u64,
             total_uses: 1u64,
             is_literal_bound_on_input: true,
             masked_uses: 0u64,
             mask_value: 0u64,
             rem_uses: 0u64,
-            rem_rhs_term: |rch|::INVALID_VAL
+            rem_rhs_term: |reach|::INVALID_VAL
         },
-        |rch|::FactInputUse {
+        |reach|::FactInputUse {
             input_value: 0u64,
             total_uses: 1u64,
             is_literal_bound_on_input: false,
@@ -448,10 +496,10 @@ public machine test_reach_beyond_rules()
 
     // v1 = x & 63 with unconstrained x -> within rules (NOT beyond).
     let g1: [u64; 1] = [1u64];
-    assert_true(!|rch|::beyond_rules_with_scratch(
+    assert_true(!|reach|::beyond_rules_with_scratch(
         @g1[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         5u64,
         @terms[..],
         7u64,
@@ -467,10 +515,10 @@ public machine test_reach_beyond_rules()
 
     // v2 = x ^ 63 -> beyond rules!
     let g2: [u64; 1] = [2u64];
-    assert_true(|rch|::beyond_rules_with_scratch(
+    assert_true(|reach|::beyond_rules_with_scratch(
         @g2[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         5u64,
         @terms[..],
         7u64,
@@ -486,10 +534,10 @@ public machine test_reach_beyond_rules()
 
     // v3 = x ^ 63 but landed literal -> NOT beyond rules!
     let g3: [u64; 1] = [3u64];
-    assert_true(!|rch|::beyond_rules_with_scratch(
+    assert_true(!|reach|::beyond_rules_with_scratch(
         @g3[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         5u64,
         @terms[..],
         7u64,
@@ -505,10 +553,10 @@ public machine test_reach_beyond_rules()
 
     // v4 = x +% 63 with wrapping_within_carrier = true -> NOT beyond rules!
     let g4: [u64; 1] = [4u64];
-    assert_true(!|rch|::beyond_rules_with_scratch(
+    assert_true(!|reach|::beyond_rules_with_scratch(
         @g4[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         5u64,
         @terms[..],
         7u64,
@@ -524,10 +572,10 @@ public machine test_reach_beyond_rules()
 
     // v5 = x % 8 with unconstrained nonnegative x -> NOT beyond rules!
     let g5: [u64; 1] = [5u64];
-    assert_true(!|rch|::beyond_rules_with_scratch(
+    assert_true(!|reach|::beyond_rules_with_scratch(
         @g5[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         5u64,
         @terms[..],
         7u64,
@@ -546,31 +594,31 @@ public machine test_earliest_literal_landing_index()
     satisfies SearchTests::run
     crashes? Trap
 {
-    let axioms: [|rch|::AxiomLiteralEquation; 6] = [
-        |rch|::AxiomLiteralEquation { subject_id: 2u64, is_integer_literal: false },
-        |rch|::AxiomLiteralEquation { subject_id: 1u64, is_integer_literal: true },
-        |rch|::AxiomLiteralEquation { subject_id: 2u64, is_integer_literal: true },
-        |rch|::AxiomLiteralEquation { subject_id: 1u64, is_integer_literal: true },
-        |rch|::AxiomLiteralEquation { subject_id: 4u64, is_integer_literal: true },
-        |rch|::AxiomLiteralEquation { subject_id: 3u64, is_integer_literal: false }
+    let axioms: [|reach|::AxiomLiteralEquation; 6] = [
+        |reach|::AxiomLiteralEquation { subject_id: 2u64, is_integer_literal: false },
+        |reach|::AxiomLiteralEquation { subject_id: 1u64, is_integer_literal: true },
+        |reach|::AxiomLiteralEquation { subject_id: 2u64, is_integer_literal: true },
+        |reach|::AxiomLiteralEquation { subject_id: 1u64, is_integer_literal: true },
+        |reach|::AxiomLiteralEquation { subject_id: 4u64, is_integer_literal: true },
+        |reach|::AxiomLiteralEquation { subject_id: 3u64, is_integer_literal: false }
     ];
     mutable earliest: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    |rch|::build_earliest_literal_landings(@axioms[..], 6u64, @mutable earliest[..]);
+    |reach|::build_earliest_literal_landings(@axioms[..], 6u64, @mutable earliest[..]);
 
     // Subject 1 landed earliest at axiom 1 (later duplicate at 3 ignored).
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 0u64) == |rch|::INVALID_VAL);
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 1u64) == |rch|::INVALID_VAL);
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 2u64) == 1u64);
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 6u64) == 1u64);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 0u64) == |reach|::INVALID_VAL);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 1u64) == |reach|::INVALID_VAL);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 2u64) == 1u64);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 6u64) == 1u64);
     // Out-of-bounds before_axiom > axiom_count returns INVALID_VAL.
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 7u64) == |rch|::INVALID_VAL);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 1u64, 7u64) == |reach|::INVALID_VAL);
     // Subject 2 had non-literal at 0, literal landing at 2.
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 2u64, 2u64) == |rch|::INVALID_VAL);
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 2u64, 3u64) == 2u64);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 2u64, 2u64) == |reach|::INVALID_VAL);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 2u64, 3u64) == 2u64);
     // Subject 3 has only non-literal equations -> INVALID_VAL.
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 3u64, 6u64) == |rch|::INVALID_VAL);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 3u64, 6u64) == |reach|::INVALID_VAL);
     // Subject 4 landed at 4.
-    assert_true(|rch|::lookup_literal_landing(@earliest[..], 6u64, 4u64, 5u64) == 4u64);
+    assert_true(|reach|::lookup_literal_landing(@earliest[..], 6u64, 4u64, 5u64) == 4u64);
 }
 
 public machine test_build_bound_facts_csr_and_merge()
@@ -579,59 +627,115 @@ public machine test_build_bound_facts_csr_and_merge()
 {
     // 3 values (0, 1, 2); pairs in ascending fact order:
     //   v0 -> [0, 5], v1 -> [1, 4, 7], v2 -> [] (empty)
-    let pairs: [|ft|::ValueFactPair; 5] = [
-        |ft|::ValueFactPair { value_id: 0u64, fact_index: 0u64 },
-        |ft|::ValueFactPair { value_id: 1u64, fact_index: 1u64 },
-        |ft|::ValueFactPair { value_id: 1u64, fact_index: 4u64 },
-        |ft|::ValueFactPair { value_id: 0u64, fact_index: 5u64 },
-        |ft|::ValueFactPair { value_id: 1u64, fact_index: 7u64 }
+    let pairs: [|fact_tables|::ValueFactPair; 5] = [
+        |fact_tables|::ValueFactPair { value_id: 0u64, fact_index: 0u64 },
+        |fact_tables|::ValueFactPair { value_id: 1u64, fact_index: 1u64 },
+        |fact_tables|::ValueFactPair { value_id: 1u64, fact_index: 4u64 },
+        |fact_tables|::ValueFactPair { value_id: 0u64, fact_index: 5u64 },
+        |fact_tables|::ValueFactPair { value_id: 1u64, fact_index: 7u64 }
     ];
     mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
     mutable facts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let written: u64 = |ep|::search_build_bound_facts_csr(3u64, 5u64, @pairs[..], @mutable offsets[..], @mutable cursors[..], @mutable facts[..]);
+    let written: u64 = |search|::search_build_bound_facts_csr(3u64, 5u64, @pairs[..], @mutable offsets[..], @mutable cursors[..], @mutable facts[..]);
     assert_true(written == 5u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 2u64 && offsets[2u64] == 5u64 && offsets[3u64] == 5u64);
 
     // Merge v1's CSR slice [1, 4, 7] with fallback [2, 4, 9] -> [1, 2, 4, 7, 9].
     let fallback: [u64; 3] = [2u64, 4u64, 9u64];
-    let c0: |ft|::BoundFactCursor = |ft|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
-    let first_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, c0);
-    assert_true(first_value.present && first_value.fact_index == 1u64);
-    let second_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, first_value.cursor);
-    assert_true(second_value.present && second_value.fact_index == 2u64);
-    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, second_value.cursor);
-    assert_true(r2.present && r2.fact_index == 4u64);
-    let r3: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r2.cursor);
-    assert_true(r3.present && r3.fact_index == 7u64);
-    let r4: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r3.cursor);
-    assert_true(r4.present && r4.fact_index == 9u64);
-    let r5: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r4.cursor);
-    assert_true(!r5.present);
+    let bound_fact_cursor: |fact_tables|::BoundFactCursor = |fact_tables|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
+    let first_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        3u64,
+        bound_fact_cursor
+    );
+    assert_true(first_next_bound_result.present && first_next_bound_result.fact_index == 1u64);
+    let second_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        3u64,
+        first_next_bound_result.cursor
+    );
+    assert_true(second_next_bound_result.present && second_next_bound_result.fact_index == 2u64);
+    let third_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        3u64,
+        second_next_bound_result.cursor
+    );
+    assert_true(third_next_bound_result.present && third_next_bound_result.fact_index == 4u64);
+    let fourth_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        3u64,
+        third_next_bound_result.cursor
+    );
+    assert_true(fourth_next_bound_result.present && fourth_next_bound_result.fact_index == 7u64);
+    let fifth_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        3u64,
+        fourth_next_bound_result.cursor
+    );
+    assert_true(fifth_next_bound_result.present && fifth_next_bound_result.fact_index == 9u64);
+    let sixth_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @facts[..],
+        @fallback[..],
+        3u64,
+        1u64,
+        3u64,
+        fifth_next_bound_result.cursor
+    );
+    assert_true(!sixth_next_bound_result.present);
 
     // Empty v2 yields only fallback [2, 4, 9].
-    let e0: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 2u64, 3u64, c0);
-    assert_true(e0.present && e0.fact_index == 2u64);
+    let seventh_next_bound_result: |fact_tables|::NextBoundResult = |fact_tables|::bound_facts_next(
+        @offsets[..],
+        @facts[..],
+        @fallback[..],
+        3u64,
+        2u64,
+        3u64,
+        bound_fact_cursor
+    );
+    assert_true(seventh_next_bound_result.present && seventh_next_bound_result.fact_index == 2u64);
 }
 
 public machine test_build_and_lookup_overflow_value_facts_csr()
     satisfies SearchTests::run
     crashes? Trap
 {
-    mutable overflow_pairs: [|ft|::ValueFactPair; 6] = [
-        |ft|::ValueFactPair { value_id: 50u64, fact_index: 8u64 },
-        |ft|::ValueFactPair { value_id: 20u64, fact_index: 6u64 },
-        |ft|::ValueFactPair { value_id: 20u64, fact_index: 2u64 },
-        |ft|::ValueFactPair { value_id: 50u64, fact_index: 3u64 },
-        |ft|::ValueFactPair { value_id: 20u64, fact_index: 2u64 },
-        |ft|::ValueFactPair { value_id: 50u64, fact_index: 8u64 }
+    mutable overflow_pairs: [|fact_tables|::ValueFactPair; 6] = [
+        |fact_tables|::ValueFactPair { value_id: 50u64, fact_index: 8u64 },
+        |fact_tables|::ValueFactPair { value_id: 20u64, fact_index: 6u64 },
+        |fact_tables|::ValueFactPair { value_id: 20u64, fact_index: 2u64 },
+        |fact_tables|::ValueFactPair { value_id: 50u64, fact_index: 3u64 },
+        |fact_tables|::ValueFactPair { value_id: 20u64, fact_index: 2u64 },
+        |fact_tables|::ValueFactPair { value_id: 50u64, fact_index: 8u64 }
     ];
     mutable overflow_keys: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable overflow_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable overflow_facts: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let summary: |ft|::OverflowCsrSummary = |ep|::search_build_overflow_value_facts_csr(
+    let summary: |fact_tables|::OverflowCsrSummary = |search|::search_build_overflow_value_facts_csr(
         @mutable overflow_pairs[..],
         6u64,
         @mutable overflow_keys[..],
@@ -641,15 +745,25 @@ public machine test_build_and_lookup_overflow_value_facts_csr()
     assert_true(summary.key_count == 2u64 && summary.fact_count == 4u64);
     assert_true(overflow_keys[0u64] == 20u64 && overflow_keys[1u64] == 50u64);
 
-    let r20: |ft|::RangeU64 = |ft|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 20u64);
-    assert_true(r20.start == 0u64 && r20.end == 2u64);
+    let first_range_u64: |fact_tables|::RangeU64 = |fact_tables|::lookup_overflow_value_facts_range(
+        @overflow_keys[..],
+        @overflow_offsets[..],
+        summary.key_count,
+        20u64
+    );
+    assert_true(first_range_u64.start == 0u64 && first_range_u64.end == 2u64);
     assert_true(overflow_facts[0u64] == 2u64 && overflow_facts[1u64] == 6u64);
 
-    let r50: |ft|::RangeU64 = |ft|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 50u64);
-    assert_true(r50.start == 2u64 && r50.end == 4u64);
+    let second_range_u64: |fact_tables|::RangeU64 = |fact_tables|::lookup_overflow_value_facts_range(
+        @overflow_keys[..],
+        @overflow_offsets[..],
+        summary.key_count,
+        50u64
+    );
+    assert_true(second_range_u64.start == 2u64 && second_range_u64.end == 4u64);
     assert_true(overflow_facts[2u64] == 3u64 && overflow_facts[3u64] == 8u64);
 
-    let r_miss: |ft|::RangeU64 = |ft|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 35u64);
+    let r_miss: |fact_tables|::RangeU64 = |fact_tables|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 35u64);
     assert_true(r_miss.start == r_miss.end);
 }
 
@@ -657,7 +771,7 @@ public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
     satisfies SearchTests::run
     crashes? Trap
 {
-    let zero_leaf: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+    let zero_leaf: |fact_tables|::ScalarLeaf = mk_lit_leaf(0u64);
     // Nodes:
     //   0: v1 <= 5     (upper on v1)
     //   1: v2 == 5     (lower+upper on v2)
@@ -668,31 +782,31 @@ public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
     //   6: Conjunction(0, 1, 2)
     //   7: Conjunction(3, 4, 5)
     //   8: Disjunction(6, 7)
-    let nodes: [|ft|::PropNode; 9] = [
-        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(5u64)),
-        mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(2u64), mk_lit_leaf(5u64)),
-        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(3u64)),
-        mk_cmp(|ft|::PROP_LESS_THAN, mk_val_leaf(1u64), mk_lit_leaf(10u64)),
-        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(2u64)),
-        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(3u64), mk_lit_leaf(10u64)),
-        |ft|::PropNode {
-            kind: |ft|::PROP_CONJUNCTION,
+    let nodes: [|fact_tables|::PropNode; 9] = [
+        mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(5u64)),
+        mk_cmp(|fact_tables|::PROP_EQUAL, mk_val_leaf(2u64), mk_lit_leaf(5u64)),
+        mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(3u64)),
+        mk_cmp(|fact_tables|::PROP_LESS_THAN, mk_val_leaf(1u64), mk_lit_leaf(10u64)),
+        mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(2u64)),
+        mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_val_leaf(3u64), mk_lit_leaf(10u64)),
+        |fact_tables|::PropNode {
+            kind: |fact_tables|::PROP_CONJUNCTION,
             left: zero_leaf,
             right: zero_leaf,
             premise_or_start: 0u64,
             conclusion_or_len: 3u64,
             complete_visit: true
         },
-        |ft|::PropNode {
-            kind: |ft|::PROP_CONJUNCTION,
+        |fact_tables|::PropNode {
+            kind: |fact_tables|::PROP_CONJUNCTION,
             left: zero_leaf,
             right: zero_leaf,
             premise_or_start: 3u64,
             conclusion_or_len: 3u64,
             complete_visit: true
         },
-        |ft|::PropNode {
-            kind: |ft|::PROP_DISJUNCTION,
+        |fact_tables|::PropNode {
+            kind: |fact_tables|::PROP_DISJUNCTION,
             left: zero_leaf,
             right: zero_leaf,
             premise_or_start: 6u64,
@@ -703,33 +817,33 @@ public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
     let children: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
     mutable stack: [u64; 16];
     mutable cands: [u64; 8];
-    mutable cand_lower: [bool8; 8];
-    mutable cand_upper: [bool8; 8];
+    mutable candidate_lower: [bool8; 8];
+    mutable candidate_upper: [bool8; 8];
     mutable arm_lower: [bool8; 8];
     mutable arm_upper: [bool8; 8];
     mutable visited: [bool8; 16];
-    mutable out: [u64; 8];
-    let unanimous_count: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+    mutable output_buffer: [u64; 8];
+    let unanimous_count: u64 = |fact_tables|::unanimous_disjunction_bound_values_with_scratch(
         @nodes[..],
         @children[..],
         6u64,
         8u64,
         @mutable stack[..],
         @mutable cands[..],
-        @mutable cand_lower[..],
-        @mutable cand_upper[..],
+        @mutable candidate_lower[..],
+        @mutable candidate_upper[..],
         @mutable arm_lower[..],
         @mutable arm_upper[..],
         @mutable visited[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
     assert_true(unanimous_count == 2u64);
-    assert_true(out[0u64] == 2u64 && out[1u64] == 1u64);
+    assert_true(output_buffer[0u64] == 2u64 && output_buffer[1u64] == 1u64);
 
     // Collect all disjunction fact ordinals across mixed facts.
     let fact_nodes: [u64; 4] = [0u64, 8u64, 3u64, 8u64];
     mutable disjunctions: [u64; 4];
-    let disj_count: u64 = |ft|::collect_all_disjunction_facts(@nodes[..], @fact_nodes[..], 4u64, @mutable disjunctions[..]);
+    let disj_count: u64 = |fact_tables|::collect_all_disjunction_facts(@nodes[..], @fact_nodes[..], 4u64, @mutable disjunctions[..]);
     assert_true(disj_count == 2u64);
     assert_true(disjunctions[0u64] == 1u64 && disjunctions[1u64] == 3u64);
 }
@@ -742,33 +856,33 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
     //   0: Value(0)
     //   1: Value(1) [unreached]
     //   2: ExactAdd(0, 1)
-    let terms: [|rch|::TermDef; 3] = [
-        |rch|::TermDef {
-            op: |rch|::OP_VALUE,
+    let terms: [|reach|::TermDef; 3] = [
+        |reach|::TermDef {
+            op: |reach|::OP_VALUE,
             is_fixed_non_address: true,
             is_signed: false,
-            lhs_term: |rch|::INVALID_VAL,
-            rhs_term: |rch|::INVALID_VAL,
+            lhs_term: |reach|::INVALID_VAL,
+            rhs_term: |reach|::INVALID_VAL,
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_VALUE,
+        |reach|::TermDef {
+            op: |reach|::OP_VALUE,
             is_fixed_non_address: true,
             is_signed: false,
-            lhs_term: |rch|::INVALID_VAL,
-            rhs_term: |rch|::INVALID_VAL,
+            lhs_term: |reach|::INVALID_VAL,
+            rhs_term: |reach|::INVALID_VAL,
             value_or_lit: 1u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
-            op: |rch|::OP_EXACT_ADD,
+        |reach|::TermDef {
+            op: |reach|::OP_EXACT_ADD,
             is_fixed_non_address: true,
             is_signed: false,
             lhs_term: 0u64,
@@ -776,38 +890,38 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         }
     ];
-    let values: [|rch|::ValueReachInfo; 3] = [
-        |rch|::ValueReachInfo {
+    let values: [|reach|::ValueReachInfo; 3] = [
+        |reach|::ValueReachInfo {
             is_scalar_input: true,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_EQUAL,
+            lower_sign: |reach|::SIGN_EQUAL,
             has_upper_bound: true
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: false,
             is_unreached: true,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         }
     ];
-    let defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
-    let empty_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL }];
+    let definitions: [|reach|::ValueDefinition; 1] = [|reach|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
+    let empty_uses: [|reach|::FactInputUse; 1] = [|reach|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |reach|::INVALID_VAL }];
     mutable within_ok: [bool8; 3];
     mutable seen: [bool8; 3];
     mutable tstack_ok: [u64; 8];
@@ -816,10 +930,10 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
 
     // 1. Out-of-bounds goal value ID must fail closed (true).
     let oob_goal: [u64; 1] = [99u64];
-    assert_true(|rch|::beyond_rules_with_scratch(
+    assert_true(|reach|::beyond_rules_with_scratch(
         @oob_goal[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         1u64,
         @terms[..],
         3u64,
@@ -834,12 +948,12 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
     ));
 
     // 2. Out-of-bounds definition rhs_term (>= term_count) must fail closed (true).
-    let oob_defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
+    let out_of_bounds_definitions: [|reach|::ValueDefinition; 1] = [|reach|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
     let goal_v2: [u64; 1] = [2u64];
-    assert_true(|rch|::beyond_rules_with_scratch(
+    assert_true(|reach|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
-        @oob_defs[..],
+        @out_of_bounds_definitions[..],
         1u64,
         @terms[..],
         2u64,
@@ -855,10 +969,10 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
 
     // 3. Truncated tstack (capacity 1) cannot push both operands of ExactAdd -> must fail closed (true).
     mutable tiny_tstack: [u64; 1];
-    assert_true(|rch|::beyond_rules_with_scratch(
+    assert_true(|reach|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         1u64,
         @terms[..],
         3u64,
@@ -874,10 +988,10 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
 
     // 4. Truncated pending buffer (capacity 1) cannot push both OP_VALUE leaves -> must fail closed (true).
     mutable tiny_pending: [u64; 1];
-    assert_true(|rch|::beyond_rules_with_scratch(
+    assert_true(|reach|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         1u64,
         @terms[..],
         3u64,
@@ -892,38 +1006,38 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
     ));
 
     // 5. Unknown operation code (> OP_SAT_REM) must classify as unbounded and beyond_rules (true).
-    assert_true(|rch|::unbounded_operation(99u64));
-    let unknown_terms: [|rch|::TermDef; 2] = [
-        |rch|::TermDef {
-            op: |rch|::OP_VALUE,
+    assert_true(|reach|::unbounded_operation(99u64));
+    let unknown_terms: [|reach|::TermDef; 2] = [
+        |reach|::TermDef {
+            op: |reach|::OP_VALUE,
             is_fixed_non_address: true,
             is_signed: false,
-            lhs_term: |rch|::INVALID_VAL,
-            rhs_term: |rch|::INVALID_VAL,
+            lhs_term: |reach|::INVALID_VAL,
+            rhs_term: |reach|::INVALID_VAL,
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         },
-        |rch|::TermDef {
+        |reach|::TermDef {
             op: 99u64,
             is_fixed_non_address: true,
             is_signed: false,
             lhs_term: 0u64,
-            rhs_term: |rch|::INVALID_VAL,
+            rhs_term: |reach|::INVALID_VAL,
             value_or_lit: 0u64,
             wrapping_within_carrier: false,
             rhs_is_fixed: false,
-            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+            rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+            rhs_upper_sign: |reach|::SIGN_UNKNOWN
         }
     ];
-    let unknown_defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 1u64, from_axiom: false }];
-    assert_true(|rch|::beyond_rules_with_scratch(
+    let unknown_definitions: [|reach|::ValueDefinition; 1] = [|reach|::ValueDefinition { subject_value: 2u64, rhs_term: 1u64, from_axiom: false }];
+    assert_true(|reach|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
-        @unknown_defs[..],
+        @unknown_definitions[..],
         1u64,
         @unknown_terms[..],
         2u64,
@@ -942,13 +1056,13 @@ public machine test_wired_search_entrypoints()
     satisfies SearchTests::run
     crashes? Trap
 {
-    assert_true(|ep|::search_mix_u64(1u64, 2u64) != |ep|::search_mix_u64(1u64, 3u64));
-    assert_true(|ep|::search_is_contiguous_low_bit_mask(7u64));
-    assert_true(!|ep|::search_is_contiguous_low_bit_mask(5u64));
+    assert_true(|search|::search_mix_u64(1u64, 2u64) != |search|::search_mix_u64(1u64, 3u64));
+    assert_true(|search|::search_is_contiguous_low_bit_mask(7u64));
+    assert_true(!|search|::search_is_contiguous_low_bit_mask(5u64));
 }
 
 machine fill_deep_conj_chain(
-    nodes: @mutable [|ft|::PropNode],
+    nodes: @mutable [|fact_tables|::PropNode],
     children: @mutable [u64],
     index: u64
 )
@@ -958,10 +1072,10 @@ machine fill_deep_conj_chain(
     match index == 139u64 {
         true -> {},
         false -> {
-            let third_value: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+            let third_value: |fact_tables|::ScalarLeaf = mk_lit_leaf(0u64);
             children[index] = index + 1u64;
-            nodes[index] = |ft|::PropNode {
-                kind: |ft|::PROP_CONJUNCTION,
+            nodes[index] = |fact_tables|::PropNode {
+                kind: |fact_tables|::PROP_CONJUNCTION,
                 left: third_value,
                 right: third_value,
                 premise_or_start: index,
@@ -974,7 +1088,7 @@ machine fill_deep_conj_chain(
 }
 
 machine fill_70_arm_disjunction(
-    nodes: @mutable [|ft|::PropNode],
+    nodes: @mutable [|fact_tables|::PropNode],
     children: @mutable [u64],
     arm: u64
 )
@@ -984,7 +1098,7 @@ machine fill_70_arm_disjunction(
     match arm == 70u64 {
         true -> {},
         false -> {
-            let third_value: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+            let third_value: |fact_tables|::ScalarLeaf = mk_lit_leaf(0u64);
             let conj_id: u64 = 2u64 + arm;
             let leaf_slot: u64 = 2u64 * arm;
             // Every arm asserts node 0 (v7 >= 0). Arm 69 drops node 1 (v8 <= 5) so only v7 is unanimous.
@@ -993,8 +1107,8 @@ machine fill_70_arm_disjunction(
                 true -> 1u64,
                 false -> 0u64
             };
-            nodes[conj_id] = |ft|::PropNode {
-                kind: |ft|::PROP_CONJUNCTION,
+            nodes[conj_id] = |fact_tables|::PropNode {
+                kind: |fact_tables|::PROP_CONJUNCTION,
                 left: third_value,
                 right: third_value,
                 premise_or_start: leaf_slot,
@@ -1008,7 +1122,7 @@ machine fill_70_arm_disjunction(
 }
 
 machine fill_140_exact_add_terms(
-    terms: @mutable [|rch|::TermDef],
+    terms: @mutable [|reach|::TermDef],
     index: u64
 )
     requires terms.length == 140u64 && index <= 140u64
@@ -1019,36 +1133,36 @@ machine fill_140_exact_add_terms(
         false -> {
             terms[index] = match index == 0u64 {
                 true ->
-                    |rch|::TermDef {
-                        op: |rch|::OP_VALUE,
+                    |reach|::TermDef {
+                        op: |reach|::OP_VALUE,
                         is_fixed_non_address: true,
                         is_signed: false,
-                        lhs_term: |rch|::INVALID_VAL,
-                        rhs_term: |rch|::INVALID_VAL,
+                        lhs_term: |reach|::INVALID_VAL,
+                        rhs_term: |reach|::INVALID_VAL,
                         value_or_lit: 0u64,
                         wrapping_within_carrier: false,
                         rhs_is_fixed: false,
-                        rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-                        rhs_upper_sign: |rch|::SIGN_UNKNOWN
+                        rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+                        rhs_upper_sign: |reach|::SIGN_UNKNOWN
                     },
                 false ->
                     match index == 1u64 {
                         true ->
-                            |rch|::TermDef {
-                                op: |rch|::OP_LITERAL,
+                            |reach|::TermDef {
+                                op: |reach|::OP_LITERAL,
                                 is_fixed_non_address: true,
                                 is_signed: false,
-                                lhs_term: |rch|::INVALID_VAL,
-                                rhs_term: |rch|::INVALID_VAL,
+                                lhs_term: |reach|::INVALID_VAL,
+                                rhs_term: |reach|::INVALID_VAL,
                                 value_or_lit: 1u64,
                                 wrapping_within_carrier: false,
                                 rhs_is_fixed: false,
-                                rhs_lower_sign: |rch|::SIGN_UNKNOWN,
-                                rhs_upper_sign: |rch|::SIGN_UNKNOWN
+                                rhs_lower_sign: |reach|::SIGN_UNKNOWN,
+                                rhs_upper_sign: |reach|::SIGN_UNKNOWN
                             },
                         false ->
-                            |rch|::TermDef {
-                                op: |rch|::OP_EXACT_ADD,
+                            |reach|::TermDef {
+                                op: |reach|::OP_EXACT_ADD,
                                 is_fixed_non_address: true,
                                 is_signed: false,
                                 lhs_term: index - 1u64,
@@ -1056,8 +1170,8 @@ machine fill_140_exact_add_terms(
                                 value_or_lit: 0u64,
                                 wrapping_within_carrier: false,
                                 rhs_is_fixed: true,
-                                rhs_lower_sign: |rch|::SIGN_GREATER,
-                                rhs_upper_sign: |rch|::SIGN_GREATER
+                                rhs_lower_sign: |reach|::SIGN_GREATER,
+                                rhs_upper_sign: |reach|::SIGN_GREATER
                             }
                     }
             };
@@ -1071,13 +1185,13 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     crashes? Trap
 {
     // 1. `arm_direct_bound_directions_with_scratch` reaches leaf 139 (> 128 nodes) with 140-entry visited scratch.
-    mutable deep_nodes: [|ft|::PropNode; 140];
+    mutable deep_nodes: [|fact_tables|::PropNode; 140];
     mutable deep_children: [u64; 140];
     fill_deep_conj_chain(@mutable deep_nodes[..], @mutable deep_children[..], 0u64);
-    deep_nodes[139u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(42u64));
+    deep_nodes[139u64] = mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(42u64));
     mutable deep_stack: [u64; 16];
     mutable deep_visited: [bool8; 140];
-    let deep_ok: |ft|::DirectBound = |ep|::search_arm_direct_bound_directions_with_scratch(
+    let deep_ok: |fact_tables|::DirectBound = |search|::search_arm_direct_bound_directions_with_scratch(
         @deep_nodes[..],
         @deep_children[..],
         0u64,
@@ -1088,7 +1202,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(deep_ok.present && deep_ok.has_lower && !deep_ok.has_upper);
 
     // Negative twin: 128-entry visited slice stops before node 139.
-    let deep_capped: |ft|::DirectBound = |ep|::search_arm_direct_bound_directions_with_scratch(
+    let deep_capped: |fact_tables|::DirectBound = |search|::search_arm_direct_bound_directions_with_scratch(
         @deep_nodes[..],
         @deep_children[..],
         0u64,
@@ -1099,28 +1213,28 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(!deep_capped.present);
 
     // 2. `unanimous_disjunction_bound_values_with_scratch` handles 70 arms (> 64) with reused arm scratch.
-    mutable disj_nodes: [|ft|::PropNode; 142];
+    mutable disj_nodes: [|fact_tables|::PropNode; 142];
     mutable disj_children: [u64; 210];
-    disj_nodes[0u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(7u64));
-    disj_nodes[1u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(8u64), mk_lit_leaf(5u64));
+    disj_nodes[0u64] = mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(7u64));
+    disj_nodes[1u64] = mk_cmp(|fact_tables|::PROP_LESS_OR_EQUAL, mk_val_leaf(8u64), mk_lit_leaf(5u64));
     fill_70_arm_disjunction(@mutable disj_nodes[..], @mutable disj_children[..], 0u64);
     mutable disj_stack: [u64; 16];
     mutable disj_cands: [u64; 8];
-    mutable cand_lower: [bool8; 8];
-    mutable cand_upper: [bool8; 8];
+    mutable candidate_lower: [bool8; 8];
+    mutable candidate_upper: [bool8; 8];
     mutable arm_lower: [bool8; 8];
     mutable arm_upper: [bool8; 8];
     mutable disj_visited: [bool8; 142];
     mutable disj_out: [u64; 8];
-    let unanimous_n: u64 = |ep|::search_unanimous_disjunction_bound_values_with_scratch(
+    let unanimous_n: u64 = |search|::search_unanimous_disjunction_bound_values_with_scratch(
         @disj_nodes[..],
         @disj_children[..],
         140u64,
         210u64,
         @mutable disj_stack[..],
         @mutable disj_cands[..],
-        @mutable cand_lower[..],
-        @mutable cand_upper[..],
+        @mutable candidate_lower[..],
+        @mutable candidate_upper[..],
         @mutable arm_lower[..],
         @mutable arm_upper[..],
         @mutable disj_visited[..],
@@ -1129,15 +1243,15 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(unanimous_n == 1u64 && disj_out[0u64] == 7u64);
 
     // Negative twin: undersized arm scratch (`arm_lower.length < cand_lower.length`) fails closed (`0`).
-    let bad_arm_scratch: u64 = |ep|::search_unanimous_disjunction_bound_values_with_scratch(
+    let bad_arm_scratch: u64 = |search|::search_unanimous_disjunction_bound_values_with_scratch(
         @disj_nodes[..],
         @disj_children[..],
         140u64,
         210u64,
         @mutable disj_stack[..],
         @mutable disj_cands[..],
-        @mutable cand_lower[..],
-        @mutable cand_upper[..],
+        @mutable candidate_lower[..],
+        @mutable candidate_upper[..],
         @mutable arm_lower[0u64..4u64],
         @mutable arm_upper[..],
         @mutable disj_visited[..],
@@ -1146,38 +1260,38 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(bad_arm_scratch == 0u64);
 
     // 3. `reach::beyond_rules_with_scratch` walks a 140-term exact-addition DAG (> 128) cleanly.
-    mutable terms: [|rch|::TermDef; 140];
+    mutable terms: [|reach|::TermDef; 140];
     fill_140_exact_add_terms(@mutable terms[..], 0u64);
-    let values: [|rch|::ValueReachInfo; 2] = [
-        |rch|::ValueReachInfo {
+    let values: [|reach|::ValueReachInfo; 2] = [
+        |reach|::ValueReachInfo {
             is_scalar_input: true,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_GREATER,
+            lower_sign: |reach|::SIGN_GREATER,
             has_upper_bound: false
         },
-        |rch|::ValueReachInfo {
+        |reach|::ValueReachInfo {
             is_scalar_input: false,
             is_landed_literal: false,
             is_unreached: false,
             is_exposed: false,
-            lower_sign: |rch|::SIGN_UNKNOWN,
+            lower_sign: |reach|::SIGN_UNKNOWN,
             has_upper_bound: false
         }
     ];
-    let defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 1u64, rhs_term: 139u64, from_axiom: true }];
+    let definitions: [|reach|::ValueDefinition; 1] = [|reach|::ValueDefinition { subject_value: 1u64, rhs_term: 139u64, from_axiom: true }];
     let goal_v1: [u64; 1] = [1u64];
-    let empty_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL }];
+    let empty_uses: [|reach|::FactInputUse; 1] = [|reach|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |reach|::INVALID_VAL }];
     mutable within_ok: [bool8; 140];
     mutable seen: [bool8; 2];
     mutable tstack: [u64; 256];
     mutable term_visited: [bool8; 140];
     mutable pending: [u64; 16];
-    assert_true(!|ep|::search_beyond_rules_with_scratch(
+    assert_true(!|search|::search_beyond_rules_with_scratch(
         @goal_v1[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         1u64,
         @terms[..],
         140u64,
@@ -1192,10 +1306,10 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     ));
 
     // Negative twin: legacy 128-term `term_visited` fails closed (`true`) on the 140-term DAG.
-    assert_true(|ep|::search_beyond_rules_with_scratch(
+    assert_true(|search|::search_beyond_rules_with_scratch(
         @goal_v1[..],
         1u64,
-        @defs[..],
+        @definitions[..],
         1u64,
         @terms[..],
         140u64,
@@ -1211,7 +1325,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
 }
 
 machine fill_sum_implications_loop(
-    nodes: @mutable [|ft|::PropNode],
+    nodes: @mutable [|fact_tables|::PropNode],
     fact_nodes: @mutable [u64],
     arm_index: u64,
     arm_count: u64
@@ -1225,20 +1339,20 @@ machine fill_sum_implications_loop(
     match arm_index < arm_count {
         false -> {},
         true -> {
-            let premise_idx: u64 = arm_index * 2u64;
-            let imp_idx: u64 = premise_idx + 1u64;
-            match premise_idx < nodes.length && imp_idx < nodes.length {
+            let premise_index: u64 = arm_index * 2u64;
+            let imp_index: u64 = premise_index + 1u64;
+            match premise_index < nodes.length && imp_index < nodes.length {
                 true -> {
-                    nodes[premise_idx] = |ft|::PropNode {
-                        kind: |ft|::PROP_EQUAL,
-                        left: |ft|::ScalarLeaf {
-                            kind: |ft|::LEAF_VALUE,
+                    nodes[premise_index] = |fact_tables|::PropNode {
+                        kind: |fact_tables|::PROP_EQUAL,
+                        left: |fact_tables|::ScalarLeaf {
+                            kind: |fact_tables|::LEAF_VALUE,
                             is_integer: false,
                             payload: arm_index,
                             extra: 0u64
                         },
-                        right: |ft|::ScalarLeaf {
-                            kind: |ft|::LEAF_BOOL,
+                        right: |fact_tables|::ScalarLeaf {
+                            kind: |fact_tables|::LEAF_BOOL,
                             is_integer: false,
                             payload: 1u64,
                             extra: 0u64
@@ -1247,28 +1361,28 @@ machine fill_sum_implications_loop(
                         conclusion_or_len: 0u64,
                         complete_visit: true
                     };
-                    nodes[imp_idx] = |ft|::PropNode {
-                        kind: |ft|::PROP_IMPLICATION,
-                        left: |ft|::ScalarLeaf {
-                            kind: |ft|::LEAF_COMPLEX,
+                    nodes[imp_index] = |fact_tables|::PropNode {
+                        kind: |fact_tables|::PROP_IMPLICATION,
+                        left: |fact_tables|::ScalarLeaf {
+                            kind: |fact_tables|::LEAF_COMPLEX,
                             is_integer: false,
                             payload: 0u64,
                             extra: 0u64
                         },
-                        right: |ft|::ScalarLeaf {
-                            kind: |ft|::LEAF_COMPLEX,
+                        right: |fact_tables|::ScalarLeaf {
+                            kind: |fact_tables|::LEAF_COMPLEX,
                             is_integer: false,
                             payload: 0u64,
                             extra: 0u64
                         },
-                        premise_or_start: premise_idx,
-                        conclusion_or_len: premise_idx,
+                        premise_or_start: premise_index,
+                        conclusion_or_len: premise_index,
                         complete_visit: true
                     };
                 },
                 false -> {}
             };
-            fact_nodes[arm_index] = imp_idx;
+            fact_nodes[arm_index] = imp_index;
             fill_sum_implications_loop(nodes, fact_nodes, arm_index + 1u64, arm_count)
         }
     };
@@ -1298,7 +1412,7 @@ public machine test_large_sum_match_implication_filtering_avoids_cubic_cliff()
     // 200-variant enum transition (`#22971`): arm 0 is active (`v_0 == true`, discharged)
     // and all 199 sibling arms have unambiguous `v_j == false`, so 199 implications are
     // skipped in O(1) each and 0 implications are hashed when `has_implication_premise == false`.
-    mutable nodes: [|ft|::PropNode; 400];
+    mutable nodes: [|fact_tables|::PropNode; 400];
     mutable fact_nodes: [u64; 200];
     fill_sum_implications_loop(@mutable nodes[..], @mutable fact_nodes[..], 0u64, 200u64);
 
@@ -1312,7 +1426,7 @@ public machine test_large_sum_match_implication_filtering_avoids_cubic_cliff()
     bool_value[0u64] = true;
     mutable kept_facts: [u64; 200];
 
-    let summary: |ft|::FilteredImplicationSummary = |ft|::filter_active_implications(
+    let summary: |fact_tables|::FilteredImplicationSummary = |fact_tables|::filter_active_implications(
         @nodes[..],
         @fact_nodes[..],
         @discharged[..],
@@ -1328,7 +1442,7 @@ public machine test_large_sum_match_implication_filtering_avoids_cubic_cliff()
     // implication premise exists, arm 42 is preserved and hashed so unreachable-branch
     // detection never loses a genuine implication.
     bool_known[42u64] = false;
-    let preserved: |ft|::FilteredImplicationSummary = |ft|::filter_active_implications(
+    let preserved: |fact_tables|::FilteredImplicationSummary = |fact_tables|::filter_active_implications(
         @nodes[..],
         @fact_nodes[..],
         @discharged[..],
@@ -1347,18 +1461,18 @@ public machine test_float_order_tracking_and_abstract_id_law_quoting_twins()
     crashes? Trap
 {
     // Positive twin: tracked float with zero order edges may report no order edges.
-    assert_true(|ft|::float_endpoint_has_no_order_edges_guarded(true, false));
+    assert_true(|fact_tables|::float_endpoint_has_no_order_edges_guarded(true, false));
     // Negative twins: untracked float value or float with edges must NOT claim no order edges.
-    assert_true(!|ft|::float_endpoint_has_no_order_edges_guarded(false, false));
-    assert_true(!|ft|::float_endpoint_has_no_order_edges_guarded(true, true));
-    assert_true(!|ft|::float_endpoint_has_no_order_edges_guarded(false, true));
+    assert_true(!|fact_tables|::float_endpoint_has_no_order_edges_guarded(false, false));
+    assert_true(!|fact_tables|::float_endpoint_has_no_order_edges_guarded(true, true));
+    assert_true(!|fact_tables|::float_endpoint_has_no_order_edges_guarded(false, true));
 
     // #24136 pointwise.rs quoting twins.
-    assert_true(|ft|::should_quote_abstract_type_param_id_goal(false, true, true, true));
-    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(true, true, true, true));
-    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, false, true, true));
-    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, true, false, true));
-    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, true, true, false));
+    assert_true(|fact_tables|::should_quote_abstract_type_param_id_goal(false, true, true, true));
+    assert_true(!|fact_tables|::should_quote_abstract_type_param_id_goal(true, true, true, true));
+    assert_true(!|fact_tables|::should_quote_abstract_type_param_id_goal(false, false, true, true));
+    assert_true(!|fact_tables|::should_quote_abstract_type_param_id_goal(false, true, false, true));
+    assert_true(!|fact_tables|::should_quote_abstract_type_param_id_goal(false, true, true, false));
 }
 
 public machine test_equal_early_transport_and_math_remainder_zero_dispatch()
@@ -1367,7 +1481,7 @@ public machine test_equal_early_transport_and_math_remainder_zero_dispatch()
 {
     // 1. Equal: `by_transport` runs BEFORE the non-address integer carrier gate so
     //    `address` / `bool` / `ScalarTerm::Application` equalities discharge via transport.
-    let addr_transport: |rch|::EqualSearchAvailability = |rch|::EqualSearchAvailability {
+    let addr_transport: |reach|::EqualSearchAvailability = |reach|::EqualSearchAvailability {
         is_reflexive: false,
         has_reversed_fact: false,
         has_closed_ref: false,
@@ -1379,16 +1493,16 @@ public machine test_equal_early_transport_and_math_remainder_zero_dispatch()
         has_guarded_saturating_cancel: false,
         has_antisymmetry: true
     };
-    assert_true(|ep|::search_select_equal_strategy(addr_transport) == |rch|::SEARCH_STRAT_BY_TRANSPORT);
+    assert_true(|search|::search_select_equal_strategy(addr_transport) == |reach|::SEARCH_STRAT_BY_TRANSPORT);
 
     // Negative twin: without `by_transport`, non-integer / address carrier refuses before linear/antisymmetry.
-    mutable addr_no_transport: |rch|::EqualSearchAvailability = addr_transport;
+    mutable addr_no_transport: |reach|::EqualSearchAvailability = addr_transport;
     addr_no_transport.has_by_transport = false;
-    assert_true(|ep|::search_select_equal_strategy(addr_no_transport) == |rch|::SEARCH_STRAT_REFUSED_CARRIER);
+    assert_true(|search|::search_select_equal_strategy(addr_no_transport) == |reach|::SEARCH_STRAT_REFUSED_CARRIER);
 
     // 2. IntegerMathEqual: `math_remainder_zero` runs right after `lifted_scalar_math`,
     //    ahead of `linear_equality` and even when `floor_only` is true.
-    let rem_zero_floor: |rch|::MathEqualSearchAvailability = |rch|::MathEqualSearchAvailability {
+    let rem_zero_floor: |reach|::MathEqualSearchAvailability = |reach|::MathEqualSearchAvailability {
         has_reflexive_ref: false,
         has_closed_ref: false,
         has_by_transport: false,
@@ -1399,18 +1513,18 @@ public machine test_equal_early_transport_and_math_remainder_zero_dispatch()
         has_product_equality: true,
         has_antisymmetry: true
     };
-    assert_true(|ep|::search_select_integer_math_equal_strategy(rem_zero_floor) == |rch|::SEARCH_STRAT_MATH_REMAINDER_ZERO);
+    assert_true(|search|::search_select_integer_math_equal_strategy(rem_zero_floor) == |reach|::SEARCH_STRAT_MATH_REMAINDER_ZERO);
 
     // Transport still precedes `math_remainder_zero` when already available.
-    mutable transport_first: |rch|::MathEqualSearchAvailability = rem_zero_floor;
+    mutable transport_first: |reach|::MathEqualSearchAvailability = rem_zero_floor;
     transport_first.has_by_transport = true;
-    assert_true(|ep|::search_select_integer_math_equal_strategy(transport_first) == |rch|::SEARCH_STRAT_BY_TRANSPORT);
+    assert_true(|search|::search_select_integer_math_equal_strategy(transport_first) == |reach|::SEARCH_STRAT_BY_TRANSPORT);
 
     // Negative twin: in `floor_only` mode without remainder-zero or antisymmetry, linear_equality is skipped.
-    mutable floor_miss: |rch|::MathEqualSearchAvailability = rem_zero_floor;
+    mutable floor_miss: |reach|::MathEqualSearchAvailability = rem_zero_floor;
     floor_miss.has_math_remainder_zero = false;
     floor_miss.has_antisymmetry = false;
-    assert_true(|ep|::search_select_integer_math_equal_strategy(floor_miss) == |rch|::SEARCH_STRAT_UNPROVED);
+    assert_true(|search|::search_select_integer_math_equal_strategy(floor_miss) == |reach|::SEARCH_STRAT_UNPROVED);
 }
 
 machine search_term_cell(
@@ -1532,35 +1646,35 @@ public machine test_unit_prop_negated_implication_chain_without_splitting()
     rows[15u64] = search_term_cell(64u32, 15u32);
     rows[16u64] = search_term_cell(64u32, 16u32);
     rows[17u64] = search_term_cell(64u32, 17u32);
-    rows[18u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
+    rows[18u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, false);
     // P_0 (premise) .. P_8 (goal)
-    rows[19u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, false);
-    rows[20u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    rows[21u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(4u32), |graph|::point(5u32), false, false);
-    rows[22u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(6u32), |graph|::point(7u32), false, false);
-    rows[23u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(8u32), |graph|::point(9u32), false, false);
-    rows[24u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(10u32), |graph|::point(11u32), false, false);
-    rows[25u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(12u32), |graph|::point(13u32), false, false);
-    rows[26u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(14u32), |graph|::point(15u32), false, false);
-    rows[27u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(16u32), |graph|::point(17u32), false, false);
+    rows[19u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, false);
+    rows[20u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    rows[21u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(4u32), |graph|::point(5u32), false, false);
+    rows[22u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(6u32), |graph|::point(7u32), false, false);
+    rows[23u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(8u32), |graph|::point(9u32), false, false);
+    rows[24u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(10u32), |graph|::point(11u32), false, false);
+    rows[25u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(12u32), |graph|::point(13u32), false, false);
+    rows[26u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(14u32), |graph|::point(15u32), false, false);
+    rows[27u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(16u32), |graph|::point(17u32), false, false);
     // Negated implications !P_0 .. !P_7 at indices 28..35
-    rows[28u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(19u32), |graph|::point(18u32), false, false);
-    rows[29u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(20u32), |graph|::point(18u32), false, false);
-    rows[30u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(21u32), |graph|::point(18u32), false, false);
-    rows[31u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(22u32), |graph|::point(18u32), false, false);
-    rows[32u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(23u32), |graph|::point(18u32), false, false);
-    rows[33u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(24u32), |graph|::point(18u32), false, false);
-    rows[34u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(25u32), |graph|::point(18u32), false, false);
-    rows[35u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(26u32), |graph|::point(18u32), false, false);
+    rows[28u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(19u32), |graph|::point(18u32), false, false);
+    rows[29u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(20u32), |graph|::point(18u32), false, false);
+    rows[30u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(21u32), |graph|::point(18u32), false, false);
+    rows[31u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(22u32), |graph|::point(18u32), false, false);
+    rows[32u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(23u32), |graph|::point(18u32), false, false);
+    rows[33u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(24u32), |graph|::point(18u32), false, false);
+    rows[34u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(25u32), |graph|::point(18u32), false, false);
+    rows[35u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(26u32), |graph|::point(18u32), false, false);
     // Premise disjunctions mixing (!P_k \/ P_{k+1}) and (P_{k+1} \/ !P_k) at indices 36..43
-    rows[36u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(28u32), |graph|::point(20u32), true, false);
-    rows[37u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(21u32), |graph|::point(29u32), true, false);
-    rows[38u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(30u32), |graph|::point(22u32), true, false);
-    rows[39u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(23u32), |graph|::point(31u32), true, false);
-    rows[40u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(32u32), |graph|::point(24u32), true, false);
-    rows[41u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(25u32), |graph|::point(33u32), true, false);
-    rows[42u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(34u32), |graph|::point(26u32), true, false);
-    rows[43u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(27u32), |graph|::point(35u32), true, false);
+    rows[36u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(28u32), |graph|::point(20u32), true, false);
+    rows[37u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(21u32), |graph|::point(29u32), true, false);
+    rows[38u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(30u32), |graph|::point(22u32), true, false);
+    rows[39u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(23u32), |graph|::point(31u32), true, false);
+    rows[40u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(32u32), |graph|::point(24u32), true, false);
+    rows[41u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(25u32), |graph|::point(33u32), true, false);
+    rows[42u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(34u32), |graph|::point(26u32), true, false);
+    rows[43u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(27u32), |graph|::point(35u32), true, false);
 
     assert_true(run_search_proof(@mutable rows[..], 27u32, 1u64));
 
@@ -1577,14 +1691,14 @@ public machine test_unit_prop_truth_and_falsehood_implication_twins()
     mutable pos_left: [|graph|::Cell; 7];
     pos_left[0u64] = search_term_cell(64u32, 0u32);
     pos_left[1u64] = search_term_cell(64u32, 1u32);
-    pos_left[2u64] = search_atom_cell(|ft|::PROP_TRUTH, false, false);
-    pos_left[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
-    pos_left[4u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    pos_left[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    pos_left[6u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
+    pos_left[2u64] = search_atom_cell(|fact_tables|::PROP_TRUTH, false, false);
+    pos_left[3u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, false);
+    pos_left[4u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    pos_left[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pos_left[6u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
     assert_true(run_search_proof(@mutable pos_left[..], 5u32, 1u64));
 
-    pos_left[6u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(4u32), true, false);
+    pos_left[6u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(4u32), true, false);
     assert_true(run_search_proof(@mutable pos_left[..], 5u32, 1u64));
 
     // Negative twins: (Falsehood => Falsehood) is a tautology and MUST NOT refute the arm,
@@ -1592,14 +1706,14 @@ public machine test_unit_prop_truth_and_falsehood_implication_twins()
     mutable tautology: [|graph|::Cell; 6];
     tautology[0u64] = search_term_cell(64u32, 0u32);
     tautology[1u64] = search_term_cell(64u32, 1u32);
-    tautology[2u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
-    tautology[3u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(2u32), false, false);
-    tautology[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    tautology[5u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(3u32), |graph|::point(4u32), true, false);
+    tautology[2u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, false);
+    tautology[3u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(2u32), false, false);
+    tautology[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    tautology[5u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(3u32), |graph|::point(4u32), true, false);
     assert_true(!run_search_proof(@mutable tautology[..], 4u32, 1u64));
     assert_true(!run_search_proof(@mutable tautology[..], 4u32, 4u64));
 
-    tautology[5u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(3u32), true, false);
+    tautology[5u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(3u32), true, false);
     assert_true(!run_search_proof(@mutable tautology[..], 4u32, 4u64));
 }
 
@@ -1612,11 +1726,11 @@ public machine test_unit_prop_conjunction_refutation_twins()
     rows_a[0u64] = search_term_cell(64u32, 0u32);
     rows_a[1u64] = search_term_cell(64u32, 1u32);
     rows_a[2u64] = search_term_cell(64u32, 2u32);
-    rows_a[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
-    rows_a[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    rows_a[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), false, false);
-    rows_a[6u64] = search_prop_cell(|ft|::PROP_CONJUNCTION, |graph|::point(3u32), |graph|::point(4u32), false, false);
-    rows_a[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(6u32), |graph|::point(5u32), true, false);
+    rows_a[3u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, false);
+    rows_a[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    rows_a[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), false, false);
+    rows_a[6u64] = search_prop_cell(|fact_tables|::PROP_CONJUNCTION, |graph|::point(3u32), |graph|::point(4u32), false, false);
+    rows_a[7u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(6u32), |graph|::point(5u32), true, false);
     assert_true(run_search_proof(@mutable rows_a[..], 5u32, 1u64));
 
     // Positive twin B: nested conjunction with a negated active premise in right branch.
@@ -1624,20 +1738,20 @@ public machine test_unit_prop_conjunction_refutation_twins()
     rows_b[0u64] = search_term_cell(64u32, 0u32);
     rows_b[1u64] = search_term_cell(64u32, 1u32);
     rows_b[2u64] = search_term_cell(64u32, 2u32);
-    rows_b[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
-    rows_b[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    rows_b[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), true, false);
-    rows_b[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(2u32), false, false);
-    rows_b[7u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(3u32), false, false);
-    rows_b[8u64] = search_prop_cell(|ft|::PROP_CONJUNCTION, |graph|::point(4u32), |graph|::point(7u32), false, false);
-    rows_b[9u64] = search_prop_cell(|ft|::PROP_CONJUNCTION, |graph|::point(4u32), |graph|::point(8u32), false, false);
-    rows_b[10u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(9u32), |graph|::point(6u32), true, false);
+    rows_b[3u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, false);
+    rows_b[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    rows_b[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), true, false);
+    rows_b[6u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(2u32), false, false);
+    rows_b[7u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(3u32), false, false);
+    rows_b[8u64] = search_prop_cell(|fact_tables|::PROP_CONJUNCTION, |graph|::point(4u32), |graph|::point(7u32), false, false);
+    rows_b[9u64] = search_prop_cell(|fact_tables|::PROP_CONJUNCTION, |graph|::point(4u32), |graph|::point(8u32), false, false);
+    rows_b[10u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(9u32), |graph|::point(6u32), true, false);
     assert_true(run_search_proof(@mutable rows_b[..], 6u32, 1u64));
 
     // Negative twins: neither unproved premise nor (Falsehood => Falsehood) refutes the conjunction.
     rows_b[5u64].premise = false;
     assert_true(!run_search_proof(@mutable rows_b[..], 6u32, 1u64));
-    rows_b[7u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(3u32), |graph|::point(3u32), false, false);
+    rows_b[7u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(3u32), |graph|::point(3u32), false, false);
     assert_true(!run_search_proof(@mutable rows_b[..], 6u32, 1u64));
 }
 
@@ -1651,28 +1765,28 @@ public machine test_unit_prop_relation_contradiction_and_compatibility_twins()
     lt_rows[1u64] = search_term_cell(64u32, 1u32);
     lt_rows[2u64] = search_term_cell(64u32, 2u32);
     lt_rows[3u64] = search_term_cell(64u32, 3u32);
-    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
-    lt_rows[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    lt_rows[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    lt_rows[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    lt_rows[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    lt_rows[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    lt_rows[6u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    lt_rows[7u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
     assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
 
     // Negative twin: (a <= b) is NOT refuted by (b <= a).
-    lt_rows[5u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    lt_rows[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_OR_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
     assert_true(!run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
 
     // 2. PROP_LESS_OR_EQUAL (a <= b) IS refuted by strict premise (b < a).
-    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    lt_rows[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(0u32), true, false);
     assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
 
     // 3. PROP_EQUAL (a == b) IS refuted by (a < b) and by (b < a), NOT by (a <= b).
-    lt_rows[5u64] = search_prop_cell(|ft|::PROP_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    lt_rows[5u64] = search_prop_cell(|fact_tables|::PROP_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
     assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
 
-    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, false);
+    lt_rows[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, false);
     assert_true(run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
 
-    lt_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(0u32), |graph|::point(1u32), true, false);
+    lt_rows[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_OR_EQUAL, |graph|::point(0u32), |graph|::point(1u32), true, false);
     assert_true(!run_search_proof(@mutable lt_rows[..], 6u32, 1u64));
 
     // 4. Negative twin (direct `close`, bypassing `initialize`): incompatible 32-bit vs 64-bit
@@ -1682,11 +1796,11 @@ public machine test_unit_prop_relation_contradiction_and_compatibility_twins()
     mixed_width[1u64] = search_term_cell(64u32, 1u32);
     mixed_width[2u64] = search_term_cell(64u32, 2u32);
     mixed_width[3u64] = search_term_cell(64u32, 3u32);
-    mixed_width[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    mixed_width[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
     mixed_width[4u64].level = 1u64;
-    mixed_width[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    mixed_width[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    mixed_width[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    mixed_width[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    mixed_width[6u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    mixed_width[7u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
     mixed_width[7u64].level = 1u64;
     |strct|::close(@mutable mixed_width[..], 2u64, 8u64);
     assert_true(mixed_width[6u64].level == 0u64);
@@ -1694,17 +1808,17 @@ public machine test_unit_prop_relation_contradiction_and_compatibility_twins()
     // 5. Negative twin (direct `close`): Boolean (width 0) vs integer (width 64) equality and
     //    Boolean strict inequality must NEVER trigger contradiction.
     mixed_width[0u64] = search_term_cell(0u32, 0u32);
-    mixed_width[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    mixed_width[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(0u32), true, false);
     mixed_width[4u64].level = 1u64;
-    mixed_width[5u64] = search_prop_cell(|ft|::PROP_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    mixed_width[5u64] = search_prop_cell(|fact_tables|::PROP_EQUAL, |graph|::point(0u32), |graph|::point(1u32), false, false);
     mixed_width[6u64].level = 0u64;
     |strct|::close(@mutable mixed_width[..], 2u64, 8u64);
     assert_true(mixed_width[6u64].level == 0u64);
 
     mixed_width[1u64] = search_term_cell(0u32, 1u32);
-    mixed_width[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
+    mixed_width[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, false);
     mixed_width[4u64].level = 1u64;
-    mixed_width[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    mixed_width[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
     mixed_width[6u64].level = 0u64;
     |strct|::close(@mutable mixed_width[..], 2u64, 8u64);
     assert_true(mixed_width[6u64].level == 0u64);
@@ -1718,20 +1832,20 @@ public machine test_unit_prop_pruned_rows_never_discharge_or_waste_split_budget(
     mutable pruned_false: [|graph|::Cell; 5];
     pruned_false[0u64] = search_term_cell(64u32, 0u32);
     pruned_false[1u64] = search_term_cell(64u32, 1u32);
-    pruned_false[2u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, true);
-    pruned_false[3u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    pruned_false[4u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(2u32), |graph|::point(3u32), true, false);
+    pruned_false[2u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, true);
+    pruned_false[3u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pruned_false[4u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(2u32), |graph|::point(3u32), true, false);
     assert_true(!run_search_proof(@mutable pruned_false[..], 3u32, 1u64));
 
     // 2. Pruned Truth premise and pruned Falsehood conclusion in negated implication.
     mutable pruned_imp: [|graph|::Cell; 7];
     pruned_imp[0u64] = search_term_cell(64u32, 0u32);
     pruned_imp[1u64] = search_term_cell(64u32, 1u32);
-    pruned_imp[2u64] = search_atom_cell(|ft|::PROP_TRUTH, false, true);
-    pruned_imp[3u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
-    pruned_imp[4u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    pruned_imp[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    pruned_imp[6u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
+    pruned_imp[2u64] = search_atom_cell(|fact_tables|::PROP_TRUTH, false, true);
+    pruned_imp[3u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, false);
+    pruned_imp[4u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    pruned_imp[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pruned_imp[6u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
     assert_true(!run_search_proof(@mutable pruned_imp[..], 5u32, 1u64));
 
     pruned_imp[2u64].pruned = false;
@@ -1745,12 +1859,12 @@ public machine test_unit_prop_pruned_rows_never_discharge_or_waste_split_budget(
     stale_pruned[1u64] = search_term_cell(64u32, 1u32);
     stale_pruned[2u64] = search_term_cell(64u32, 2u32);
     stale_pruned[3u64] = search_term_cell(64u32, 3u32);
-    stale_pruned[4u64] = search_atom_cell(|ft|::PROP_FALSEHOOD, false, false);
-    stale_pruned[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, true);
+    stale_pruned[4u64] = search_atom_cell(|fact_tables|::PROP_FALSEHOOD, false, false);
+    stale_pruned[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), true, true);
     stale_pruned[5u64].level = 1u64;
-    stale_pruned[6u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(4u32), false, false);
-    stale_pruned[7u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    stale_pruned[8u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(6u32), |graph|::point(7u32), true, false);
+    stale_pruned[6u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(4u32), false, false);
+    stale_pruned[7u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    stale_pruned[8u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(6u32), |graph|::point(7u32), true, false);
     stale_pruned[8u64].level = 1u64;
     |strct|::close(@mutable stale_pruned[..], 2u64, 9u64);
     assert_true(stale_pruned[7u64].level == 0u64);
@@ -1761,11 +1875,11 @@ public machine test_unit_prop_pruned_rows_never_discharge_or_waste_split_budget(
     pruned_rel[1u64] = search_term_cell(64u32, 1u32);
     pruned_rel[2u64] = search_term_cell(64u32, 2u32);
     pruned_rel[3u64] = search_term_cell(64u32, 3u32);
-    pruned_rel[4u64] = search_prop_cell(|ft|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, true);
+    pruned_rel[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_OR_EQUAL, |graph|::point(1u32), |graph|::point(0u32), true, true);
     pruned_rel[4u64].level = 1u64;
-    pruned_rel[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    pruned_rel[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    pruned_rel[7u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    pruned_rel[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    pruned_rel[6u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    pruned_rel[7u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(5u32), |graph|::point(6u32), true, false);
     pruned_rel[7u64].level = 1u64;
     |strct|::close(@mutable pruned_rel[..], 2u64, 8u64);
     assert_true(pruned_rel[6u64].level == 0u64);
@@ -1777,15 +1891,15 @@ public machine test_unit_prop_pruned_rows_never_discharge_or_waste_split_budget(
     split_rows[1u64] = search_term_cell(64u32, 1u32);
     split_rows[2u64] = search_term_cell(64u32, 2u32);
     split_rows[3u64] = search_term_cell(64u32, 3u32);
-    split_rows[4u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
-    split_rows[5u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), false, false);
-    split_rows[6u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
-    split_rows[7u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(4u32), |graph|::point(6u32), true, false);
-    split_rows[8u64] = search_prop_cell(|ft|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(6u32), true, false);
+    split_rows[4u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(1u32), false, false);
+    split_rows[5u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(1u32), |graph|::point(2u32), false, false);
+    split_rows[6u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(2u32), |graph|::point(3u32), false, false);
+    split_rows[7u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(4u32), |graph|::point(6u32), true, false);
+    split_rows[8u64] = search_prop_cell(|fact_tables|::PROP_IMPLICATION, |graph|::point(5u32), |graph|::point(6u32), true, false);
     // Lower-index real disjunction (4 \/ 5)
-    split_rows[9u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
+    split_rows[9u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(4u32), |graph|::point(5u32), true, false);
     // Higher-index disjunction with pruned arm
-    split_rows[10u64] = search_prop_cell(|ft|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(2u32), false, true);
-    split_rows[11u64] = search_prop_cell(|ft|::PROP_DISJUNCTION, |graph|::point(10u32), |graph|::point(4u32), true, false);
+    split_rows[10u64] = search_prop_cell(|fact_tables|::PROP_LESS_THAN, |graph|::point(0u32), |graph|::point(2u32), false, true);
+    split_rows[11u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(10u32), |graph|::point(4u32), true, false);
     assert_true(run_search_proof(@mutable split_rows[..], 6u32, 2u64));
 }

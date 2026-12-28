@@ -6,7 +6,7 @@
 
 use language-core/bundled_files.omg;
 use language-core/machine/cpu_features.omg;
-use foundation.omg as fe;
+use foundation.omg;
 use language-core/machine/inline_assembly.omg as inline_asm;
 use language-core/machine/native_arch.omg;
 use language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
@@ -203,14 +203,14 @@ public machine test_cpu_feature_sets_implications_and_policies()
         |cpu_features|::X86_FEATURE_AVX2,
         |cpu_features|::X86_FEATURE_FMA3
     ];
-    let avx2_fma: |cpu_features|::X86FeatureSet = |fe|::fe_x86_feature_set_from_slice(@x86_slice[..]);
+    let avx2_fma: |cpu_features|::X86FeatureSet = |foundation|::fe_x86_feature_set_from_slice(@x86_slice[..]);
     let a64_slice: [u8; 2] = [
         |cpu_features|::AARCH64_FEATURE_NEON,
         |cpu_features|::AARCH64_FEATURE_DOT_PROD
     ];
-    let a64_set: |cpu_features|::Aarch64FeatureSet = |fe|::fe_aarch64_feature_set_from_slice(@a64_slice[..]);
+    let a64_set: |cpu_features|::Aarch64FeatureSet = |foundation|::fe_aarch64_feature_set_from_slice(@a64_slice[..]);
     let a64_empty_slice: [u8; 0] = [];
-    let a64_empty: |cpu_features|::Aarch64FeatureSet = |fe|::fe_aarch64_feature_set_from_slice(@a64_empty_slice[..]);
+    let a64_empty: |cpu_features|::Aarch64FeatureSet = |foundation|::fe_aarch64_feature_set_from_slice(@a64_empty_slice[..]);
     require_true(|cpu_features|::aarch64_feature_set_contains(a64_set, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::aarch64_feature_set_contains(
         a64_set,
         |cpu_features|::AARCH64_FEATURE_DOT_PROD
@@ -315,81 +315,80 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
         && high_quads.lanes[0] == 4u8 && high_quads.lanes[4] == 12u8 && high_quads.lanes[7] == 15u8 && !non_interleave.found;
 
     // Spot-check every distinct SIMD feature tier from `cpu_features/simd.rs`.
-    let req_f16c: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_CONVERT_F16X4_TO_F32X4);
-    let req_usdot16: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_USDOT_ADD_U8_I8X16_TO_I32X4);
-    let req_usdot32: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_USDOT_ADD_U8_I8X32_TO_I32X8);
-    let req_ssse3: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_ABS_I16X8);
-    let req_sse41: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WIDEN_U8X8_TO_I16X8);
-    let req_sse42: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_CMP_GT_I64X2);
-    let req_udot: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_UDOT_U8X16_TO_U32X4);
-    let req_clmul: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_CLMUL_STEP_U64X2);
-    let req_fma128: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_FMA_F32X4);
-    let req_fma256: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_FMA_F32X8);
-    let req_avx: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_ADD_F32X8);
-    let req_avx2: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X16);
-    let req_vpsrlw: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_SHIFT_RIGHT_LOGICAL_I16X16);
-    let req_bitcast_u8_i16: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_BITCAST_U8X32_TO_I16X16);
-    let req_movemask_u8x32: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_MOVEMASK_U8X32);
-    let req_sse2: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X8);
+    let f16c_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_CONVERT_F16X4_TO_F32X4);
+    let usdot16_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_USDOT_ADD_U8_I8X16_TO_I32X4);
+    let usdot32_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_USDOT_ADD_U8_I8X32_TO_I32X8);
+    let ssse3_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_ABS_I16X8);
+    let sse41_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WIDEN_U8X8_TO_I16X8);
+    let sse42_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_CMP_GT_I64X2);
+    let udot_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_UDOT_U8X16_TO_U32X4);
+    let clmul_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_CLMUL_STEP_U64X2);
+    let fma128_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_FMA_F32X4);
+    let fma256_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_FMA_F32X8);
+    let avx_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_ADD_F32X8);
+    let avx2_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X16);
+    let vpsrlw_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_SHIFT_RIGHT_LOGICAL_I16X16);
+    let bitcast_u8_i16_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_BITCAST_U8X32_TO_I16X16);
+    let movemask_u8x32_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_MOVEMASK_U8X32);
+    let sse2_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X8);
     let invalid_ordinal: u64 = |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT;
-    let req_invalid: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(invalid_ordinal as u16);
+    let invalid_requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(invalid_ordinal as u16);
 
-    let new_avx2_ok: bool8 = |cpu_features|::x86_feature_set_contains(req_vpsrlw.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
-        req_vpsrlw.aarch64,
+    let new_avx2_ok: bool8 = |cpu_features|::x86_feature_set_contains(vpsrlw_requirement.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
+        vpsrlw_requirement.aarch64,
         |cpu_features|::AARCH64_FEATURE_NEON
-    ) && |cpu_features|::x86_feature_set_contains(req_bitcast_u8_i16.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
-        req_bitcast_u8_i16.aarch64,
+    ) && |cpu_features|::x86_feature_set_contains(bitcast_u8_i16_requirement.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
+        bitcast_u8_i16_requirement.aarch64,
         |cpu_features|::AARCH64_FEATURE_NEON
-    ) && |cpu_features|::x86_feature_set_contains(req_movemask_u8x32.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
-        req_movemask_u8x32.aarch64,
+    ) && |cpu_features|::x86_feature_set_contains(movemask_u8x32_requirement.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
+        movemask_u8x32_requirement.aarch64,
         |cpu_features|::AARCH64_FEATURE_NEON
     );
-    let count_ones_u64_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+    let count_ones_u64_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
         |bundled_files|::BF_CORE_INTEGER,
         "count_ones_u64"
     );
-    let count_ones_u32_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+    let count_ones_u32_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
         |bundled_files|::BF_CORE_INTEGER,
         "count_ones_u32"
     );
-    let count_ones_ok: bool8 = count_ones_u64_res.found && count_ones_u64_res.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && count_ones_u64_res.intrinsic.sub == |sealed_intrinsics|::CP_SCALAR_BIT
-        && count_ones_u64_res.intrinsic.aux == |sealed_intrinsics|::SCALAR_BIT_COUNT_ONES_U64 && count_ones_u32_res.found && count_ones_u32_res.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE
-        && count_ones_u32_res.intrinsic.sub == |sealed_intrinsics|::CP_SCALAR_BIT && count_ones_u32_res.intrinsic.aux == |sealed_intrinsics|::SCALAR_BIT_COUNT_ONES_U32;
+    let count_ones_ok: bool8 = count_ones_u64_result.found && count_ones_u64_result.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE
+        && count_ones_u64_result.intrinsic.sub == |sealed_intrinsics|::CP_SCALAR_BIT && count_ones_u64_result.intrinsic.aux == |sealed_intrinsics|::SCALAR_BIT_COUNT_ONES_U64
+        && count_ones_u32_result.found && count_ones_u32_result.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && count_ones_u32_result.intrinsic.sub == |sealed_intrinsics|::CP_SCALAR_BIT
+        && count_ones_u32_result.intrinsic.aux == |sealed_intrinsics|::SCALAR_BIT_COUNT_ONES_U32;
 
     let tiers_ok: bool8 = immediate_total == 25u64 && new_avx2_ok && count_ones_ok && |cpu_features|::x86_feature_set_contains(
-        req_f16c.x86_64,
+        f16c_requirement.x86_64,
         |cpu_features|::X86_FEATURE_F16C
-    ) && |cpu_features|::aarch64_feature_set_contains(req_f16c.aarch64, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::x86_feature_set_contains(
-        req_usdot16.x86_64,
+    ) && |cpu_features|::aarch64_feature_set_contains(f16c_requirement.aarch64, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::x86_feature_set_contains(
+        usdot16_requirement.x86_64,
         |cpu_features|::X86_FEATURE_AVX
-    ) && |cpu_features|::x86_feature_set_contains(req_usdot32.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::x86_feature_set_contains(
-        req_ssse3.x86_64,
+    ) && |cpu_features|::x86_feature_set_contains(usdot32_requirement.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::x86_feature_set_contains(
+        ssse3_requirement.x86_64,
         |cpu_features|::X86_FEATURE_SSSE3
-    ) && |cpu_features|::x86_feature_set_contains(req_sse41.x86_64, |cpu_features|::X86_FEATURE_SSE4_1) && |cpu_features|::x86_feature_set_contains(
-        req_sse42.x86_64,
+    ) && |cpu_features|::x86_feature_set_contains(sse41_requirement.x86_64, |cpu_features|::X86_FEATURE_SSE4_1) && |cpu_features|::x86_feature_set_contains(
+        sse42_requirement.x86_64,
         |cpu_features|::X86_FEATURE_SSE4_2
-    ) && |cpu_features|::x86_feature_set_contains(req_udot.x86_64, |cpu_features|::X86_FEATURE_SSE4_1) && |cpu_features|::aarch64_feature_set_contains(
-        req_udot.aarch64,
+    ) && |cpu_features|::x86_feature_set_contains(udot_requirement.x86_64, |cpu_features|::X86_FEATURE_SSE4_1) && |cpu_features|::aarch64_feature_set_contains(
+        udot_requirement.aarch64,
         |cpu_features|::AARCH64_FEATURE_DOT_PROD
-    ) && |cpu_features|::x86_feature_set_contains(req_clmul.x86_64, |cpu_features|::X86_FEATURE_PCLMULQDQ) && |cpu_features|::aarch64_feature_set_contains(
-        req_clmul.aarch64,
+    ) && |cpu_features|::x86_feature_set_contains(clmul_requirement.x86_64, |cpu_features|::X86_FEATURE_PCLMULQDQ) && |cpu_features|::aarch64_feature_set_contains(
+        clmul_requirement.aarch64,
         |cpu_features|::AARCH64_FEATURE_PMULL
-    ) && |cpu_features|::x86_feature_set_contains(req_fma128.x86_64, |cpu_features|::X86_FEATURE_FMA3) && |cpu_features|::x86_feature_set_contains(
-        req_fma256.x86_64,
+    ) && |cpu_features|::x86_feature_set_contains(fma128_requirement.x86_64, |cpu_features|::X86_FEATURE_FMA3) && |cpu_features|::x86_feature_set_contains(
+        fma256_requirement.x86_64,
         |cpu_features|::X86_FEATURE_AVX2
-    ) && |cpu_features|::x86_feature_set_contains(req_fma256.x86_64, |cpu_features|::X86_FEATURE_FMA3) && |cpu_features|::x86_feature_set_contains(
-        req_avx.x86_64,
+    ) && |cpu_features|::x86_feature_set_contains(fma256_requirement.x86_64, |cpu_features|::X86_FEATURE_FMA3) && |cpu_features|::x86_feature_set_contains(
+        avx_requirement.x86_64,
         |cpu_features|::X86_FEATURE_AVX
-    ) && |cpu_features|::x86_feature_set_contains(req_avx2.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::x86_feature_set_contains(
-        req_sse2.x86_64,
+    ) && |cpu_features|::x86_feature_set_contains(avx2_requirement.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::x86_feature_set_contains(
+        sse2_requirement.x86_64,
         |cpu_features|::X86_FEATURE_SSE2
-    ) && |cpu_features|::x86_feature_set_is_empty(req_invalid.x86_64) && |cpu_features|::aarch64_feature_set_is_empty(req_invalid.aarch64) && !|packed_intrinsics|::packed_integer_is_valid(invalid_ordinal as u16)
-        && !|packed_intrinsics|::packed_integer_from_ordinal(invalid_ordinal).found && |packed_intrinsics|::packed_integer_mnemonic(invalid_ordinal as u16).length == 0
-        && |packed_intrinsics|::packed_integer_inputs(invalid_ordinal as u16) == 0 && |packed_intrinsics|::packed_integer_immediates(invalid_ordinal as u16) == 0
-        && !|packed_intrinsics|::packed_integer_from_mnemonic("not_a_simd_op").found && bytes_equal(
-        |packed_intrinsics|::packed_integer_contract_file(),
-        "hardware/assembly_packed_integer.omg"
-    ) && |packed_intrinsics|::packed_integer_contract_bundled_file() == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER;
+    ) && |cpu_features|::x86_feature_set_is_empty(invalid_requirement.x86_64) && |cpu_features|::aarch64_feature_set_is_empty(invalid_requirement.aarch64)
+        && !|packed_intrinsics|::packed_integer_is_valid(invalid_ordinal as u16) && !|packed_intrinsics|::packed_integer_from_ordinal(invalid_ordinal).found
+        && |packed_intrinsics|::packed_integer_mnemonic(invalid_ordinal as u16).length == 0 && |packed_intrinsics|::packed_integer_inputs(invalid_ordinal as u16) == 0
+        && |packed_intrinsics|::packed_integer_immediates(invalid_ordinal as u16) == 0 && !|packed_intrinsics|::packed_integer_from_mnemonic("not_a_simd_op").found
+        && bytes_equal(|packed_intrinsics|::packed_integer_contract_file(), "hardware/assembly_packed_integer.omg") && |packed_intrinsics|::packed_integer_contract_bundled_file() == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER;
 
     require_true(lanes_ok && tiers_ok);
 
@@ -491,10 +490,10 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
 
     // 1:1 port of `x86_flags_environment_validates_reserved_bits_and_restores_arithmetic_only`.
     let host_image: u64 = 0x246u64;
-    let env_res: |inline_asm|::X86FlagsEnvironmentResult = |inline_asm|::x86_flags_env_new(host_image);
-    let env_all_arith: |inline_asm|::X86FlagsEnvironment = |inline_asm|::x86_flags_env_restore_arithmetic_bits(env_res.environment, ~0u64);
+    let environment_result: |inline_asm|::X86FlagsEnvironmentResult = |inline_asm|::x86_flags_env_new(host_image);
+    let env_all_arith: |inline_asm|::X86FlagsEnvironment = |inline_asm|::x86_flags_env_restore_arithmetic_bits(environment_result.environment, ~0u64);
     let env_zero_arith: |inline_asm|::X86FlagsEnvironment = |inline_asm|::x86_flags_env_restore_arithmetic_bits(env_all_arith, 0u64);
-    let flags_ok: bool8 = env_res.valid && |inline_asm|::x86_flags_env_snapshot(env_res.environment) == host_image && !|inline_asm|::x86_flags_env_new(host_image & ~2u64).valid
+    let flags_ok: bool8 = environment_result.valid && |inline_asm|::x86_flags_env_snapshot(environment_result.environment) == host_image && !|inline_asm|::x86_flags_env_new(host_image & ~2u64).valid
         && !|inline_asm|::x86_flags_env_new(host_image | 8u64).valid && !|inline_asm|::x86_flags_env_new(host_image | (1u64 << 22u64)).valid && |inline_asm|::x86_flags_env_snapshot(env_all_arith) == ((host_image & ~0x8d5u64) | 0x8d5u64)
         && |inline_asm|::x86_flags_env_snapshot(env_zero_arith) == (host_image & ~0x8d5u64);
 
@@ -801,19 +800,19 @@ public machine test_core_resident_and_core_each_intrinsics()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap
 {
-    let init_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+    let initial_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
         |bundled_files|::BF_CORE_RESIDENT,
         "initialize"
     );
-    let pinned_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+    let pinned_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
         |bundled_files|::BF_CORE_RESIDENT,
         "pinned_field_mut"
     );
-    let reloc_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+    let reloc_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
         |bundled_files|::BF_CORE_RESIDENT,
         "relocate_in"
     );
-    let bad_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+    let bad_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
         |bundled_files|::BF_CORE_RESIDENT,
         "unknown_resident"
     );
@@ -839,16 +838,17 @@ public machine test_core_resident_and_core_each_intrinsics()
         "unknown_each"
     );
 
-    let ok: bool8 = init_res.found && init_res.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && init_res.intrinsic.sub == |sealed_intrinsics|::CP_CORE_RESIDENT
-        && init_res.intrinsic.aux == |sealed_intrinsics|::CORE_RESIDENT_INITIALIZE && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(init_res.intrinsic)
-        && pinned_res.found && pinned_res.intrinsic.sub == |sealed_intrinsics|::CP_CORE_RESIDENT_PINNED_FIELD_MUT && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(pinned_res.intrinsic)
-        && reloc_res.found && reloc_res.intrinsic.aux == |sealed_intrinsics|::CORE_RESIDENT_RELOCATE && !bad_res.found && each_qty.found && each_qty.intrinsic.sub == |sealed_intrinsics|::CP_CORE_EACH
-        && each_qty.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_EMPTY_QUANTITY && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(each_qty.intrinsic)
-        && each_borrow.found && each_borrow.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_BORROW_ONE_MUT && |sealed_intrinsics|::core_each_is_borrow(each_borrow.intrinsic.aux)
-        && |sealed_intrinsics|::core_each_is_mutable_borrow(each_borrow.intrinsic.aux) && !|sealed_intrinsics|::core_each_is_sparse(each_borrow.intrinsic.aux)
-        && each_sparse.found && each_sparse.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_SPARSE_BORROW_ONE_MUT && |sealed_intrinsics|::core_each_is_sparse(each_sparse.intrinsic.aux)
-        && |sealed_intrinsics|::core_each_is_borrow(each_sparse.intrinsic.aux) && each_retire.found && |sealed_intrinsics|::core_each_is_unit_result(each_retire.intrinsic.aux)
-        && |sealed_intrinsics|::core_each_is_merge(|sealed_intrinsics|::CORE_EACH_SPARSE_MERGE) && !bad_each.found;
+    let ok: bool8 = initial_result.found && initial_result.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && initial_result.intrinsic.sub == |sealed_intrinsics|::CP_CORE_RESIDENT
+        && initial_result.intrinsic.aux == |sealed_intrinsics|::CORE_RESIDENT_INITIALIZE && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(initial_result.intrinsic)
+        && pinned_result.found && pinned_result.intrinsic.sub == |sealed_intrinsics|::CP_CORE_RESIDENT_PINNED_FIELD_MUT && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(pinned_result.intrinsic)
+        && reloc_result.found && reloc_result.intrinsic.aux == |sealed_intrinsics|::CORE_RESIDENT_RELOCATE && !bad_result.found && each_qty.found
+        && each_qty.intrinsic.sub == |sealed_intrinsics|::CP_CORE_EACH && each_qty.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_EMPTY_QUANTITY
+        && |sealed_intrinsics|::sealed_intrinsic_specializes_bodyless_header(each_qty.intrinsic) && each_borrow.found && each_borrow.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_BORROW_ONE_MUT
+        && |sealed_intrinsics|::core_each_is_borrow(each_borrow.intrinsic.aux) && |sealed_intrinsics|::core_each_is_mutable_borrow(each_borrow.intrinsic.aux)
+        && !|sealed_intrinsics|::core_each_is_sparse(each_borrow.intrinsic.aux) && each_sparse.found && each_sparse.intrinsic.aux == |sealed_intrinsics|::CORE_EACH_SPARSE_BORROW_ONE_MUT
+        && |sealed_intrinsics|::core_each_is_sparse(each_sparse.intrinsic.aux) && |sealed_intrinsics|::core_each_is_borrow(each_sparse.intrinsic.aux)
+        && each_retire.found && |sealed_intrinsics|::core_each_is_unit_result(each_retire.intrinsic.aux) && |sealed_intrinsics|::core_each_is_merge(|sealed_intrinsics|::CORE_EACH_SPARSE_MERGE)
+        && !bad_each.found;
     require_true(ok);
 }
 

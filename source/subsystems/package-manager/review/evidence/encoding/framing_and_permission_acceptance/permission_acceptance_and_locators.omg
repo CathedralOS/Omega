@@ -376,12 +376,12 @@ public machine compare_permission_rows(
                     buffer[0u64] = key;
                 },
                 true -> {
-                    let prev_i: u64 = position - 1u64;
-                    let prev: PermissionRowKey = buffer[prev_i];
+                    let previous_index: u64 = position - 1u64;
+                    let prev: PermissionRowKey = buffer[previous_index];
                     match row_gt(prev, key) {
                         true -> {
                             buffer[position] = prev;
-                            insert_down(buffer, prev_i, key)
+                            insert_down(buffer, previous_index, key)
                         },
                         false -> {
                             buffer[position] = key;

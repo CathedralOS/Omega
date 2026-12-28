@@ -448,7 +448,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         } else if call.callee.is_valid() {
             // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
-            let mut callable_expr = self.lower_expression(call.callee).map_err(|mut error| {
+            let mut callable_expression = self.lower_expression(call.callee).map_err(|mut error| {
                 // A resolved boundary member without a closed application is
                 // not a local callable. Retain its authored provider slot.
                 let resolved = self.context.resolved;
@@ -469,7 +469,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 error
             })?;
-            if let Some(ValueType::Record(record, _, _)) = callable_expr.result
+            if let Some(ValueType::Record(record, _, _)) = callable_expression.result
                 && let Some(rows) = self
                     .context
                     .finite_contracts
@@ -603,9 +603,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .at_machine(self.machine_id),
                     );
                 };
-                callable_expr = Expression::new(
+                callable_expression = Expression::new(
                     ExpressionKind::Field {
-                        base: std::sync::Arc::new(callable_expr),
+                        base: std::sync::Arc::new(callable_expression),
                         field,
                     },
                     Some(ValueType::plain(ScalarType::Callable(contract))),
@@ -613,7 +613,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 );
                 selected_constant = true;
             }
-            let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) = callable_expr.result
+            let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
+                callable_expression.result
             else {
                 let mut error = Unserved::Call("unresolved call target in PreparedSideTable")
                     .at_machine(self.machine_id);
@@ -622,7 +623,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             self.has_selected_call = true;
             CallTarget::Selected {
-                callable: std::sync::Arc::new(callable_expr),
+                callable: std::sync::Arc::new(callable_expression),
                 contract,
             }
         } else {
@@ -692,29 +693,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .expressions
                 .expression(call.receiver)
                 .display_name(syntax);
-            let recv_expr = self.lower_expression(call.receiver)?;
-            let adapted =
-                self.adapt_call_argument(call.receiver, recv_expr, 0, callee_sig_info.as_ref())?;
+            let receiver_expression = self.lower_expression(call.receiver)?;
+            let adapted = self.adapt_call_argument(
+                call.receiver,
+                receiver_expression,
+                0,
+                callee_sig_info.as_ref(),
+            )?;
             if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
                 self.record_call_loan(call_span, adapted.source, 0, &recv_text);
             }
             call_arg_texts.push(recv_text);
             arguments.push(adapted);
         }
-        let arg_handles: Vec<ExpressionHandle> = self
+        let argument_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
             .expression_handles(call.arguments)
             .to_vec();
-        for arg_handle in arg_handles {
+        for argument_handle in argument_handles {
             let arg_pos = arguments.len();
             let argument_text = call_arg_texts.len();
             call_arg_texts.push(
                 self.context
                     .syntax
                     .expressions
-                    .expression(arg_handle)
+                    .expression(argument_handle)
                     .display_name(self.context.syntax),
             );
             if let CallTarget::Machine(target_id) = callee
@@ -725,13 +730,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     target_id,
                     call,
                     arg_pos,
-                    arg_handle,
+                    argument_handle,
                 )?
             {
                 arguments.push(Expression::new(
                     ExpressionKind::Slot(slot),
                     Some(ValueType::plain(ScalarType::Boolean)),
-                    self.origin_for_expression(arg_handle),
+                    self.origin_for_expression(argument_handle),
                 ));
                 continue;
             }
@@ -739,7 +744,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .as_ref()
                 .and_then(|(parameters, _)| parameters.get(arg_pos))
                 .copied();
-            let arg_is_erased = match callee {
+            let argument_is_erased = match callee {
                 CallTarget::Machine(target_id) => self
                     .signatures
                     .get(target_id)
@@ -747,18 +752,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 _ => false,
             };
             let saved_erased_context = self.erased_context;
-            if arg_is_erased {
+            if argument_is_erased {
                 self.erased_context = true;
             }
-            let lowered_arg =
-                self.lower_expression_into(arg_handle, Default::default(), expected, false);
+            let lowered_argument =
+                self.lower_expression_into(argument_handle, Default::default(), expected, false);
             self.erased_context = saved_erased_context;
-            let arg_expr = lowered_arg?;
-            if selected_constant && arg_expr.result != expected {
-                if let (Some(required), Some(actual)) = (expected, arg_expr.result)
+            let argument_expression = lowered_argument?;
+            if selected_constant && argument_expression.result != expected {
+                if let (Some(required), Some(actual)) = (expected, argument_expression.result)
                     && let Some(detail) = self.context.const_argument_mismatch(required, actual)
                 {
-                    return Err(crate::reject(self.machine_id, arg_expr.source, detail));
+                    return Err(crate::reject(
+                        self.machine_id,
+                        argument_expression.source,
+                        detail,
+                    ));
                 }
                 return Err(
                     Unserved::Call("argument type disagrees with specialized family row")
@@ -766,7 +775,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 );
             }
             let mut pushed_qualified_generic = false;
-            if let Some(actual) = arg_expr.result
+            if let Some(actual) = argument_expression.result
                 && !actual.qualification().domains.is_empty()
                 && let CallTarget::Machine(target) = callee
                 && let Some(plan) = self.context.machine_plan(target)
@@ -829,7 +838,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .find_map(|&(base, qualified)| (qualified == record).then_some(base))
                     .unwrap_or(record)
             };
-            let effective_actual_record = match arg_expr.result {
+            let effective_actual_record = match argument_expression.result {
                 Some(ValueType::Record(actual_record, actual_qual, _)) => {
                     Some((unwrap_reference_record(actual_record), actual_qual))
                 }
@@ -878,10 +887,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .format_domain_set(expected_qual.domains, &carrier),
                     ),
                 };
-                return Err(crate::reject(self.machine_id, arg_expr.source, detail));
+                return Err(crate::reject(
+                    self.machine_id,
+                    argument_expression.source,
+                    detail,
+                ));
             }
-            let adapted =
-                self.adapt_call_argument(arg_handle, arg_expr, arg_pos, callee_sig_info.as_ref())?;
+            let adapted = self.adapt_call_argument(
+                argument_handle,
+                argument_expression,
+                arg_pos,
+                callee_sig_info.as_ref(),
+            )?;
             if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
                 let lender = &call_arg_texts[argument_text];
                 self.record_call_loan(call_span, adapted.source, arg_pos, lender);
@@ -1036,7 +1053,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let CallTarget::Selected { .. } = &callee
             && !selected_constant
         {
-            let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+            let static_arguments: Vec<syntax_trees::expression::StaticMachineArgument> =
                 if !call.machine_arguments.is_empty() {
                     call.machine_arguments.to_vec()
                 } else if call.callee.is_valid()
@@ -1049,13 +1066,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     Vec::new()
                 };
-            for static_arg in &static_args {
+            for static_argument in &static_arguments {
                 let expected_ty = callee_sig_info
                     .as_ref()
                     .and_then(|(params, _)| params.get(arguments.len()).copied());
                 let lowered_val =
-                    self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
-                call_arg_texts.push(self.static_argument_display_name(static_arg));
+                    self.lower_runtime_value_static_arg(static_argument, expected_ty, source)?;
+                call_arg_texts.push(self.static_argument_display_name(static_argument));
                 arguments.push(lowered_val);
             }
         }
@@ -1095,7 +1112,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
             if let Some(tparam_span) = boundary_tparam_span {
                 let target_tparams = self.context.syntax.items.type_parameters(tparam_span);
-                let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                let static_arguments: Vec<syntax_trees::expression::StaticMachineArgument> =
                     if !call.machine_arguments.is_empty() {
                         call.machine_arguments.to_vec()
                     } else if call.callee.is_valid()
@@ -1118,15 +1135,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let expected_ty = callee_sig_info
                         .as_ref()
                         .and_then(|(params, _)| params.get(arguments.len()).copied());
-                    let Some(static_arg) = static_args.get(tp_index) else {
+                    let Some(static_argument) = static_arguments.get(tp_index) else {
                         return Err(Unserved::Call(
                             "missing runtime value generic argument at call",
                         )
                         .at_machine(self.machine_id));
                     };
                     let lowered_val =
-                        self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
-                    call_arg_texts.push(self.static_argument_display_name(static_arg));
+                        self.lower_runtime_value_static_arg(static_argument, expected_ty, source)?;
+                    call_arg_texts.push(self.static_argument_display_name(static_argument));
                     arguments.push(lowered_val);
                 }
             }
@@ -1141,7 +1158,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .syntax
                 .items
                 .type_parameters(target_decl.type_parameters);
-            let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+            let static_arguments: Vec<syntax_trees::expression::StaticMachineArgument> =
                 if !call.machine_arguments.is_empty() {
                     call.machine_arguments.to_vec()
                 } else if call.callee.is_valid()
@@ -1161,14 +1178,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ) {
                     continue;
                 }
-                let Some(static_arg) = static_args.get(tp_index) else {
+                let Some(static_argument) = static_arguments.get(tp_index) else {
                     return Err(
                         Unserved::Call("missing runtime value generic argument at call")
                             .at_machine(self.machine_id),
                     );
                 };
                 if super::super::contracts::is_theorem_type_parameter(self.context, tparam) {
-                    let proof_source = self.resolve_theorem_static_arg(static_arg)?;
+                    let proof_source = self.resolve_theorem_static_arg(static_argument)?;
                     proof_arguments.push(crate::body::ProofSupply {
                         source: proof_source,
                         instantiation: std::sync::Arc::from([]),
@@ -1179,8 +1196,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .as_ref()
                     .and_then(|(params, _)| params.get(arguments.len()).copied());
                 let lowered_val =
-                    self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
-                call_arg_texts.push(self.static_argument_display_name(static_arg));
+                    self.lower_runtime_value_static_arg(static_argument, expected_ty, source)?;
+                call_arg_texts.push(self.static_argument_display_name(static_argument));
                 arguments.push(lowered_val);
             }
         }
@@ -1479,4 +1496,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         Ok(())
     }
+}
+
+pub(super) fn extract_call_path(
+    context: &SideTableContext<'_>,
+    receiver: ExpressionHandle,
+    target_name: &str,
+) -> String {
+    if semantic_vocabulary::SourceLocator::parse(target_name)
+        .is_some_and(|locator| locator.alias.is_some())
+    {
+        return target_name.to_owned();
+    }
+    if receiver.is_valid()
+        && let ExpressionNode::Name { members, .. } =
+            context.syntax.expressions.expression(receiver)
+        && let Some(first) = context
+            .syntax
+            .expressions
+            .identifier_path_members(*members)
+            .first()
+    {
+        return first.as_str(context.syntax).to_owned();
+    }
+    target_name.to_owned()
 }

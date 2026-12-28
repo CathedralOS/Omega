@@ -116,7 +116,7 @@ public machine validate_crypto_lane_record(
     expected_lane_bits: u64,
     record_byte_size: u64
 ) -> bool8 {
-    let expected_len: u64 = match expected_lane_bits == 8u64 {
+    let expected_length: u64 = match expected_lane_bits == 8u64 {
         true -> 16u64,
         false ->
             match expected_lane_bits == 32u64 {
@@ -124,7 +124,8 @@ public machine validate_crypto_lane_record(
                 false -> 0u64
             }
     };
-    field_count == 1u64 && expected_len > 0u64 && array_length == expected_len && lane_is_unsigned && lane_actual_bits == expected_lane_bits && record_byte_size == 16u64
+    field_count == 1u64 && expected_length > 0u64 && array_length == expected_length && lane_is_unsigned && lane_actual_bits == expected_lane_bits
+        && record_byte_size == 16u64
 }
 
 public machine plan_f32x8_lowering(

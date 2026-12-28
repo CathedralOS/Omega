@@ -7,7 +7,7 @@ use {backend_target}/target_profile.omg as targets;
 use {cli_options}/compile.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/arguments/arguments.omg as argv;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 
 const TARGET_MSG_SMALL: u64 = 1536u64;
 const TARGET_MSG_MEDIUM: u64 = 5120u64;
@@ -22,7 +22,7 @@ machine try_write_target_refusal_in(
     let written: u64 = |compile|::render_target_refusal(name, false, verbose, message);
     let outcome: bool8 = match written > 0 && written <= message.length {
         true -> {
-            |err|::ErrorConsole::write_line(@message[..written]);
+            |stderr|::ErrorConsole::write_line(@message[..written]);
             true
         },
         false -> false

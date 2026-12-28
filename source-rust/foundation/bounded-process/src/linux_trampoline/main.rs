@@ -206,17 +206,17 @@ unsafe extern "C" {
 
 static SIGCHLD_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
 
-extern "C" fn on_sigchld(_sig: c_int) {
+extern "C" fn on_sigchld(_signal: c_int) {
     // SAFETY: `__errno_location` returns the thread-local errno pointer, and
     // saving/restoring errno prevents a non-blocking `write` (e.g. `EAGAIN`)
     // from clobbering `EINTR` observed by `poll` or `wait4`.
     let saved_errno = unsafe { *__errno_location() };
-    let fd = SIGCHLD_WRITE_FD.load(Ordering::Relaxed);
-    if fd >= 0 {
+    let file_descriptor = SIGCHLD_WRITE_FD.load(Ordering::Relaxed);
+    if file_descriptor >= 0 {
         let byte = 1_u8;
         // SAFETY: `write` on a non-blocking pipe fd is async-signal-safe.
         unsafe {
-            let _ = write(fd, (&raw const byte).cast(), 1);
+            let _ = write(file_descriptor, (&raw const byte).cast(), 1);
         }
     }
     // SAFETY: restoring the thread-local errno saved on handler entry.
@@ -375,7 +375,7 @@ fn close_received_descriptors(descriptors: &mut Vec<c_int>) {
     }
 }
 
-fn recv_fd_batch(
+fn receive_descriptor_batch(
     expected_descriptor_count: usize,
     received_descriptors: &mut Vec<c_int>,
 ) -> io::Result<()> {
@@ -454,11 +454,11 @@ fn recv_fd_batch(
                     received_descriptors.push(received_descriptor);
                 }
             }
-            let Some(padded_len) = control_header.cmsg_len.checked_add(size_of::<usize>() - 1)
+            let Some(padded_length) = control_header.cmsg_len.checked_add(size_of::<usize>() - 1)
             else {
                 break;
             };
-            let aligned_message_size = padded_len & !(size_of::<usize>() - 1);
+            let aligned_message_size = padded_length & !(size_of::<usize>() - 1);
             if aligned_message_size == 0 {
                 break;
             }
@@ -485,44 +485,53 @@ fn read_request() -> io::Result<LaunchRequest> {
     }
     let flags = read_u32(&mut reader)?;
     let create_private_files = (flags & FLAG_CREATE_PRIVATE_FILES) != 0;
-    let has_current_dir = (flags & FLAG_HAS_CURRENT_DIR) != 0;
+    let has_current_directory = (flags & FLAG_HAS_CURRENT_DIR) != 0;
     let has_private_root = (flags & FLAG_HAS_PRIVATE_ROOT) != 0;
 
     let limit_count = read_u32(&mut reader)? as usize;
     let mut limits = Vec::with_capacity(limit_count);
     for _ in 0..limit_count {
         let resource = read_i32(&mut reader)?;
-        let rlim_cur = read_u64(&mut reader)?;
-        let rlim_max = read_u64(&mut reader)?;
-        limits.push((resource, Rlimit { rlim_cur, rlim_max }));
+        let soft_limit = read_u64(&mut reader)?;
+        let hard_limit = read_u64(&mut reader)?;
+        limits.push((
+            resource,
+            Rlimit {
+                rlim_cur: soft_limit,
+                rlim_max: hard_limit,
+            },
+        ));
     }
 
     let program_candidates = read_cstring_vec(&mut reader)?;
     let argv = CStringArray::new(read_cstring_vec(&mut reader)?);
     let envp = CStringArray::new(read_cstring_vec(&mut reader)?);
-    let current_dir = if has_current_dir {
+    let current_directory = if has_current_directory {
         Some(read_cstring(&mut reader)?)
     } else {
         None
     };
 
     let retained_count = read_u32(&mut reader)? as usize;
-    let mut target_fds = Vec::with_capacity(retained_count);
+    let mut target_descriptors = Vec::with_capacity(retained_count);
     for _ in 0..retained_count {
-        let target_fd = read_i32(&mut reader)?;
-        if target_fd < 3 || target_fd >= c_int::MAX - 1 || target_fds.contains(&target_fd) {
+        let target_descriptor = read_i32(&mut reader)?;
+        if target_descriptor < 3
+            || target_descriptor >= c_int::MAX - 1
+            || target_descriptors.contains(&target_descriptor)
+        {
             return Err(io::Error::from_raw_os_error(22));
         }
-        target_fds.push(target_fd);
+        target_descriptors.push(target_descriptor);
     }
 
-    let mut private_root_meta = None;
-    let mut extra_fds = 0usize;
+    let mut private_root_metadata = None;
+    let mut extra_descriptors = 0usize;
     if has_private_root {
         let purpose = read_u8(&mut reader)?;
         let has_sender = read_u8(&mut reader)? != 0;
         let o_tmpfile_flags = read_i32(&mut reader)?;
-        let o_path_dir_flags = read_i32(&mut reader)?;
+        let path_directory_flags = read_i32(&mut reader)?;
         let mount_point = read_cstring(&mut reader)?;
         let uid_map = read_cstring(&mut reader)?;
         let gid_map = read_cstring(&mut reader)?;
@@ -532,8 +541,8 @@ fn read_request() -> io::Result<LaunchRequest> {
         for _ in 0..file_count {
             let path = read_cstring(&mut reader)?;
             let read_only = read_u8(&mut reader)? != 0;
-            let len = read_u32(&mut reader)? as usize;
-            let mut content = vec![0u8; len];
+            let content_length = read_u32(&mut reader)? as usize;
+            let mut content = vec![0u8; content_length];
             reader.read_exact(&mut content)?;
             files.push(PrivateFile {
                 path,
@@ -542,12 +551,12 @@ fn read_request() -> io::Result<LaunchRequest> {
             });
         }
         let seccomp_filter = read_u64_words(&mut reader)?;
-        extra_fds = if has_sender { 2 } else { 1 };
-        private_root_meta = Some((
+        extra_descriptors = if has_sender { 2 } else { 1 };
+        private_root_metadata = Some((
             purpose,
             has_sender,
             o_tmpfile_flags,
-            o_path_dir_flags,
+            path_directory_flags,
             mount_point,
             uid_map,
             gid_map,
@@ -557,29 +566,29 @@ fn read_request() -> io::Result<LaunchRequest> {
         ));
     }
 
-    let total_fds = retained_count
-        .checked_add(extra_fds)
+    let total_descriptors = retained_count
+        .checked_add(extra_descriptors)
         .ok_or_else(|| io::Error::from_raw_os_error(22))?;
-    let mut received_fds = Vec::with_capacity(total_fds);
-    if total_fds > 0 {
-        recv_fd_batch(total_fds, &mut received_fds)?;
+    let mut received_descriptors = Vec::with_capacity(total_descriptors);
+    if total_descriptors > 0 {
+        receive_descriptor_batch(total_descriptors, &mut received_descriptors)?;
     }
-    if received_fds.len() != total_fds {
-        close_received_descriptors(&mut received_fds);
+    if received_descriptors.len() != total_descriptors {
+        close_received_descriptors(&mut received_descriptors);
         return Err(io::Error::from_raw_os_error(22));
     }
 
-    let retained_fds = target_fds
+    let retained_descriptors = target_descriptors
         .into_iter()
-        .zip(received_fds[..retained_count].iter().copied())
+        .zip(received_descriptors[..retained_count].iter().copied())
         .collect();
 
-    let private_root = private_root_meta.map(
+    let private_root = private_root_metadata.map(
         |(
             purpose,
             has_sender,
             o_tmpfile_flags,
-            o_path_dir_flags,
+            path_directory_flags,
             mount_point,
             uid_map,
             gid_map,
@@ -589,10 +598,10 @@ fn read_request() -> io::Result<LaunchRequest> {
         )| PrivateRootSpec {
             purpose,
             o_tmpfile_flags,
-            o_path_dir_flags,
-            image_fd: received_fds[retained_count],
+            o_path_dir_flags: path_directory_flags,
+            image_fd: received_descriptors[retained_count],
             sender_fd: if has_sender {
-                received_fds[retained_count + 1]
+                received_descriptors[retained_count + 1]
             } else {
                 -1
             },
@@ -611,8 +620,8 @@ fn read_request() -> io::Result<LaunchRequest> {
         program_candidates,
         argv,
         envp,
-        current_dir,
-        retained_fds,
+        current_dir: current_directory,
+        retained_fds: retained_descriptors,
         private_root,
     })
 }
@@ -642,10 +651,10 @@ fn send_all_nosignal(bytes: &[u8]) {
     }
 }
 
-fn send_spawn_reply(reply_kind: i32, pid_or_errno: i32) {
+fn send_spawn_reply(reply_kind: i32, process_id_or_errno: i32) {
     let mut spawn_reply = [0u8; 8];
     spawn_reply[0..4].copy_from_slice(&reply_kind.to_le_bytes());
-    spawn_reply[4..8].copy_from_slice(&pid_or_errno.to_le_bytes());
+    spawn_reply[4..8].copy_from_slice(&process_id_or_errno.to_le_bytes());
     send_all_nosignal(&spawn_reply);
 }
 
@@ -658,12 +667,12 @@ fn send_completion(raw_status: i32, raw_rusage: &[u8; 144]) {
 }
 
 /// Write raw `errno` on child failure and terminate without unwinding or flushing stdio.
-unsafe fn child_fail(err_fd: c_int, errno: c_int) -> ! {
+unsafe fn child_fail(error_descriptor: c_int, errno: c_int) -> ! {
     let bytes = errno.to_le_bytes();
-    // SAFETY: `err_fd` is a valid pipe write end.
+    // SAFETY: `error_descriptor` is a valid pipe write end.
     unsafe {
-        let _ = write(err_fd, bytes.as_ptr().cast(), 4);
-        close(err_fd);
+        let _ = write(error_descriptor, bytes.as_ptr().cast(), 4);
+        close(error_descriptor);
         _exit(127);
     }
 }
@@ -671,71 +680,80 @@ unsafe fn child_fail(err_fd: c_int, errno: c_int) -> ! {
 unsafe fn write_proc_file(path: *const c_char, bytes: &[u8]) -> Result<(), c_int> {
     // SAFETY: `path` is NUL-terminated and `bytes` is valid for its length.
     unsafe {
-        let fd = open(path, O_WRONLY | O_CLOEXEC);
-        if fd < 0 {
+        let file_descriptor = open(path, O_WRONLY | O_CLOEXEC);
+        if file_descriptor < 0 {
             return Err(last_errno());
         }
         let mut written = 0usize;
         while written < bytes.len() {
-            let written_count = write(fd, bytes[written..].as_ptr().cast(), bytes.len() - written);
+            let written_count = write(
+                file_descriptor,
+                bytes[written..].as_ptr().cast(),
+                bytes.len() - written,
+            );
             if written_count < 0 {
                 let error_code = last_errno();
                 if error_code == 4 {
                     continue;
                 }
-                close(fd);
+                close(file_descriptor);
                 return Err(error_code);
             }
             if written_count == 0 {
-                close(fd);
+                close(file_descriptor);
                 return Err(5);
             }
             written += written_count as usize;
         }
-        close(fd);
+        close(file_descriptor);
     }
     Ok(())
 }
 
-unsafe fn send_root_fd(sender: c_int, root_fd: c_int) -> Result<(), c_int> {
+unsafe fn send_root_descriptor(sender: c_int, root_descriptor: c_int) -> Result<(), c_int> {
     #[repr(C)]
     union ControlBuf {
         buf: [u8; 32], // >= CMSG_SPACE(4) = 24 bytes
         align: usize,
     }
-    let hdr_size = size_of::<CmsgHdr>();
-    let cmsg_len = hdr_size + size_of::<c_int>();
-    let cmsg_space = (cmsg_len + size_of::<usize>() - 1) & !(size_of::<usize>() - 1);
+    let control_header_size = size_of::<CmsgHdr>();
+    let control_message_length = control_header_size + size_of::<c_int>();
+    let control_buffer_size =
+        (control_message_length + size_of::<usize>() - 1) & !(size_of::<usize>() - 1);
     let mut control = ControlBuf { buf: [0u8; 32] };
-    let hdr = CmsgHdr {
-        cmsg_len,
+    let control_header = CmsgHdr {
+        cmsg_len: control_message_length,
         cmsg_level: SOL_SOCKET,
         cmsg_type: SCM_RIGHTS,
     };
     let mut byte = b'R';
-    let mut iov = IoVec {
+    let mut io_vector = IoVec {
         iov_base: (&raw mut byte).cast(),
         iov_len: 1,
     };
     // SAFETY: `control.buf` is 32 bytes (`>= cmsg_space`), `usize`-aligned, and
-    // `sender` / `root_fd` are valid descriptors in the child.
+    // `sender` / `root_descriptor` are valid descriptors in the child.
     unsafe {
-        std::ptr::write_unaligned(control.buf.as_mut_ptr().cast::<CmsgHdr>(), hdr);
+        std::ptr::write_unaligned(control.buf.as_mut_ptr().cast::<CmsgHdr>(), control_header);
         std::ptr::write_unaligned(
-            control.buf.as_mut_ptr().add(hdr_size).cast::<c_int>(),
-            root_fd,
+            control
+                .buf
+                .as_mut_ptr()
+                .add(control_header_size)
+                .cast::<c_int>(),
+            root_descriptor,
         );
-        let msg = MsgHdr {
+        let message_header = MsgHdr {
             msg_name: std::ptr::null_mut(),
             msg_namelen: 0,
-            msg_iov: &raw mut iov,
+            msg_iov: &raw mut io_vector,
             msg_iovlen: 1,
             msg_control: control.buf.as_mut_ptr().cast(),
-            msg_controllen: cmsg_space,
+            msg_controllen: control_buffer_size,
             msg_flags: 0,
         };
         loop {
-            let sent = sendmsg(sender, &raw const msg, MSG_NOSIGNAL);
+            let sent = sendmsg(sender, &raw const message_header, MSG_NOSIGNAL);
             if sent < 0 {
                 let error_code = last_errno();
                 if error_code == 4 {
@@ -752,11 +770,11 @@ unsafe fn send_root_fd(sender: c_int, root_fd: c_int) -> Result<(), c_int> {
 }
 
 unsafe fn enter_private_root(
-    spec: &PrivateRootSpec,
-    image_fd: c_int,
-    sender_fd: c_int,
-    argv_ptrs: *const *const c_char,
-    envp_ptrs: *const *const c_char,
+    private_root_specification: &PrivateRootSpec,
+    image_descriptor: c_int,
+    sender_descriptor: c_int,
+    argument_pointers: *const *const c_char,
+    environment_pointers: *const *const c_char,
 ) -> c_int {
     macro_rules! check {
         ($expr:expr) => {
@@ -771,14 +789,16 @@ unsafe fn enter_private_root(
         if let Err(error_code) = write_proc_file(c"/proc/self/setgroups".as_ptr(), b"deny") {
             return error_code;
         }
-        if let Err(error_code) =
-            write_proc_file(c"/proc/self/uid_map".as_ptr(), spec.uid_map.as_bytes())
-        {
+        if let Err(error_code) = write_proc_file(
+            c"/proc/self/uid_map".as_ptr(),
+            private_root_specification.uid_map.as_bytes(),
+        ) {
             return error_code;
         }
-        if let Err(error_code) =
-            write_proc_file(c"/proc/self/gid_map".as_ptr(), spec.gid_map.as_bytes())
-        {
+        if let Err(error_code) = write_proc_file(
+            c"/proc/self/gid_map".as_ptr(),
+            private_root_specification.gid_map.as_bytes(),
+        ) {
             return error_code;
         }
         check!(mount(
@@ -790,32 +810,32 @@ unsafe fn enter_private_root(
         ));
         check!(mount(
             c"tmpfs".as_ptr(),
-            spec.mount_point.as_ptr(),
+            private_root_specification.mount_point.as_ptr(),
             c"tmpfs".as_ptr(),
             MS_NOSUID | MS_NODEV,
             c"size=64m,mode=0755".as_ptr().cast(),
         ));
-        check!(chdir(spec.mount_point.as_ptr()));
+        check!(chdir(private_root_specification.mount_point.as_ptr()));
         check!(chroot(c".".as_ptr()));
         check!(chdir(c"/".as_ptr()));
         umask(0o022);
 
-        for dir in &spec.directories {
-            check!(mkdir(dir.as_ptr(), 0o755));
+        for directory in &private_root_specification.directories {
+            check!(mkdir(directory.as_ptr(), 0o755));
         }
-        for file in &spec.files {
-            let fd = open(
+        for file in &private_root_specification.files {
+            let file_descriptor = open(
                 file.path.as_ptr(),
                 O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
                 0o644_u32,
             );
-            if fd < 0 {
+            if file_descriptor < 0 {
                 return last_errno();
             }
             let mut offset = 0usize;
             while offset < file.content.len() {
                 let written_count = write(
-                    fd,
+                    file_descriptor,
                     file.content[offset..].as_ptr().cast(),
                     file.content.len() - offset,
                 );
@@ -824,59 +844,73 @@ unsafe fn enter_private_root(
                     if error_code == 4 {
                         continue;
                     }
-                    close(fd);
+                    close(file_descriptor);
                     return error_code;
                 }
                 if written_count == 0 {
-                    close(fd);
+                    close(file_descriptor);
                     return 5;
                 }
                 offset += written_count as usize;
             }
-            close(fd);
+            close(file_descriptor);
             if file.read_only {
-                let file_path_ptr = file.path.as_ptr();
+                let file_path_pointer = file.path.as_ptr();
                 check!(mount(
-                    file_path_ptr,
-                    file_path_ptr,
+                    file_path_pointer,
+                    file_path_pointer,
                     std::ptr::null(),
                     MS_BIND,
                     std::ptr::null()
                 ));
                 check!(mount(
                     std::ptr::null(),
-                    file_path_ptr,
+                    file_path_pointer,
                     std::ptr::null(),
                     MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
                     std::ptr::null(),
                 ));
             }
         }
-        if sender_fd >= 0 {
-            let root_fd = open(c"/".as_ptr(), spec.o_path_dir_flags, 0_u32);
-            if root_fd < 0 {
+        if sender_descriptor >= 0 {
+            let root_descriptor = open(
+                c"/".as_ptr(),
+                private_root_specification.o_path_dir_flags,
+                0_u32,
+            );
+            if root_descriptor < 0 {
                 return last_errno();
             }
-            let send_result = send_root_fd(sender_fd, root_fd);
-            close(root_fd);
+            let send_result = send_root_descriptor(sender_descriptor, root_descriptor);
+            close(root_descriptor);
             if let Err(error_code) = send_result {
                 return error_code;
             }
         }
 
-        if spec.purpose != PURPOSE_NATIVE_TEST {
-            let input = open(c"/".as_ptr(), spec.o_tmpfile_flags, 0o600_u32);
+        if private_root_specification.purpose != PURPOSE_NATIVE_TEST {
+            let input = open(
+                c"/".as_ptr(),
+                private_root_specification.o_tmpfile_flags,
+                0o600_u32,
+            );
             if input < 0 {
                 return last_errno();
             }
-            let output = open(c"/".as_ptr(), spec.o_tmpfile_flags, 0o600_u32);
+            let output = open(
+                c"/".as_ptr(),
+                private_root_specification.o_tmpfile_flags,
+                0o600_u32,
+            );
             if output < 0 {
                 let error_code = last_errno();
                 close(input);
                 return error_code;
             }
-            for (source_fd, destination_fd) in [(input, 0), (output, 1), (output, 2)] {
-                if dup2(source_fd, destination_fd) < 0 {
+            for (source_descriptor, destination_descriptor) in
+                [(input, 0), (output, 1), (output, 2)]
+            {
+                if dup2(source_descriptor, destination_descriptor) < 0 {
                     let error_code = last_errno();
                     close(input);
                     close(output);
@@ -914,33 +948,37 @@ unsafe fn enter_private_root(
         ];
         check!(syscall(SYS_CAPSET, &raw const header, data.as_ptr()) as c_int);
 
-        if spec.purpose != PURPOSE_NATIVE_TEST {
-            let Ok(filter_len) = u16::try_from(spec.seccomp_filter.len()) else {
+        if private_root_specification.purpose != PURPOSE_NATIVE_TEST {
+            let Ok(filter_length) = u16::try_from(private_root_specification.seccomp_filter.len())
+            else {
                 return 22;
             };
-            if filter_len == 0 {
+            if filter_length == 0 {
                 return 22;
             }
             let program = SockFprog {
-                len: filter_len,
-                filter: spec.seccomp_filter.as_ptr().cast::<u8>(),
+                len: filter_length,
+                filter: private_root_specification
+                    .seccomp_filter
+                    .as_ptr()
+                    .cast::<u8>(),
             };
             check!(prctl(
                 PR_SET_SECCOMP,
                 SECCOMP_MODE_FILTER,
                 &raw const program
             ));
-            if spec.purpose == PURPOSE_PROGRAM_ADMISSION_PROBE {
+            if private_root_specification.purpose == PURPOSE_PROGRAM_ADMISSION_PROBE {
                 _exit(0);
             }
         }
 
         syscall(
             SYS_EXECVEAT,
-            image_fd,
+            image_descriptor,
             c"".as_ptr(),
-            argv_ptrs,
-            envp_ptrs,
+            argument_pointers,
+            environment_pointers,
             AT_EMPTY_PATH,
         );
         last_errno()
@@ -949,17 +987,17 @@ unsafe fn enter_private_root(
 
 /// Runs inside the freshly forked target child; never returns.
 unsafe fn run_child(
-    req: &LaunchRequest,
-    temp_retained: &mut [(c_int, c_int)],
-    err_write: c_int,
+    launch_request: &LaunchRequest,
+    temporary_retained_descriptors: &mut [(c_int, c_int)],
+    error_writer: c_int,
 ) -> ! {
     // SAFETY: single-threaded post-fork child using pre-allocated buffers and raw syscalls.
     unsafe {
         if setpgid(0, 0) < 0 {
-            child_fail(err_write, last_errno());
+            child_fail(error_writer, last_errno());
         }
 
-        let max_target = req
+        let maximum_target_descriptor = launch_request
             .retained_fds
             .iter()
             .map(|(target, _)| *target)
@@ -967,115 +1005,131 @@ unsafe fn run_child(
             .unwrap_or(2)
             .max(3);
 
-        // Relocate `err_write` above every retained descriptor number and keep CLOEXEC.
-        // `err_write` was created with `pipe2(..., O_CLOEXEC)`, so when it already
-        // sits above `max_target` it needs no `fcntl`+`close` relocation.
-        let err_fd = if err_write > max_target {
-            err_write
+        // Relocate `error_writer` above every retained descriptor number and keep CLOEXEC.
+        // `error_writer` was created with `pipe2(..., O_CLOEXEC)`, so when it already
+        // sits above `maximum_target_descriptor` it needs no `fcntl`+`close` relocation.
+        let error_descriptor = if error_writer > maximum_target_descriptor {
+            error_writer
         } else {
-            let moved_err = fcntl(err_write, F_DUPFD_CLOEXEC, max_target + 1);
-            if moved_err < 0 {
-                child_fail(err_write, last_errno());
+            let relocated_error_descriptor =
+                fcntl(error_writer, F_DUPFD_CLOEXEC, maximum_target_descriptor + 1);
+            if relocated_error_descriptor < 0 {
+                child_fail(error_writer, last_errno());
             }
-            close(err_write);
-            moved_err
+            close(error_writer);
+            relocated_error_descriptor
         };
 
         // Relocate received retained descriptors and any `private_root` descriptors
-        // above `max_target` and `err_fd` so `dup2` onto exact target descriptor
-        // numbers cannot clobber any sibling, `image_fd`, or `sender_fd`.
+        // above `maximum_target_descriptor` and `error_descriptor` so `dup2` onto exact target descriptor
+        // numbers cannot clobber any sibling, `image_descriptor`, or `sender_descriptor`.
         // Descriptors received with `MSG_CMSG_CLOEXEC` that already sit above
-        // `max_target` and differ from `err_fd` can stay in place.
-        let relocation_floor = max_target.max(err_fd) + 1;
-        for (descriptor_index, &(_, received)) in req.retained_fds.iter().enumerate() {
-            if received > max_target && received != err_fd {
-                temp_retained[descriptor_index].1 = received;
+        // `maximum_target_descriptor` and differ from `error_descriptor` can stay in place.
+        let relocation_floor = maximum_target_descriptor.max(error_descriptor) + 1;
+        for (descriptor_index, &(_, received)) in launch_request.retained_fds.iter().enumerate() {
+            if received > maximum_target_descriptor && received != error_descriptor {
+                temporary_retained_descriptors[descriptor_index].1 = received;
                 continue;
             }
-            let relocated_fd = fcntl(received, F_DUPFD_CLOEXEC, relocation_floor);
-            if relocated_fd < 0 {
-                child_fail(err_fd, last_errno());
+            let relocated_descriptor = fcntl(received, F_DUPFD_CLOEXEC, relocation_floor);
+            if relocated_descriptor < 0 {
+                child_fail(error_descriptor, last_errno());
             }
             close(received);
-            temp_retained[descriptor_index].1 = relocated_fd;
+            temporary_retained_descriptors[descriptor_index].1 = relocated_descriptor;
         }
-        let mut private_root_fds = req
-            .private_root
-            .as_ref()
-            .map(|spec| (spec.image_fd, spec.sender_fd));
-        if let Some((image_fd, sender_fd)) = private_root_fds.as_mut() {
-            if *image_fd <= max_target || *image_fd == err_fd {
-                let relocated_fd = fcntl(*image_fd, F_DUPFD_CLOEXEC, relocation_floor);
-                if relocated_fd < 0 {
-                    child_fail(err_fd, last_errno());
+        let mut private_root_descriptors =
+            launch_request
+                .private_root
+                .as_ref()
+                .map(|private_root_specification| {
+                    (
+                        private_root_specification.image_fd,
+                        private_root_specification.sender_fd,
+                    )
+                });
+        if let Some((image_descriptor, sender_descriptor)) = private_root_descriptors.as_mut() {
+            if *image_descriptor <= maximum_target_descriptor
+                || *image_descriptor == error_descriptor
+            {
+                let relocated_descriptor =
+                    fcntl(*image_descriptor, F_DUPFD_CLOEXEC, relocation_floor);
+                if relocated_descriptor < 0 {
+                    child_fail(error_descriptor, last_errno());
                 }
-                close(*image_fd);
-                *image_fd = relocated_fd;
+                close(*image_descriptor);
+                *image_descriptor = relocated_descriptor;
             }
-            if *sender_fd >= 0 && (*sender_fd <= max_target || *sender_fd == err_fd) {
-                let relocated_fd = fcntl(*sender_fd, F_DUPFD_CLOEXEC, relocation_floor);
-                if relocated_fd < 0 {
-                    child_fail(err_fd, last_errno());
+            if *sender_descriptor >= 0
+                && (*sender_descriptor <= maximum_target_descriptor
+                    || *sender_descriptor == error_descriptor)
+            {
+                let relocated_descriptor =
+                    fcntl(*sender_descriptor, F_DUPFD_CLOEXEC, relocation_floor);
+                if relocated_descriptor < 0 {
+                    child_fail(error_descriptor, last_errno());
                 }
-                close(*sender_fd);
-                *sender_fd = relocated_fd;
+                close(*sender_descriptor);
+                *sender_descriptor = relocated_descriptor;
             }
         }
 
         close(CTRL_FD);
 
         if syscall(SYS_CLOSE_RANGE, 3_u32, u32::MAX, CLOSE_RANGE_CLOEXEC) == -1 {
-            child_fail(err_fd, last_errno());
+            child_fail(error_descriptor, last_errno());
         }
 
-        for &(target, relocated_fd) in temp_retained.iter() {
-            if dup2(relocated_fd, target) < 0 {
-                child_fail(err_fd, last_errno());
+        for &(target, relocated_descriptor) in temporary_retained_descriptors.iter() {
+            if dup2(relocated_descriptor, target) < 0 {
+                child_fail(error_descriptor, last_errno());
             }
-            close(relocated_fd);
+            close(relocated_descriptor);
         }
 
-        if req.create_private_files {
+        if launch_request.create_private_files {
             umask(0o077);
         }
 
-        for (resource, limit) in &req.limits {
+        for (resource, limit) in &launch_request.limits {
             if setrlimit(*resource, limit) < 0 {
-                child_fail(err_fd, last_errno());
+                child_fail(error_descriptor, last_errno());
             }
         }
 
-        if let Some(dir) = &req.current_dir
-            && chdir(dir.as_ptr()) < 0
+        if let Some(directory) = &launch_request.current_dir
+            && chdir(directory.as_ptr()) < 0
         {
-            child_fail(err_fd, last_errno());
+            child_fail(error_descriptor, last_errno());
         }
 
-        if let (Some(spec), Some((image_fd, sender_fd))) = (&req.private_root, private_root_fds) {
+        if let (Some(private_root_specification), Some((image_descriptor, sender_descriptor))) =
+            (&launch_request.private_root, private_root_descriptors)
+        {
             let error_code = enter_private_root(
-                spec,
-                image_fd,
-                sender_fd,
-                req.argv.pointers.as_ptr(),
-                req.envp.pointers.as_ptr(),
+                private_root_specification,
+                image_descriptor,
+                sender_descriptor,
+                launch_request.argv.pointers.as_ptr(),
+                launch_request.envp.pointers.as_ptr(),
             );
-            child_fail(err_fd, error_code);
+            child_fail(error_descriptor, error_code);
         }
 
-        let mut first_err: Option<c_int> = None;
-        for candidate in &req.program_candidates {
+        let mut first_error: Option<c_int> = None;
+        for candidate in &launch_request.program_candidates {
             execve(
                 candidate.as_ptr(),
-                req.argv.pointers.as_ptr(),
-                req.envp.pointers.as_ptr(),
+                launch_request.argv.pointers.as_ptr(),
+                launch_request.envp.pointers.as_ptr(),
             );
             let error_code = last_errno();
             // ENOENT (2), ENOTDIR (20): keep trying remaining PATH candidates.
-            if error_code != 2 && error_code != 20 && first_err.is_none() {
-                first_err = Some(error_code);
+            if error_code != 2 && error_code != 20 && first_error.is_none() {
+                first_error = Some(error_code);
             }
         }
-        child_fail(err_fd, first_err.unwrap_or(2));
+        child_fail(error_descriptor, first_error.unwrap_or(2));
     }
 }
 
@@ -1121,8 +1175,8 @@ fn main() {
         let _ = syscall(SYS_CLOSE_RANGE, 4_u32, u32::MAX, 0_u32);
     }
 
-    let req = match read_request() {
-        Ok(req) => req,
+    let launch_request = match read_request() {
+        Ok(launch_request) => launch_request,
         Err(error) => {
             send_spawn_reply(1, error.raw_os_error().unwrap_or(22));
             return;
@@ -1131,62 +1185,67 @@ fn main() {
 
     // Pre-allocate temporary `(target_fd, tmp_fd)` storage before `fork()` so
     // `run_child` performs zero heap allocations.
-    let mut temp_retained: Vec<(c_int, c_int)> = req.retained_fds.clone();
+    let mut temporary_retained_descriptors: Vec<(c_int, c_int)> =
+        launch_request.retained_fds.clone();
 
-    let mut err_pipe = [-1 as c_int; 2];
-    // SAFETY: `err_pipe` is a valid 2-element array.
-    if unsafe { pipe2(err_pipe.as_mut_ptr(), O_CLOEXEC) } < 0 {
+    let mut error_pipe = [-1 as c_int; 2];
+    // SAFETY: `error_pipe` is a valid 2-element array.
+    if unsafe { pipe2(error_pipe.as_mut_ptr(), O_CLOEXEC) } < 0 {
         send_spawn_reply(1, last_errno());
         return;
     }
 
     // SAFETY: all heap allocations are complete; child calls only async-signal-safe syscalls.
-    let target_pid = unsafe { fork() };
-    if target_pid < 0 {
+    let target_process_id = unsafe { fork() };
+    if target_process_id < 0 {
         let error_code = last_errno();
         unsafe {
-            close(err_pipe[0]);
-            close(err_pipe[1]);
+            close(error_pipe[0]);
+            close(error_pipe[1]);
         }
         send_spawn_reply(1, error_code);
         return;
     }
 
-    if target_pid == 0 {
+    if target_process_id == 0 {
         unsafe {
-            close(err_pipe[0]);
+            close(error_pipe[0]);
             signal(SIGCHLD, SIG_DFL);
-            run_child(&req, &mut temp_retained, err_pipe[1]);
+            run_child(
+                &launch_request,
+                &mut temporary_retained_descriptors,
+                error_pipe[1],
+            );
         }
     }
 
     // Parent (trampoline helper): immediately close target's descriptors and error write end.
     unsafe {
-        close(err_pipe[1]);
+        close(error_pipe[1]);
     }
     redirect_standard_streams_to_devnull();
-    for &(_, fd) in &req.retained_fds {
-        unsafe { close(fd) };
+    for &(_, file_descriptor) in &launch_request.retained_fds {
+        unsafe { close(file_descriptor) };
     }
-    if let Some(spec) = &req.private_root {
+    if let Some(private_root_specification) = &launch_request.private_root {
         unsafe {
-            close(spec.image_fd);
-            if spec.sender_fd >= 0 {
-                close(spec.sender_fd);
+            close(private_root_specification.image_fd);
+            if private_root_specification.sender_fd >= 0 {
+                close(private_root_specification.sender_fd);
             }
         }
     }
 
     // Read child startup error code (4 bytes) or EOF (execve succeeded / probe exited).
-    let mut err_buf = [0u8; 4];
-    let mut err_len = 0usize;
-    while err_len < 4 {
-        // SAFETY: `err_pipe[0]` is open and `err_buf` is valid.
+    let mut error_buffer = [0u8; 4];
+    let mut error_length = 0usize;
+    while error_length < 4 {
+        // SAFETY: `error_pipe[0]` is open and `error_buffer` is valid.
         let read_count = unsafe {
             read(
-                err_pipe[0],
-                err_buf[err_len..].as_mut_ptr().cast(),
-                4 - err_len,
+                error_pipe[0],
+                error_buffer[error_length..].as_mut_ptr().cast(),
+                4 - error_length,
             )
         };
         if read_count < 0 {
@@ -1198,15 +1257,15 @@ fn main() {
         if read_count == 0 {
             break;
         }
-        err_len += read_count as usize;
+        error_length += read_count as usize;
     }
-    unsafe { close(err_pipe[0]) };
+    unsafe { close(error_pipe[0]) };
 
-    if err_len == 4 {
-        let errno = i32::from_le_bytes(err_buf);
+    if error_length == 4 {
+        let errno = i32::from_le_bytes(error_buffer);
         let mut status = 0;
         loop {
-            let waited = unsafe { waitpid(target_pid, &mut status, 0) };
+            let waited = unsafe { waitpid(target_process_id, &mut status, 0) };
             if waited < 0 && last_errno() == 4 {
                 continue;
             }
@@ -1218,100 +1277,113 @@ fn main() {
 
     // Install SIGCHLD self-pipe before checking `wait4(..., WNOHANG, ...)` so no
     // child exit between `fork` and `poll` can miss a wakeup.
-    let mut sig_pipe = [-1 as c_int; 2];
-    let has_sig_pipe = unsafe { pipe2(sig_pipe.as_mut_ptr(), O_CLOEXEC | O_NONBLOCK) } == 0;
-    if has_sig_pipe {
-        SIGCHLD_WRITE_FD.store(sig_pipe[1], Ordering::Release);
+    let mut signal_pipe = [-1 as c_int; 2];
+    let has_signal_pipe = unsafe { pipe2(signal_pipe.as_mut_ptr(), O_CLOEXEC | O_NONBLOCK) } == 0;
+    if has_signal_pipe {
+        SIGCHLD_WRITE_FD.store(signal_pipe[1], Ordering::Release);
         unsafe { signal(SIGCHLD, on_sigchld as *const () as usize) };
     }
 
-    send_spawn_reply(0, target_pid);
+    send_spawn_reply(0, target_process_id);
 
     let mut status: c_int = 0;
     let mut raw_rusage = [0u8; 144];
     loop {
-        // SAFETY: `target_pid` is our direct child; pointers are valid.
-        let waited = unsafe { wait4(target_pid, &raw mut status, WNOHANG, &raw mut raw_rusage) };
-        if waited == target_pid {
+        // SAFETY: `target_process_id` is our direct child; pointers are valid.
+        let waited = unsafe {
+            wait4(
+                target_process_id,
+                &raw mut status,
+                WNOHANG,
+                &raw mut raw_rusage,
+            )
+        };
+        if waited == target_process_id {
             send_completion(status, &raw_rusage);
             break;
         }
         if waited < 0 && last_errno() != 4 {
             unsafe {
-                terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                terminate_and_reap(target_process_id, &mut status, &mut raw_rusage);
             }
             break;
         }
 
-        if has_sig_pipe {
+        if has_signal_pipe {
             let mut drain = [0u8; 32];
-            while unsafe { read(sig_pipe[0], drain.as_mut_ptr().cast(), drain.len()) } > 0 {}
+            while unsafe { read(signal_pipe[0], drain.as_mut_ptr().cast(), drain.len()) } > 0 {}
             // Re-check after draining pipe to avoid missed edge.
-            let waited =
-                unsafe { wait4(target_pid, &raw mut status, WNOHANG, &raw mut raw_rusage) };
-            if waited == target_pid {
+            let waited = unsafe {
+                wait4(
+                    target_process_id,
+                    &raw mut status,
+                    WNOHANG,
+                    &raw mut raw_rusage,
+                )
+            };
+            if waited == target_process_id {
                 send_completion(status, &raw_rusage);
                 break;
             }
             if waited < 0 && last_errno() != 4 {
                 unsafe {
-                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                    terminate_and_reap(target_process_id, &mut status, &mut raw_rusage);
                 }
                 break;
             }
-            let mut fds = [
+            let mut file_descriptors = [
                 PollFd {
                     fd: CTRL_FD,
                     events: POLLIN,
                     revents: 0,
                 },
                 PollFd {
-                    fd: sig_pipe[0],
+                    fd: signal_pipe[0],
                     events: POLLIN,
                     revents: 0,
                 },
             ];
-            let polled = unsafe { poll(fds.as_mut_ptr(), 2, -1) };
+            let polled = unsafe { poll(file_descriptors.as_mut_ptr(), 2, -1) };
             if polled < 0 && last_errno() != 4 {
                 unsafe {
-                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                    terminate_and_reap(target_process_id, &mut status, &mut raw_rusage);
                 }
                 break;
             }
-            if polled > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
+            if polled > 0 && (file_descriptors[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 // Parent dropped `BoundedProcessChild` or died: terminate target group & reap.
                 unsafe {
-                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                    terminate_and_reap(target_process_id, &mut status, &mut raw_rusage);
                 }
                 break;
             }
         } else {
-            let mut fds = [PollFd {
+            let mut file_descriptors = [PollFd {
                 fd: CTRL_FD,
                 events: POLLIN,
                 revents: 0,
             }];
-            let polled = unsafe { poll(fds.as_mut_ptr(), 1, 5) };
+            let polled = unsafe { poll(file_descriptors.as_mut_ptr(), 1, 5) };
             if polled < 0 && last_errno() != 4 {
                 unsafe {
-                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                    terminate_and_reap(target_process_id, &mut status, &mut raw_rusage);
                 }
                 break;
             }
-            if polled > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
+            if polled > 0 && (file_descriptors[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 unsafe {
-                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                    terminate_and_reap(target_process_id, &mut status, &mut raw_rusage);
                 }
                 break;
             }
         }
     }
 
-    if has_sig_pipe {
+    if has_signal_pipe {
         SIGCHLD_WRITE_FD.store(-1, Ordering::Release);
         unsafe {
-            close(sig_pipe[0]);
-            close(sig_pipe[1]);
+            close(signal_pipe[0]);
+            close(signal_pipe[1]);
         }
     }
 }

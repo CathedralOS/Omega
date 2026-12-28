@@ -183,12 +183,12 @@ fn block_arm_crash_and_transition_run_natively_and_in_psi() {
     );
 
     // Negative twin 5: `asm` remains refused inside a block-valued arm.
-    let with_asm = source.replacen(
+    let with_assembly = source.replacen(
         "let made: Counter = Counter { value: 3 }; crash Trap;",
         "asm { nop; }; crash Trap;",
         1,
     );
-    let (output, report) = invoke(&with_asm, &["--check"]);
+    let (output, report) = invoke(&with_assembly, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("a block value holds"),

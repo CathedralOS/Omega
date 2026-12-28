@@ -48,12 +48,12 @@ public machine decode_proof_output_calls_loop(
                         true -> runtime_result_status,
                         false -> decode_optional_proof_runtime_call(reader, bytes)
                     };
-                    let evidence_args_status: u8 = match runtime_call_status != |codec|::CODEC_OK {
+                    let evidence_arguments_status: u8 = match runtime_call_status != |codec|::CODEC_OK {
                         true -> runtime_call_status,
                         false -> decode_proof_output_evidence_arguments(reader, bytes)
                     };
-                    let outputs_status: u8 = match evidence_args_status != |codec|::CODEC_OK {
-                        true -> evidence_args_status,
+                    let outputs_status: u8 = match evidence_arguments_status != |codec|::CODEC_OK {
+                        true -> evidence_arguments_status,
                         false -> decode_proof_outputs(reader, bytes)
                     };
                     match outputs_status != |codec|::CODEC_OK {
@@ -635,18 +635,18 @@ machine decode_closed_conformance_application(
         true -> |wire|::ReadU32Result { status: telescope_status, value: 0u32 },
         false -> |wire|::read_u32(reader, bytes)
     };
-    let lifetime_args_status: u8 = match trait_identity.status != |codec|::CODEC_OK {
+    let lifetime_arguments_status: u8 = match trait_identity.status != |codec|::CODEC_OK {
         true -> trait_identity.status,
         false -> |pc_wire|::skip_string_list(reader, bytes, 4u64)
     };
-    let trait_args_status: u8 = match lifetime_args_status != |codec|::CODEC_OK {
-        true -> lifetime_args_status,
+    let trait_arguments_status: u8 = match lifetime_arguments_status != |codec|::CODEC_OK {
+        true -> lifetime_arguments_status,
         false -> |pc_wire|::skip_string_list(reader, bytes, 4u64)
     };
     let outcome: |cat_root|::ReadClosedConformanceRowResult = match {
-        trait_args_status != |codec|::CODEC_OK ->
+        trait_arguments_status != |codec|::CODEC_OK ->
             |cat_root|::ReadClosedConformanceRowResult {
-                status: trait_args_status,
+                status: trait_arguments_status,
                 row: |pc_wire|::empty_closed_conformance_row()
             },
         _ -> {
@@ -854,13 +854,13 @@ machine decode_closed_conformance_schemas_loop(
                 kind_tag.value < |cat_root|::TAG_CONFORMANCE_SCHEMA_NONGENERIC || kind_tag.value > |cat_root|::TAG_CONFORMANCE_SCHEMA_OPEN ->
                     |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
-                    let lifetime_param_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    let param_kinds_status: u8 = match lifetime_param_count.status != |codec|::CODEC_OK {
-                        true -> lifetime_param_count.status,
+                    let lifetime_parameter_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    let parameter_kinds_status: u8 = match lifetime_parameter_count.status != |codec|::CODEC_OK {
+                        true -> lifetime_parameter_count.status,
                         false -> |wire|::read_bytes_span(reader, bytes).status
                     };
-                    let finite_tuples_status: u8 = match param_kinds_status != |codec|::CODEC_OK {
-                        true -> param_kinds_status,
+                    let finite_tuples_status: u8 = match parameter_kinds_status != |codec|::CODEC_OK {
+                        true -> parameter_kinds_status,
                         false -> decode_optional_finite_tuples(reader, bytes)
                     };
                     match finite_tuples_status != |codec|::CODEC_OK {
@@ -956,12 +956,12 @@ machine decode_static_applications_loop(
                 true -> callable_status,
                 false -> decode_optional_digest(reader, bytes)
             };
-            let method_args_status: u8 = match commitment_status != |codec|::CODEC_OK {
+            let method_arguments_status: u8 = match commitment_status != |codec|::CODEC_OK {
                 true -> commitment_status,
                 false -> decode_reach_arguments(reader, bytes)
             };
-            match method_args_status != |codec|::CODEC_OK {
-                true -> method_args_status,
+            match method_arguments_status != |codec|::CODEC_OK {
+                true -> method_arguments_status,
                 false -> decode_static_applications_loop(reader, bytes, application_index + 1u64, application_count)
             }
         }

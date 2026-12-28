@@ -30,12 +30,12 @@ machine key_less(
     row: @QualificationChangeRow,
     machine_id: u64,
     edge_id: u64,
-    arg_ordinal: u64
+    argument_ordinal: u64
 ) -> bool8 {
     transition {
         row.machine_id != machine_id -> row.machine_id < machine_id,
         row.edge_id != edge_id -> row.edge_id < edge_id,
-        _ -> (row.argument_ordinal as u64) < arg_ordinal
+        _ -> (row.argument_ordinal as u64) < argument_ordinal
     }
 }
 
@@ -43,16 +43,16 @@ machine key_eq(
     row: @QualificationChangeRow,
     machine_id: u64,
     edge_id: u64,
-    arg_ordinal: u64
+    argument_ordinal: u64
 ) -> bool8 {
-    row.machine_id == machine_id && row.edge_id == edge_id && (row.argument_ordinal as u64) == arg_ordinal
+    row.machine_id == machine_id && row.edge_id == edge_id && (row.argument_ordinal as u64) == argument_ordinal
 }
 
 machine partition_point_changes(
     rows: @[QualificationChangeRow],
     machine_id: u64,
     edge_id: u64,
-    arg_ordinal: u64,
+    argument_ordinal: u64,
     start: u64,
     end: u64
 ) -> u64
@@ -66,8 +66,9 @@ machine partition_point_changes(
             match {
                 middle < start || middle >= end -> start,
                 end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
-                key_less(@rows[middle], machine_id, edge_id, arg_ordinal) -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, middle + 1u64, end),
-                _ -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, start, middle)
+                key_less(@rows[middle], machine_id, edge_id, argument_ordinal) ->
+                    partition_point_changes(rows, machine_id, edge_id, argument_ordinal, middle + 1u64, end),
+                _ -> partition_point_changes(rows, machine_id, edge_id, argument_ordinal, start, middle)
             }
         }
     };
@@ -79,19 +80,19 @@ machine arrival_change_index(
     rows: @[QualificationChangeRow],
     machine_id: u64,
     edge_id: u64,
-    arg_ordinal: u64
+    argument_ordinal: u64
 ) -> u64 {
     let outcome: u64 = match {
         rows.length == 0u64 -> rows.length,
-        key_eq(@rows[0u64], machine_id, edge_id, arg_ordinal) -> 0u64,
-        !key_less(@rows[0u64], machine_id, edge_id, arg_ordinal) -> rows.length,
+        key_eq(@rows[0u64], machine_id, edge_id, argument_ordinal) -> 0u64,
+        !key_less(@rows[0u64], machine_id, edge_id, argument_ordinal) -> rows.length,
         rows.length == 1u64 -> rows.length,
         _ -> {
             let last: u64 = rows.length - 1u64;
             match {
-                key_eq(@rows[last], machine_id, edge_id, arg_ordinal) -> last,
-                key_less(@rows[last], machine_id, edge_id, arg_ordinal) -> rows.length,
-                _ -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, 1u64, last)
+                key_eq(@rows[last], machine_id, edge_id, argument_ordinal) -> last,
+                key_less(@rows[last], machine_id, edge_id, argument_ordinal) -> rows.length,
+                _ -> partition_point_changes(rows, machine_id, edge_id, argument_ordinal, 1u64, last)
             }
         }
     };

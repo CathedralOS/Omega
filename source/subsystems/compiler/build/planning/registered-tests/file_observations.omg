@@ -212,11 +212,11 @@ public machine lookup_observed_file(
             match first.path.start <= obs_pool.length && first.path.len <= obs_pool.length - first.path.start {
                 false -> LookupResult { found: false, index: 0u64 },
                 true -> {
-                    let first_ord: i8 = compare_spans_at(obs_pool, first.path, target_pool, target, 0u64);
-                    match first_ord == 0i8 {
+                    let first_comparison: i8 = compare_spans_at(obs_pool, first.path, target_pool, target, 0u64);
+                    match first_comparison == 0i8 {
                         true -> LookupResult { found: true, index: 0u64 },
                         false ->
-                            match first_ord > 0i8 {
+                            match first_comparison > 0i8 {
                                 true -> LookupResult { found: false, index: 0u64 },
                                 false -> {
                                     let last_index: u64 = observed.length - 1u64;
@@ -227,11 +227,11 @@ public machine lookup_observed_file(
                                             match last.path.start <= obs_pool.length && last.path.len <= obs_pool.length - last.path.start {
                                                 false -> LookupResult { found: false, index: observed.length },
                                                 true -> {
-                                                    let last_ord: i8 = compare_spans_at(obs_pool, last.path, target_pool, target, 0u64);
-                                                    match last_ord == 0i8 {
+                                                    let last_comparison: i8 = compare_spans_at(obs_pool, last.path, target_pool, target, 0u64);
+                                                    match last_comparison == 0i8 {
                                                         true -> LookupResult { found: true, index: last_index },
                                                         false ->
-                                                            match last_ord < 0i8 {
+                                                            match last_comparison < 0i8 {
                                                                 true -> LookupResult { found: false, index: observed.length },
                                                                 false ->
                                                                     match last_index == 1u64 {
@@ -414,8 +414,8 @@ machine compare_sorted_files_from(
             match position.path.start <= psi_pool.length && position.path.len <= psi_pool.length - position.path.start && count.path.start <= native_pool.length
                     && count.path.len <= native_pool.length - count.path.start {
                 true -> {
-                    let name_ord: i8 = compare_spans_at(psi_pool, position.path, native_pool, count.path, 0u64);
-                    match name_ord != 0i8 {
+                    let name_comparison: i8 = compare_spans_at(psi_pool, position.path, native_pool, count.path, 0u64);
+                    match name_comparison != 0i8 {
                         true -> CompareFilesResult {
                                 verdict: CMP_NAMES_DIFFER,
                                 entry_index: index,
@@ -605,12 +605,12 @@ machine obs_append_u64_decimal(
     let outcome: ObsFormatResult = match digit_count <= output.length - position {
         false -> obs_fmt_fail(OBS_FMT_ERR_BUFFER_SMALL),
         true -> {
-            let end_pos: u64 = position + digit_count;
-            match position <= end_pos && end_pos <= output.length {
+            let end_position: u64 = position + digit_count;
+            match position <= end_position && end_position <= output.length {
                 false -> obs_fmt_fail(OBS_FMT_ERR_BUFFER_SMALL),
                 true -> {
-                    obs_write_decimal_rev(@mutable output[position..end_pos], digit_count - 1u64, value);
-                    ObsFormatResult { status: OBS_FMT_OK, len: end_pos }
+                    obs_write_decimal_rev(@mutable output[position..end_position], digit_count - 1u64, value);
+                    ObsFormatResult { status: OBS_FMT_OK, len: end_position }
                 }
             }
         }
@@ -658,60 +658,60 @@ public machine obs_append_byte_or_end(
 
 public machine obs_append_then(
     output: @mutable [u8],
-    prev: ObsFormatResult,
+    previous: ObsFormatResult,
     source: @[u8]
 ) -> ObsFormatResult
-    requires prev.len <= output.length
+    requires previous.len <= output.length
     ensures result.len <= output.length
 {
-    transition prev.status == OBS_FMT_OK {
-        false -> prev,
-        true -> obs_append_slice(output, prev.len, source)
+    transition previous.status == OBS_FMT_OK {
+        false -> previous,
+        true -> obs_append_slice(output, previous.len, source)
     }
 }
 
 public machine obs_append_u64_then(
     output: @mutable [u8],
-    prev: ObsFormatResult,
+    previous: ObsFormatResult,
     value: u64
 ) -> ObsFormatResult
-    requires prev.len <= output.length
+    requires previous.len <= output.length
     ensures result.len <= output.length
 {
-    transition prev.status == OBS_FMT_OK {
-        false -> prev,
-        true -> obs_append_u64_decimal(output, prev.len, value)
+    transition previous.status == OBS_FMT_OK {
+        false -> previous,
+        true -> obs_append_u64_decimal(output, previous.len, value)
     }
 }
 
 machine obs_append_byte_or_eof_then(
     output: @mutable [u8],
-    prev: ObsFormatResult,
+    previous: ObsFormatResult,
     bytes: @[u8],
     offset: u64
 ) -> ObsFormatResult
-    requires prev.len <= output.length
+    requires previous.len <= output.length
     ensures result.len <= output.length
 {
-    transition prev.status == OBS_FMT_OK {
-        false -> prev,
-        true -> obs_append_byte_or_end(output, prev.len, bytes, offset, "end of file")
+    transition previous.status == OBS_FMT_OK {
+        false -> previous,
+        true -> obs_append_byte_or_end(output, previous.len, bytes, offset, "end of file")
     }
 }
 
 machine obs_append_opt_byte_or_end_then(
     output: @mutable [u8],
-    prev: ObsFormatResult,
+    previous: ObsFormatResult,
     present: bool8,
     byte_value: u8,
     end_label: @[u8]
 ) -> ObsFormatResult
-    requires prev.len <= output.length
+    requires previous.len <= output.length
     ensures result.len <= output.length
 {
-    transition prev.status == OBS_FMT_OK {
-        false -> prev,
-        true -> obs_append_opt_byte_or_end(output, prev.len, present, byte_value, end_label)
+    transition previous.status == OBS_FMT_OK {
+        false -> previous,
+        true -> obs_append_opt_byte_or_end(output, previous.len, present, byte_value, end_label)
     }
 }
 
@@ -733,13 +733,19 @@ public machine format_stream_byte_mismatch(
     let outcome: ObsFormatResult = match stream_name.length == 0u64 {
         true -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND),
         false -> {
-            let s1: ObsFormatResult = obs_append_slice(output, start, stream_name);
-            let s2: ObsFormatResult = obs_append_then(output, s1, " byte ");
-            let s3: ObsFormatResult = obs_append_u64_then(output, s2, offset);
-            let s4: ObsFormatResult = obs_append_then(output, s3, ": expected ");
-            let s5: ObsFormatResult = obs_append_opt_byte_or_end_then(output, s4, has_expected, expected_byte, "end of stream");
-            let s6: ObsFormatResult = obs_append_then(output, s5, ", observed ");
-            obs_append_opt_byte_or_end_then(output, s6, has_observed, observed_byte, "end of stream")
+            let observation_format_result: ObsFormatResult = obs_append_slice(output, start, stream_name);
+            let observation_format_result_2: ObsFormatResult = obs_append_then(output, observation_format_result, " byte ");
+            let observation_format_result_3: ObsFormatResult = obs_append_u64_then(output, observation_format_result_2, offset);
+            let observation_format_result_4: ObsFormatResult = obs_append_then(output, observation_format_result_3, ": expected ");
+            let observation_format_result_5: ObsFormatResult = obs_append_opt_byte_or_end_then(
+                output,
+                observation_format_result_4,
+                has_expected,
+                expected_byte,
+                "end of stream"
+            );
+            let observation_format_result_6: ObsFormatResult = obs_append_then(output, observation_format_result_5, ", observed ");
+            obs_append_opt_byte_or_end_then(output, observation_format_result_6, has_observed, observed_byte, "end of stream")
         }
     };
     outcome
@@ -759,8 +765,8 @@ public machine format_file_observation_description(
         kind == FILE_OBS_ABSENT -> obs_append_slice(output, start, "missing"),
         kind == FILE_OBS_PRESENT && byte_length == 0u64 -> obs_append_slice(output, start, "empty file (0 bytes)"),
         kind == FILE_OBS_PRESENT -> {
-            let after_len: ObsFormatResult = obs_append_u64_decimal(output, start, byte_length);
-            obs_append_then(output, after_len, " bytes")
+            let after_length: ObsFormatResult = obs_append_u64_decimal(output, start, byte_length);
+            obs_append_then(output, after_length, " bytes")
         },
         _ -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND)
     };
@@ -814,10 +820,15 @@ public machine format_file_expectation_message(
                     let s2: ObsFormatResult = obs_append_then(output, s1, file_name);
                     let s3: ObsFormatResult = obs_append_then(output, s2, "` differs at byte ");
                     let s4: ObsFormatResult = obs_append_u64_then(output, s3, outcome.diff_offset);
-                    let s5: ObsFormatResult = obs_append_then(output, s4, ": expected ");
-                    let s6: ObsFormatResult = obs_append_byte_or_eof_then(output, s5, expected_bytes, outcome.diff_offset);
-                    let s7: ObsFormatResult = obs_append_then(output, s6, ", observed ");
-                    obs_append_byte_or_eof_then(output, s7, observed_bytes, outcome.diff_offset)
+                    let observation_format_result: ObsFormatResult = obs_append_then(output, s4, ": expected ");
+                    let observation_format_result_2: ObsFormatResult = obs_append_byte_or_eof_then(
+                        output,
+                        observation_format_result,
+                        expected_bytes,
+                        outcome.diff_offset
+                    );
+                    let observation_format_result_3: ObsFormatResult = obs_append_then(output, observation_format_result_2, ", observed ");
+                    obs_append_byte_or_eof_then(output, observation_format_result_3, observed_bytes, outcome.diff_offset)
                 }
             }
         },
@@ -873,9 +884,9 @@ public machine format_file_comparison_message(
                     let s3: ObsFormatResult = obs_append_then(output, s2, "`: differs at byte ");
                     let s4: ObsFormatResult = obs_append_u64_then(output, s3, comparison.diff_offset);
                     let s5: ObsFormatResult = obs_append_then(output, s4, ": Psi ");
-                    let s6: ObsFormatResult = obs_append_byte_or_eof_then(output, s5, psi_bytes, comparison.diff_offset);
-                    let s7: ObsFormatResult = obs_append_then(output, s6, ", native ");
-                    obs_append_byte_or_eof_then(output, s7, native_bytes, comparison.diff_offset)
+                    let observation_format_result: ObsFormatResult = obs_append_byte_or_eof_then(output, s5, psi_bytes, comparison.diff_offset);
+                    let observation_format_result_2: ObsFormatResult = obs_append_then(output, observation_format_result, ", native ");
+                    obs_append_byte_or_eof_then(output, observation_format_result_2, native_bytes, comparison.diff_offset)
                 }
             }
         },

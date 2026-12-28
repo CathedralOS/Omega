@@ -270,52 +270,52 @@ public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
     };
     mutable entries: [|specialization_waves|::TemplateCommitmentEntry; 4] = [zero, zero, zero, zero];
     // Monotonic append into empty and growing tail.
-    let first_value: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+    let first_template_insert_outcome: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
         @mutable entries[..],
         0u64,
         2u32,
         1u32,
         100u64
     );
-    assert_equal_u32(first_value.kind, |specialization_waves|::TEMPLATE_INSERT_APPENDED_TAIL);
-    let second_value: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+    assert_equal_u32(first_template_insert_outcome.kind, |specialization_waves|::TEMPLATE_INSERT_APPENDED_TAIL);
+    let second_template_insert_outcome: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
         @mutable entries[..],
-        first_value.new_count,
+        first_template_insert_outcome.new_count,
         5u32,
         1u32,
         500u64
     );
-    assert_equal_u32(second_value.kind, |specialization_waves|::TEMPLATE_INSERT_APPENDED_TAIL);
+    assert_equal_u32(second_template_insert_outcome.kind, |specialization_waves|::TEMPLATE_INSERT_APPENDED_TAIL);
     // Tail overwrite hits O(1) path.
-    let r2: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+    let third_template_insert_outcome: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
         @mutable entries[..],
-        second_value.new_count,
+        second_template_insert_outcome.new_count,
         5u32,
         1u32,
         555u64
     );
-    assert_equal_u32(r2.kind, |specialization_waves|::TEMPLATE_INSERT_UPDATED_TAIL);
+    assert_equal_u32(third_template_insert_outcome.kind, |specialization_waves|::TEMPLATE_INSERT_UPDATED_TAIL);
     // Out-of-order insert shifts into sorted position.
-    let r3: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+    let fourth_template_insert_outcome: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
         @mutable entries[..],
-        r2.new_count,
+        third_template_insert_outcome.new_count,
         3u32,
         0u32,
         300u64
     );
-    assert_equal_u32(r3.kind, |specialization_waves|::TEMPLATE_INSERT_BINARY_INSERTED);
+    assert_equal_u32(fourth_template_insert_outcome.kind, |specialization_waves|::TEMPLATE_INSERT_BINARY_INSERTED);
     // Out-of-order overwrite updates in place.
-    let r4: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
+    let fifth_template_insert_outcome: |specialization_waves|::TemplateInsertOutcome = |specialization_waves|::insert_template_commitment(
         @mutable entries[..],
-        r3.new_count,
+        fourth_template_insert_outcome.new_count,
         3u32,
         0u32,
         333u64
     );
-    assert_equal_u32(r4.kind, |specialization_waves|::TEMPLATE_INSERT_BINARY_UPDATED);
-    assert_equal_bool(r4.new_count == 3u64, true);
-    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 2u32, 1u32) == 100u64, true);
-    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 3u32, 0u32) == 333u64, true);
-    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 5u32, 1u32) == 555u64, true);
-    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 4u32, 0u32) == 0u64, true);
+    assert_equal_u32(fifth_template_insert_outcome.kind, |specialization_waves|::TEMPLATE_INSERT_BINARY_UPDATED);
+    assert_equal_bool(fifth_template_insert_outcome.new_count == 3u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], fifth_template_insert_outcome.new_count, 2u32, 1u32) == 100u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], fifth_template_insert_outcome.new_count, 3u32, 0u32) == 333u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], fifth_template_insert_outcome.new_count, 5u32, 1u32) == 555u64, true);
+    assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], fifth_template_insert_outcome.new_count, 4u32, 0u32) == 0u64, true);
 }

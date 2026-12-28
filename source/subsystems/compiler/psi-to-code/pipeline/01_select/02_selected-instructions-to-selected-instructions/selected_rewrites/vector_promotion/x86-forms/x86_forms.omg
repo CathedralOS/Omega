@@ -102,13 +102,13 @@ public machine match_blsr_pair(
         true -> none,
         false -> {
             let source: u32 = first.op0_vreg;
-            let temp: u32 = first.op1_vreg;
-            let hit: bool8 = (second.op0_vreg == source && second.op1_vreg == temp) || (second.op0_vreg == temp && second.op1_vreg == source);
+            let temporary: u32 = first.op1_vreg;
+            let hit: bool8 = (second.op0_vreg == source && second.op1_vreg == temporary) || (second.op0_vreg == temporary && second.op1_vreg == source);
             match hit {
                 true -> BlsrPairMatch {
                         matched: true,
                         source_vreg: source,
-                        temp_vreg: temp,
+                        temp_vreg: temporary,
                         dest_vreg: second.op2_vreg
                     },
                 false -> none
@@ -125,17 +125,17 @@ public machine block_has_blsr_pair(
 
     machine scan_pairs(
         items: @[X86InstRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: bool8 = match items.length < 2u64 || idx >= items.length - 1u64 {
+        let outcome: bool8 = match items.length < 2u64 || index >= items.length - 1u64 {
             true -> false,
             false ->
-                match match_blsr_pair(items[idx], items[idx + 1u64]).matched {
+                match match_blsr_pair(items[index], items[index + 1u64]).matched {
                     true -> true,
-                    false -> scan_pairs(items, idx + 1u64)
+                    false -> scan_pairs(items, index + 1u64)
                 }
         };
         outcome
@@ -154,19 +154,19 @@ public machine needs_sse2_fallback(
 
     machine scan_sse2(
         items: @[X86InstRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: bool8 = match idx >= items.length {
+        let outcome: bool8 = match index >= items.length {
             true -> false,
             false -> {
-                let kind: u8 = items[idx].kind;
+                let kind: u8 = items[index].kind;
                 let hit: bool8 = kind == X86_KIND_PACKED_FROM_GPR64_PAIR || kind == X86_KIND_PACKED_MATERIALIZE_ZERO;
                 match hit {
                     true -> true,
-                    false -> scan_sse2(items, idx + 1u64)
+                    false -> scan_sse2(items, index + 1u64)
                 }
             }
         };
@@ -202,17 +202,17 @@ public machine has_x86_form_candidate(
 
     machine scan_any(
         items: @[X86InstRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: bool8 = match idx >= items.length {
+        let outcome: bool8 = match index >= items.length {
             true -> false,
             false ->
-                match is_candidate_kind(items[idx].kind) {
+                match is_candidate_kind(items[index].kind) {
                     true -> true,
-                    false -> scan_any(items, idx + 1u64)
+                    false -> scan_any(items, index + 1u64)
                 }
         };
         outcome
@@ -234,17 +234,17 @@ public machine block_needs_x86_form_rewrite(
         items: @[X86InstRow],
         k0: u8,
         k1: u8,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: bool8 = match idx >= items.length {
+        let outcome: bool8 = match index >= items.length {
             true -> false,
             false ->
-                match items[idx].kind == k0 || items[idx].kind == k1 {
+                match items[index].kind == k0 || items[index].kind == k1 {
                     true -> true,
-                    false -> has_kind_pair(items, k0, k1, idx + 1u64)
+                    false -> has_kind_pair(items, k0, k1, index + 1u64)
                 }
         };
         outcome
@@ -252,19 +252,19 @@ public machine block_needs_x86_form_rewrite(
 
     machine has_vex_shift(
         items: @[X86InstRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: bool8 = match idx >= items.length {
+        let outcome: bool8 = match index >= items.length {
             true -> false,
             false -> {
-                let kind: u8 = items[idx].kind;
+                let kind: u8 = items[index].kind;
                 let hit: bool8 = kind == X86_KIND_PACKED_SHL_UNIFORM_I16X8_REG || kind == X86_KIND_PACKED_SHL_U32X4_REG || kind == X86_KIND_PACKED_SRA_I32X4_REG;
                 match hit {
                     true -> true,
-                    false -> has_vex_shift(items, idx + 1u64)
+                    false -> has_vex_shift(items, index + 1u64)
                 }
             }
         };
@@ -328,18 +328,18 @@ public machine plan_x86_form_block_rewrite(
         k0: u8,
         k1: u8,
         k2: u8,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: bool8 = match idx >= items.length {
+        let outcome: bool8 = match index >= items.length {
             true -> false,
             false -> {
-                let kind: u8 = items[idx].kind;
+                let kind: u8 = items[index].kind;
                 match kind == k0 || kind == k1 || kind == k2 {
                     true -> true,
-                    false -> any_kind(items, k0, k1, k2, idx + 1u64)
+                    false -> any_kind(items, k0, k1, k2, index + 1u64)
                 }
             }
         };
@@ -403,7 +403,7 @@ public machine plan_x86_form_block_rewrite(
         first: X86InstRow,
         second: X86InstRow,
         uses: @[u32],
-        defs: @[u32]
+        definitions: @[u32]
     ) -> BlsrPairMatch {
         let none: BlsrPairMatch = BlsrPairMatch {
             matched: false,
@@ -412,8 +412,8 @@ public machine plan_x86_form_block_rewrite(
             dest_vreg: 0u32
         };
         let pair: BlsrPairMatch = match_blsr_pair(first, second);
-        let temp_idx: u64 = pair.temp_vreg as u64;
-        let counts_ok: bool8 = temp_idx < uses.length && temp_idx < defs.length && uses[temp_idx] == 1u32 && defs[temp_idx] == 1u32;
+        let temporary_index: u64 = pair.temp_vreg as u64;
+        let counts_ok: bool8 = temporary_index < uses.length && temporary_index < definitions.length && uses[temporary_index] == 1u32 && definitions[temporary_index] == 1u32;
         transition pair.matched && counts_ok && !first.has_fixed_view && !second.has_fixed_view {
             true -> pair,
             false -> none
@@ -428,17 +428,17 @@ public machine plan_x86_form_block_rewrite(
         blsr: bool8,
         sse2: bool8,
         uses: @[u32],
-        defs: @[u32],
-        dst: @mutable [X86InstRow],
-        idx: u64,
-        out_len: u64,
+        definitions: @[u32],
+        destination: @mutable [X86InstRow],
+        index: u64,
+        output_length: u64,
         folds: u64,
         expand_pairs: bool8
     ) -> X86BlockRewritePlan
-        requires items.length <= dst.length && idx <= items.length && out_len <= idx
-        terminates by items.length - idx
+        requires items.length <= destination.length && index <= items.length && output_length <= index
+        terminates by items.length - index
     {
-        let outcome: X86BlockRewritePlan = match idx >= items.length {
+        let outcome: X86BlockRewritePlan = match index >= items.length {
             true ->
                 X86BlockRewritePlan {
                     changed: true,
@@ -448,19 +448,19 @@ public machine plan_x86_form_block_rewrite(
                     use_blsr: blsr,
                     use_sse2: sse2,
                     blsr_folds: folds,
-                    emitted_count: out_len,
+                    emitted_count: output_length,
                     needs_renumber: folds > 0u64 || expand_pairs
                 },
             false -> {
-                let first: X86InstRow = items[idx];
-                let can_peek: bool8 = blsr && items.length >= 2u64 && idx < items.length - 1u64;
+                let first: X86InstRow = items[index];
+                let can_peek: bool8 = blsr && items.length >= 2u64 && index < items.length - 1u64;
                 match can_peek {
                     true -> {
-                        let second: X86InstRow = items[idx + 1u64];
-                        let pair: BlsrPairMatch = can_fold_blsr(first, second, uses, defs);
+                        let second: X86InstRow = items[index + 1u64];
+                        let pair: BlsrPairMatch = can_fold_blsr(first, second, uses, definitions);
                         match pair.matched {
                             true -> {
-                                dst[out_len] = X86InstRow {
+                                destination[output_length] = X86InstRow {
                                     inst_id: second.inst_id,
                                     kind: X86_KIND_BMI1_BLSR_I64,
                                     operand_count: 2u8,
@@ -472,12 +472,26 @@ public machine plan_x86_form_block_rewrite(
                                     imm_u64: 0u64,
                                     imm_i64: 0i64
                                 };
-                                emit_pass(items, tzcnt, popcnt, vex, blsr, sse2, uses, defs, dst, idx + 2u64, out_len + 1u64, folds +| 1u64, expand_pairs)
+                                emit_pass(
+                                    items,
+                                    tzcnt,
+                                    popcnt,
+                                    vex,
+                                    blsr,
+                                    sse2,
+                                    uses,
+                                    definitions,
+                                    destination,
+                                    index + 2u64,
+                                    output_length + 1u64,
+                                    folds +| 1u64,
+                                    expand_pairs
+                                )
                             },
                             false -> {
                                 let next_kind: u8 = rewrite_single_kind(first.kind, tzcnt, popcnt, vex, sse2);
                                 let next_expand: bool8 = expand_pairs || (sse2 && first.kind == X86_KIND_PACKED_FROM_GPR64_PAIR);
-                                dst[out_len] = X86InstRow {
+                                destination[output_length] = X86InstRow {
                                     inst_id: first.inst_id,
                                     kind: next_kind,
                                     operand_count: first.operand_count,
@@ -489,14 +503,28 @@ public machine plan_x86_form_block_rewrite(
                                     imm_u64: first.imm_u64,
                                     imm_i64: first.imm_i64
                                 };
-                                emit_pass(items, tzcnt, popcnt, vex, blsr, sse2, uses, defs, dst, idx + 1u64, out_len + 1u64, folds, next_expand)
+                                emit_pass(
+                                    items,
+                                    tzcnt,
+                                    popcnt,
+                                    vex,
+                                    blsr,
+                                    sse2,
+                                    uses,
+                                    definitions,
+                                    destination,
+                                    index + 1u64,
+                                    output_length + 1u64,
+                                    folds,
+                                    next_expand
+                                )
                             }
                         }
                     },
                     false -> {
                         let next_kind: u8 = rewrite_single_kind(first.kind, tzcnt, popcnt, vex, sse2);
                         let next_expand: bool8 = expand_pairs || (sse2 && first.kind == X86_KIND_PACKED_FROM_GPR64_PAIR);
-                        dst[out_len] = X86InstRow {
+                        destination[output_length] = X86InstRow {
                             inst_id: first.inst_id,
                             kind: next_kind,
                             operand_count: first.operand_count,
@@ -508,7 +536,7 @@ public machine plan_x86_form_block_rewrite(
                             imm_u64: first.imm_u64,
                             imm_i64: first.imm_i64
                         };
-                        emit_pass(items, tzcnt, popcnt, vex, blsr, sse2, uses, defs, dst, idx + 1u64, out_len + 1u64, folds, next_expand)
+                        emit_pass(items, tzcnt, popcnt, vex, blsr, sse2, uses, definitions, destination, index + 1u64, output_length + 1u64, folds, next_expand)
                     }
                 }
             }

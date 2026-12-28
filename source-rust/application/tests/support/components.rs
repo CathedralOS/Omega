@@ -23,8 +23,8 @@ pub fn inspect(directory: &Path, entry: &str) -> CanonicalTerminalArtifact {
             "build.omg",
         ],
     );
-    let (ok, diagnostic) = project::status(&output);
-    assert!(ok, "{diagnostic}");
+    let (command_succeeded, diagnostic) = project::status(&output);
+    assert!(command_succeeded, "{diagnostic}");
     CanonicalTerminalArtifact::from_bytes(&fs::read(directory.join("program.psi")).unwrap())
         .unwrap()
 }

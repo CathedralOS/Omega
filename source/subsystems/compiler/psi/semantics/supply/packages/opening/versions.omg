@@ -38,21 +38,21 @@ public data WitnessPreserveOp [copy] {
 }
 
 machine between_ops_safe_loop(
-    ops: @[BetweenOpRow],
+    operations: @[BetweenOpRow],
     index: u64
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match index < ops.length {
+    let outcome: bool8 = match index < operations.length {
         true -> {
-            let operation: BetweenOpRow = ops[index];
+            let operation: BetweenOpRow = operations[index];
             match operation.kind == BETWEEN_TRIVIAL_READ_OR_CONST {
-                true -> between_ops_safe_loop(ops, index + 1u64),
+                true -> between_ops_safe_loop(operations, index + 1u64),
                 false -> {
                     match operation.kind == BETWEEN_CALL_MACHINE && operation.envelope_pure_sync && operation.arity_matches && operation.same_opening
                             && operation.has_witness_formal && operation.all_args_safe {
-                        true -> between_ops_safe_loop(ops, index + 1u64),
+                        true -> between_ops_safe_loop(operations, index + 1u64),
                         false -> false
                     }
                 }

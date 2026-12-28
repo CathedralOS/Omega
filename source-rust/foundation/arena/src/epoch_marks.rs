@@ -14,9 +14,9 @@ pub struct EpochMarks {
 }
 
 impl EpochMarks {
-    pub fn new(len: usize) -> Self {
+    pub fn new(slot_count: usize) -> Self {
         Self {
-            marks: vec![0; len],
+            marks: vec![0; slot_count],
             epoch: 1,
         }
     }
@@ -43,10 +43,10 @@ impl EpochMarks {
 
     /// Clears the set and makes `0..len` addressable, so one scratch set can
     /// serve machines of different sizes. Storage never shrinks.
-    pub fn clear_and_resize(&mut self, len: usize) {
+    pub fn clear_and_resize(&mut self, slot_count: usize) {
         self.clear();
-        if len > self.marks.len() {
-            self.marks.resize(len, 0);
+        if slot_count > self.marks.len() {
+            self.marks.resize(slot_count, 0);
         }
     }
 

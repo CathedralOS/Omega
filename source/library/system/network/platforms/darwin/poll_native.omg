@@ -1,4 +1,4 @@
-use network/network.omg as net;
+use network/network.omg;
 use network/platforms/darwin/poll_io.omg as darwin_poll_io;
 use network/platforms/darwin/posix_network_native.omg as native;
 use network/platforms/posix/readiness.omg as unix;
@@ -17,7 +17,7 @@ public X64Poll satisfies |poll|::PollHost {
 
     machine connection_status(
         socket: u64
-    ) -> |net|::NetworkUnitOutcome
+    ) -> |network|::NetworkUnitOutcome
         reaches |authority|::Network
     {
         mutable error_code: i32 = -1;
@@ -62,7 +62,7 @@ public X64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network
@@ -83,7 +83,7 @@ public Arm64Poll satisfies |poll|::PollHost {
 
     machine connection_status(
         socket: u64
-    ) -> |net|::NetworkUnitOutcome
+    ) -> |network|::NetworkUnitOutcome
         reaches |authority|::Network
     {
         mutable error_code: i32 = -1;
@@ -128,7 +128,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network

@@ -2,7 +2,7 @@
 // strings test the encoder independently of the declaration parser.
 use product/native/native_service.omg as service;
 use {psi_service_surface}/commitment.omg;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use {wire}/record_views.omg as views;
 
 public trait NativeServiceTests {
@@ -14,7 +14,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine check(
 
 public machine test_service_contract_tracks_both_declared_and_callable_types()
     satisfies NativeServiceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "io::Consoleconsole-appconsole-writewritenamed(name(3:i32))i32:qualifiedio::Logio::Trace";
     mutable schema: |service|::Schema;
     schema.package[0] = 11u8;
@@ -41,40 +43,10 @@ public machine test_service_contract_tracks_both_declared_and_callable_types()
     schema.reach_count = 2;
     schema.reach_paths[0] = |commitment|::TextSpan { start: 71, len: 7 };
     schema.reach_paths[1] = |commitment|::TextSpan { start: 78, len: 9 };
-    mutable encoder: |dde|::DomainDigestEncoder;
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
     let expected: [u8; 32] = [
-        176u8,
-        79u8,
-        227u8,
-        27u8,
-        24u8,
-        138u8,
-        20u8,
-        45u8,
-        234u8,
-        67u8,
-        177u8,
-        35u8,
-        162u8,
-        145u8,
-        5u8,
-        1u8,
-        222u8,
-        202u8,
-        246u8,
-        212u8,
-        147u8,
-        142u8,
-        133u8,
-        51u8,
-        219u8,
-        233u8,
-        172u8,
-        49u8,
-        153u8,
-        173u8,
-        6u8,
-        159u8
+        176u8, 79u8, 227u8, 27u8, 24u8, 138u8, 20u8, 45u8, 234u8, 67u8, 177u8, 35u8, 162u8, 145u8, 5u8, 1u8, 222u8, 202u8, 246u8, 212u8, 147u8, 142u8, 133u8,
+        51u8, 219u8, 233u8, 172u8, 49u8, 153u8, 173u8, 6u8, 159u8
     ];
     let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 32 };
     let actual: |commitment|::DeclaredTypeSignatureResult = |service|::digest(@schema, pool, @mutable encoder);

@@ -145,35 +145,35 @@ public machine derive_physical_entry_partitions(
                         partitions: empty_partitions()
                     },
                 false -> {
-                    let saved_res: U64Result = align_pow2(existing_bss_bytes, alignment);
-                    match !saved_res.ok {
+                    let saved_result: U64Result = align_pow2(existing_bss_bytes, alignment);
+                    match !saved_result.ok {
                         true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
                         false -> {
-                            let saved_end: U64Result = checked_add_u64(saved_res.value, 24u64);
+                            let saved_end: U64Result = checked_add_u64(saved_result.value, 24u64);
                             match !saved_end.ok {
                                 true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
                                 false -> {
-                                    let stack_off_res: U64Result = align_pow2(saved_end.value, alignment);
+                                    let stack_offset_result: U64Result = align_pow2(saved_end.value, alignment);
                                     let min_stack: u64 = match stack_demand >= minimum_stack_bytes {
                                         true -> stack_demand,
                                         false -> minimum_stack_bytes
                                     };
-                                    let stack_bytes_res: U64Result = align_pow2(min_stack, alignment);
-                                    match !stack_off_res.ok || !stack_bytes_res.ok {
+                                    let stack_bytes_result: U64Result = align_pow2(min_stack, alignment);
+                                    match !stack_offset_result.ok || !stack_bytes_result.ok {
                                         true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
                                         false -> {
-                                            let end_res: U64Result = checked_add_u64(stack_off_res.value, stack_bytes_res.value);
-                                            match !end_res.ok {
+                                            let end_result: U64Result = checked_add_u64(stack_offset_result.value, stack_bytes_result.value);
+                                            match !end_result.ok {
                                                 true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
                                                 false ->
                                                     PartitionsResult {
                                                         status: STATUS_OK,
                                                         partitions: PhysicalEntryPartitions {
                                                             retained_start_offset: existing_bss_bytes,
-                                                            saved_state_offset: saved_res.value,
-                                                            stack_offset: stack_off_res.value,
-                                                            stack_byte_count: stack_bytes_res.value,
-                                                            end_offset: end_res.value
+                                                            saved_state_offset: saved_result.value,
+                                                            stack_offset: stack_offset_result.value,
+                                                            stack_byte_count: stack_bytes_result.value,
+                                                            end_offset: end_result.value
                                                         }
                                                     }
                                             }
@@ -239,10 +239,10 @@ machine is_aligned_offset(
             match (alignment & mask) != 0u64 {
                 true -> false,
                 false -> {
-                    let addr: U64Result = checked_add_u64(bss_address, offset);
-                    match !addr.ok {
+                    let address: U64Result = checked_add_u64(bss_address, offset);
+                    match !address.ok {
                         true -> false,
-                        false -> (addr.value & mask) == 0u64
+                        false -> (address.value & mask) == 0u64
                     }
                 }
             }
@@ -277,7 +277,7 @@ public machine resolve_fixup_rel32(
     fixup_field: u64,
     partitions: PhysicalEntryPartitions
 ) -> Rel32Result {
-    let dest_res: U64Result = match destination_kind == DEST_SAVED_STACK {
+    let destination_result: U64Result = match destination_kind == DEST_SAVED_STACK {
         true -> checked_add_u64(bss_address, partitions.saved_state_offset),
         false ->
             match destination_kind == DEST_SAVED_ACCUMULATOR {
@@ -310,16 +310,16 @@ public machine resolve_fixup_rel32(
             }
     };
     let field_end: U64Result = checked_add_u64(fixup_field, 4u64);
-    let shim_addr: U64Result = checked_add_u64(text_address, shim_offset);
-    let outcome: Rel32Result = match !dest_res.ok || !field_end.ok || !shim_addr.ok {
+    let shim_address: U64Result = checked_add_u64(text_address, shim_offset);
+    let outcome: Rel32Result = match !destination_result.ok || !field_end.ok || !shim_address.ok {
         true -> Rel32Result { status: ERR_OVERFLOW, rel32_bits: 0u32 },
         false -> {
-            let origin_res: U64Result = checked_add_u64(shim_addr.value, field_end.value);
-            match !origin_res.ok {
+            let origin_result: U64Result = checked_add_u64(shim_address.value, field_end.value);
+            match !origin_result.ok {
                 true -> Rel32Result { status: ERR_OVERFLOW, rel32_bits: 0u32 },
                 false -> {
-                    let destination: u64 = dest_res.value;
-                    let origin: u64 = origin_res.value;
+                    let destination: u64 = destination_result.value;
+                    let origin: u64 = origin_result.value;
                     match destination >= origin {
                         true -> {
                             let delta: u64 = destination - origin;
@@ -366,33 +366,33 @@ machine scope_equal(
 machine binary_search_scope_loop(
     scopes: @[ScopePair],
     target: ScopePair,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> SearchResult
-    requires lo <= scopes.length && span <= scopes.length - lo
+    requires lower_bound <= scopes.length && span <= scopes.length - lower_bound
     terminates by span
 {
     let half: u64 = span >> 1u64;
-    let outcome: SearchResult = match half < span && half < scopes.length - lo {
+    let outcome: SearchResult = match half < span && half < scopes.length - lower_bound {
         false -> SearchResult { found: false, index: 0u64 },
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lower_bound + half;
             let remaining: u64 = span - half;
-            match mid < scopes.length && remaining >= 1u64 {
+            match midpoint < scopes.length && remaining >= 1u64 {
                 false -> SearchResult { found: false, index: 0u64 },
                 true -> {
-                    let current: ScopePair = scopes[mid];
+                    let current: ScopePair = scopes[midpoint];
                     match scope_equal(current, target) {
-                        true -> SearchResult { found: true, index: mid },
+                        true -> SearchResult { found: true, index: midpoint },
                         false -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= scopes.length && right_span <= scopes.length - right_lo {
                                 false -> SearchResult { found: false, index: 0u64 },
                                 true ->
                                     match scope_less(current, target) {
                                         true -> binary_search_scope_loop(scopes, target, right_lo, right_span),
-                                        false -> binary_search_scope_loop(scopes, target, lo, half)
+                                        false -> binary_search_scope_loop(scopes, target, lower_bound, half)
                                     }
                             }
                         }
@@ -413,9 +413,10 @@ machine verify_cpu_entries_loop(
     requires index <= entries.length
     terminates by entries.length - index
 {
-    let outcome: CpuScanState = match state.status != STATUS_OK || index >= entries.length {
-        true -> state,
-        false -> {
+    let outcome: CpuScanState = match
+    state.status != STATUS_OK || index >= entries.length {
+        true ->
+        state, false -> {
             let entry: InstalledInterruptEntry = entries[index];
             match !entry.has_interrupt_bridge {
                 true -> verify_cpu_entries_loop(scopes, entries, index + 1u64, state),
@@ -449,10 +450,11 @@ machine verify_cpu_entries_loop(
                                                     let bit: u64 = 1u64 << found.index;
                                                     let already: bool8 = (state.observed_mask & bit) != 0u64;
                                                     let next_mask: u64 = state.observed_mask | bit;
-                                                    let next_rem: u64 = match !already && state.remaining > 0u64 {
-                                                        true -> state.remaining - 1u64,
-                                                        false -> state.remaining
-                                                    };
+                                                    let next_remaining: u64 = match !already &&
+                                                    state.remaining > 0u64 {
+                                                        true -> state.remaining - 1u64, false -> state.remaining
+                                                    }
+                                                    ;
                                                     verify_cpu_entries_loop(
                                                         scopes,
                                                         entries,
@@ -460,7 +462,7 @@ machine verify_cpu_entries_loop(
                                                         CpuScanState {
                                                             status: STATUS_OK,
                                                             observed_mask: next_mask,
-                                                            remaining: next_rem
+                                                            remaining: next_remaining
                                                         }
                                                     )
                                                 }
@@ -471,7 +473,8 @@ machine verify_cpu_entries_loop(
                     }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 

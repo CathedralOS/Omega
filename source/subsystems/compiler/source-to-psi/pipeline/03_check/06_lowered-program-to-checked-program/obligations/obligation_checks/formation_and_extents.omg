@@ -250,11 +250,11 @@ public machine pop_implication_premises(
     count: u64,
     proved_log: @[ProvedLogEntry]
 ) -> FormationScopeState {
-    let new_len: u64 = match scope.premises_len >= count {
+    let new_length: u64 = match scope.premises_len >= count {
         true -> scope.premises_len - count,
         false -> 0u64
     };
-    pop_proved_log_step(new_len, scope.proved_log_len, scope.proved_goals_mask, proved_log)
+    pop_proved_log_step(new_length, scope.proved_log_len, scope.proved_goals_mask, proved_log)
 }
 
 // --- Static scalar suffix (`minted.rs::first_static_scalar`) ---
@@ -357,14 +357,17 @@ machine step_classify_dfs_node(
         decl.shape_kind == SHAPE_FIXED_PARAM || decl.shape_kind > SHAPE_REFERENCE -> ClassifyDfsStep { found_param: true, next_pending_len: pop_len },
         decl.has_quotient_carrier -> {
             pending[pop_len] = decl.quotient_carrier;
-            let second_param: u64 = pop_len + 1u64;
+            let next_stack_length: u64 = pop_len + 1u64;
             match {
-                !has_child -> ClassifyDfsStep { found_param: false, next_pending_len: second_param },
-                second_param < pending.length -> {
-                    pending[second_param] = decl.child_type_id;
-                    ClassifyDfsStep { found_param: false, next_pending_len: second_param + 1u64 }
+                !has_child -> ClassifyDfsStep { found_param: false, next_pending_len: next_stack_length },
+                next_stack_length < pending.length -> {
+                    pending[next_stack_length] = decl.child_type_id;
+                    ClassifyDfsStep {
+                        found_param: false,
+                        next_pending_len: next_stack_length + 1u64
+                    }
                 },
-                _ -> ClassifyDfsStep { found_param: true, next_pending_len: second_param }
+                _ -> ClassifyDfsStep { found_param: true, next_pending_len: next_stack_length }
             }
         },
         has_child -> {
@@ -392,8 +395,8 @@ machine classify_dfs_step(
         pending_len == 0u64 -> false,
         !(remaining_steps > 0u64 && pending_len - 1u64 < pending.length) -> true,
         _ -> {
-            let pop_len: u64 = pending_len - 1u64;
-            let cur_id: u64 = pending[pop_len];
+            let pop_length: u64 = pending_len - 1u64;
+            let cur_id: u64 = pending[pop_length];
             let has_slot: bool8 = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_marks.length && cur_id - 1u64 <= 4294967295u64;
             let known: u64 = match has_slot {
                 true -> outcomes[cur_id - 1u64],
@@ -406,7 +409,7 @@ machine classify_dfs_step(
             match {
                 known == EXTENT_HAS_PARAM -> true,
                 known == EXTENT_CLEAN || already_seen ->
-                    classify_dfs_step(nodes, referents, outcomes, visited_header, visited_marks, pending, pop_len, remaining_steps - 1u64),
+                    classify_dfs_step(nodes, referents, outcomes, visited_header, visited_marks, pending, pop_length, remaining_steps - 1u64),
                 known != EXTENT_UNKNOWN -> true,
                 _ -> {
                     match has_slot {
@@ -420,10 +423,10 @@ machine classify_dfs_step(
                         false -> find_type_node_step(nodes, cur_id, 0u64)
                     };
                     let step: ClassifyDfsStep = match node_index < nodes.length {
-                        true -> step_classify_dfs_node(nodes[node_index], pending, pop_len),
+                        true -> step_classify_dfs_node(nodes[node_index], pending, pop_length),
                         false -> ClassifyDfsStep {
                                 found_param: !is_abstract_opaque_step(referents, cur_id, 0u64),
-                                next_pending_len: pop_len
+                                next_pending_len: pop_length
                             }
                     };
                     match step.found_param {
@@ -686,17 +689,19 @@ machine find_proved_goal(
     goal_hash: u64,
     goal_id: u64
 ) -> ProvedGoalMatch {
-    let entry_limit: u64 = match state.entry_count <= entries.length {
-        true -> state.entry_count,
-        false -> entries.length
-    };
-    let outcome: ProvedGoalMatch = match state.using_open_slots && slots.length > 0u64 {
+    let entry_limit: u64 = match
+    state.entry_count <= entries.length {
+        true -> state.entry_count, false -> entries.length
+    }
+    ;
+    let outcome: ProvedGoalMatch = match
+    state.using_open_slots && slots.length > 0u64 {
         true -> {
             let start_slot: u64 = goal_hash % slots.length;
             find_proved_goal_open_step(0u64, start_slot, slots.length, entry_limit, entries, slots, goal_hash, goal_id)
-        },
-        false -> find_proved_goal_inline_step(0u64, entry_limit, entries, goal_hash, goal_id)
-    };
+        }, false -> find_proved_goal_inline_step(0u64, entry_limit, entries, goal_hash, goal_id)
+    }
+    ;
     outcome
 }
 
@@ -706,13 +711,14 @@ public machine proved_goals_contains(
     slots: @[u64],
     goal_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match state.entry_count == 0u64 {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match
+    state.entry_count == 0u64 {
+        true -> false, false -> {
             let goal_hash: u64 = hash_goal_id(goal_id);
             find_proved_goal(state, entries, slots, goal_hash, goal_id).found
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -723,11 +729,11 @@ public machine proved_goals_insert(
     goal_id: u64
 ) -> bool8 {
     let goal_hash: u64 = hash_goal_id(goal_id);
-    let snap: ProvedGoalsState = ProvedGoalsState {
+    let proved_goals_state: ProvedGoalsState = ProvedGoalsState {
         entry_count: state.entry_count,
         using_open_slots: state.using_open_slots
     };
-    let outcome: bool8 = match find_proved_goal(snap, @entries[..], @slots[..], goal_hash, goal_id).found {
+    let outcome: bool8 = match find_proved_goal(proved_goals_state, @entries[..], @slots[..], goal_hash, goal_id).found {
         true -> false,
         false -> {
             let entry_index: u64 = state.entry_count;
@@ -886,15 +892,15 @@ public machine proved_goals_remove(
     slots: @mutable [u64],
     goal_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match state.entry_count == 0u64 {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match
+    state.entry_count == 0u64 {
+        true -> false, false -> {
             let goal_hash: u64 = hash_goal_id(goal_id);
-            let snap: ProvedGoalsState = ProvedGoalsState {
+            let proved_goals_state: ProvedGoalsState = ProvedGoalsState {
                 entry_count: state.entry_count,
                 using_open_slots: state.using_open_slots
             };
-            let found: ProvedGoalMatch = find_proved_goal(snap, @entries[..], @slots[..], goal_hash, goal_id);
+            let found: ProvedGoalMatch = find_proved_goal(proved_goals_state, @entries[..], @slots[..], goal_hash, goal_id);
             match found.found {
                 false -> false,
                 true -> {
@@ -940,7 +946,8 @@ public machine proved_goals_remove(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 

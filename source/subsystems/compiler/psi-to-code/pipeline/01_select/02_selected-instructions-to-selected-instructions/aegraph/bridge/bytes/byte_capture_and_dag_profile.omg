@@ -275,8 +275,8 @@ machine intern_capture_class(
     canon_class: u32,
     alpha_ids: @mutable [u32],
     pending_classes: @mutable [u32],
-    pending_len: @mutable u64,
-    out_alpha_id: @mutable u32
+    pending_length: @mutable u64,
+    output_alpha_id: @mutable u32
 ) -> u8 {
     let slot: u64 = canon_class as u64;
     let outcome: u8 = match slot < alpha_ids.length {
@@ -285,19 +285,19 @@ machine intern_capture_class(
             let existing: u32 = alpha_ids[slot];
             match existing != PROFILE_NONE_U32 {
                 true -> {
-                    $out_alpha_id = existing;
+                    $output_alpha_id = existing;
                     CAPTURE_STATUS_OK
                 },
                 false -> {
-                    let cur_len: u64 = $pending_len;
-                    match cur_len < pending_classes.length && cur_len <= 0xFFFFFFFFu64 {
+                    let current_length: u64 = $pending_length;
+                    match current_length < pending_classes.length && current_length <= 0xFFFFFFFFu64 {
                         false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
                         true -> {
-                            let assigned: u32 = cur_len as u32;
+                            let assigned: u32 = current_length as u32;
                             alpha_ids[slot] = assigned;
-                            pending_classes[cur_len] = canon_class;
-                            $pending_len = cur_len + 1u64;
-                            $out_alpha_id = assigned;
+                            pending_classes[current_length] = canon_class;
+                            $pending_length = current_length + 1u64;
+                            $output_alpha_id = assigned;
                             CAPTURE_STATUS_OK
                         }
                     }
@@ -314,7 +314,7 @@ machine intern_roots_loop(
     canon_map: @[u32],
     alpha_ids: @mutable [u32],
     pending_classes: @mutable [u32],
-    pending_len: @mutable u64,
+    pending_length: @mutable u64,
     output_alpha_ids: @mutable [u32]
 ) -> u8
     requires root_cursor <= roots.length
@@ -328,12 +328,12 @@ machine intern_roots_loop(
                 true -> {
                     let canon_root: u32 = resolve_canonical_class(roots[root_cursor], canon_map);
                     mutable alpha_id: u32 = 0u32;
-                    let status: u8 = intern_capture_class(canon_root, alpha_ids, pending_classes, pending_len, @mutable alpha_id);
+                    let status: u8 = intern_capture_class(canon_root, alpha_ids, pending_classes, pending_length, @mutable alpha_id);
                     match status != CAPTURE_STATUS_OK {
                         true -> status,
                         false -> {
                             output_alpha_ids[root_cursor] = alpha_id;
-                            intern_roots_loop(roots, root_cursor + 1u64, canon_map, alpha_ids, pending_classes, pending_len, output_alpha_ids)
+                            intern_roots_loop(roots, root_cursor + 1u64, canon_map, alpha_ids, pending_classes, pending_length, output_alpha_ids)
                         }
                     }
                 }
@@ -413,9 +413,9 @@ machine is_alts_sorted_loop(
             match index > 0u64 {
                 false -> is_alts_sorted_loop(nodes, alt_indices, count, index + 1u64),
                 true -> {
-                    let prev_i: u64 = alt_indices[index - 1u64];
-                    let cur_i: u64 = alt_indices[index];
-                    match prev_i < nodes.length && cur_i < nodes.length && !capture_alt_less_than(nodes[cur_i], nodes[prev_i]) {
+                    let previous_i: u64 = alt_indices[index - 1u64];
+                    let current_i: u64 = alt_indices[index];
+                    match previous_i < nodes.length && current_i < nodes.length && !capture_alt_less_than(nodes[current_i], nodes[previous_i]) {
                         true -> is_alts_sorted_loop(nodes, alt_indices, count, index + 1u64),
                         false -> false
                     }
@@ -427,12 +427,12 @@ machine is_alts_sorted_loop(
 
 machine alt_index_gt(
     nodes: @[CaptureNode],
-    left_idx: u64,
-    right_idx: u64
+    left_index: u64,
+    right_index: u64
 ) -> bool8 {
-    transition left_idx < nodes.length && right_idx < nodes.length {
-        true -> capture_alt_less_than(nodes[right_idx], nodes[left_idx]),
-        false -> left_idx > right_idx
+    transition left_index < nodes.length && right_index < nodes.length {
+        true -> capture_alt_less_than(nodes[right_index], nodes[left_index]),
+        false -> left_index > right_index
     }
 }
 
@@ -505,9 +505,9 @@ machine extract_alts(
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let max_idx: u64 = alt_indices[0u64];
+            let max_index: u64 = alt_indices[0u64];
             alt_indices[0u64] = alt_indices[last_index];
-            alt_indices[last_index] = max_idx;
+            alt_indices[last_index] = max_index;
             sift_down_alts(nodes, alt_indices, 0u64, last_index);
             extract_alts(nodes, alt_indices, last_index)
         }
@@ -561,12 +561,12 @@ machine collect_class_alts_loop(
             let node_class: u32 = resolve_canonical_class(node.class_id, canon_map);
             match node_class == target_class && node.emittable {
                 true -> {
-                    let cur_count: u64 = $alt_count;
-                    match cur_count < alt_indices.length {
+                    let current_count: u64 = $alt_count;
+                    match current_count < alt_indices.length {
                         false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
                         true -> {
-                            alt_indices[cur_count] = node_cursor;
-                            $alt_count = cur_count + 1u64;
+                            alt_indices[current_count] = node_cursor;
+                            $alt_count = current_count + 1u64;
                             collect_class_alts_loop(nodes, node_cursor + 1u64, canon_map, target_class, alt_indices, alt_count)
                         }
                     }
@@ -583,25 +583,26 @@ machine intern_node_children(
     canon_map: @[u32],
     alpha_ids: @mutable [u32],
     pending_classes: @mutable [u32],
-    pending_len: @mutable u64
+    pending_length: @mutable u64
 ) -> u8 {
     mutable dummy: u32 = 0u32;
     let s0: u8 = match node.child_count >= 1u8 {
-        true -> intern_capture_class(resolve_canonical_class(node.child0, canon_map), alpha_ids, pending_classes, pending_len, @mutable dummy),
+        true -> intern_capture_class(resolve_canonical_class(node.child0, canon_map), alpha_ids, pending_classes, pending_length, @mutable dummy),
         false -> CAPTURE_STATUS_OK
     };
     let outcome: u8 = match s0 != CAPTURE_STATUS_OK {
         true -> s0,
         false -> {
             let s1: u8 = match node.child_count >= 2u8 {
-                true -> intern_capture_class(resolve_canonical_class(node.child1, canon_map), alpha_ids, pending_classes, pending_len, @mutable dummy),
+                true -> intern_capture_class(resolve_canonical_class(node.child1, canon_map), alpha_ids, pending_classes, pending_length, @mutable dummy),
                 false -> CAPTURE_STATUS_OK
             };
             match s1 != CAPTURE_STATUS_OK {
                 true -> s1,
                 false ->
                     match node.child_count >= 3u8 {
-                        true -> intern_capture_class(resolve_canonical_class(node.child2, canon_map), alpha_ids, pending_classes, pending_len, @mutable dummy),
+                        true ->
+                            intern_capture_class(resolve_canonical_class(node.child2, canon_map), alpha_ids, pending_classes, pending_length, @mutable dummy),
                         false -> CAPTURE_STATUS_OK
                     }
             }
@@ -617,14 +618,14 @@ machine process_class_alts_loop(
     alt_count: u64,
     chosen_node_id: u32,
     canon_map: @[u32],
-    orig_last_ext_use: @[u64],
-    orig_last_ext_valid: @[u8],
-    live_out_positions: @[u64],
+    original_last_ext_use: @[u64],
+    original_last_ext_valid: @[u8],
+    live_output_positions: @[u64],
     alpha_ids: @mutable [u32],
     pending_classes: @mutable [u32],
-    pending_len: @mutable u64,
+    pending_length: @mutable u64,
     leaf_cutoffs: @mutable [u64],
-    leaf_vregs: @mutable [u32],
+    leaf_virtual_registers: @mutable [u32],
     leaf_count: @mutable u64,
     winner_position: @mutable u32
 ) -> u8
@@ -644,22 +645,22 @@ machine process_class_alts_loop(
                         false -> CAPTURE_STATUS_OK,
                         true -> {
                             let vslot: u64 = node.external_vreg as u64;
-                            match vslot < orig_last_ext_use.length && vslot < orig_last_ext_valid.length && orig_last_ext_valid[vslot] != 0u8 {
+                            match vslot < original_last_ext_use.length && vslot < original_last_ext_valid.length && original_last_ext_valid[vslot] != 0u8 {
                                 false -> CAPTURE_STATUS_MISSING_EXT_USE,
                                 true -> {
-                                    let cur_leaves: u64 = $leaf_count;
-                                    match cur_leaves < leaf_cutoffs.length && cur_leaves < leaf_vregs.length {
+                                    let current_leaves: u64 = $leaf_count;
+                                    match current_leaves < leaf_cutoffs.length && current_leaves < leaf_virtual_registers.length {
                                         false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
                                         true -> {
                                             let cutoff: u64 = partition_point_lt_u64_loop(
-                                                live_out_positions,
+                                                live_output_positions,
                                                 0u64,
-                                                live_out_positions.length,
-                                                orig_last_ext_use[vslot]
+                                                live_output_positions.length,
+                                                original_last_ext_use[vslot]
                                             );
-                                            leaf_cutoffs[cur_leaves] = cutoff;
-                                            leaf_vregs[cur_leaves] = node.external_vreg;
-                                            $leaf_count = cur_leaves + 1u64;
+                                            leaf_cutoffs[current_leaves] = cutoff;
+                                            leaf_virtual_registers[current_leaves] = node.external_vreg;
+                                            $leaf_count = current_leaves + 1u64;
                                             CAPTURE_STATUS_OK
                                         }
                                     }
@@ -676,7 +677,7 @@ machine process_class_alts_loop(
                                 },
                                 false -> {}
                             };
-                            let child_status: u8 = intern_node_children(node, canon_map, alpha_ids, pending_classes, pending_len);
+                            let child_status: u8 = intern_node_children(node, canon_map, alpha_ids, pending_classes, pending_length);
                             match child_status != CAPTURE_STATUS_OK {
                                 true -> child_status,
                                 false ->
@@ -687,14 +688,14 @@ machine process_class_alts_loop(
                                         alt_count,
                                         chosen_node_id,
                                         canon_map,
-                                        orig_last_ext_use,
-                                        orig_last_ext_valid,
-                                        live_out_positions,
+                                        original_last_ext_use,
+                                        original_last_ext_valid,
+                                        live_output_positions,
                                         alpha_ids,
                                         pending_classes,
-                                        pending_len,
+                                        pending_length,
                                         leaf_cutoffs,
-                                        leaf_vregs,
+                                        leaf_virtual_registers,
                                         leaf_count,
                                         winner_position
                                     )
@@ -711,12 +712,12 @@ machine process_class_alts_loop(
 machine capture_bfs_loop(
     nodes: @[CaptureNode],
     canon_map: @[u32],
-    orig_last_ext_use: @[u64],
-    orig_last_ext_valid: @[u8],
-    live_out_positions: @[u64],
+    original_last_ext_use: @[u64],
+    original_last_ext_valid: @[u8],
+    live_output_positions: @[u64],
     bfs_cursor: u64,
     remaining_steps: u64,
-    pending_len: @mutable u64,
+    pending_length: @mutable u64,
     emitted_alts: @mutable u64,
     leaf_count: @mutable u64,
     all_eligible: @mutable bool8,
@@ -725,13 +726,13 @@ machine capture_bfs_loop(
     selected_node_by_class: @[u32],
     decisions: @mutable [u32],
     leaf_cutoffs: @mutable [u64],
-    leaf_vregs: @mutable [u32],
+    leaf_virtual_registers: @mutable [u32],
     sorted_alt_indices: @mutable [u64]
 ) -> u8
     terminates by remaining_steps
 {
-    let cur_pending: u64 = $pending_len;
-    let outcome: u8 = match bfs_cursor >= cur_pending {
+    let current_pending: u64 = $pending_length;
+    let outcome: u8 = match bfs_cursor >= current_pending {
         true -> CAPTURE_STATUS_OK,
         false ->
             match remaining_steps == 0u64 {
@@ -757,7 +758,7 @@ machine capture_bfs_loop(
                                                     match alt_count > sorted_alt_indices.length {
                                                         true -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
                                                         false -> {
-                                                            mutable winner_pos: u32 = PROFILE_NONE_U32;
+                                                            mutable winner_position: u32 = PROFILE_NONE_U32;
                                                             let proc_status: u8 = process_class_alts_loop(
                                                                 nodes,
                                                                 @sorted_alt_indices[..],
@@ -765,22 +766,22 @@ machine capture_bfs_loop(
                                                                 alt_count,
                                                                 chosen_node_id,
                                                                 canon_map,
-                                                                orig_last_ext_use,
-                                                                orig_last_ext_valid,
-                                                                live_out_positions,
+                                                                original_last_ext_use,
+                                                                original_last_ext_valid,
+                                                                live_output_positions,
                                                                 alpha_ids,
                                                                 pending_classes,
-                                                                pending_len,
+                                                                pending_length,
                                                                 leaf_cutoffs,
-                                                                leaf_vregs,
+                                                                leaf_virtual_registers,
                                                                 leaf_count,
-                                                                @mutable winner_pos
+                                                                @mutable winner_position
                                                             );
                                                             match proc_status != CAPTURE_STATUS_OK {
                                                                 true -> proc_status,
                                                                 false -> {
-                                                                    decisions[bfs_cursor] = winner_pos;
-                                                                    match winner_pos == PROFILE_NONE_U32 && chosen_node_id != PROFILE_NONE_U32 {
+                                                                    decisions[bfs_cursor] = winner_position;
+                                                                    match winner_position == PROFILE_NONE_U32 && chosen_node_id != PROFILE_NONE_U32 {
                                                                         true -> {
                                                                             $all_eligible = false;
                                                                         },
@@ -790,12 +791,12 @@ machine capture_bfs_loop(
                                                                     capture_bfs_loop(
                                                                         nodes,
                                                                         canon_map,
-                                                                        orig_last_ext_use,
-                                                                        orig_last_ext_valid,
-                                                                        live_out_positions,
+                                                                        original_last_ext_use,
+                                                                        original_last_ext_valid,
+                                                                        live_output_positions,
                                                                         bfs_cursor + 1u64,
                                                                         remaining_steps - 1u64,
-                                                                        pending_len,
+                                                                        pending_length,
                                                                         emitted_alts,
                                                                         leaf_count,
                                                                         all_eligible,
@@ -804,7 +805,7 @@ machine capture_bfs_loop(
                                                                         selected_node_by_class,
                                                                         decisions,
                                                                         leaf_cutoffs,
-                                                                        leaf_vregs,
+                                                                        leaf_virtual_registers,
                                                                         sorted_alt_indices
                                                                     )
                                                                 }
@@ -855,8 +856,8 @@ public machine record_capture_graph_slice(
             _ = fill_u32_slice_loop(alpha_ids, PROFILE_NONE_U32, 0u64);
             _ = fill_u32_slice_loop(selected_node_by_class, PROFILE_NONE_U32, 0u64);
             _ = fill_u32_slice_loop(decisions, PROFILE_NONE_U32, 0u64);
-            mutable pending_len: u64 = 0u64;
-            let root_status: u8 = intern_roots_loop(roots, 0u64, canon_map, alpha_ids, pending_classes, @mutable pending_len, output_alpha_ids);
+            mutable pending_length: u64 = 0u64;
+            let root_status: u8 = intern_roots_loop(roots, 0u64, canon_map, alpha_ids, pending_classes, @mutable pending_length, output_alpha_ids);
             match root_status != CAPTURE_STATUS_OK {
                 true ->
                     CaptureRecordSummary {
@@ -874,7 +875,7 @@ public machine record_capture_graph_slice(
                             CaptureRecordSummary {
                                 status: sel_status,
                                 output_count: roots.length,
-                                interned_class_count: pending_len,
+                                interned_class_count: pending_length,
                                 emitted_alt_count: 0u64,
                                 leaf_count: 0u64,
                                 all_eligible: false
@@ -891,7 +892,7 @@ public machine record_capture_graph_slice(
                                 live_out_positions,
                                 0u64,
                                 pending_classes.length,
-                                @mutable pending_len,
+                                @mutable pending_length,
                                 @mutable emitted_alts,
                                 @mutable leaf_count,
                                 @mutable all_eligible,
@@ -906,7 +907,7 @@ public machine record_capture_graph_slice(
                             CaptureRecordSummary {
                                 status: bfs_status,
                                 output_count: roots.length,
-                                interned_class_count: pending_len,
+                                interned_class_count: pending_length,
                                 emitted_alt_count: emitted_alts,
                                 leaf_count: leaf_count,
                                 all_eligible: all_eligible
@@ -982,10 +983,10 @@ machine profile_schedule_loop(
     class_depths: @mutable [u64],
     class_materialized: @mutable [u8],
     class_uses: @mutable [u64],
-    out_work: @mutable u64,
-    out_chosen: @mutable u64,
-    out_latency: @mutable u64,
-    out_differs: @mutable bool8
+    output_work: @mutable u64,
+    output_chosen: @mutable u64,
+    output_latency: @mutable u64,
+    output_differs: @mutable bool8
 ) -> u64
     requires sched_cursor <= schedule.length
     terminates by schedule.length - sched_cursor
@@ -1001,17 +1002,17 @@ machine profile_schedule_loop(
                     let best_id: u32 = plan_best_node[class_slot];
                     match class_slot < tree_best_node.length && tree_best_node[class_slot] != best_id {
                         true -> {
-                            $out_differs = true;
+                            $output_differs = true;
                         },
                         false -> {}
                     };
-                    let node_idx: u64 = find_node_by_id_loop(nodes, 0u64, best_id);
-                    match node_idx < nodes.length {
+                    let node_index: u64 = find_node_by_id_loop(nodes, 0u64, best_id);
+                    match node_index < nodes.length {
                         false -> sched_cursor,
                         true -> {
-                            let node: CaptureNode = nodes[node_idx];
+                            let node: CaptureNode = nodes[node_index];
                             let own: u64 = node.latency as u64;
-                            $out_work = $out_work +% own;
+                            $output_work = $output_work +% own;
                             mutable max_child_depth: u64 = 0u64;
                             let c0: u32 = resolve_canonical_class(node.child0, canon_map);
                             let c1: u32 = resolve_canonical_class(node.child1, canon_map);
@@ -1067,16 +1068,16 @@ machine profile_schedule_loop(
                             };
                             let total_depth: u64 = max_child_depth +% own;
                             class_depths[class_slot] = total_depth;
-                            match total_depth > $out_latency {
+                            match total_depth > $output_latency {
                                 true -> {
-                                    $out_latency = total_depth;
+                                    $output_latency = total_depth;
                                 },
                                 false -> {}
                             };
                             match !node.is_external {
                                 true -> {
                                     class_materialized[class_slot] = 1u8;
-                                    $out_chosen = $out_chosen +% 1u64;
+                                    $output_chosen = $output_chosen +% 1u64;
                                 },
                                 false -> {
                                     class_materialized[class_slot] = 0u8;
@@ -1092,10 +1093,10 @@ machine profile_schedule_loop(
                                 class_depths,
                                 class_materialized,
                                 class_uses,
-                                out_work,
-                                out_chosen,
-                                out_latency,
-                                out_differs
+                                output_work,
+                                output_chosen,
+                                output_latency,
+                                output_differs
                             )
                         }
                     }
@@ -1164,8 +1165,8 @@ machine sum_tree_schedule_loop(
     nodes: @[CaptureNode],
     canon_map: @[u32],
     tree_best_node: @[u32],
-    out_work: @mutable u64,
-    out_chosen: @mutable u64
+    output_work: @mutable u64,
+    output_chosen: @mutable u64
 ) -> u64
     requires sched_cursor <= tree_schedule.length
     terminates by tree_schedule.length - sched_cursor
@@ -1177,21 +1178,21 @@ machine sum_tree_schedule_loop(
             match class_slot < tree_best_node.length {
                 false -> sched_cursor,
                 true -> {
-                    let node_idx: u64 = find_node_by_id_loop(nodes, 0u64, tree_best_node[class_slot]);
-                    match node_idx < nodes.length {
+                    let node_index: u64 = find_node_by_id_loop(nodes, 0u64, tree_best_node[class_slot]);
+                    match node_index < nodes.length {
                         true -> {
-                            let node: CaptureNode = nodes[node_idx];
-                            $out_work = $out_work +% (node.latency as u64);
+                            let node: CaptureNode = nodes[node_index];
+                            $output_work = $output_work +% (node.latency as u64);
                             match !node.is_external {
                                 true -> {
-                                    $out_chosen = $out_chosen +% 1u64;
+                                    $output_chosen = $output_chosen +% 1u64;
                                 },
                                 false -> {}
                             };
                         },
                         false -> {}
                     };
-                    sum_tree_schedule_loop(tree_schedule, sched_cursor + 1u64, nodes, canon_map, tree_best_node, out_work, out_chosen)
+                    sum_tree_schedule_loop(tree_schedule, sched_cursor + 1u64, nodes, canon_map, tree_best_node, output_work, output_chosen)
                 }
             }
         }
@@ -1263,8 +1264,8 @@ public machine profile_dag_schedule_slice(
     class_materialized: @mutable [u8],
     class_uses: @mutable [u64]
 ) -> DagScheduleProfile {
-    let slice_cap: u64 = min_u64(class_depths.length, min_u64(class_materialized.length, class_uses.length));
-    let clamped_classes: u64 = min_u64(class_count, slice_cap);
+    let slice_capacity: u64 = min_u64(class_depths.length, min_u64(class_materialized.length, class_uses.length));
+    let clamped_classes: u64 = min_u64(class_count, slice_capacity);
     _ = fill_u64_slice_loop(class_depths, 0u64, 0u64);
     _ = fill_u8_slice_loop(class_materialized, 0u8, 0u64);
     _ = fill_u64_slice_loop(class_uses, 0u64, 0u64);
@@ -1326,9 +1327,9 @@ public machine classify_excluded_reason(
             match binary_search_u32_loop(protected_ids, 0u64, protected_ids.length, inst.inst_id) {
                 true -> EXCLUDE_REASON_PROTECTED,
                 false -> {
-                    let def_slot: u64 = inst.def_vreg as u64;
-                    let is_edge_arg: bool8 = inst.has_def && def_slot < edge_arguments.length && edge_arguments[def_slot] != 0u8;
-                    match is_edge_arg {
+                    let definition_slot: u64 = inst.def_vreg as u64;
+                    let is_edge_argument: bool8 = inst.has_def && definition_slot < edge_arguments.length && edge_arguments[definition_slot] != 0u8;
+                    match is_edge_argument {
                         true -> EXCLUDE_REASON_EDGE,
                         false ->
                             match inst.has_implicit {
@@ -1347,54 +1348,64 @@ public machine classify_excluded_reason(
 }
 
 machine inst_reads_all_single_def(
-    inst: ProfileBlockInst,
+    instruction: ProfileBlockInst,
     definitions: @[u32]
 ) -> bool8 {
-    let r0_ok: bool8 = inst.read_count < 1u8 || ((inst.read0 as u64) < definitions.length && definitions[inst.read0 as u64] == 1u32);
-    let r1_ok: bool8 = inst.read_count < 2u8 || ((inst.read1 as u64) < definitions.length && definitions[inst.read1 as u64] == 1u32);
-    let r2_ok: bool8 = inst.read_count < 3u8 || ((inst.read2 as u64) < definitions.length && definitions[inst.read2 as u64] == 1u32);
+    let r0_ok: bool8 = instruction.read_count < 1u8 || ((instruction.read0 as u64) < definitions.length && definitions[instruction.read0 as u64] == 1u32);
+    let r1_ok: bool8 = instruction.read_count < 2u8 || ((instruction.read1 as u64) < definitions.length && definitions[instruction.read1 as u64] == 1u32);
+    let r2_ok: bool8 = instruction.read_count < 3u8 || ((instruction.read2 as u64) < definitions.length && definitions[instruction.read2 as u64] == 1u32);
     r0_ok && r1_ok && r2_ok
 }
 
 machine mark_region_insts_loop(
-    insts: @[ProfileBlockInst],
+    instructions: @[ProfileBlockInst],
     region_index: u32,
-    pos_cursor: u64,
-    pos_end: u64,
+    position_cursor: u64,
+    position_end: u64,
     definitions: @[u32],
     region_ids: @mutable [u32],
-    producer_pos_by_vreg: @mutable [u32],
+    producer_position_by_virtual_register: @mutable [u32],
     producer_count: @mutable u64,
     replayable: @mutable bool8
 ) -> u64
-    requires pos_cursor <= pos_end
-    requires pos_end <= insts.length
-    terminates by pos_end - pos_cursor
+    requires position_cursor <= position_end
+    requires position_end <= instructions.length
+    terminates by position_end - position_cursor
 {
-    let outcome: u64 = match pos_cursor >= pos_end {
-        true -> pos_cursor,
+    let outcome: u64 = match position_cursor >= position_end {
+        true -> position_cursor,
         false -> {
-            let inst: ProfileBlockInst = insts[pos_cursor];
-            match pos_cursor < region_ids.length {
+            let instruction: ProfileBlockInst = instructions[position_cursor];
+            match position_cursor < region_ids.length {
                 true -> {
-                    region_ids[pos_cursor] = region_index;
+                    region_ids[position_cursor] = region_index;
                 },
                 false -> {}
             };
-            match inst.has_def && (inst.def_vreg as u64) < producer_pos_by_vreg.length && pos_cursor <= 0xFFFFFFFFu64 {
+            match instruction.has_def && (instruction.def_vreg as u64) < producer_position_by_virtual_register.length && position_cursor <= 0xFFFFFFFFu64 {
                 true -> {
-                    producer_pos_by_vreg[inst.def_vreg as u64] = pos_cursor as u32;
+                    producer_position_by_virtual_register[instruction.def_vreg as u64] = position_cursor as u32;
                     $producer_count = $producer_count +% 1u64;
                 },
                 false -> {}
             };
-            match inst.is_select || !inst_reads_all_single_def(inst, definitions) {
+            match instruction.is_select || !inst_reads_all_single_def(instruction, definitions) {
                 true -> {
                     $replayable = false;
                 },
                 false -> {}
             };
-            mark_region_insts_loop(insts, region_index, pos_cursor + 1u64, pos_end, definitions, region_ids, producer_pos_by_vreg, producer_count, replayable)
+            mark_region_insts_loop(
+                instructions,
+                region_index,
+                position_cursor + 1u64,
+                position_end,
+                definitions,
+                region_ids,
+                producer_position_by_virtual_register,
+                producer_count,
+                replayable
+            )
         }
     };
     outcome
@@ -1403,10 +1414,10 @@ machine mark_region_insts_loop(
 machine mark_all_regions_loop(
     regions: @[ProfileRegionSpan],
     region_cursor: u64,
-    insts: @[ProfileBlockInst],
+    instructions: @[ProfileBlockInst],
     definitions: @[u32],
     region_ids: @mutable [u32],
-    producer_pos_by_vreg: @mutable [u32],
+    producer_position_by_virtual_register: @mutable [u32],
     producer_count: @mutable u64,
     replayable: @mutable bool8
 ) -> u64
@@ -1417,71 +1428,80 @@ machine mark_all_regions_loop(
         true -> region_cursor,
         false -> {
             let span: ProfileRegionSpan = regions[region_cursor];
-            match span.start_pos <= span.end_pos && span.end_pos <= insts.length && region_cursor <= 0xFFFFFFFFu64 {
+            match span.start_pos <= span.end_pos && span.end_pos <= instructions.length && region_cursor <= 0xFFFFFFFFu64 {
                 true -> {
                     _ = mark_region_insts_loop(
-                        insts,
+                        instructions,
                         region_cursor as u32,
                         span.start_pos,
                         span.end_pos,
                         definitions,
                         region_ids,
-                        producer_pos_by_vreg,
+                        producer_position_by_virtual_register,
                         producer_count,
                         replayable
                     );
                 },
                 false -> {}
             };
-            mark_all_regions_loop(regions, region_cursor + 1u64, insts, definitions, region_ids, producer_pos_by_vreg, producer_count, replayable)
+            mark_all_regions_loop(
+                regions,
+                region_cursor + 1u64,
+                instructions,
+                definitions,
+                region_ids,
+                producer_position_by_virtual_register,
+                producer_count,
+                replayable
+            )
         }
     };
     outcome
 }
 
 machine record_operand_edge(
-    consumer_pos: u64,
-    read_vreg: u32,
+    consumer_position: u64,
+    read_virtual_register: u32,
     regions: @[ProfileRegionSpan],
     region_ids: @[u32],
-    producer_pos_by_vreg: @[u32],
+    producer_position_by_virtual_register: @[u32],
     consumer_local: @mutable [u64],
     consumer_separated: @mutable [u64],
     consumer_excluded: @mutable [u64],
     local_edges: @mutable u64,
     sep_flags_edges: @mutable u64,
-    sep_inst_edges: @mutable u64,
+    sep_instruction_edges: @mutable u64,
     excluded_edges: @mutable u64
 ) {
-    let vslot: u64 = read_vreg as u64;
-    match vslot < producer_pos_by_vreg.length {
+    let vslot: u64 = read_virtual_register as u64;
+    match vslot < producer_position_by_virtual_register.length {
         false -> {},
         true -> {
-            let prod_raw: u32 = producer_pos_by_vreg[vslot];
-            let prod_pos: u64 = prod_raw as u64;
-            match prod_raw != PROFILE_NONE_U32 && prod_pos < consumer_pos && prod_pos < region_ids.length && consumer_pos < region_ids.length
-                    && prod_pos < consumer_local.length && prod_pos < consumer_separated.length && prod_pos < consumer_excluded.length {
+            let prod_raw: u32 = producer_position_by_virtual_register[vslot];
+            let prod_position: u64 = prod_raw as u64;
+            match prod_raw != PROFILE_NONE_U32 && prod_position < consumer_position && prod_position < region_ids.length && consumer_position < region_ids.length
+                    && prod_position < consumer_local.length && prod_position < consumer_separated.length && prod_position < consumer_excluded.length {
                 false -> {},
                 true -> {
-                    let consumer_reg: u32 = region_ids[consumer_pos];
-                    let prod_reg: u32 = region_ids[prod_pos];
-                    match consumer_reg == PROFILE_NONE_U32 {
+                    let consumer_register: u32 = region_ids[consumer_position];
+                    let prod_register: u32 = region_ids[prod_position];
+                    match consumer_register == PROFILE_NONE_U32 {
                         true -> {
-                            consumer_excluded[prod_pos] = consumer_excluded[prod_pos] +% 1u64;
+                            consumer_excluded[prod_position] = consumer_excluded[prod_position] +% 1u64;
                             $excluded_edges = $excluded_edges +% 1u64;
                         },
                         false ->
-                            match prod_reg == consumer_reg {
+                            match prod_register == consumer_register {
                                 true -> {
-                                    consumer_local[prod_pos] = consumer_local[prod_pos] +% 1u64;
+                                    consumer_local[prod_position] = consumer_local[prod_position] +% 1u64;
                                     $local_edges = $local_edges +% 1u64;
                                 },
                                 false -> {
-                                    consumer_separated[prod_pos] = consumer_separated[prod_pos] +% 1u64;
-                                    let prod_reg_slot: u64 = prod_reg as u64;
-                                    let is_flags_boundary: bool8 = match prod_reg_slot < regions.length {
+                                    consumer_separated[prod_position] = consumer_separated[prod_position] +% 1u64;
+                                    let prod_register_slot: u64 = prod_register as u64;
+                                    let is_flags_boundary: bool8 = match prod_register_slot < regions.length {
                                         true -> {
-                                            let first_after: u64 = regions[prod_reg_slot].end_pos;
+                                            let first_after: u64 = regions[prod_register_slot].end_pos;
                                             first_after < region_ids.length && region_ids[first_after] != PROFILE_NONE_U32
                                         },
                                         false -> false
@@ -1491,7 +1511,7 @@ machine record_operand_edge(
                                             $sep_flags_edges = $sep_flags_edges +% 1u64;
                                         },
                                         false -> {
-                                            $sep_inst_edges = $sep_inst_edges +% 1u64;
+                                            $sep_instruction_edges = $sep_instruction_edges +% 1u64;
                                         }
                                     };
                                 }
@@ -1504,19 +1524,19 @@ machine record_operand_edge(
 }
 
 machine scan_block_insts_loop(
-    insts: @[ProfileBlockInst],
-    pos_cursor: u64,
+    instructions: @[ProfileBlockInst],
+    position_cursor: u64,
     regions: @[ProfileRegionSpan],
     protected_ids: @[u32],
     edge_arguments: @[u8],
     region_ids: @[u32],
-    producer_pos_by_vreg: @[u32],
+    producer_position_by_virtual_register: @[u32],
     consumer_local: @mutable [u64],
     consumer_separated: @mutable [u64],
     consumer_excluded: @mutable [u64],
     local_edges: @mutable u64,
     sep_flags_edges: @mutable u64,
-    sep_inst_edges: @mutable u64,
+    sep_instruction_edges: @mutable u64,
     excluded_edges: @mutable u64,
     excl_call: @mutable u64,
     excl_prot: @mutable u64,
@@ -1525,16 +1545,16 @@ machine scan_block_insts_loop(
     excl_con: @mutable u64,
     excl_other: @mutable u64
 ) -> u64
-    requires pos_cursor <= insts.length
-    terminates by insts.length - pos_cursor
+    requires position_cursor <= instructions.length
+    terminates by instructions.length - position_cursor
 {
-    let outcome: u64 = match pos_cursor >= insts.length {
-        true -> pos_cursor,
+    let outcome: u64 = match position_cursor >= instructions.length {
+        true -> position_cursor,
         false -> {
-            let inst: ProfileBlockInst = insts[pos_cursor];
-            match pos_cursor < region_ids.length && region_ids[pos_cursor] == PROFILE_NONE_U32 {
+            let instruction: ProfileBlockInst = instructions[position_cursor];
+            match position_cursor < region_ids.length && region_ids[position_cursor] == PROFILE_NONE_U32 {
                 true -> {
-                    let reason: u8 = classify_excluded_reason(inst, protected_ids, edge_arguments);
+                    let reason: u8 = classify_excluded_reason(instruction, protected_ids, edge_arguments);
                     match reason == EXCLUDE_REASON_CALL {
                         true -> {
                             $excl_call = $excl_call +% 1u64;
@@ -1570,77 +1590,77 @@ machine scan_block_insts_loop(
                 },
                 false -> {}
             };
-            match inst.read_count >= 1u8 {
+            match instruction.read_count >= 1u8 {
                 true -> {
                     record_operand_edge(
-                        pos_cursor,
-                        inst.read0,
+                        position_cursor,
+                        instruction.read0,
                         regions,
                         region_ids,
-                        producer_pos_by_vreg,
+                        producer_position_by_virtual_register,
                         consumer_local,
                         consumer_separated,
                         consumer_excluded,
                         local_edges,
                         sep_flags_edges,
-                        sep_inst_edges,
+                        sep_instruction_edges,
                         excluded_edges
                     );
                 },
                 false -> {}
             };
-            match inst.read_count >= 2u8 && inst.read1 != inst.read0 {
+            match instruction.read_count >= 2u8 && instruction.read1 != instruction.read0 {
                 true -> {
                     record_operand_edge(
-                        pos_cursor,
-                        inst.read1,
+                        position_cursor,
+                        instruction.read1,
                         regions,
                         region_ids,
-                        producer_pos_by_vreg,
+                        producer_position_by_virtual_register,
                         consumer_local,
                         consumer_separated,
                         consumer_excluded,
                         local_edges,
                         sep_flags_edges,
-                        sep_inst_edges,
+                        sep_instruction_edges,
                         excluded_edges
                     );
                 },
                 false -> {}
             };
-            match inst.read_count >= 3u8 && inst.read2 != inst.read0 && inst.read2 != inst.read1 {
+            match instruction.read_count >= 3u8 && instruction.read2 != instruction.read0 && instruction.read2 != instruction.read1 {
                 true -> {
                     record_operand_edge(
-                        pos_cursor,
-                        inst.read2,
+                        position_cursor,
+                        instruction.read2,
                         regions,
                         region_ids,
-                        producer_pos_by_vreg,
+                        producer_position_by_virtual_register,
                         consumer_local,
                         consumer_separated,
                         consumer_excluded,
                         local_edges,
                         sep_flags_edges,
-                        sep_inst_edges,
+                        sep_instruction_edges,
                         excluded_edges
                     );
                 },
                 false -> {}
             };
             scan_block_insts_loop(
-                insts,
-                pos_cursor + 1u64,
+                instructions,
+                position_cursor + 1u64,
                 regions,
                 protected_ids,
                 edge_arguments,
                 region_ids,
-                producer_pos_by_vreg,
+                producer_position_by_virtual_register,
                 consumer_local,
                 consumer_separated,
                 consumer_excluded,
                 local_edges,
                 sep_flags_edges,
-                sep_inst_edges,
+                sep_instruction_edges,
                 excluded_edges,
                 excl_call,
                 excl_prot,
@@ -1708,7 +1728,7 @@ public machine profile_block_regions_slice(
     _ = mark_all_regions_loop(regions, 0u64, insts, definitions, region_ids, producer_pos_by_vreg, @mutable producer_count, @mutable replayable);
     mutable local_edges: u64 = 0u64;
     mutable sep_flags_edges: u64 = 0u64;
-    mutable sep_inst_edges: u64 = 0u64;
+    mutable sep_instruction_edges: u64 = 0u64;
     mutable excluded_edges: u64 = 0u64;
     mutable excl_call: u64 = 0u64;
     mutable excl_prot: u64 = 0u64;
@@ -1729,7 +1749,7 @@ public machine profile_block_regions_slice(
         consumer_excluded,
         @mutable local_edges,
         @mutable sep_flags_edges,
-        @mutable sep_inst_edges,
+        @mutable sep_instruction_edges,
         @mutable excluded_edges,
         @mutable excl_call,
         @mutable excl_prot,
@@ -1738,15 +1758,15 @@ public machine profile_block_regions_slice(
         @mutable excl_con,
         @mutable excl_other
     );
-    let inst_cap: u64 = min_u64(region_ids.length, min_u64(consumer_local.length, min_u64(consumer_separated.length, consumer_excluded.length)));
-    let clamped_insts: u64 = min_u64(insts.length, inst_cap);
+    let instruction_capacity: u64 = min_u64(region_ids.length, min_u64(consumer_local.length, min_u64(consumer_separated.length, consumer_excluded.length)));
+    let clamped_instructions: u64 = min_u64(insts.length, instruction_capacity);
     let fanout_producers: u64 = count_fanout_producers_loop(
         @region_ids[..],
         @consumer_local[..],
         @consumer_separated[..],
         @consumer_excluded[..],
         0u64,
-        clamped_insts,
+        clamped_instructions,
         0u64
     );
     BlockProfileSummary {
@@ -1755,7 +1775,7 @@ public machine profile_block_regions_slice(
         region_count: regions.length,
         local_edges: local_edges,
         separated_flags_edges: sep_flags_edges,
-        separated_inst_edges: sep_inst_edges,
+        separated_inst_edges: sep_instruction_edges,
         excluded_edges: excluded_edges,
         fanout_producers: fanout_producers,
         excluded_call_count: excl_call,
@@ -1764,6 +1784,6 @@ public machine profile_block_regions_slice(
         excluded_implicit_count: excl_imp,
         excluded_constrained_count: excl_con,
         excluded_other_count: excl_other,
-        replayable: replayable && insts.length <= inst_cap && producer_count <= 128u64
+        replayable: replayable && insts.length <= instruction_capacity && producer_count <= 128u64
     }
 }

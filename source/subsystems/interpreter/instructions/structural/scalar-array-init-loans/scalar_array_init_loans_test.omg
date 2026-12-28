@@ -1,6 +1,6 @@
-use array_initialization.omg as ai;
-use array_loans.omg as al;
-use ieee_binary16.omg as f16;
+use array_initialization.omg;
+use array_loans.omg;
+use ieee_binary16.omg;
 use scalar_array_init_loans.omg as entry;
 use scalar_array_snapshots.omg as snapshots;
 
@@ -27,77 +27,120 @@ public machine test_containing_longest_prefix_and_zeroed_elements()
     crashes? Trap
 {
     // Root [1] is zeroed; child [1, 2] has an uninitialized vacancy.
-    let rows: [|ai|::InitRowHeader; 2] = [
-        |ai|::InitRowHeader {
+    let rows: [|array_initialization|::InitRowHeader; 2] = [
+        |array_initialization|::InitRowHeader {
             opaque_identity: 10u64,
             path_offset: 0u64,
             path_len: 1u64,
             structural_type: 100u64,
             initialized: true,
-            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+            value_kind: |array_initialization|::VALUE_ZEROED_ELEMENTS
         },
-        |ai|::InitRowHeader {
+        |array_initialization|::InitRowHeader {
             opaque_identity: 10u64,
             path_offset: 1u64,
             path_len: 2u64,
             structural_type: 101u64,
             initialized: false,
-            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+            value_kind: |array_initialization|::VALUE_ZEROED_ELEMENTS
         }
     ];
-    let row_segs: [u64; 3] = [1u64, 1u64, 2u64];
+    let row_segments: [u64; 3] = [1u64, 1u64, 2u64];
     let p_live: [u64; 2] = [1u64, 3u64];
     let p_vacant: [u64; 3] = [1u64, 2u64, 5u64];
 
-    let m_live: |ai|::ContainingMatch = |ai|::find_containing_row_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_live[..], false);
-    let m_vacant: |ai|::ContainingMatch = |ai|::find_containing_row_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_vacant[..], false);
+    let m_live: |array_initialization|::ContainingMatch = |array_initialization|::find_containing_row_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        10u64,
+        @p_live[..],
+        false
+    );
+    let m_vacant: |array_initialization|::ContainingMatch = |array_initialization|::find_containing_row_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        10u64,
+        @p_vacant[..],
+        false
+    );
 
-    assert_true(m_live.found && m_live.prefix_len == 1u64 && |ai|::is_zeroed_element_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_live[..]) && m_vacant.found
-        && m_vacant.prefix_len == 2u64 && !|ai|::is_zeroed_element_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_vacant[..]));
+    assert_true(m_live.found && m_live.prefix_len == 1u64 && |array_initialization|::is_zeroed_element_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        10u64,
+        @p_live[..]
+    ) && m_vacant.found && m_vacant.prefix_len == 2u64 && !|array_initialization|::is_zeroed_element_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        10u64,
+        @p_vacant[..]
+    ));
 }
 
 public machine test_prepare_retirement_vacancy_preserves_kind()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
-    let rows: [|ai|::InitRowHeader; 2] = [
-        |ai|::InitRowHeader {
+    let rows: [|array_initialization|::InitRowHeader; 2] = [
+        |array_initialization|::InitRowHeader {
             opaque_identity: 20u64,
             path_offset: 0u64,
             path_len: 1u64,
             structural_type: 200u64,
             initialized: true,
-            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+            value_kind: |array_initialization|::VALUE_ZEROED_ELEMENTS
         },
-        |ai|::InitRowHeader {
+        |array_initialization|::InitRowHeader {
             opaque_identity: 30u64,
             path_offset: 1u64,
             path_len: 1u64,
             structural_type: 300u64,
             initialized: false,
-            value_kind: |ai|::VALUE_EMPTY_ARRAY
+            value_kind: |array_initialization|::VALUE_EMPTY_ARRAY
         }
     ];
-    let row_segs: [u64; 2] = [4u64, 4u64];
-    let child_segs: [u64; 2] = [4u64, 9u64];
-    let root_segs: [u64; 1] = [4u64];
+    let row_segments: [u64; 2] = [4u64, 4u64];
+    let child_segments: [u64; 2] = [4u64, 9u64];
+    let root_segments: [u64; 1] = [4u64];
 
-    let second_value: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy_csr(@rows[..], 2u64, @row_segs[..], 20u64, @child_segs[..]);
-    let third_value: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy_csr(@rows[..], 2u64, @row_segs[..], 20u64, @root_segs[..]);
-    let v3: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy_csr(@rows[..], 2u64, @row_segs[..], 30u64, @child_segs[..]);
+    let second_value: |array_initialization|::VacancyResult = |array_initialization|::prepare_retirement_vacancy_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        20u64,
+        @child_segments[..]
+    );
+    let third_value: |array_initialization|::VacancyResult = |array_initialization|::prepare_retirement_vacancy_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        20u64,
+        @root_segments[..]
+    );
+    let v3: |array_initialization|::VacancyResult = |array_initialization|::prepare_retirement_vacancy_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        30u64,
+        @child_segments[..]
+    );
 
-    assert_true(second_value.has_vacancy && second_value.value_kind == |ai|::VALUE_ZEROED_ELEMENTS && second_value.structural_type == 200u64 && !third_value.has_vacancy
-        && !v3.has_vacancy);
+    assert_true(second_value.has_vacancy && second_value.value_kind == |array_initialization|::VALUE_ZEROED_ELEMENTS && second_value.structural_type == 200u64
+        && !third_value.has_vacancy && !v3.has_vacancy);
 }
 
 public machine test_borrowed_array_memberships_and_loan_capture()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
-    let shared_weaken: |al|::LoanCheckInput = |al|::LoanCheckInput {
-        param_access: |al|::ACCESS_SHARED,
-        arg_access: |al|::ACCESS_SHARED,
-        param_multiplicity: |al|::MULT_UNRESTRICTED,
+    let shared_weaken: |array_loans|::LoanCheckInput = |array_loans|::LoanCheckInput {
+        param_access: |array_loans|::ACCESS_SHARED,
+        arg_access: |array_loans|::ACCESS_SHARED,
+        param_multiplicity: |array_loans|::MULT_UNRESTRICTED,
         has_lent_collection: true,
         fixed_array_formal: true,
         param_whole_mask: 2u64,
@@ -108,10 +151,10 @@ public machine test_borrowed_array_memberships_and_loan_capture()
         collection_len_matches: true,
         descriptor_home_matches: true
     };
-    let mut_weaken_bad: |al|::LoanCheckInput = |al|::LoanCheckInput {
-        param_access: |al|::ACCESS_MUTABLE,
-        arg_access: |al|::ACCESS_MUTABLE,
-        param_multiplicity: |al|::MULT_UNRESTRICTED,
+    let mut_weaken_bad: |array_loans|::LoanCheckInput = |array_loans|::LoanCheckInput {
+        param_access: |array_loans|::ACCESS_MUTABLE,
+        arg_access: |array_loans|::ACCESS_MUTABLE,
+        param_multiplicity: |array_loans|::MULT_UNRESTRICTED,
         has_lent_collection: true,
         fixed_array_formal: true,
         param_whole_mask: 2u64,
@@ -122,10 +165,10 @@ public machine test_borrowed_array_memberships_and_loan_capture()
         collection_len_matches: true,
         descriptor_home_matches: true
     };
-    let mut_exact_ok: |al|::LoanCheckInput = |al|::LoanCheckInput {
-        param_access: |al|::ACCESS_MUTABLE,
-        arg_access: |al|::ACCESS_MUTABLE,
-        param_multiplicity: |al|::MULT_UNRESTRICTED,
+    let mut_exact_ok: |array_loans|::LoanCheckInput = |array_loans|::LoanCheckInput {
+        param_access: |array_loans|::ACCESS_MUTABLE,
+        arg_access: |array_loans|::ACCESS_MUTABLE,
+        param_multiplicity: |array_loans|::MULT_UNRESTRICTED,
         has_lent_collection: true,
         fixed_array_formal: true,
         param_whole_mask: 6u64,
@@ -136,10 +179,10 @@ public machine test_borrowed_array_memberships_and_loan_capture()
         collection_len_matches: true,
         descriptor_home_matches: true
     };
-    let view_with_qual_bad: |al|::LoanCheckInput = |al|::LoanCheckInput {
-        param_access: |al|::ACCESS_SHARED,
-        arg_access: |al|::ACCESS_SHARED,
-        param_multiplicity: |al|::MULT_UNRESTRICTED,
+    let view_with_qualification_bad: |array_loans|::LoanCheckInput = |array_loans|::LoanCheckInput {
+        param_access: |array_loans|::ACCESS_SHARED,
+        arg_access: |array_loans|::ACCESS_SHARED,
+        param_multiplicity: |array_loans|::MULT_UNRESTRICTED,
         has_lent_collection: true,
         fixed_array_formal: false,
         param_whole_mask: 2u64,
@@ -151,8 +194,8 @@ public machine test_borrowed_array_memberships_and_loan_capture()
         descriptor_home_matches: true
     };
 
-    assert_true(|al|::prepare_scalar_array_loan_check(shared_weaken) == |al|::LOAN_OK && |al|::prepare_scalar_array_loan_check(mut_weaken_bad) == |al|::LOAN_MALFORMED
-        && |al|::prepare_scalar_array_loan_check(mut_exact_ok) == |al|::LOAN_OK && |al|::prepare_scalar_array_loan_check(view_with_qual_bad) == |al|::LOAN_MALFORMED);
+    assert_true(|array_loans|::prepare_scalar_array_loan_check(shared_weaken) == |array_loans|::LOAN_OK && |array_loans|::prepare_scalar_array_loan_check(mut_weaken_bad) == |array_loans|::LOAN_MALFORMED
+        && |array_loans|::prepare_scalar_array_loan_check(mut_exact_ok) == |array_loans|::LOAN_OK && |array_loans|::prepare_scalar_array_loan_check(view_with_qualification_bad) == |array_loans|::LOAN_MALFORMED);
 }
 
 public machine test_scalar_array_snapshots_and_leaf_coordinates()
@@ -334,38 +377,38 @@ public machine test_ieee_binary16_conversions_and_signed_zero_min_max()
     crashes? Trap
 {
     // Exact boundary vectors from packed_ternary_widen.rs half_tests.
-    assert_true(|f16|::single_to_half_bits(0x3300_0000u32) == 0x0000u16);
-    assert_true(|f16|::single_to_half_bits(0x3300_0001u32) == 0x0001u16);
-    assert_true(|f16|::single_to_half_bits(0xb300_0000u32) == 0x8000u16);
-    assert_true(|f16|::single_to_half_bits(0x3380_0000u32) == 0x0001u16);
-    assert_true(|f16|::single_to_half_bits(0x387f_e000u32) == 0x0400u16);
-    assert_true(|f16|::single_to_half_bits(0x3f80_1000u32) == 0x3c00u16);
-    assert_true(|f16|::single_to_half_bits(0x3f80_3000u32) == 0x3c02u16);
-    assert_true(|f16|::single_to_half_bits(0x477f_efffu32) == 0x7bffu16);
-    assert_true(|f16|::single_to_half_bits(0x477f_f000u32) == 0x7c00u16);
-    assert_true(|f16|::single_to_half_bits(0xff80_0000u32) == 0xfc00u16);
-    assert_true(|f16|::single_to_half_bits(0xff80_2000u32) == 0xfe01u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x3300_0000u32) == 0x0000u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x3300_0001u32) == 0x0001u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0xb300_0000u32) == 0x8000u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x3380_0000u32) == 0x0001u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x387f_e000u32) == 0x0400u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x3f80_1000u32) == 0x3c00u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x3f80_3000u32) == 0x3c02u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x477f_efffu32) == 0x7bffu16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0x477f_f000u32) == 0x7c00u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0xff80_0000u32) == 0xfc00u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(0xff80_2000u32) == 0xfe01u16);
 
     // Subnormal, -0.0, and NaN widening + round-trip quieting.
-    assert_true(|f16|::half_to_single_bits(0x0001u16) == 0x3380_0000u32);
-    assert_true(|f16|::half_to_single_bits(0x8000u16) == 0x8000_0000u32);
-    assert_true(|f16|::half_to_single_bits(0xfe01u16) == 0xffc0_2000u32);
-    assert_true(|f16|::single_to_half_bits(|f16|::half_to_single_bits(0x7c01u16)) == 0x7e01u16);
-    assert_true(|f16|::single_to_half_bits(|f16|::half_to_single_bits(0x3c00u16)) == 0x3c00u16);
-    assert_true(|f16|::single_to_half_bits(|f16|::half_to_single_bits(0x03ffu16)) == 0x03ffu16);
+    assert_true(|ieee_binary16|::half_to_single_bits(0x0001u16) == 0x3380_0000u32);
+    assert_true(|ieee_binary16|::half_to_single_bits(0x8000u16) == 0x8000_0000u32);
+    assert_true(|ieee_binary16|::half_to_single_bits(0xfe01u16) == 0xffc0_2000u32);
+    assert_true(|ieee_binary16|::single_to_half_bits(|ieee_binary16|::half_to_single_bits(0x7c01u16)) == 0x7e01u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(|ieee_binary16|::half_to_single_bits(0x3c00u16)) == 0x3c00u16);
+    assert_true(|ieee_binary16|::single_to_half_bits(|ieee_binary16|::half_to_single_bits(0x03ffu16)) == 0x03ffu16);
 
     // IEEE 754 minNum / maxNum with deterministic signed-zero and NaN semantics.
-    let pos_zero: u32 = 0x0000_0000u32;
+    let position_zero: u32 = 0x0000_0000u32;
     let neg_zero: u32 = 0x8000_0000u32;
     let one: u32 = 0x3f80_0000u32;
     let neg_one: u32 = 0xbf80_0000u32;
     let qnan: u32 = 0x7fc0_0000u32;
-    assert_true(|f16|::ieee_min_num_f32_bits(pos_zero, neg_zero) == neg_zero);
-    assert_true(|f16|::ieee_max_num_f32_bits(neg_zero, pos_zero) == pos_zero);
-    assert_true(|f16|::ieee_min_num_f32_bits(qnan, one) == one);
-    assert_true(|f16|::ieee_max_num_f32_bits(neg_one, qnan) == neg_one);
-    assert_true(|f16|::ieee_min_num_f32_bits(neg_one, one) == neg_one);
-    assert_true(|f16|::ieee_max_num_f32_bits(neg_one, one) == one);
+    assert_true(|ieee_binary16|::ieee_min_num_f32_bits(position_zero, neg_zero) == neg_zero);
+    assert_true(|ieee_binary16|::ieee_max_num_f32_bits(neg_zero, position_zero) == position_zero);
+    assert_true(|ieee_binary16|::ieee_min_num_f32_bits(qnan, one) == one);
+    assert_true(|ieee_binary16|::ieee_max_num_f32_bits(neg_one, qnan) == neg_one);
+    assert_true(|ieee_binary16|::ieee_min_num_f32_bits(neg_one, one) == neg_one);
+    assert_true(|ieee_binary16|::ieee_max_num_f32_bits(neg_one, one) == one);
 }
 
 public machine test_fixed_array_index_bitmask_coverage()
@@ -375,21 +418,41 @@ public machine test_fixed_array_index_bitmask_coverage()
     mutable seen: [bool8; 4] = [false, false, false, false];
     // Out-of-order with duplicates covers all 4 elements.
     let full_with_dups: [u64; 6] = [2u64, 0u64, 3u64, 2u64, 1u64, 0u64];
-    let full_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@full_with_dups[..], 6u64, 4u64, @mutable seen[..]);
+    let full_result: |array_initialization|::FixedArrayIndexCoverage = |array_initialization|::fixed_array_indices_cover_extent_with_scratch(
+        @full_with_dups[..],
+        6u64,
+        4u64,
+        @mutable seen[..]
+    );
     assert_true(!full_result.malformed && full_result.covered);
 
     // Missing element index 1 is not covered.
     let missing_one: [u64; 4] = [0u64, 2u64, 3u64, 2u64];
-    let missing_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@missing_one[..], 4u64, 4u64, @mutable seen[..]);
+    let missing_result: |array_initialization|::FixedArrayIndexCoverage = |array_initialization|::fixed_array_indices_cover_extent_with_scratch(
+        @missing_one[..],
+        4u64,
+        4u64,
+        @mutable seen[..]
+    );
     assert_true(!missing_result.malformed && !missing_result.covered);
 
     // Index equal to array_length is malformed.
     let out_of_bounds: [u64; 3] = [0u64, 4u64, 1u64];
-    let oob_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@out_of_bounds[..], 3u64, 4u64, @mutable seen[..]);
+    let oob_result: |array_initialization|::FixedArrayIndexCoverage = |array_initialization|::fixed_array_indices_cover_extent_with_scratch(
+        @out_of_bounds[..],
+        3u64,
+        4u64,
+        @mutable seen[..]
+    );
     assert_true(oob_result.malformed && !oob_result.covered);
 
     // Zero-length array is never covered by element rows.
-    let empty_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@full_with_dups[..], 0u64, 0u64, @mutable seen[..]);
+    let empty_result: |array_initialization|::FixedArrayIndexCoverage = |array_initialization|::fixed_array_indices_cover_extent_with_scratch(
+        @full_with_dups[..],
+        0u64,
+        0u64,
+        @mutable seen[..]
+    );
     assert_true(!empty_result.malformed && !empty_result.covered);
 }
 
@@ -401,14 +464,24 @@ public machine test_unified_scalar_array_init_loans_entrypoints()
     let cov_ok: [u64; 2] = [0u64, 1u64];
     let cov_oob: [u64; 2] = [0u64, 2u64];
     mutable cov_seen: [bool8; 2] = [false, false];
-    let res_ok: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@cov_ok[..], 2u64, 2u64, @mutable cov_seen[..]);
-    let res_oob: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@cov_oob[..], 2u64, 2u64, @mutable cov_seen[..]);
+    let res_ok: |array_initialization|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(
+        @cov_ok[..],
+        2u64,
+        2u64,
+        @mutable cov_seen[..]
+    );
+    let res_oob: |array_initialization|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(
+        @cov_oob[..],
+        2u64,
+        2u64,
+        @mutable cov_seen[..]
+    );
     assert_true(!res_ok.malformed && res_ok.covered);
     assert_true(res_oob.malformed && !res_oob.covered);
 
     // array_loans: borrowed array membership matching positive + fail-closed mismatch.
-    assert_true(|entry|::borrowed_array_memberships_match(|al|::ACCESS_SHARED, 3u64, 1u64, 3u64, 1u64));
-    assert_true(!|entry|::borrowed_array_memberships_match(|al|::ACCESS_SHARED, 3u64, 1u64, 1u64, 1u64));
+    assert_true(|entry|::borrowed_array_memberships_match(|array_loans|::ACCESS_SHARED, 3u64, 1u64, 3u64, 1u64));
+    assert_true(!|entry|::borrowed_array_memberships_match(|array_loans|::ACCESS_SHARED, 3u64, 1u64, 1u64, 1u64));
 
     // ieee_binary16: 1.0f16 round-trip + NaN detection.
     let one_f32: u32 = |entry|::half_to_single_bits(0x3c00u16);
@@ -426,51 +499,60 @@ public machine test_zero_byte_array_and_primitive_cell_guard()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
 {
-    let rows: [|ai|::InitRowHeader; 2] = [
-        |ai|::InitRowHeader {
+    let rows: [|array_initialization|::InitRowHeader; 2] = [
+        |array_initialization|::InitRowHeader {
             opaque_identity: 10u64,
             path_offset: 0u64,
             path_len: 0u64,
             structural_type: 4u64,
             initialized: true,
-            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+            value_kind: |array_initialization|::VALUE_ZEROED_ELEMENTS
         },
-        |ai|::InitRowHeader {
+        |array_initialization|::InitRowHeader {
             opaque_identity: 10u64,
             path_offset: 0u64,
             path_len: 1u64,
             structural_type: 3u64,
             initialized: false,
-            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+            value_kind: |array_initialization|::VALUE_ZEROED_ELEMENTS
         }
     ];
-    let row_segs: [u64; 1] = [6u64];
+    let row_segments: [u64; 1] = [6u64];
 
     // Element 5's [u8; 64] field resolves as a zeroed byte array; empty or non-byte or vacant fail closed.
     let fifth_bytes: [u64; 2] = [5u64, 11u64];
-    let ok_bytes: |ai|::ZeroByteArrayResult = |ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @fifth_bytes[..], 2u64, true, 64u64);
+    let ok_bytes: |array_initialization|::ZeroByteArrayResult = |array_initialization|::resolve_zero_byte_array_csr(
+        @rows[..],
+        2u64,
+        @row_segments[..],
+        10u64,
+        @fifth_bytes[..],
+        2u64,
+        true,
+        64u64
+    );
     assert_true(ok_bytes.found && ok_bytes.structural_type == 2u64 && ok_bytes.byte_length == 64u64);
-    assert_true(!|ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @fifth_bytes[..], 2u64, true, 0u64).found);
-    assert_true(!|ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @fifth_bytes[..], 2u64, false, 64u64).found);
+    assert_true(!|array_initialization|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segments[..], 10u64, @fifth_bytes[..], 2u64, true, 0u64).found);
+    assert_true(!|array_initialization|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segments[..], 10u64, @fifth_bytes[..], 2u64, false, 64u64).found);
 
     let vacant_bytes: [u64; 2] = [6u64, 11u64];
-    assert_true(!|ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @vacant_bytes[..], 2u64, true, 64u64).found);
+    assert_true(!|array_initialization|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segments[..], 10u64, @vacant_bytes[..], 2u64, true, 64u64).found);
 
     // A byte cell inside [u8; 64] must never materialize as a standalone primitive cell;
     // a scalar field sibling outside the byte array remains allowed.
     let byte_cell: [u64; 3] = [5u64, 11u64, 7u64];
-    assert_true(!|ai|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segs[..], 10u64, @byte_cell[..], true, true, 64u64));
-    assert_true(|ai|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segs[..], 10u64, @byte_cell[..], true, false, 0u64));
+    assert_true(!|array_initialization|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segments[..], 10u64, @byte_cell[..], true, true, 64u64));
+    assert_true(|array_initialization|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segments[..], 10u64, @byte_cell[..], true, false, 0u64));
     let scalar_field: [u64; 2] = [5u64, 10u64];
-    assert_true(|ai|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segs[..], 10u64, @scalar_field[..], false, false, 0u64));
+    assert_true(|array_initialization|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segments[..], 10u64, @scalar_field[..], false, false, 0u64));
 }
 
 machine fill_init_csr_24_loop(
-    rows: @mutable [|ai|::InitRowHeader],
-    segs: @mutable [u64],
+    rows: @mutable [|array_initialization|::InitRowHeader],
+    segments: @mutable [u64],
     index: u64
 )
-    requires rows.length == 24u64 && segs.length == 240u64 && index <= 24u64
+    requires rows.length == 24u64 && segments.length == 240u64 && index <= 24u64
     terminates by 24u64 - index
 {
     match (index >= 24u64) {
@@ -482,7 +564,7 @@ machine fill_init_csr_24_loop(
                 true -> 10u64,
                 false -> 9u64
             };
-            rows[index] = |ai|::InitRowHeader {
+            rows[index] = |array_initialization|::InitRowHeader {
                 opaque_identity: match index >= 22u64 {
                     true -> 777u64,
                     false -> 100u64 + index
@@ -491,19 +573,19 @@ machine fill_init_csr_24_loop(
                 path_len: plen,
                 structural_type: 500u64 + index,
                 initialized: !is_vacant_override,
-                value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+                value_kind: |array_initialization|::VALUE_ZEROED_ELEMENTS
             };
-            segs[base] = 1u64;
-            segs[base + 1u64] = 2u64;
-            segs[base + 2u64] = 3u64;
-            segs[base + 3u64] = 4u64;
-            segs[base + 4u64] = 5u64;
-            segs[base + 5u64] = 6u64;
-            segs[base + 6u64] = 7u64;
-            segs[base + 7u64] = 8u64;
-            segs[base + 8u64] = 9u64;
-            segs[base + 9u64] = 99u64;
-            fill_init_csr_24_loop(rows, segs, index + 1u64)
+            segments[base] = 1u64;
+            segments[base + 1u64] = 2u64;
+            segments[base + 2u64] = 3u64;
+            segments[base + 3u64] = 4u64;
+            segments[base + 4u64] = 5u64;
+            segments[base + 5u64] = 6u64;
+            segments[base + 6u64] = 7u64;
+            segments[base + 7u64] = 8u64;
+            segments[base + 8u64] = 9u64;
+            segments[base + 9u64] = 99u64;
+            fill_init_csr_24_loop(rows, segments, index + 1u64)
         }
     };
 }
@@ -529,48 +611,72 @@ public machine test_array_initialization_csr_24_and_coverage_96()
     crashes? Trap
 {
     // 1. 24-row CSR table with 9/10-segment deep prefixes (> legacy 8-row and 8-segment caps)
-    mutable rows: [|ai|::InitRowHeader; 24];
-    mutable segs: [u64; 240];
-    fill_init_csr_24_loop(@mutable rows[..], @mutable segs[..], 0u64);
+    mutable rows: [|array_initialization|::InitRowHeader; 24];
+    mutable segments: [u64; 240];
+    fill_init_csr_24_loop(@mutable rows[..], @mutable segments[..], 0u64);
 
     // 12-segment target under row 22 (9-segment initialized prefix, not under row 23's 99)
     let deep_live: [u64; 12] = [
         1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 42u64, 11u64, 7u64
     ];
-    let vac: |ai|::VacancyResult = |entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..]);
-    assert_true(vac.has_vacancy && vac.structural_type == 522u64 && vac.value_kind == |ai|::VALUE_ZEROED_ELEMENTS);
+    let vac: |array_initialization|::VacancyResult = |entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_live[..]);
+    assert_true(vac.has_vacancy && vac.structural_type == 522u64 && vac.value_kind == |array_initialization|::VALUE_ZEROED_ELEMENTS);
 
-    let zba: |ai|::ZeroByteArrayResult = |entry|::resolve_zero_byte_array_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[0u64..11u64], 88u64, true, 128u64);
+    let zba: |array_initialization|::ZeroByteArrayResult = |entry|::resolve_zero_byte_array_csr(
+        @rows[..],
+        24u64,
+        @segments[..],
+        777u64,
+        @deep_live[0u64..11u64],
+        88u64,
+        true,
+        128u64
+    );
     assert_true(zba.found && zba.structural_type == 88u64 && zba.byte_length == 128u64);
-    assert_true(!|entry|::zero_primitive_allowed_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..], true, true, 128u64));
-    assert_true(|entry|::zero_primitive_allowed_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..], true, false, 0u64));
+    assert_true(!|entry|::zero_primitive_allowed_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_live[..], true, true, 128u64));
+    assert_true(|entry|::zero_primitive_allowed_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_live[..], true, false, 0u64));
 
     // Negative twin: 12-segment target under vacant row 23 (longest prefix len 10) fails closed
     let deep_vacant: [u64; 12] = [
         1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 99u64, 11u64, 7u64
     ];
-    assert_true(!|entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..]).has_vacancy);
-    assert_true(!|entry|::resolve_zero_byte_array_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..], 88u64, true, 128u64).found);
+    assert_true(!|entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_vacant[..]).has_vacancy);
+    assert_true(!|entry|::resolve_zero_byte_array_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_vacant[..], 88u64, true, 128u64).found);
 
     // Direct CSR containing-row + zeroed-element facade checks (positive and fail-closed).
-    let csr_hit: |ai|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..], true);
-    let csr_miss: |ai|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segs[..], 9999u64, @deep_live[..], true);
+    let csr_hit: |array_initialization|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_live[..], true);
+    let csr_miss: |array_initialization|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segments[..], 9999u64, @deep_live[..], true);
     assert_true(csr_hit.found && csr_hit.initialized && csr_hit.structural_type == 522u64 && !csr_miss.found);
-    assert_true(|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..]));
-    assert_true(!|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..]));
+    assert_true(|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_live[..]));
+    assert_true(!|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segments[..], 777u64, @deep_vacant[..]));
 
     // 2. 96-element (> legacy 64-bit mask cap) extent coverage with scratch
     mutable observed96: [u64; 96];
     mutable seen96: [bool8; 96];
     fill_indices_96_loop(@mutable observed96[..], 0u64);
-    let cov_ok: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 96u64, 96u64, @mutable seen96[..]);
+    let cov_ok: |array_initialization|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(
+        @observed96[..],
+        96u64,
+        96u64,
+        @mutable seen96[..]
+    );
     assert_true(!cov_ok.malformed && cov_ok.covered);
     // Missing last index -> not covered
-    let cov_part: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 95u64, 96u64, @mutable seen96[..]);
+    let cov_part: |array_initialization|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(
+        @observed96[..],
+        95u64,
+        96u64,
+        @mutable seen96[..]
+    );
     assert_true(!cov_part.malformed && !cov_part.covered);
     // Out-of-bounds index -> malformed
     observed96[0u64] = 96u64;
-    let cov_oob: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 96u64, 96u64, @mutable seen96[..]);
+    let cov_oob: |array_initialization|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(
+        @observed96[..],
+        96u64,
+        96u64,
+        @mutable seen96[..]
+    );
     assert_true(cov_oob.malformed && !cov_oob.covered);
 }
 
@@ -585,12 +691,12 @@ machine verify_all_binary16_subnormals_loop(
         false -> {},
         true -> {
             let handle: u16 = frac as u16;
-            let f32_bits: u32 = |f16|::half_to_single_bits(handle);
+            let f32_bits: u32 = |ieee_binary16|::half_to_single_bits(handle);
             // Round-trip every single positive & negative binary16 subnormal (1..1023) through binary32!
-            assert_true(|f16|::single_to_half_bits(f32_bits) == handle);
+            assert_true(|ieee_binary16|::single_to_half_bits(f32_bits) == handle);
             let neg_h: u16 = handle | 0x8000u16;
-            let neg_f32: u32 = |f16|::half_to_single_bits(neg_h);
-            assert_true(|f16|::single_to_half_bits(neg_f32) == neg_h);
+            let neg_f32: u32 = |ieee_binary16|::half_to_single_bits(neg_h);
+            assert_true(|ieee_binary16|::single_to_half_bits(neg_f32) == neg_h);
             verify_all_binary16_subnormals_loop(frac + 1u32)
         }
     };
@@ -621,12 +727,12 @@ public machine test_scalar_array_hardened_coordinates_loans_and_zero_length_cove
     assert_true(coords_2[0u64] == 1u64 && coords_2[1u64] == 2u64);
 
     // 2. Unknown/non-borrowed access tags fail closed in borrowed_array_memberships_match and prepare_scalar_array_loan_check.
-    assert_true(!|al|::borrowed_array_memberships_match(|al|::ACCESS_OWNED, 2u64, 0u64, 2u64, 0u64));
-    assert_true(!|al|::borrowed_array_memberships_match(99u64, 2u64, 0u64, 2u64, 0u64));
-    let forged_access_loan: |al|::LoanCheckInput = |al|::LoanCheckInput {
+    assert_true(!|array_loans|::borrowed_array_memberships_match(|array_loans|::ACCESS_OWNED, 2u64, 0u64, 2u64, 0u64));
+    assert_true(!|array_loans|::borrowed_array_memberships_match(99u64, 2u64, 0u64, 2u64, 0u64));
+    let forged_access_loan: |array_loans|::LoanCheckInput = |array_loans|::LoanCheckInput {
         param_access: 99u64,
         arg_access: 99u64,
-        param_multiplicity: |al|::MULT_UNRESTRICTED,
+        param_multiplicity: |array_loans|::MULT_UNRESTRICTED,
         has_lent_collection: true,
         fixed_array_formal: false,
         param_whole_mask: 0u64,
@@ -637,19 +743,19 @@ public machine test_scalar_array_hardened_coordinates_loans_and_zero_length_cove
         collection_len_matches: true,
         descriptor_home_matches: true
     };
-    assert_true(|al|::prepare_scalar_array_loan_check(forged_access_loan) == |al|::LOAN_MALFORMED);
+    assert_true(|array_loans|::prepare_scalar_array_loan_check(forged_access_loan) == |array_loans|::LOAN_MALFORMED);
 
     // 3. Observed element indices against a zero-length array are malformed in scratch coverage checks.
     let observed_one: [u64; 1] = [0u64];
     mutable scratch_small: [bool8; 1] = [false];
-    let zero_nonempty_scratch: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(
+    let zero_nonempty_scratch: |array_initialization|::FixedArrayIndexCoverage = |array_initialization|::fixed_array_indices_cover_extent_with_scratch(
         @observed_one[..],
         1u64,
         0u64,
         @mutable scratch_small[..]
     );
     assert_true(zero_nonempty_scratch.malformed && !zero_nonempty_scratch.covered);
-    let zero_empty_scratch: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(
+    let zero_empty_scratch: |array_initialization|::FixedArrayIndexCoverage = |array_initialization|::fixed_array_indices_cover_extent_with_scratch(
         @observed_one[..],
         0u64,
         0u64,

@@ -192,30 +192,30 @@ machine find_matching_scalar_call_row(
 }
 
 machine find_unique_call_inst(
-    insts: @[SelectedCallInstMeta],
+    instructions: @[SelectedCallInstMeta],
     count: u64,
-    inst_index: u64,
+    instruction_index: u64,
     target_id: u64,
     found_count: u64,
     found_index: u64
 ) -> ScalarRowHit
-    requires count <= insts.length
-    requires inst_index <= count
+    requires count <= instructions.length
+    requires instruction_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - inst_index
+    terminates by count - instruction_index
 {
-    let outcome: ScalarRowHit = match inst_index < count {
+    let outcome: ScalarRowHit = match instruction_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let inst: SelectedCallInstMeta = insts[inst_index];
-            match inst.id == target_id {
+            let instruction: SelectedCallInstMeta = instructions[instruction_index];
+            match instruction.id == target_id {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_call_inst(insts, count, inst_index + 1u64, target_id, 1u64, inst_index),
+                        true -> find_unique_call_inst(instructions, count, instruction_index + 1u64, target_id, 1u64, instruction_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_call_inst(insts, count, inst_index + 1u64, target_id, found_count, found_index)
+                false -> find_unique_call_inst(instructions, count, instruction_index + 1u64, target_id, found_count, found_index)
             }
         }
     };
@@ -263,8 +263,8 @@ public machine validate_scalar_call_result(
                                 result_value: 0u64
                             },
                         true -> {
-                            let inst_hit: ScalarRowHit = find_unique_call_inst(selected_insts, selected_count, 0u64, contract.instruction_id, 0u64, 0u64);
-                            match inst_hit.found_count == 1u64 {
+                            let instruction_hit: ScalarRowHit = find_unique_call_inst(selected_insts, selected_count, 0u64, contract.instruction_id, 0u64, 0u64);
+                            match instruction_hit.found_count == 1u64 {
                                 false ->
                                     ScalarCallResultCheck {
                                         error_code: IC_ERR_SCALAR_RESULT_MISMATCH,
@@ -273,8 +273,8 @@ public machine validate_scalar_call_result(
                                         result_value: 0u64
                                     },
                                 true -> {
-                                    let inst: SelectedCallInstMeta = selected_insts[inst_hit.index];
-                                    match inst.kind == CALL_INST_TAIL_CALL && inst.target_machine == contract.callee_machine {
+                                    let instruction: SelectedCallInstMeta = selected_insts[instruction_hit.index];
+                                    match instruction.kind == CALL_INST_TAIL_CALL && instruction.target_machine == contract.callee_machine {
                                         true ->
                                             ScalarCallResultCheck {
                                                 error_code: IC_OK,
@@ -283,9 +283,10 @@ public machine validate_scalar_call_result(
                                                 result_value: row.result_value
                                             },
                                         false -> {
-                                            let call_ok: bool8 = inst.kind == CALL_INST_CALL_SCALAR && inst.target_machine == contract.callee_machine
-                                                && inst.has_output_vreg && inst.output_vreg_scalar_type == row.result_scalar_type && inst.output_vreg_is_inst_result
-                                                && inst.output_vreg_defining_inst == contract.instruction_id && inst.output_vreg_source_value == row.result_value;
+                                            let call_ok: bool8 = instruction.kind == CALL_INST_CALL_SCALAR && instruction.target_machine == contract.callee_machine
+                                                && instruction.has_output_vreg && instruction.output_vreg_scalar_type == row.result_scalar_type
+                                                && instruction.output_vreg_is_inst_result && instruction.output_vreg_defining_inst == contract.instruction_id
+                                                && instruction.output_vreg_source_value == row.result_value;
                                             match call_ok {
                                                 true ->
                                                     ScalarCallResultCheck {
@@ -401,7 +402,7 @@ machine find_unique_producer(
     rows: @[DescriptorProducerRow],
     count: u64,
     row_index: u64,
-    producer_op: u64,
+    producer_operation: u64,
     found_count: u64,
     found_index: u64
 ) -> ScalarRowHit
@@ -415,13 +416,13 @@ machine find_unique_producer(
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let row: DescriptorProducerRow = rows[row_index];
-            match row.operation == producer_op {
+            match row.operation == producer_operation {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_producer(rows, count, row_index + 1u64, producer_op, 1u64, row_index),
+                        true -> find_unique_producer(rows, count, row_index + 1u64, producer_operation, 1u64, row_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_producer(rows, count, row_index + 1u64, producer_op, found_count, found_index)
+                false -> find_unique_producer(rows, count, row_index + 1u64, producer_operation, found_count, found_index)
             }
         }
     };
@@ -527,30 +528,30 @@ machine find_unique_view_access(
 }
 
 machine find_unique_frame_addr_inst(
-    insts: @[ViewFrameAddrInst],
+    instructions: @[ViewFrameAddrInst],
     count: u64,
-    inst_index: u64,
+    instruction_index: u64,
     target_id: u64,
     found_count: u64,
     found_index: u64
 ) -> ScalarRowHit
-    requires count <= insts.length
-    requires inst_index <= count
+    requires count <= instructions.length
+    requires instruction_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - inst_index
+    terminates by count - instruction_index
 {
-    let outcome: ScalarRowHit = match inst_index < count {
+    let outcome: ScalarRowHit = match instruction_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let inst: ViewFrameAddrInst = insts[inst_index];
-            match inst.id == target_id {
+            let instruction: ViewFrameAddrInst = instructions[instruction_index];
+            match instruction.id == target_id {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_frame_addr_inst(insts, count, inst_index + 1u64, target_id, 1u64, inst_index),
+                        true -> find_unique_frame_addr_inst(instructions, count, instruction_index + 1u64, target_id, 1u64, instruction_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_frame_addr_inst(insts, count, inst_index + 1u64, target_id, found_count, found_index)
+                false -> find_unique_frame_addr_inst(instructions, count, instruction_index + 1u64, target_id, found_count, found_index)
             }
         }
     };
@@ -600,7 +601,7 @@ public machine validate_local_view_location(
     let outcome: ViewLocationResult = match byte_size == 0u64 {
         true -> err_view(IC_ERR_LOCAL_VIEW_CARRIER),
         false -> {
-            let arg_ok: bool8 = match arg.has_path {
+            let argument_ok: bool8 = match arg.has_path {
                 true ->
                     (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW || arg.access == ACCESS_WRITE_ONLY_BORROW) && arg.path_segments_valid
                         && arg.shape_alignment > 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride,
@@ -608,7 +609,7 @@ public machine validate_local_view_location(
                     (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW) && arg.referent_unchanged && arg.shape_byte_size == byte_size
                         && arg.shape_alignment == 8u64 && arg.source_byte_offset == 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride
             };
-            match arg_ok {
+            match argument_ok {
                 false -> err_view(IC_ERR_LOCAL_VIEW_CARRIER),
                 true -> {
                     let sel_hit: ScalarRowHit = find_unique_local_view_slot(local_slots, local_slot_count, 0u64, slot_id, 0u64, 0u64);
@@ -645,7 +646,7 @@ public machine validate_local_view_location(
                                                     match accumulator.byte_offset == 0u64 && accumulator.byte_count == byte_size {
                                                         false -> err_view(IC_ERR_LOCAL_VIEW_ACCESS),
                                                         true -> {
-                                                            let inst_hit: ScalarRowHit = find_unique_frame_addr_inst(
+                                                            let instruction_hit: ScalarRowHit = find_unique_frame_addr_inst(
                                                                 insts,
                                                                 inst_count,
                                                                 0u64,
@@ -653,18 +654,18 @@ public machine validate_local_view_location(
                                                                 0u64,
                                                                 0u64
                                                             );
-                                                            match inst_hit.found_count == 1u64 {
+                                                            match instruction_hit.found_count == 1u64 {
                                                                 false -> err_view(IC_ERR_LOCAL_VIEW_INST),
                                                                 true -> {
-                                                                    let inst: ViewFrameAddrInst = insts[inst_hit.index];
+                                                                    let instruction: ViewFrameAddrInst = insts[instruction_hit.index];
                                                                     let prov_ok: bool8 = match origin_kind == ORIGIN_OPERATION {
-                                                                        true -> inst.last_prov_op_matches,
+                                                                        true -> instruction.last_prov_op_matches,
                                                                         false ->
-                                                                            origin_kind == ORIGIN_BLOCK && inst.prov_is_empty && inst.belongs_to_owner_block
+                                                                            origin_kind == ORIGIN_BLOCK && instruction.prov_is_empty && instruction.belongs_to_owner_block
                                                                     };
-                                                                    let inst_ok: bool8 = inst.is_local_frame_address && inst.slot_id == slot_id
-                                                                        && inst.byte_offset == 0u64 && prov_ok;
-                                                                    match inst_ok {
+                                                                    let instruction_ok: bool8 = instruction.is_local_frame_address && instruction.slot_id == slot_id
+                                                                        && instruction.byte_offset == 0u64 && prov_ok;
+                                                                    match instruction_ok {
                                                                         false -> err_view(IC_ERR_LOCAL_VIEW_INST),
                                                                         true ->
                                                                             ViewLocationResult {

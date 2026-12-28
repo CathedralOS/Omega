@@ -5,13 +5,19 @@ use super::program;
 
 #[test]
 fn imported_table_initializers_keep_distinct_extents_and_call_contracts() {
-    let main = include_str!("../../fixtures/constants/run/initializer_calls/main.omg");
-    let tables = include_str!("../../fixtures/constants/run/initializer_calls/tables.omg");
-    program::assert_files_silent_return(&[("main.omg", main), ("tables.omg", tables)]);
+    let main_source = include_str!("../../fixtures/constants/run/initializer_calls/main.omg");
+    let tables_source = include_str!("../../fixtures/constants/run/initializer_calls/tables.omg");
+    program::assert_files_silent_return(&[
+        ("main.omg", main_source),
+        ("tables.omg", tables_source),
+    ]);
 
-    let invalid = tables.replace("Count <= 4u64", "Count < 4u64");
+    let stricter_tables_source = tables_source.replace("Count <= 4u64", "Count < 4u64");
     let (output, report) = program::invoke_files(
-        &[("main.omg", main), ("tables.omg", &invalid)],
+        &[
+            ("main.omg", main_source),
+            ("tables.omg", &stricter_tables_source),
+        ],
         &["--check"],
     );
     assert!(!output.status.success(), "{report}");

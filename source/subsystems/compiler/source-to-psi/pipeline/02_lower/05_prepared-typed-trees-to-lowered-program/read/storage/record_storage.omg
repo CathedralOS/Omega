@@ -2,18 +2,18 @@
 // is available. Each case starts its own sequence of field positions.
 use read/proofs/data_bounds.omg;
 use read/proofs/numeric_policy.omg as policies;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {syntax_trees_text}/types/types.omg as references;
 
 // A single equality on a const binder selects one interned application.
@@ -24,13 +24,13 @@ machine default_application(
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|prep|::PreparedSyntaxSideTable,
     clauses: @|machines|::ClausePage,
-    definition: |decl|::DataDefinition,
+    definition: |declarations|::DataDefinition,
     owner: u32
 ) -> u32 {
-    let facts: |rel|::PageHandleSpan = definition.requires_facts;
+    let facts: |relocation|::PageHandleSpan = definition.requires_facts;
     let index: u64 = facts.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
-    let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
+    let binders: |relocation|::PageHandleSpan = definition.generics.type_parameters;
     let first: u64 = binders.start.arena_index as u64;
     let outcome: u32 = match {
         // Lifetime arguments select an interned application with no type slots.
@@ -38,7 +38,7 @@ machine default_application(
             |types|::find_type(@typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, 0, 0),
         generation == 0 || binders.count != 1 || binders.start.generation != generation || first == 0 || first >(tables.generics.type_count as u64) || first > tables.generics.types.length ->
             0,
-        !(|decl|::gen_types_get(@tables.generics, first - 1).kind in |decl|::TypeParameterKind::Const) -> 0,
+        !(|declarations|::gen_types_get(@tables.generics, first - 1).kind in |declarations|::TypeParameterKind::Const) -> 0,
         facts.count != 1 || facts.start.generation != generation || index == 0 || index >(clauses.fact_count as u64) || index > clauses.facts.length || index > typed.fact_values.length ->
             0,
         _ ->
@@ -84,8 +84,8 @@ machine default_application(
         prepared: @|prep|::PreparedSyntaxSideTable,
         owner: u32,
         binder: u32,
-        subject: |rel|::PageHandle,
-        constant: |rel|::PageHandle
+        subject: |relocation|::PageHandle,
+        constant: |relocation|::PageHandle
     ) -> u32 {
         let name: u64 = subject.arena_index as u64;
         let index: u64 = constant.arena_index as u64;
@@ -128,25 +128,33 @@ public machine retain_candidate(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    definition: |decl|::DataDefinition,
+    definition: |declarations|::DataDefinition,
     owner: u32,
     first_bound: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
-    let id: u64 = owner as u64;
-    let record: |ir|::SourceRecord = |ir|::record_for(program, owner);
-    match |ir|::is_ok(program) && id > 0 && id <= |ir|::MAX_RECORD_SYMBOLS && (record in |ir|::SourceRecord::Fields || record in |ir|::SourceRecord::Cases) {
+    let owner_id: u64 = owner as u64;
+    let record: |lowered_program|::SourceRecord = |lowered_program|::record_for(program, owner);
+    match |lowered_program|::is_ok(program) && owner_id > 0 && owner_id <= |lowered_program|::MAX_RECORD_SYMBOLS && (record in |lowered_program|::SourceRecord::Fields
+            || record in |lowered_program|::SourceRecord::Cases) {
         false -> {},
         true -> {
             match {
-                |ir|::is_empty_record(program, id - 1u64) -> {},
+                |lowered_program|::is_empty_record(program, owner_id - 1u64) -> {},
                 _ -> {
                     let application: u32 = default_application(tables, resolved, typed, prepared, clauses, definition, owner);
                     let permits: bool8 = plain_storage(tables, resolved, typed, definition, true, application) && (application != 0 || definition.requires_facts.count == 0
                         || zero_satisfies_bounds(program, @typed.pool, owner, first_bound));
-                    match |ir|::append_record_candidate(program, |ir|::RecordCandidate { owner: owner, permits_zero: permits, application: application }) {
+                    match |lowered_program|::append_record_candidate(
+                            program,
+                            |lowered_program|::RecordCandidate {
+                                owner: owner,
+                                permits_zero: permits,
+                                application: application
+                            }
+                        ) {
                         true -> {},
-                        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner)
+                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner)
                     };
                 }
             };
@@ -158,7 +166,7 @@ public machine retain_candidate(
 // later writes. Require a retained integer bound for every source clause.
 // A residual predicate or a case guard needs a different representation.
 public machine explicit_bounds(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
     owner: u32,
     clauses: u64
@@ -167,9 +175,9 @@ public machine explicit_bounds(
         clauses == 0 -> true,
         program.field_bound_count > program.field_bounds.length -> false,
         _ ->
-            match |ir|::record_for(program, owner) {
-                |ir|::SourceRecord::Fields { first, count } ->
-                    match |ir|::field_bound_index_ready(program) {
+            match |lowered_program|::record_for(program, owner) {
+                |lowered_program|::SourceRecord::Fields { first, count } ->
+                    match |lowered_program|::field_bound_index_ready(program) {
                         true ->
                             retained_indexed(
                                 program,
@@ -177,7 +185,7 @@ public machine explicit_bounds(
                                 owner,
                                 first as u64,
                                 count as u64,
-                                |ir|::first_field_bound_for_owner(program, owner),
+                                |lowered_program|::first_field_bound_for_owner(program, owner),
                                 program.field_bound_count,
                                 clauses
                             ),
@@ -189,7 +197,7 @@ public machine explicit_bounds(
     outcome
 
     machine retained_indexed(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         pool: @|types|::TypePool,
         owner: u32,
         first: u64,
@@ -204,8 +212,8 @@ public machine explicit_bounds(
             slot_one_based == 0u64 || budget == 0u64 -> missing == 0,
             slot_one_based > program.field_bounds.length -> false,
             _ -> {
-                let bound: |ir|::FieldBound = |ir|::field_bounds_at(program, slot_one_based - 1u64);
-                let next_slot: u64 = |ir|::next_field_bound_for_owner(program, slot_one_based);
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot_one_based - 1u64);
+                let next_slot: u64 = |lowered_program|::next_field_bound_for_owner(program, slot_one_based);
                 match {
                     bound.owner != owner -> retained_indexed(program, pool, owner, first, count, next_slot, budget - 1u64, missing),
                     !integer_bound(program, pool, first, count, bound) -> false,
@@ -217,7 +225,7 @@ public machine explicit_bounds(
     }
 
     machine retained(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         pool: @|types|::TypePool,
         owner: u32,
         first: u64,
@@ -231,7 +239,7 @@ public machine explicit_bounds(
             remaining == 0 -> missing == 0,
             remaining > program.field_bounds.length -> false,
             _ -> {
-                let bound: |ir|::FieldBound = |ir|::field_bounds_at(program, remaining - 1);
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
                 match {
                     bound.owner != owner -> retained(program, pool, owner, first, count, remaining - 1, missing),
                     !integer_bound(program, pool, first, count, bound) -> false,
@@ -244,39 +252,39 @@ public machine explicit_bounds(
 }
 
 machine integer_bound(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
     first: u64,
     count: u64,
-    bound: |ir|::FieldBound
+    bound: |lowered_program|::FieldBound
 ) -> bool8 {
     let offset: u64 = bound.offsets[0] as u64;
     let slot: u64 = first +| offset;
     bound.depth == 1 && (bound.lower || bound.upper) && offset < count && slot < program.field_count && slot < program.fields.length && |types|::type_kind(
         pool,
-        |ir|::fields_at(program, slot).type_id
+        |lowered_program|::fields_at(program, slot).type_id
     ) == |types|::TY_KIND_INT
 }
 
 // Every retained clause must hold on the initial value. The first case
 // can satisfy a case guard, but never a constraint on an inactive field.
 machine zero_satisfies_bounds(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
     owner: u32,
     start: u64
 ) -> bool8 {
     let end: u64 = program.field_bound_count;
-    let outcome: bool8 = match |ir|::record_for(program, owner) {
-        |ir|::SourceRecord::Fields { first, count } ->
+    let outcome: bool8 = match |lowered_program|::record_for(program, owner) {
+        |lowered_program|::SourceRecord::Fields { first, count } ->
             start < end && end <= program.field_bounds.length && holds(program, pool, owner, first as u64, count as u64, start, end),
-        |ir|::SourceRecord::Cases { first, count } -> {
+        |lowered_program|::SourceRecord::Cases { first, count } -> {
             let slot: u64 = first as u64;
             start < end && end <= program.field_bounds.length && count > 0 && slot < program.case_count && slot < program.cases.length && guarded(
                 program,
                 pool,
                 owner,
-                |ir|::cases_at(program, slot),
+                |lowered_program|::cases_at(program, slot),
                 start,
                 end,
                 start,
@@ -290,10 +298,10 @@ machine zero_satisfies_bounds(
     // Every disjunction needs an active arm. Check all its active payload
     // bounds, even when a different case has an unconditional arm.
     machine guarded(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         pool: @|types|::TypePool,
         owner: u32,
-        active: |ir|::SourceCase,
+        active: |lowered_program|::SourceCase,
         index: u64,
         end: u64,
         group_end: u64,
@@ -305,7 +313,7 @@ machine zero_satisfies_bounds(
         let outcome: bool8 = match index == end {
             true -> group_end == end && found_active,
             false -> {
-                let bound: |ir|::FieldBound = |ir|::field_bounds_at(program, index);
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
                 let selected: bool8 = bound.sufficient_case == active.symbol;
                 let starts: bool8 = index == group_end;
                 let count: u64 = match bound.case_group_count == 0 {
@@ -317,7 +325,7 @@ machine zero_satisfies_bounds(
                     index > group_end || count > end - index || (!starts && bound.case_group_count != 0) -> false,
                     bound.alternative != 0 || bound.ordered_field != 0 || bound.multiple != 0 || bound.equal_field != 0 -> false,
                     selected && bound.depth == 0 && (bound.lower || bound.upper || bound.strict) -> false,
-                    selected && bound.depth != 0 && (!integer_bound(program, pool, active.first as u64, active.count as u64, bound) || !|ir|::field_range_holds(bound, 0, 0)) ->
+                    selected && bound.depth != 0 && (!integer_bound(program, pool, active.first as u64, active.count as u64, bound) || !|lowered_program|::field_range_holds(bound, 0, 0)) ->
                         false,
                     _ -> {
                         let limit: u64 = match starts {
@@ -337,7 +345,7 @@ machine zero_satisfies_bounds(
     }
 
     machine holds(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         pool: @|types|::TypePool,
         owner: u32,
         first: u64,
@@ -351,9 +359,9 @@ machine zero_satisfies_bounds(
         let outcome: bool8 = match index < end {
             false -> true,
             true -> {
-                let bound: |ir|::FieldBound = |ir|::field_bounds_at(program, index);
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
                 match {
-                    bound.owner != owner || !integer_bound(program, pool, first, count, bound) || !|ir|::field_range_holds(bound, 0, 0) -> false,
+                    bound.owner != owner || !integer_bound(program, pool, first, count, bound) || !|lowered_program|::field_range_holds(bound, 0, 0) -> false,
                     _ -> holds(program, pool, owner, first, count, index + 1, end)
                 }
             }
@@ -364,20 +372,20 @@ machine zero_satisfies_bounds(
 
 public machine uninhabited(
     pool: @|types|::TypePool,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     ty: u32
 ) -> bool8 {
     let owner: u64 = |types|::type_data_a(pool, ty) as u64;
     let kind: u8 = |types|::type_kind(pool, ty);
-    ty == |types|::TYPE_NEVER || ((kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && owner > 0 && owner <= |ir|::MAX_RECORD_SYMBOLS
-        && |ir|::is_empty_record(program, owner - 1u64))
+    ty == |types|::TYPE_NEVER || ((kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && owner > 0 && owner <= |lowered_program|::MAX_RECORD_SYMBOLS
+        && |lowered_program|::is_empty_record(program, owner - 1u64))
 }
 
 // Any required empty field rules out its product. A sum needs that proof
 // for every case. A missing row or an empty payload supplies no proof.
 machine empty_product(
     pool: @|types|::TypePool,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     index: u64,
     left: u64
 ) -> bool8
@@ -386,7 +394,7 @@ machine empty_product(
     let outcome: bool8 = match {
         left == 0 || index >= program.field_count || index >= program.fields.length -> false,
         _ -> {
-            let field: |ir|::SourceField = |ir|::fields_at(program, index);
+            let field: |lowered_program|::SourceField = |lowered_program|::fields_at(program, index);
             let empty: bool8 = match |types|::array_length(pool, field.type_id) {
                 |types|::FixedArrayLength::Literal { value } -> value > 0 && uninhabited(pool, program, |types|::type_data_a(pool, field.type_id)),
                 _ -> uninhabited(pool, program, field.type_id)
@@ -402,7 +410,7 @@ machine empty_product(
 
 machine empty_cases(
     pool: @|types|::TypePool,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     index: u64,
     left: u64
 ) -> bool8
@@ -412,7 +420,7 @@ machine empty_cases(
         left == 0 -> true,
         index >= program.case_count || index >= program.cases.length -> false,
         _ -> {
-            let row: |ir|::SourceCase = |ir|::cases_at(program, index);
+            let row: |lowered_program|::SourceCase = |lowered_program|::cases_at(program, index);
             match empty_product(pool, program, row.first as u64, row.count as u64) {
                 true -> empty_cases(pool, program, index + 1, left - 1),
                 false -> false
@@ -427,18 +435,18 @@ machine empty_cases(
 // or a missing declaration can never produce evidence for its parents.
 public machine close_records(
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     let count: u64 = program.record_candidate_count;
     match count <= program.record_candidates.length {
         true -> close(typed, program, count),
-        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
     };
     program.record_candidate_count = 0;
 
     machine close(
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         count: u64
     )
         requires count <= program.record_candidates.length
@@ -453,7 +461,7 @@ public machine close_records(
 
     machine sweep(
         typed: @|types|::TypedSyntaxSideTable,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         count: u64,
         index: u64,
         waiting: u64
@@ -464,25 +472,25 @@ public machine close_records(
         let outcome: u64 = match index < count {
             false -> waiting,
             true -> {
-                let candidate: |ir|::RecordCandidate = |ir|::record_candidates_at(program, index);
+                let candidate: |lowered_program|::RecordCandidate = |lowered_program|::record_candidates_at(program, index);
                 let symbol: u32 = candidate.owner;
-                let id: u64 = symbol as u64;
-                let empty: bool8 = match |ir|::record_for(program, symbol) {
-                    |ir|::SourceRecord::Fields { first, count as size } -> empty_product(@typed.pool, program, first as u64, size as u64),
-                    |ir|::SourceRecord::Cases { first, count as size } -> size > 0 && empty_cases(@typed.pool, program, first as u64, size as u64),
+                let symbol_id: u64 = symbol as u64;
+                let empty: bool8 = match |lowered_program|::record_for(program, symbol) {
+                    |lowered_program|::SourceRecord::Fields { first, count as size } -> empty_product(@typed.pool, program, first as u64, size as u64),
+                    |lowered_program|::SourceRecord::Cases { first, count as size } -> size > 0 && empty_cases(@typed.pool, program, first as u64, size as u64),
                     _ -> false
                 };
-                let ready: bool8 = match |ir|::default_fields(program, symbol) {
-                    |ir|::SourceRecord::Fields { first, count as size } -> established(@typed.pool, program, first as u64, size as u64),
+                let ready: bool8 = match |lowered_program|::default_fields(program, symbol) {
+                    |lowered_program|::SourceRecord::Fields { first, count as size } -> established(@typed.pool, program, first as u64, size as u64),
                     _ -> false
                 };
-                match (empty || (candidate.permits_zero && ready)) && id > 0 && id <= |ir|::MAX_RECORD_SYMBOLS {
+                match (empty || (candidate.permits_zero && ready)) && symbol_id > 0 && symbol_id <= |lowered_program|::MAX_RECORD_SYMBOLS {
                     true -> {
-                        |ir|::set_empty_record(program, id - 1u64, empty);
-                        |ir|::set_zeroable_record(program, id - 1u64, !empty && candidate.application == 0);
-                        |ir|::set_zeroable_application(
+                        |lowered_program|::set_empty_record(program, symbol_id - 1u64, empty);
+                        |lowered_program|::set_zeroable_record(program, symbol_id - 1u64, !empty && candidate.application == 0);
+                        |lowered_program|::set_zeroable_application(
                             program,
-                            id - 1u64,
+                            symbol_id - 1u64,
                             match empty {
                                 true -> 0u32,
                                 false -> candidate.application
@@ -491,8 +499,8 @@ public machine close_records(
                         sweep(typed, program, count, index + 1, waiting)
                     },
                     false -> {
-                        let mut_slice_1: @mutable [|ir|::RecordCandidate] = |ir|::record_candidates_mut_slice(program);
-                        mut_slice_1[waiting] = candidate;
+                        let mutable_slice_1: @mutable [|lowered_program|::RecordCandidate] = |lowered_program|::record_candidates_mut_slice(program);
+                        mutable_slice_1[waiting] = candidate;
                         sweep(typed, program, count, index + 1, waiting + 1)
                     }
                 }
@@ -503,7 +511,7 @@ public machine close_records(
 
     machine established(
         pool: @|types|::TypePool,
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         index: u64,
         left: u64
     ) -> bool8
@@ -511,9 +519,9 @@ public machine close_records(
     {
         let outcome: bool8 = match {
             left == 0 -> true,
-            index >= program.field_count || index >= program.fields.length || |ir|::fields_at(program, index).erased -> false,
+            index >= program.field_count || index >= program.fields.length || |lowered_program|::fields_at(program, index).erased -> false,
             _ -> {
-                let field: u32 = |ir|::fields_at(program, index).type_id;
+                let field: u32 = |lowered_program|::fields_at(program, index).type_id;
                 let ready: bool8 = zero_available(pool, program, field, pool.count);
                 match ready {
                     false -> false,
@@ -529,17 +537,17 @@ public machine close_records(
 // case. Only the omitted field needs a default, in this exact payload.
 public machine can_default_payload(
     typed: @|types|::TypedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     variant: u32,
     symbol: u32,
     ty: u32
 ) -> bool8 {
-    let id: u64 = variant as u64;
+    let variant_id: u64 = variant as u64;
     let outcome: bool8 = match {
-        id == 0 || id > typed.variant_owner.length || symbol == 0 || ty == 0 -> false,
+        variant_id == 0 || variant_id > typed.variant_owner.length || symbol == 0 || ty == 0 -> false,
         _ ->
-            match |ir|::payload_for(program, |types|::variant_owner_get(typed, id - 1), variant) {
-                |ir|::SourceRecord::Fields { first, count } -> find(@typed.pool, program, symbol, ty, first as u64, count as u64),
+            match |lowered_program|::payload_for(program, |types|::variant_owner_get(typed, variant_id - 1), variant) {
+                |lowered_program|::SourceRecord::Fields { first, count } -> find(@typed.pool, program, symbol, ty, first as u64, count as u64),
                 _ -> false
             }
     };
@@ -547,7 +555,7 @@ public machine can_default_payload(
 
     machine find(
         pool: @|types|::TypePool,
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         symbol: u32,
         ty: u32,
         index: u64,
@@ -558,7 +566,7 @@ public machine can_default_payload(
         let outcome: bool8 = match {
             left == 0 || index >= program.field_count || index >= program.fields.length -> false,
             _ -> {
-                let row: |ir|::SourceField = |ir|::fields_at(program, index);
+                let row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, index);
                 match row.symbol == symbol {
                     true -> !row.erased && row.type_id == ty && row.permits_payload_default && zero_available(pool, program, ty, pool.count),
                     false -> find(pool, program, symbol, ty, index + 1, left - 1)
@@ -571,7 +579,7 @@ public machine can_default_payload(
 
 machine zero_available(
     pool: @|types|::TypePool,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     value: u32,
     depth: u32
 ) -> bool8
@@ -591,8 +599,8 @@ machine zero_available(
             }
         },
         kind == |types|::TY_KIND_ATOMIC && depth > 0 -> zero_available(pool, program, |types|::type_data_a(pool, value), depth - 1),
-        kind == |types|::TY_KIND_DATA -> |ir|::can_zero_record(program, |types|::type_data_a(pool, value)),
-        kind == |types|::TY_KIND_GENERIC_INSTANCE -> |ir|::can_zero_application(program, |types|::type_data_a(pool, value), value),
+        kind == |types|::TY_KIND_DATA -> |lowered_program|::can_zero_record(program, |types|::type_data_a(pool, value)),
+        kind == |types|::TY_KIND_GENERIC_INSTANCE -> |lowered_program|::can_zero_application(program, |types|::type_data_a(pool, value), value),
         _ -> kind == |types|::TY_KIND_POLICY_INTEGER || plain_scalar(pool, value)
     };
     outcome
@@ -611,7 +619,7 @@ public machine plain_storage(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    definition: |decl|::DataDefinition,
+    definition: |declarations|::DataDefinition,
     defaulting: bool8,
     application: u32
 ) -> bool8 {
@@ -674,9 +682,9 @@ public machine plain_storage(
         let outcome: bool8 = match slot < end {
             false -> true,
             true -> {
-                let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, slot);
+                let member: |declarations|::DataMember = |trees|::tables_data_members_get(tables, slot);
                 let supported: bool8 = match member {
-                    |decl|::DataMember::Field { value } ->
+                    |declarations|::DataMember::Field { value } ->
                         direct_field(
                             tables,
                             resolved,
@@ -687,7 +695,7 @@ public machine plain_storage(
                                 false -> FieldUse::Record
                             }
                         ),
-                    |decl|::DataMember::Variant { identity, payload, retired,.. } ->
+                    |declarations|::DataMember::Variant { identity, payload, retired,.. } ->
                         (!defaulting || !identity.some) && retired.count == 0 && payload_fields(
                             tables,
                             resolved,
@@ -699,7 +707,7 @@ public machine plain_storage(
                 };
                 match {
                     !supported -> false,
-                    defaulting && member in |decl|::DataMember::Variant -> true,
+                    defaulting && member in |declarations|::DataMember::Variant -> true,
                     _ -> eligible(tables, resolved, typed, slot + 1, end, defaulting)
                 }
             }
@@ -733,15 +741,15 @@ machine direct_field(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    field: |decl|::DataField,
+    field: |declarations|::DataField,
     context: FieldUse
 ) -> bool8 {
     let ref: u64 = field.type_reference.arena_index as u64;
     let outcome: bool8 = match {
         !(context in FieldUse::Default) && field.is_erased -> true,
         !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length && ref <= typed.type_ref_types.length -> {
-            let ty: u32 = |types|::type_ref_types_get(typed, ref - 1);
-            supported(tables, resolved, typed, ref, ty, context, typed.pool.count)
+            let type_id: u32 = |types|::type_ref_types_get(typed, ref - 1);
+            supported(tables, resolved, typed, ref, type_id, context, typed.pool.count)
         },
         _ -> false
     };
@@ -774,10 +782,10 @@ machine direct_field(
                             && lifetime_arguments.count == 0 && generic_data_field(resolved, typed, ref, ty, context)),
                     |references|::TypeReferenceNode::Constrained { .. } -> policy_field(tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
-                        let resolved_len: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
+                        let resolved_length: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
                         match depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation && same_extent(
                                 length,
-                                resolved_len,
+                                resolved_length,
                                 context
                             ) {
                             false -> false,
@@ -947,42 +955,46 @@ public machine lower(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|prep|::PreparedSyntaxSideTable,
-    definition: |decl|::DataDefinition,
+    definition: |declarations|::DataDefinition,
     owner: u32,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
-    let id: u64 = owner as u64;
+    let owner_id: u64 = owner as u64;
     let start: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     match {
-        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS || !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+        owner_id == 0 || owner_id > |lowered_program|::MAX_RECORD_SYMBOLS || !(|lowered_program|::record_for(program, owner) in |lowered_program|::SourceRecord::Absent) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         count != 0 && (start == 0 || definition.members.start.generation != tables.text.sources[0].generation) ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         _ -> {
-            |ir|::set_affine_record(
+            |lowered_program|::set_affine_record(
                 program,
-                id - 1u64,
+                owner_id - 1u64,
                 definition.properties.multiplicity == |semantics|::MULTIPLICITY_AFFINE || definition.properties.multiplicity == |semantics|::MULTIPLICITY_LINEAR
             );
             let base: u64 = start -| 1;
             match {
                 base > tables.data_member_count || count > tables.data_member_count - base || base > tables.data_members.length || count > tables.data_members.length - base ->
-                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                 definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && count != 0 ->
-                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                 definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0 && definition.access_policy.arena_index == 0 && definition.retired.count == 0 -> {
-                    |ir|::set_record_at(program, id - 1, |ir|::SourceRecord::Opaque);
+                    |lowered_program|::set_record_at(program, owner_id - 1, |lowered_program|::SourceRecord::Opaque);
                 },
-                count > 0 && base < tables.data_members.length && |trees|::tables_data_members_get(tables, base) in |decl|::DataMember::Variant -> {
+                count > 0 && base < tables.data_members.length && |trees|::tables_data_members_get(tables, base) in |declarations|::DataMember::Variant -> {
                     let begin: u64 = program.case_count;
                     match begin <= 4294967295u64 && count <= 4294967295u64 - begin {
-                        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
                         true -> {
                             cases(tables, resolved, typed, prepared, owner, base, 0, count, program);
-                            match |ir|::is_ok(program) {
+                            match |lowered_program|::is_ok(program) {
                                 true -> {
-                                    |ir|::set_record_at(program, id - 1, |ir|::SourceRecord::Cases { first: begin as u32, count: definition.members.count });
+                                    |lowered_program|::set_record_at(
+                                        program,
+                                        owner_id - 1,
+                                        |lowered_program|::SourceRecord::Cases { first: begin as u32, count: definition.members.count }
+                                    );
                                 },
                                 false -> {}
                             };
@@ -1002,15 +1014,15 @@ public machine lower(
 machine type_ident_name_id(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    ident: |ids|::Identifier
+    ident: |identifiers|::Identifier
 ) -> u32 {
-    let span: |rel|::SyntaxSpan = ident.source_span.span;
+    let span: |relocation|::SyntaxSpan = ident.source_span.span;
     let start: u64 = ident.owned_start as u64;
     let byte_length: u64 = ident.owned_len as u64;
     let outcome: u32 = match {
-        ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= tables.spellings.length ->
+        ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= tables.spellings.length ->
             |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(@tables.spellings, span.start as u64, span.end as u64)),
-        ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && byte_length <= tables.type_references.generated_names.owned_len - start && start + byte_length <= tables.type_references.generated_names.owned_bytes.length ->
+        ident.kind == |identifiers|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && byte_length <= tables.type_references.generated_names.owned_len - start && start + byte_length <= tables.type_references.generated_names.owned_bytes.length ->
             |symbols|::lookup_name_id(@resolved.names, @tables.type_references.generated_names.owned_bytes[start..start + byte_length]),
         _ -> 0u32
     };
@@ -1035,9 +1047,9 @@ machine constraint_has_backed(
             let third: |references|::DomainConstraint = |references|::tref_constraints_get(@tables.type_references, c_idx);
             let p_start: u64 = third.name.path.start.arena_index as u64;
             let p_count: u64 = third.name.path.count as u64;
-            let last_idx: u64 = (p_start -| 1u64) +| (p_count -| 1u64);
-            let is_backed: bool8 = match p_start > 0u64 && p_count > 0u64 && last_idx < tables.type_references.names.length {
-                true -> type_ident_name_id(tables, resolved, |references|::tref_names_get(@tables.type_references, last_idx)) == backed_name,
+            let last_index: u64 = (p_start -| 1u64) +| (p_count -| 1u64);
+            let is_backed: bool8 = match p_start > 0u64 && p_count > 0u64 && last_index < tables.type_references.names.length {
+                true -> type_ident_name_id(tables, resolved, |references|::tref_names_get(@tables.type_references, last_index)) == backed_name,
                 false -> false
             };
             match is_backed {
@@ -1050,7 +1062,7 @@ machine constraint_has_backed(
 }
 
 machine find_owner_field_ordinal(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
     name_id: u32
@@ -1058,15 +1070,15 @@ machine find_owner_field_ordinal(
     let outcome: u32 = match name_id == 0u32 {
         true -> 0u32,
         false ->
-            match |ir|::record_for(program, owner) {
-                |ir|::SourceRecord::Fields { first, count } -> scan(program, resolved, first as u64, 0u64, count as u64, name_id),
+            match |lowered_program|::record_for(program, owner) {
+                |lowered_program|::SourceRecord::Fields { first, count } -> scan(program, resolved, first as u64, 0u64, count as u64, name_id),
                 _ -> 0u32
             }
     };
     outcome
 
     machine scan(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         first: u64,
         offset: u64,
@@ -1080,8 +1092,8 @@ machine find_owner_field_ordinal(
         let outcome: u32 = match offset >= count || f_idx >= program.fields.length || offset >= 4294967295u64 {
             true -> 0u32,
             false -> {
-                let sym: u64 = |ir|::fields_at(program, f_idx).symbol as u64;
-                let matches: bool8 = sym > 0u64 && sym <= resolved.symbol_name.length && |symbols|::symbol_name_get(resolved, sym - 1u64) == name_id;
+                let symbol_id: u64 = |lowered_program|::fields_at(program, f_idx).symbol as u64;
+                let matches: bool8 = symbol_id > 0u64 && symbol_id <= resolved.symbol_name.length && |symbols|::symbol_name_get(resolved, symbol_id - 1u64) == name_id;
                 match matches {
                     true -> (offset + 1u64) as u32,
                     false -> scan(program, resolved, first, offset + 1u64, count, name_id)
@@ -1137,9 +1149,9 @@ machine has_attached_domain(
 machine type_arg_sibling_field_ord(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     owner: u32,
-    arg_handle: |rel|::PageHandle
+    arg_handle: |relocation|::PageHandle
 ) -> u32 {
     let index: u64 = arg_handle.arena_index as u64;
     let outcome: u32 = match index == 0u64 || index > tables.type_references.nodes.length {
@@ -1148,7 +1160,7 @@ machine type_arg_sibling_field_ord(
             match |references|::tref_nodes_get(@tables.type_references, index - 1u64) {
                 |references|::TypeReferenceNode::Named { name } -> {
                     let first: u64 = name.path.start.arena_index as u64;
-                    match name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1u32 && first > 0u64 && first <= tables.type_references.names.length {
+                    match name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && name.path.count == 1u32 && first > 0u64 && first <= tables.type_references.names.length {
                         true -> {
                             let nid: u32 = type_ident_name_id(tables, resolved, |references|::tref_names_get(@tables.type_references, first - 1u64));
                             find_owner_field_ordinal(program, resolved, owner, nid)
@@ -1180,7 +1192,7 @@ machine try_retain_region_field_no_wrap(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
     tref: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     match tref == 0u64 || tref > tables.type_references.nodes.length {
         true -> {},
@@ -1198,15 +1210,15 @@ machine try_retain_region_field_no_wrap(
                         0u64,
                         constraints.count as u64
                     );
-                    let base_sym: u32 = match bslot > 0u64 && bslot <= resolved.type_syms.length {
+                    let base_symbol: u32 = match bslot > 0u64 && bslot <= resolved.type_syms.length {
                         true -> |symbols|::type_syms_get(resolved, bslot - 1u64),
                         false -> 0u32
                     };
-                    let is_region_backed: bool8 = has_backed && base_sym != 0u32 && (base_sym as u64) <= resolved.symbol_name.length && |symbols|::name_equals(
+                    let is_region_backed: bool8 = has_backed && base_symbol != 0u32 && (base_symbol as u64) <= resolved.symbol_name.length && |symbols|::name_equals(
                         @resolved.names,
-                        |symbols|::symbol_name_get(resolved, (base_sym - 1u32) as u64),
+                        |symbols|::symbol_name_get(resolved, (base_symbol - 1u32) as u64),
                         "Region"
-                    ) && has_attached_domain(resolved, base_sym, backed_name);
+                    ) && has_attached_domain(resolved, base_symbol, backed_name);
                     match is_region_backed && bslot > 0u64 && bslot <= tables.type_references.nodes.length {
                         true ->
                             retain_from_region_generic(tables, resolved, owner, |references|::tref_nodes_get(@tables.type_references, bslot - 1u64), program),
@@ -1233,7 +1245,7 @@ machine retain_from_region_generic(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
     node: |references|::TypeReferenceNode,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     match node {
         |references|::TypeReferenceNode::Generic { arguments,.. } -> {
@@ -1247,23 +1259,31 @@ machine retain_from_region_generic(
                         owner,
                         |references|::tref_arguments_get(@tables.type_references, a_start + 2u64)
                     );
-                    let len_ord: u32 = type_arg_sibling_field_ord(
+                    let length_ordering: u32 = type_arg_sibling_field_ord(
                         tables,
                         resolved,
                         program,
                         owner,
                         |references|::tref_arguments_get(@tables.type_references, a_start + 3u64)
                     );
-                    match base_ord != 0u32 && len_ord != 0u32 && program.guard_count < |ir|::MAX_ENTRY_GUARDS {
+                    match base_ord != 0u32 && length_ordering != 0u32 && program.guard_count < |lowered_program|::MAX_ENTRY_GUARDS {
                         true -> {
                             let g_slot: u64 = program.guard_count;
-                            let pred: |ir|::ScalarGuard = |ir|::ScalarGuard::NoWrap {
-                                base: |ir|::GuardSubject { local: 0u32, field: base_ord, is_length: false },
-                                length: |ir|::GuardSubject { local: 0u32, field: len_ord, is_length: false },
+                            let predicate: |lowered_program|::ScalarGuard = |lowered_program|::ScalarGuard::NoWrap {
+                                base: |lowered_program|::GuardSubject { local: 0u32, field: base_ord, is_length: false },
+                                length: |lowered_program|::GuardSubject { local: 0u32, field: length_ordering, is_length: false },
                                 strict_u64: false
                             };
-                            match |ir|::append_guard(program, |ir|::EntryGuard { machine_id: 0u32, carrier: |types|::TYPE_U64, predicate: pred }, 0u32) {
-                                true -> |data_bounds|::retain(program, |ir|::FieldBound { owner: owner, alternative: (g_slot + 1u64) as u32,.. }),
+                            match |lowered_program|::append_guard(
+                                    program,
+                                    |lowered_program|::EntryGuard {
+                                        machine_id: 0u32,
+                                        carrier: |types|::TYPE_U64,
+                                        predicate: predicate
+                                    },
+                                    0u32
+                                ) {
+                                true -> |data_bounds|::retain(program, |lowered_program|::FieldBound { owner: owner, alternative: (g_slot + 1u64) as u32,.. }),
                                 false -> {}
                             };
                         },
@@ -1294,18 +1314,18 @@ machine retain_backed_region_field_no_wrap(
     base: u64,
     offset: u64,
     count: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 )
     requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
     terminates by count - offset
 {
-    match offset >= count || !|ir|::is_ok(program) {
+    match offset >= count || !|lowered_program|::is_ok(program) {
         true -> {},
         false -> {
             match |trees|::tables_data_members_get(tables, base + offset) {
-                |decl|::DataMember::Field { value } ->
+                |declarations|::DataMember::Field { value } ->
                     try_retain_region_field_no_wrap(tables, resolved, owner, value.type_reference.arena_index as u64, program),
-                |decl|::DataMember::Variant { .. } -> {}
+                |declarations|::DataMember::Variant { .. } -> {}
             };
             retain_backed_region_field_no_wrap(tables, resolved, owner, base, offset + 1u64, count, program)
         }
@@ -1321,35 +1341,36 @@ machine cases(
     base: u64,
     offset: u64,
     count: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 )
     requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
     terminates by count - offset
 {
     let slot: u64 = program.case_count;
     match {
-        offset == count || !|ir|::is_ok(program) -> {},
-        slot >= 4294967294u64 -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+        offset == count || !|lowered_program|::is_ok(program) -> {},
+        slot >= 4294967294u64 -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
         _ -> {
-            let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, base + offset);
+            let member: |declarations|::DataMember = |trees|::tables_data_members_get(tables, base + offset);
             match member {
-                |decl|::DataMember::Field { .. } -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                |decl|::DataMember::Variant { identity, payload, retired,.. } -> {
+                |declarations|::DataMember::Field { .. } ->
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                |declarations|::DataMember::Variant { identity, payload, retired,.. } -> {
                     let symbol: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, (base + offset) as u32, |symbols|::KIND_VARIANT);
                     let start: u64 = payload.start.arena_index as u64;
                     let first: u64 = program.field_count;
                     let end: u64 = (start -| 1) +| (payload.count as u64);
                     match {
                         symbol == 0 || first > 4294967294u64 || (payload.count > 0 && (start == 0 || payload.start.generation != tables.text.sources[0].generation || end > tables.payload_field_count || end > tables.payload_fields.length)) ->
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                         _ -> {
                             append_fields(tables, resolved, typed, prepared, symbol, true, start -| 1, payload.count as u64, program);
-                            match |ir|::is_ok(program) {
+                            match |lowered_program|::is_ok(program) {
                                 false -> {},
                                 true -> {
-                                    match |ir|::append_case(
+                                    match |lowered_program|::append_case(
                                             program,
-                                            |ir|::SourceCase {
+                                            |lowered_program|::SourceCase {
                                                 symbol: symbol,
                                                 first: first as u32,
                                                 count: payload.count,
@@ -1358,7 +1379,7 @@ machine cases(
                                                 has_retired: retired.count != 0
                                             }
                                         ) {
-                                        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
                                         true -> cases(tables, resolved, typed, prepared, owner, base, offset + 1, count, program)
                                     }
                                 }
@@ -1380,24 +1401,30 @@ machine append_fields(
     payload: bool8,
     base: u64,
     count: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     let first: u64 = program.field_count;
-    let id: u64 = owner as u64;
+    let owner_id: u64 = owner as u64;
     match {
-        first > 4294967294u64 || count > 4294967294u64 - first -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
-        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS || (|prep|::get_sym_field_count(prepared, owner) as u64) != count ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-        !|ir|::ensure_fields_len(program, first + count) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+        first > 4294967294u64 || count > 4294967294u64 - first ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+        owner_id == 0 || owner_id > |lowered_program|::MAX_RECORD_SYMBOLS || (|prep|::get_sym_field_count(prepared, owner) as u64) != count ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+        !|lowered_program|::ensure_fields_len(program, first + count) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
         _ -> {
-            let fields_mut: @mutable [|ir|::SourceField] = |ir|::fields_mut_slice(program);
-            let valid: bool8 = fields(tables, resolved, typed, prepared, owner, payload, base, 0, @mutable fields_mut[first..first + count]);
+            let mutable_fields: @mutable [|lowered_program|::SourceField] = |lowered_program|::fields_mut_slice(program);
+            let valid: bool8 = fields(tables, resolved, typed, prepared, owner, payload, base, 0, @mutable mutable_fields[first..first + count]);
             match valid {
-                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                 true -> {
                     match !payload {
                         true -> {
-                            |ir|::set_record_at(program, id - 1, |ir|::SourceRecord::Fields { first: first as u32, count: count as u32 });
+                            |lowered_program|::set_record_at(
+                                program,
+                                owner_id - 1,
+                                |lowered_program|::SourceRecord::Fields { first: first as u32, count: count as u32 }
+                            );
                         },
                         false -> {}
                     };
@@ -1417,28 +1444,28 @@ machine fields(
     payload: bool8,
     base: u64,
     offset: u64,
-    output: @mutable [|ir|::SourceField]
+    output: @mutable [|lowered_program|::SourceField]
 ) -> bool8
     requires offset <= output.length
     terminates by output.length - offset
 {
-    let at: u64 = base +| offset;
+    let entry_position: u64 = base +| offset;
     let outcome: bool8 = match {
         offset == output.length -> true,
-        at > 4294967295u64 -> false,
+        entry_position > 4294967295u64 -> false,
         _ -> {
-            let symbol: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, at as u32, |symbols|::KIND_FIELD);
+            let symbol: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, entry_position as u32, |symbols|::KIND_FIELD);
             let index: u64 = symbol as u64;
             match {
                 index == 0 || index > typed.sym_types.length || (|prep|::get_sym_field_offset(prepared, symbol) as u64) != offset -> false,
                 _ -> {
-                    mutable row: |ir|::SourceField = field_at(tables, payload, at, symbol, |types|::sym_types_get(typed, index - 1));
+                    mutable row: |lowered_program|::SourceField = field_at(tables, payload, entry_position, symbol, |types|::sym_types_get(typed, index - 1));
                     match row.symbol != 0 {
                         false -> false,
                         true -> {
-                            match payload && at < tables.payload_fields.length {
+                            match payload && entry_position < tables.payload_fields.length {
                                 true -> {
-                                    let source: |decl|::DataField = |trees|::tables_payload_fields_get(tables, at);
+                                    let source: |declarations|::DataField = |trees|::tables_payload_fields_get(tables, entry_position);
                                     let ref: u64 = source.type_reference.arena_index as u64;
                                     row.permits_payload_default = ref > 0 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == row.type_id
                                         && direct_field(tables, resolved, typed, source, FieldUse::Default);
@@ -1462,27 +1489,27 @@ machine field_at(
     at: u64,
     symbol: u32,
     type_id: u32
-) -> |ir|::SourceField {
-    let outcome: |ir|::SourceField = match {
+) -> |lowered_program|::SourceField {
+    let outcome: |lowered_program|::SourceField = match {
         payload && at < tables.payload_fields.length -> field(|trees|::tables_payload_fields_get(tables, at), symbol, type_id),
         !payload && at < tables.data_members.length -> {
-            let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, at);
+            let member: |declarations|::DataMember = |trees|::tables_data_members_get(tables, at);
             match member {
-                |decl|::DataMember::Field { value } -> field(value, symbol, type_id),
-                |decl|::DataMember::Variant { .. } -> |ir|::SourceField { .. }
+                |declarations|::DataMember::Field { value } -> field(value, symbol, type_id),
+                |declarations|::DataMember::Variant { .. } -> |lowered_program|::SourceField { .. }
             }
         },
-        _ -> |ir|::SourceField { .. }
+        _ -> |lowered_program|::SourceField { .. }
     };
     outcome
 }
 
 machine field(
-    value: |decl|::DataField,
+    value: |declarations|::DataField,
     symbol: u32,
     type_id: u32
-) -> |ir|::SourceField {
-    |ir|::SourceField {
+) -> |lowered_program|::SourceField {
+    |lowered_program|::SourceField {
         symbol: symbol,
         type_id: type_id,
         erased: value.is_erased,
@@ -1494,14 +1521,14 @@ machine field(
 
 public machine is_erased_structural_record(
     typed: @|types|::TypedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     owner: u32
 ) -> bool8 {
     let outcome: bool8 = match |types|::is_erased_data_symbol(typed, owner) {
         true -> true,
         false ->
-            match |ir|::record_for(program, owner) {
-                |ir|::SourceRecord::Fields { count,.. } -> count == 0u32,
+            match |lowered_program|::record_for(program, owner) {
+                |lowered_program|::SourceRecord::Fields { count,.. } -> count == 0u32,
                 _ -> false
             }
     };

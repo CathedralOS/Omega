@@ -1,9 +1,9 @@
-use checked_sources.omg as cs;
+use checked_sources.omg;
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use source_consumption.omg as sc;
-use source_provenance.omg as sp;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use source_consumption.omg;
+use source_provenance.omg;
 
 public trait SourceConsumptionTests {
     machine run()
@@ -64,19 +64,19 @@ public machine test_streaming_toolchain_identity_matches_materialized()
     crashes? Trap
 {
     // Mirrors `source_provenance.rs::streaming_toolchain_owned_identity_matches_materialized_encoding`.
-    mutable enc: |dde|::DomainDigestEncoder;
+    mutable enc: |digest_encoder|::DomainDigestEncoder;
     let pool: @[u8] = "omegacoremath.omg";
-    let segs: [|sp|::SegmentSpan; 2] = [
-        |sp|::SegmentSpan { start: 5u64, len: 4u64 }, // "core"
-        |sp|::SegmentSpan { start: 9u64, len: 8u64 } // "math.omg"
+    let segs: [|source_provenance|::SegmentSpan; 2] = [
+        |source_provenance|::SegmentSpan { start: 5u64, len: 4u64 }, // "core"
+        |source_provenance|::SegmentSpan { start: 9u64, len: 8u64 } // "math.omg"
     ];
     let source: @[u8] = "public machine id(x: u64) -> u64 { x }";
 
-    let streamed: |sp|::DigestResult = |sp|::toolchain_owned_identity_digest(@mutable enc, "omega", pool, @segs[..], source);
+    let streamed: |source_provenance|::DigestResult = |source_provenance|::toolchain_owned_identity_digest(@mutable enc, "omega", pool, @segs[..], source);
     require_true(streamed.ok);
 
-    mutable unit: |sp|::ConsumedSourceUnitRow;
-    unit.kind = |sp|::UNIT_KIND_TOOLCHAIN_OWNED;
+    mutable unit: |source_provenance|::ConsumedSourceUnitRow;
+    unit.kind = |source_provenance|::UNIT_KIND_TOOLCHAIN_OWNED;
     unit.has_package = false;
     unit.has_namespace = true;
     unit.ns_start = 0u64;
@@ -84,84 +84,84 @@ public machine test_streaming_toolchain_identity_matches_materialized()
     unit.seg_start = 0u64;
     unit.seg_len = 2u64;
     unit.byte_count = source.length;
-    unit.content_digest = |sp|::source_content_digest(@mutable enc, source);
+    unit.content_digest = |source_provenance|::source_content_digest(@mutable enc, source);
 
-    let len_res: |sp|::UnitLenResult = |sp|::canonical_consumed_unit_len(unit, pool, @segs[..]);
-    require_true(len_res.ok);
+    let length_result: |source_provenance|::UnitLenResult = |source_provenance|::canonical_consumed_unit_len(unit, pool, @segs[..]);
+    require_true(length_result.ok);
 
     mutable raw: [u8; 256];
-    let wr: |cb|::WriteResult = |sp|::encode_canonical_consumed_unit(unit, pool, @segs[..], @mutable raw[..]);
-    require_true(wr.ok && wr.next_pos == len_res.byte_len);
-    let raw_len: u64 = wr.next_pos;
-    match raw_len <= raw.length {
+    let wr: |codec_bytes|::WriteResult = |source_provenance|::encode_canonical_consumed_unit(unit, pool, @segs[..], @mutable raw[..]);
+    require_true(wr.ok && wr.next_pos == length_result.byte_len);
+    let raw_length: u64 = wr.next_pos;
+    match raw_length <= raw.length {
         true -> {
-            let materialized: [u8; 32] = |sp|::toolchain_source_revision_digest(@mutable enc, @raw[0u64..raw_len]);
+            let materialized: [u8; 32] = |source_provenance|::toolchain_source_revision_digest(@mutable enc, @raw[0u64..raw_length]);
             require_true(bytes_eq(@streamed.digest[..], @materialized[..]));
         },
         _ -> require_true(false)
     };
 
     // Non-canonical namespace / path components are refused.
-    let bad_ns: |sp|::DigestResult = |sp|::toolchain_owned_identity_digest(@mutable enc, "..", pool, @segs[..], source);
+    let bad_ns: |source_provenance|::DigestResult = |source_provenance|::toolchain_owned_identity_digest(@mutable enc, "..", pool, @segs[..], source);
     require_true(!bad_ns.ok);
-    require_true(!|sp|::is_canonical_component(""));
-    require_true(!|sp|::is_canonical_component("."));
-    require_true(!|sp|::is_canonical_component("a/b"));
-    require_true(|sp|::is_canonical_component("math.omg"));
+    require_true(!|source_provenance|::is_canonical_component(""));
+    require_true(!|source_provenance|::is_canonical_component("."));
+    require_true(!|source_provenance|::is_canonical_component("a/b"));
+    require_true(|source_provenance|::is_canonical_component("math.omg"));
 }
 
 public machine test_source_consumption_commitment_and_conflicts()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
-    mutable enc: |dde|::DomainDigestEncoder;
-    let pkg_a: [u8; 32] = |dde|::content_identity("pkg-a");
-    let pkg_b: [u8; 32] = |dde|::content_identity("pkg-b");
+    mutable enc: |digest_encoder|::DomainDigestEncoder;
+    let package_a: [u8; 32] = |digest_encoder|::content_identity("pkg-a");
+    let package_b: [u8; 32] = |digest_encoder|::content_identity("pkg-b");
     let pool: @[u8] = "dep_bsrcmain.omggen.omg";
-    let segs: [|sp|::SegmentSpan; 3] = [
-        |sp|::SegmentSpan { start: 5u64, len: 3u64 }, // "src"
-        |sp|::SegmentSpan { start: 8u64, len: 8u64 }, // "main.omg"
-        |sp|::SegmentSpan { start: 16u64, len: 7u64 } // "gen.omg"
+    let segs: [|source_provenance|::SegmentSpan; 3] = [
+        |source_provenance|::SegmentSpan { start: 5u64, len: 3u64 }, // "src"
+        |source_provenance|::SegmentSpan { start: 8u64, len: 8u64 }, // "main.omg"
+        |source_provenance|::SegmentSpan { start: 16u64, len: 7u64 } // "gen.omg"
     ];
 
     mutable empty: [|entries|::PackageBuildEntryRow; 1];
-    let pkgs: [|sc|::PackageEntryDigestRow; 1] = [|sc|::PackageEntryDigestRow { package_digest: pkg_a, build_entries: |entries|::EntryRange { .. } }];
-    let deps: [|sc|::DependencyEdgeRow; 1] = [|sc|::DependencyEdgeRow { requester_digest: pkg_a, alias_start: 0u64, alias_len: 5u64, // "dep_b"
-    target_digest: pkg_b }];
+    let pkgs: [|source_consumption|::PackageEntryDigestRow; 1] = [|source_consumption|::PackageEntryDigestRow { package_digest: package_a, build_entries: |entries|::EntryRange { .. } }];
+    let deps: [|source_consumption|::DependencyEdgeRow; 1] = [|source_consumption|::DependencyEdgeRow { requester_digest: package_a, alias_start: 0u64, alias_len: 5u64, // "dep_b"
+    target_digest: package_b }];
 
-    mutable u_authored: |sp|::ConsumedSourceUnitRow;
-    u_authored.kind = |sp|::UNIT_KIND_PACKAGE_AUTHORED;
+    mutable u_authored: |source_provenance|::ConsumedSourceUnitRow;
+    u_authored.kind = |source_provenance|::UNIT_KIND_PACKAGE_AUTHORED;
     u_authored.has_package = true;
-    u_authored.package_digest = pkg_a;
+    u_authored.package_digest = package_a;
     u_authored.seg_start = 0u64;
     u_authored.seg_len = 2u64;
     u_authored.byte_count = 12u64;
-    u_authored.content_digest = |sp|::source_content_digest(@mutable enc, "machine m {}");
+    u_authored.content_digest = |source_provenance|::source_content_digest(@mutable enc, "machine m {}");
 
     // Generated Product and Build scopes at the same relative path are distinct valid coordinates.
-    mutable u_gen_prod: |sp|::ConsumedSourceUnitRow;
-    u_gen_prod.kind = |sp|::UNIT_KIND_PACKAGE_GENERATED_PRODUCT;
+    mutable u_gen_prod: |source_provenance|::ConsumedSourceUnitRow;
+    u_gen_prod.kind = |source_provenance|::UNIT_KIND_PACKAGE_GENERATED_PRODUCT;
     u_gen_prod.has_package = true;
-    u_gen_prod.package_digest = pkg_a;
+    u_gen_prod.package_digest = package_a;
     u_gen_prod.seg_start = 2u64;
     u_gen_prod.seg_len = 1u64;
     u_gen_prod.byte_count = 4u64;
-    u_gen_prod.content_digest = |sp|::source_content_digest(@mutable enc, "prod");
+    u_gen_prod.content_digest = |source_provenance|::source_content_digest(@mutable enc, "prod");
 
-    mutable u_gen_build: |sp|::ConsumedSourceUnitRow;
-    u_gen_build.kind = |sp|::UNIT_KIND_PACKAGE_GENERATED_BUILD;
+    mutable u_gen_build: |source_provenance|::ConsumedSourceUnitRow;
+    u_gen_build.kind = |source_provenance|::UNIT_KIND_PACKAGE_GENERATED_BUILD;
     u_gen_build.has_package = true;
-    u_gen_build.package_digest = pkg_a;
+    u_gen_build.package_digest = package_a;
     u_gen_build.seg_start = 2u64;
     u_gen_build.seg_len = 1u64;
     u_gen_build.byte_count = 5u64;
-    u_gen_build.content_digest = |sp|::source_content_digest(@mutable enc, "build");
+    u_gen_build.content_digest = |source_provenance|::source_content_digest(@mutable enc, "build");
 
-    let ordered: [|sp|::ConsumedSourceUnitRow; 3] = [u_authored, u_gen_prod, u_gen_build];
-    let second_value: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let ordered: [|source_provenance|::ConsumedSourceUnitRow; 3] = [u_authored, u_gen_prod, u_gen_build];
+    let derive_source_consumption_commitment_result: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
-        pkg_a,
-        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        package_a,
+        |source_consumption|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
         @empty[..0],
         @deps[..],
@@ -169,10 +169,10 @@ public machine test_source_consumption_commitment_and_conflicts()
         pool,
         @segs[..]
     );
-    let r2: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let consumption_commitment_result: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
-        pkg_a,
-        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        package_a,
+        |source_consumption|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
         @empty[..0],
         @deps[..],
@@ -180,14 +180,14 @@ public machine test_source_consumption_commitment_and_conflicts()
         pool,
         @segs[..]
     );
-    require_true(second_value.status == |sc|::CONSUMPTION_OK && r2.status == |sc|::CONSUMPTION_OK);
-    require_true(bytes_eq(@second_value.digest[..], @r2.digest[..]));
+    require_true(derive_source_consumption_commitment_result.status == |source_consumption|::CONSUMPTION_OK && consumption_commitment_result.status == |source_consumption|::CONSUMPTION_OK);
+    require_true(bytes_eq(@derive_source_consumption_commitment_result.digest[..], @consumption_commitment_result.digest[..]));
 
     // Changing root role changes commitment.
-    let r_app: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let r_app: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
-        pkg_a,
-        |sc|::CONSUMPTION_ROLE_APPLICATION,
+        package_a,
+        |source_consumption|::CONSUMPTION_ROLE_APPLICATION,
         @pkgs[..],
         @empty[..0],
         @deps[..],
@@ -195,14 +195,14 @@ public machine test_source_consumption_commitment_and_conflicts()
         pool,
         @segs[..]
     );
-    require_true(r_app.status == |sc|::CONSUMPTION_OK && !bytes_eq(@second_value.digest[..], @r_app.digest[..]));
+    require_true(r_app.status == |source_consumption|::CONSUMPTION_OK && !bytes_eq(@derive_source_consumption_commitment_result.digest[..], @r_app.digest[..]));
 
     // Unordered units fail closed.
-    let unordered: [|sp|::ConsumedSourceUnitRow; 2] = [u_gen_build, u_gen_prod];
-    let r_unord: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let unordered: [|source_provenance|::ConsumedSourceUnitRow; 2] = [u_gen_build, u_gen_prod];
+    let r_unord: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
-        pkg_a,
-        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        package_a,
+        |source_consumption|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
         @empty[..0],
         @deps[..],
@@ -210,16 +210,16 @@ public machine test_source_consumption_commitment_and_conflicts()
         pool,
         @segs[..]
     );
-    require_true(r_unord.status == |sc|::CONSUMPTION_ERR_UNORDERED_OR_DUP);
+    require_true(r_unord.status == |source_consumption|::CONSUMPTION_ERR_UNORDERED_OR_DUP);
 
     // Two units at the same coordinate with differing bytes fail closed.
-    mutable u_gen_prod_alt: |sp|::ConsumedSourceUnitRow = u_gen_prod;
+    mutable u_gen_prod_alt: |source_provenance|::ConsumedSourceUnitRow = u_gen_prod;
     u_gen_prod_alt.byte_count = 9u64;
-    let conflict: [|sp|::ConsumedSourceUnitRow; 2] = [u_gen_prod, u_gen_prod_alt];
-    let r_conf: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let conflict: [|source_provenance|::ConsumedSourceUnitRow; 2] = [u_gen_prod, u_gen_prod_alt];
+    let r_conf: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
-        pkg_a,
-        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        package_a,
+        |source_consumption|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
         @empty[..0],
         @deps[..],
@@ -227,52 +227,52 @@ public machine test_source_consumption_commitment_and_conflicts()
         pool,
         @segs[..]
     );
-    require_true(r_conf.status == |sc|::CONSUMPTION_ERR_DUPLICATE_COORDINATE);
+    require_true(r_conf.status == |source_consumption|::CONSUMPTION_ERR_DUPLICATE_COORDINATE);
 
     // Negative twin 1: OOB segment list range returns CMP_ERR_OOB (2i8) and same_source_coordinate == false.
-    mutable u_oob_segs: |sp|::ConsumedSourceUnitRow = u_gen_prod;
+    mutable u_oob_segs: |source_provenance|::ConsumedSourceUnitRow = u_gen_prod;
     u_oob_segs.seg_start = 99u64;
     u_oob_segs.seg_len = 1u64;
-    require_true(|sc|::compare_source_coordinates(u_oob_segs, u_gen_prod, pool, @segs[..]) == |sc|::CMP_ERR_OOB);
-    require_true(!|sc|::same_source_coordinate(u_oob_segs, u_gen_prod, pool, @segs[..]));
-    require_true(|sc|::compare_consumed_units(u_oob_segs, u_gen_prod, pool, @segs[..]) == |sc|::CMP_ERR_OOB);
+    require_true(|source_consumption|::compare_source_coordinates(u_oob_segs, u_gen_prod, pool, @segs[..]) == |source_consumption|::CMP_ERR_OOB);
+    require_true(!|source_consumption|::same_source_coordinate(u_oob_segs, u_gen_prod, pool, @segs[..]));
+    require_true(|source_consumption|::compare_consumed_units(u_oob_segs, u_gen_prod, pool, @segs[..]) == |source_consumption|::CMP_ERR_OOB);
 
     // Negative twin 2: OOB namespace span with has_namespace == true is never conflated with has_namespace == false.
-    mutable u_oob_ns: |sp|::ConsumedSourceUnitRow = u_gen_prod;
+    mutable u_oob_ns: |source_provenance|::ConsumedSourceUnitRow = u_gen_prod;
     u_oob_ns.has_namespace = true;
     u_oob_ns.ns_start = 999u64;
     u_oob_ns.ns_len = 4u64;
-    require_true(|sc|::compare_source_coordinates(u_oob_ns, u_gen_prod, pool, @segs[..]) == |sc|::CMP_ERR_OOB);
-    require_true(!|sc|::same_source_coordinate(u_oob_ns, u_gen_prod, pool, @segs[..]));
+    require_true(|source_consumption|::compare_source_coordinates(u_oob_ns, u_gen_prod, pool, @segs[..]) == |source_consumption|::CMP_ERR_OOB);
+    require_true(!|source_consumption|::same_source_coordinate(u_oob_ns, u_gen_prod, pool, @segs[..]));
 
     // Negative twin 3: OOB segment byte span inside pool returns CMP_ERR_OOB (2i8), never 0i8.
-    let bad_segs: [|sp|::SegmentSpan; 1] = [|sp|::SegmentSpan { start: 999u64, len: 3u64 }];
-    mutable u_bad_pool: |sp|::ConsumedSourceUnitRow = u_gen_prod;
+    let bad_segs: [|source_provenance|::SegmentSpan; 1] = [|source_provenance|::SegmentSpan { start: 999u64, len: 3u64 }];
+    mutable u_bad_pool: |source_provenance|::ConsumedSourceUnitRow = u_gen_prod;
     u_bad_pool.seg_start = 0u64;
     u_bad_pool.seg_len = 1u64;
-    require_true(|sc|::compare_source_coordinates(u_bad_pool, u_bad_pool, pool, @bad_segs[..]) == |sc|::CMP_ERR_OOB);
-    require_true(!|sc|::same_source_coordinate(u_bad_pool, u_bad_pool, pool, @bad_segs[..]));
+    require_true(|source_consumption|::compare_source_coordinates(u_bad_pool, u_bad_pool, pool, @bad_segs[..]) == |source_consumption|::CMP_ERR_OOB);
+    require_true(!|source_consumption|::same_source_coordinate(u_bad_pool, u_bad_pool, pool, @bad_segs[..]));
 }
 
 public machine test_generated_join_and_sorted_source_lookup()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
-    require_true(|sc|::validate_generated_source_join(true, "abc", "abc", ".omega/generated/gen.omg", "gen.omg") == |sc|::GEN_JOIN_OK);
-    require_true(|sc|::validate_generated_source_join(false, "abc", "abc", ".omega/generated/gen.omg", "gen.omg") == |sc|::GEN_JOIN_ERR_NOT_USER_ORIGIN);
-    require_true(|sc|::validate_generated_source_join(true, "abc", "abd", ".omega/generated/gen.omg", "gen.omg") == |sc|::GEN_JOIN_ERR_BYTES_MISMATCH);
-    require_true(|sc|::validate_generated_source_join(true, "abc", "abc", "src/gen.omg", "gen.omg") == |sc|::GEN_JOIN_ERR_PATH_MISMATCH);
+    require_true(|source_consumption|::validate_generated_source_join(true, "abc", "abc", ".omega/generated/gen.omg", "gen.omg") == |source_consumption|::GEN_JOIN_OK);
+    require_true(|source_consumption|::validate_generated_source_join(false, "abc", "abc", ".omega/generated/gen.omg", "gen.omg") == |source_consumption|::GEN_JOIN_ERR_NOT_USER_ORIGIN);
+    require_true(|source_consumption|::validate_generated_source_join(true, "abc", "abd", ".omega/generated/gen.omg", "gen.omg") == |source_consumption|::GEN_JOIN_ERR_BYTES_MISMATCH);
+    require_true(|source_consumption|::validate_generated_source_join(true, "abc", "abc", "src/gen.omg", "gen.omg") == |source_consumption|::GEN_JOIN_ERR_PATH_MISMATCH);
 
     let ids: [u64; 5] = [2u64, 7u64, 15u64, 40u64, 100u64];
-    let f0: |sc|::SourceIdLookupResult = |sc|::lookup_sorted_generated_source_id(@ids[..], 2u64);
-    let f2: |sc|::SourceIdLookupResult = |sc|::lookup_sorted_generated_source_id(@ids[..], 15u64);
-    let f4: |sc|::SourceIdLookupResult = |sc|::lookup_sorted_generated_source_id(@ids[..], 100u64);
-    let m_lo: |sc|::SourceIdLookupResult = |sc|::lookup_sorted_generated_source_id(@ids[..], 1u64);
-    let m_mid: |sc|::SourceIdLookupResult = |sc|::lookup_sorted_generated_source_id(@ids[..], 20u64);
-    let m_hi: |sc|::SourceIdLookupResult = |sc|::lookup_sorted_generated_source_id(@ids[..], 200u64);
-    require_true(f0.found && f0.index == 0u64);
-    require_true(f2.found && f2.index == 2u64);
-    require_true(f4.found && f4.index == 4u64);
+    let source_id_lookup_result: |source_consumption|::SourceIdLookupResult = |source_consumption|::lookup_sorted_generated_source_id(@ids[..], 2u64);
+    let source_id_lookup_result_2: |source_consumption|::SourceIdLookupResult = |source_consumption|::lookup_sorted_generated_source_id(@ids[..], 15u64);
+    let source_id_lookup_result_3: |source_consumption|::SourceIdLookupResult = |source_consumption|::lookup_sorted_generated_source_id(@ids[..], 100u64);
+    let m_lo: |source_consumption|::SourceIdLookupResult = |source_consumption|::lookup_sorted_generated_source_id(@ids[..], 1u64);
+    let m_mid: |source_consumption|::SourceIdLookupResult = |source_consumption|::lookup_sorted_generated_source_id(@ids[..], 20u64);
+    let m_hi: |source_consumption|::SourceIdLookupResult = |source_consumption|::lookup_sorted_generated_source_id(@ids[..], 200u64);
+    require_true(source_id_lookup_result.found && source_id_lookup_result.index == 0u64);
+    require_true(source_id_lookup_result_2.found && source_id_lookup_result_2.index == 2u64);
+    require_true(source_id_lookup_result_3.found && source_id_lookup_result_3.index == 4u64);
     require_true(!m_lo.found && m_lo.index == 0u64);
     require_true(!m_mid.found && m_mid.index == 3u64);
     require_true(!m_hi.found && m_hi.index == 5u64);
@@ -290,30 +290,30 @@ public machine test_package_entry_commitment_matches_v5()
         9u8, 9u8
     ];
     let path: @[u8] = "build.omg";
-    let segments: [|sp|::SegmentSpan; 1] = [|sp|::SegmentSpan { start: 0, len: 9 }];
-    mutable enc: |dde|::DomainDigestEncoder;
-    mutable units: [|sp|::ConsumedSourceUnitRow; 1];
-    units[0].kind = |sp|::UNIT_KIND_PACKAGE_AUTHORED;
+    let segments: [|source_provenance|::SegmentSpan; 1] = [|source_provenance|::SegmentSpan { start: 0, len: 9 }];
+    mutable enc: |digest_encoder|::DomainDigestEncoder;
+    mutable units: [|source_provenance|::ConsumedSourceUnitRow; 1];
+    units[0].kind = |source_provenance|::UNIT_KIND_PACKAGE_AUTHORED;
     units[0].has_package = true;
     units[0].package_digest = root;
     units[0].seg_len = 1;
     units[0].byte_count = body.length;
-    units[0].content_digest = |sp|::source_content_digest(@mutable enc, body);
-    mutable graph: [|sc|::PackageEntryDigestRow; 1];
+    units[0].content_digest = |source_provenance|::source_content_digest(@mutable enc, body);
+    mutable graph: [|source_consumption|::PackageEntryDigestRow; 1];
     graph[0].package_digest = root;
-    mutable none: [|sc|::DependencyEdgeRow; 1];
+    mutable none: [|source_consumption|::DependencyEdgeRow; 1];
     mutable roster: [|entries|::PackageBuildEntryRow; 1];
     roster[0] = |entries|::PackageBuildEntryRow {
         name_start: 0,
         name_length: 9,
-        content_digest: |dde|::content_identity(body),
+        content_digest: |digest_encoder|::content_identity(body),
         span_start: 8,
         span_end: 13
     };
-    let empty: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let empty: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
         root,
-        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        |source_consumption|::CONSUMPTION_ROLE_PACKAGE,
         @graph[..],
         @roster[..0],
         @none[..0],
@@ -325,12 +325,12 @@ public machine test_package_entry_commitment_matches_v5()
         242u8, 194u8, 134u8, 119u8, 196u8, 219u8, 163u8, 167u8, 49u8, 129u8, 245u8, 168u8, 215u8, 46u8, 70u8, 2u8, 208u8, 18u8, 163u8, 27u8, 220u8, 218u8,
         131u8, 193u8, 187u8, 78u8, 67u8, 148u8, 72u8, 184u8, 47u8, 126u8
     ];
-    require_true(empty.status == |sc|::CONSUMPTION_OK && bytes_eq(@empty.digest[..], @expected_empty[..]));
+    require_true(empty.status == |source_consumption|::CONSUMPTION_OK && bytes_eq(@empty.digest[..], @expected_empty[..]));
     graph[0].build_entries.count = 1;
-    let selected: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let selected: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
         root,
-        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        |source_consumption|::CONSUMPTION_ROLE_PACKAGE,
         @graph[..],
         @roster[..],
         @none[..0],
@@ -342,12 +342,12 @@ public machine test_package_entry_commitment_matches_v5()
         128u8, 184u8, 19u8, 235u8, 199u8, 174u8, 17u8, 127u8, 155u8, 196u8, 35u8, 169u8, 145u8, 176u8, 97u8, 81u8, 170u8, 12u8, 45u8, 43u8, 234u8, 209u8, 169u8,
         248u8, 214u8, 4u8, 69u8, 226u8, 87u8, 135u8, 129u8, 54u8
     ];
-    require_true(selected.status == |sc|::CONSUMPTION_OK && bytes_eq(@selected.digest[..], @expected_selected[..]));
+    require_true(selected.status == |source_consumption|::CONSUMPTION_OK && bytes_eq(@selected.digest[..], @expected_selected[..]));
     roster[0].name_length = 10;
-    let invalid: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let invalid: |source_consumption|::ConsumptionCommitmentResult = |source_consumption|::derive_source_consumption_commitment(
         @mutable enc,
         root,
-        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        |source_consumption|::CONSUMPTION_ROLE_PACKAGE,
         @graph[..],
         @roster[..],
         @none[..0],
@@ -355,14 +355,14 @@ public machine test_package_entry_commitment_matches_v5()
         path,
         @segments[..]
     );
-    require_true(invalid.status == |sc|::CONSUMPTION_ERR_INVALID_SPAN);
+    require_true(invalid.status == |source_consumption|::CONSUMPTION_ERR_INVALID_SPAN);
 }
 
 public machine test_checked_source_custody_seal_and_handoff()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
-    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
+    let build: |checked_sources|::BuildSourceCustody = |checked_sources|::BuildSourceCustody {
         source_file_count: 3u64,
         has_build_execution_profile: true,
         build_execution_profile: 7u64,
@@ -374,43 +374,43 @@ public machine test_checked_source_custody_seal_and_handoff()
     token[31] = 17;
     mutable other: [u8; 32] = token;
     other[31] = 18;
-    let unowned_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, token, false, 0u8, 0u64, 0u64, 0u64, 0u64);
-    require_true(|cs|::custody_require_owner(unowned_seal, token) == |cs|::CUSTODY_OK);
-    require_true(|cs|::custody_require_owner(unowned_seal, other) == |cs|::CUSTODY_ERR_WRONG_OWNER);
+    let unowned_seal: |checked_sources|::CheckedSourceCustody = |checked_sources|::seal_source_custody(build, token, false, 0u8, 0u64, 0u64, 0u64, 0u64);
+    require_true(|checked_sources|::custody_require_owner(unowned_seal, token) == |checked_sources|::CUSTODY_OK);
+    require_true(|checked_sources|::custody_require_owner(unowned_seal, other) == |checked_sources|::CUSTODY_ERR_WRONG_OWNER);
     require_true(!unowned_seal.has_package_subject && unowned_seal.toolchain_source_count == 0u64);
 
-    let h_err: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(unowned_seal, true, 5u64);
-    require_true(h_err.status == |cs|::CUSTODY_ERR_NO_PACKAGE_SUBJECT);
+    let h_err: |checked_sources|::HandoffBuildResult = |checked_sources|::custody_build_handoff(unowned_seal, true, 5u64);
+    require_true(h_err.status == |checked_sources|::CUSTODY_ERR_NO_PACKAGE_SUBJECT);
 
-    let pkg_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, token, true, 1u8, 42u64, 88u64, 99u64, 2u64);
-    let h_no_target: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, false, 0u64);
-    require_true(h_no_target.status == |cs|::CUSTODY_ERR_NO_SELECTED_TARGET);
-    let h_ok: |cs|::HandoffBuildResult = |cs|::custody_build_handoff(pkg_seal, true, 5u64);
-    require_true(h_ok.status == |cs|::CUSTODY_OK && h_ok.root_package == 42u64 && h_ok.purpose == 1u8 && h_ok.target_profile == 5u64 && h_ok.closure_digest == 88u64
-        && h_ok.consumption_commitment_digest == 99u64);
+    let package_seal: |checked_sources|::CheckedSourceCustody = |checked_sources|::seal_source_custody(build, token, true, 1u8, 42u64, 88u64, 99u64, 2u64);
+    let h_no_target: |checked_sources|::HandoffBuildResult = |checked_sources|::custody_build_handoff(package_seal, false, 0u64);
+    require_true(h_no_target.status == |checked_sources|::CUSTODY_ERR_NO_SELECTED_TARGET);
+    let h_ok: |checked_sources|::HandoffBuildResult = |checked_sources|::custody_build_handoff(package_seal, true, 5u64);
+    require_true(h_ok.status == |checked_sources|::CUSTODY_OK && h_ok.root_package == 42u64 && h_ok.purpose == 1u8 && h_ok.target_profile == 5u64
+        && h_ok.closure_digest == 88u64 && h_ok.consumption_commitment_digest == 99u64);
 
-    let bindings: [|cs|::SemanticBindingRow; 2] = [
-        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
-        |cs|::SemanticBindingRow { role: 2u8, binding_id: 502u64 }
+    let bindings: [|checked_sources|::SemanticBindingRow; 2] = [
+        |checked_sources|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
+        |checked_sources|::SemanticBindingRow { role: 2u8, binding_id: 502u64 }
     ];
-    let b1: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 2u8);
-    require_true(b1.found && b1.binding_id == 502u64);
-    let b_miss: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 9u8);
+    let semantic_binding_lookup: |checked_sources|::SemanticBindingLookup = |checked_sources|::custody_find_semantic_binding(@bindings[..], 2u8);
+    require_true(semantic_binding_lookup.found && semantic_binding_lookup.binding_id == 502u64);
+    let b_miss: |checked_sources|::SemanticBindingLookup = |checked_sources|::custody_find_semantic_binding(@bindings[..], 9u8);
     require_true(!b_miss.found);
     // Duplicate semantic binding roles and invalid checked package_purpose fail closed.
-    let dup_bindings: [|cs|::SemanticBindingRow; 2] = [
-        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
-        |cs|::SemanticBindingRow { role: 1u8, binding_id: 502u64 }
+    let dup_bindings: [|checked_sources|::SemanticBindingRow; 2] = [
+        |checked_sources|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
+        |checked_sources|::SemanticBindingRow { role: 1u8, binding_id: 502u64 }
     ];
-    require_true(!|cs|::custody_find_semantic_binding(@dup_bindings[..], 1u8).found);
-    let bad_purpose_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, token, true, 9u8, 42u64, 1u64, 2u64, 0u64);
-    require_true(|cs|::custody_build_handoff(bad_purpose_seal, true, 5u64).status == |cs|::CUSTODY_ERR_NO_CHECKED_PURPOSE);
+    require_true(!|checked_sources|::custody_find_semantic_binding(@dup_bindings[..], 1u8).found);
+    let bad_purpose_seal: |checked_sources|::CheckedSourceCustody = |checked_sources|::seal_source_custody(build, token, true, 9u8, 42u64, 1u64, 2u64, 0u64);
+    require_true(|checked_sources|::custody_build_handoff(bad_purpose_seal, true, 5u64).status == |checked_sources|::CUSTODY_ERR_NO_CHECKED_PURPOSE);
 }
 
 public machine test_wired_source_consumption_entrypoints()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
-    require_true(|sc|::is_valid_unit_kind(|sp|::UNIT_KIND_PACKAGE_AUTHORED));
-    require_true(!|sc|::is_valid_unit_kind(99u8));
+    require_true(|source_consumption|::is_valid_unit_kind(|source_provenance|::UNIT_KIND_PACKAGE_AUTHORED));
+    require_true(!|source_consumption|::is_valid_unit_kind(99u8));
 }

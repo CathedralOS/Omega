@@ -1326,44 +1326,44 @@ public machine test_theorem_citation_checks_the_proof_root_handles()
 {
     mutable data: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    put_u32(@mutable writer, @mutable data[..], 1);
-    put_id(@mutable writer, @mutable data[..], 1);
-    put_u8(@mutable writer, @mutable data[..], 0);
-    put_id(@mutable writer, @mutable data[..], 2);
-    put_u32(@mutable writer, @mutable data[..], 0);
-    put_u8(@mutable writer, @mutable data[..], 2);
-    put_u32(@mutable writer, @mutable data[..], 0);
-    put_u32(@mutable writer, @mutable data[..], 1);
-    put_id(@mutable writer, @mutable data[..], 9);
-    put_u16(@mutable writer, @mutable data[..], |proof_system|::CURRENT);
-    put_u32(@mutable writer, @mutable data[..], 2);
-    put_u8(@mutable writer, @mutable data[..], 2);
-    put_u8(@mutable writer, @mutable data[..], 0);
-    put_proposition_truth(@mutable writer, @mutable data[..]);
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_id(@mutable writer, @mutable data [..], 1);
+    put_u8(@mutable writer, @mutable data [..], 0);
+    put_id(@mutable writer, @mutable data [..], 2);
+    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u8(@mutable writer, @mutable data [..], 2);
+    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_id(@mutable writer, @mutable data [..], 9);
+    put_u16(@mutable writer, @mutable data [..], |proof_system|::CURRENT);
+    put_u32(@mutable writer, @mutable data [..], 2);
+    put_u8(@mutable writer, @mutable data [..], 2);
+    put_u8(@mutable writer, @mutable data [..], 0);
+    put_proposition_truth(@mutable writer, @mutable data [..]);
     // Conjunction introduction over the previous proof row.
-    put_u8(@mutable writer, @mutable data[..], 5);
-    put_u32(@mutable writer, @mutable data[..], 1);
-    put_u32(@mutable writer, @mutable data[..], 2);
-    put_u8(@mutable writer, @mutable data[..], 1);
-    put_u8(@mutable writer, @mutable data[..], 7);
-    put_u32(@mutable writer, @mutable data[..], 1);
-    put_u32(@mutable writer, @mutable data[..], 0);
+    put_u8(@mutable writer, @mutable data [..], 5);
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_u32(@mutable writer, @mutable data [..], 2);
+    put_u8(@mutable writer, @mutable data [..], 1);
+    put_u8(@mutable writer, @mutable data [..], 7);
+    put_u32(@mutable writer, @mutable data [..], 1);
+    put_u32(@mutable writer, @mutable data [..], 0);
     let premise: u64 = writer.offset;
-    put_u32(@mutable writer, @mutable data[..], 0);
-    put_u32(@mutable writer, @mutable data[..], 0);
+    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u32(@mutable writer, @mutable data [..], 0);
     let end: u64 = writer.offset;
     require_in_bounds(end, data.length);
-    let accepted: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data[..end], 0);
+    let accepted: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data [..end], 0);
     require_true(accepted.status == |codec|::CODEC_OK && accepted.count == 1 && accepted.next == end);
     match premise < data.length {
         true -> {
-            data[premise] = 1;
+            data [premise] = 1;
         },
         false -> {
             crash Trap;
         }
     };
-    let rejected: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data[..end], 0);
+    let rejected: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data [..end], 0);
     require_true(rejected.status == |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF && rejected.count == 0 && rejected.next == 0);
 }
 
@@ -1639,14 +1639,14 @@ public machine test_zero_ids_and_identity_bounds()
 
     // 1. Zero 64-bit machine_id in theorem_parameters
     mutable param_bytes: [u8; 32];
-    mutable param_writer: |wire|::WireWriter = |wire|::writer_new();
-    put_u32(@mutable param_writer, @mutable param_bytes[..], 1u32);
-    put_u64(@mutable param_writer, @mutable param_bytes[..], 0u64); // zero 64-bit ID
-    put_u32(@mutable param_writer, @mutable param_bytes[..], 0u32);
-    let param_end: u64 = param_writer.offset;
-    require_in_bounds(param_end, param_bytes.length);
-    let param_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(@param_bytes[0u64..param_end], 0u64);
-    require_true(param_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && param_result.count == 0u64 && param_result.next == 0u64);
+    mutable parameter_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable parameter_writer, @mutable param_bytes[..], 1u32);
+    put_u64(@mutable parameter_writer, @mutable param_bytes[..], 0u64); // zero 64-bit ID
+    put_u32(@mutable parameter_writer, @mutable param_bytes[..], 0u32);
+    let parameter_end: u64 = parameter_writer.offset;
+    require_in_bounds(parameter_end, param_bytes.length);
+    let parameter_result: |prelude|::SectionCountResult = |prelude|::decode_theorem_parameters(@param_bytes[0u64..parameter_end], 0u64);
+    require_true(parameter_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && parameter_result.count == 0u64 && parameter_result.next == 0u64);
 
     // 2. Zero 64-bit domain_id in scalar_qualifications
     mutable domain_bytes: [u8; 32];
@@ -2351,7 +2351,7 @@ machine put_planned_machine(
 }
 
 machine check_machine_owners(
-    last_decl: u32,
+    last_declaration: u32,
     second_machine: u32,
     first_summary: u32,
     second_summary: u32,
@@ -2362,14 +2362,14 @@ machine check_machine_owners(
     mutable buffer: [u8; 3072];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u8(@mutable writer, @mutable buffer[..], 0); // scope starts at offset 1
-    put_u32(@mutable writer, @mutable buffer[..], last_decl);
-    put_nominals(@mutable writer, @mutable buffer[..], last_decl);
+    put_u32(@mutable writer, @mutable buffer[..], last_declaration);
+    put_nominals(@mutable writer, @mutable buffer[..], last_declaration);
     put_u32(@mutable writer, @mutable buffer[..], 0); // headers
     put_u32(@mutable writer, @mutable buffer[..], 0); // callable associations
     put_bool(@mutable writer, @mutable buffer[..], false);
     put_bool(@mutable writer, @mutable buffer[..], false);
     put_u32(@mutable writer, @mutable buffer[..], 2);
-    put_planned_machine(@mutable writer, @mutable buffer[..], last_decl);
+    put_planned_machine(@mutable writer, @mutable buffer[..], last_declaration);
     put_planned_machine(@mutable writer, @mutable buffer[..], second_machine);
     put_u32(@mutable writer, @mutable buffer[..], 0); // dependencies
     put_u32(@mutable writer, @mutable buffer[..], 0); // declarations

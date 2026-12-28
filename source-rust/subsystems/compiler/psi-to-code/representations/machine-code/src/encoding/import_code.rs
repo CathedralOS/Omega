@@ -166,26 +166,29 @@ mod tests {
 
     #[test]
     fn import_program_join_merges_unique_and_is_atomic_on_conflict() {
-        let a = sample_import(b"CreateFileA", 1);
-        let b = sample_import(b"WriteFile", 2);
+        let first_import = sample_import(b"CreateFileA", 1);
+        let second_import = sample_import(b"WriteFile", 2);
         let b_conflict = sample_import(b"WriteFile", 9);
 
         let mut left = EncodedImportProgram::empty(NativeTarget::windows_x64());
-        left.imports.push(a.clone());
+        left.imports.push(first_import.clone());
 
         let mut right = EncodedImportProgram::empty(NativeTarget::windows_x64());
-        right.imports.push(a.clone());
-        right.imports.push(b.clone());
-        right.imports.push(b.clone());
+        right.imports.push(first_import.clone());
+        right.imports.push(second_import.clone());
+        right.imports.push(second_import.clone());
 
         assert!(left.join(&right).is_ok());
         assert_eq!(left.imports.len(), 2);
-        assert_eq!(left.body(&a.identity), Some(&a.body));
-        assert_eq!(left.body(&b.identity), Some(&b.body));
+        assert_eq!(left.body(&first_import.identity), Some(&first_import.body));
+        assert_eq!(
+            left.body(&second_import.identity),
+            Some(&second_import.body)
+        );
 
-        let c = sample_import(b"CloseHandle", 3);
+        let third_import = sample_import(b"CloseHandle", 3);
         let mut conflicting = EncodedImportProgram::empty(NativeTarget::windows_x64());
-        conflicting.imports.push(c.clone());
+        conflicting.imports.push(third_import.clone());
         conflicting.imports.push(b_conflict);
         assert!(left.join(&conflicting).is_err());
         // Must remain unchanged on error.
@@ -194,7 +197,7 @@ mod tests {
         // Conflicting duplicates within `other` itself must also fail atomically.
         let c_conflict = sample_import(b"CloseHandle", 7);
         let mut intra_conflicting = EncodedImportProgram::empty(NativeTarget::windows_x64());
-        intra_conflicting.imports.push(c);
+        intra_conflicting.imports.push(third_import);
         intra_conflicting.imports.push(c_conflict);
         assert!(left.join(&intra_conflicting).is_err());
         assert_eq!(left.imports.len(), 2);

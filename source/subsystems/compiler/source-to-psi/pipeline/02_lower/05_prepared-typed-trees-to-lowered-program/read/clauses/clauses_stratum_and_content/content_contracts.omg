@@ -271,9 +271,9 @@ machine resolve_content_field_step(
     let outcome: ContentPathStepOut = match lookup_carrier >= carriers.length {
         true -> content_path_step_stop(CC_OK),
         false -> {
-            let lc: PathCarrierRow = carriers[lookup_carrier];
-            let child_start: u64 = lc.child_start;
-            let child_count: u64 = lc.child_len;
+            let path_carrier_row: PathCarrierRow = carriers[lookup_carrier];
+            let child_start: u64 = path_carrier_row.child_start;
+            let child_count: u64 = path_carrier_row.child_len;
             match child_start > children.length || child_count > children.length - child_start {
                 true -> content_path_step_stop(CC_OK),
                 false -> {
@@ -282,15 +282,15 @@ machine resolve_content_field_step(
                     match found >= end || found >= children.length {
                         true -> content_path_step_stop(CC_OK),
                         false -> {
-                            let ch: PathChildRow = children[found];
-                            match !ch.is_record_value {
+                            let path_child_row: PathChildRow = children[found];
+                            match !path_child_row.is_record_value {
                                 true -> content_path_step_stop(CC_OK),
                                 false ->
                                     ContentPathStepOut {
                                         advance: true,
                                         status: CC_OK,
-                                        segment: PathSegmentOut { kind: SEG_FIELD, name_or_index: ch.name_id },
-                                        next_carrier: ch.child_carrier,
+                                        segment: PathSegmentOut { kind: SEG_FIELD, name_or_index: path_child_row.name_id },
+                                        next_carrier: path_child_row.child_carrier,
                                         next_has_selected_case: false,
                                         next_selected_case_carrier: 0u64
                                     }
@@ -327,14 +327,14 @@ machine resolve_content_one_step(
                             match found >= end || found >= children.length {
                                 true -> content_path_step_stop(CC_OK),
                                 false -> {
-                                    let ch: PathChildRow = children[found];
+                                    let path_child_row: PathChildRow = children[found];
                                     ContentPathStepOut {
                                         advance: true,
                                         status: CC_OK,
-                                        segment: PathSegmentOut { kind: SEG_CASE, name_or_index: ch.name_id },
+                                        segment: PathSegmentOut { kind: SEG_CASE, name_or_index: path_child_row.name_id },
                                         next_carrier: carrier,
                                         next_has_selected_case: true,
-                                        next_selected_case_carrier: ch.child_carrier
+                                        next_selected_case_carrier: path_child_row.child_carrier
                                     }
                                 }
                             }
@@ -533,11 +533,12 @@ machine resolve_algebra_leaf(
                 leaf_count: 0u64
             },
         false -> {
-            let param_pos: u64 = find_type_param_index(machine_type_params, raw_name_id, 0u64);
-            match param_pos < machine_type_params.length && param_pos < concrete_carrier_args.length && concrete_carrier_args[param_pos] != 0u64 {
-                true -> AlgebraParamResolveResult {
+            let parameter_position: u64 = find_type_param_index(machine_type_params, raw_name_id, 0u64);
+            match parameter_position < machine_type_params.length && parameter_position < concrete_carrier_args.length && concrete_carrier_args[parameter_position] != 0u64 {
+                true ->
+                    AlgebraParamResolveResult {
                         resolved: true,
-                        head_id: concrete_carrier_args[param_pos],
+                        head_id: concrete_carrier_args[parameter_position],
                         substituted_count: 1u64,
                         leaf_count: 1u64
                     },

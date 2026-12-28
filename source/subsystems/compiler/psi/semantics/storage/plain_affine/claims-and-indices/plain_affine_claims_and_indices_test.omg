@@ -1,6 +1,6 @@
-use claims_state_and_bindings.omg as csb;
-use index_relations_and_transfers.omg as irt;
-use claims_plan_tables.omg as cpt;
+use claims_state_and_bindings.omg;
+use index_relations_and_transfers.omg;
+use claims_plan_tables.omg;
 use claims_and_indices.omg as entry;
 
 public trait PlainAffineClaimsAndIndicesTests {
@@ -29,73 +29,93 @@ public machine test_claims_bindings_and_transport_state()
     expected[0u64] = 10u64;
     expected[1u64] = 20u64;
 
-    mutable sup_ok: [|csb|::BindingRow; 2];
-    sup_ok[0u64] = |csb|::BindingRow { claim: 1u64, path_tag: 20u64 };
-    sup_ok[1u64] = |csb|::BindingRow { claim: 2u64, path_tag: 10u64 };
-    assert_true(|csb|::validate_binding_paths_sorted(@expected[..], @sup_ok[..], true));
+    mutable sup_ok: [|claims_state_and_bindings|::BindingRow; 2];
+    sup_ok[0u64] = |claims_state_and_bindings|::BindingRow { claim: 1u64, path_tag: 20u64 };
+    sup_ok[1u64] = |claims_state_and_bindings|::BindingRow { claim: 2u64, path_tag: 10u64 };
+    assert_true(|claims_state_and_bindings|::validate_binding_paths_sorted(@expected[..], @sup_ok[..], true));
 
     // Non-ascending claim IDs are rejected.
-    mutable sup_unsorted: [|csb|::BindingRow; 2];
-    sup_unsorted[0u64] = |csb|::BindingRow { claim: 2u64, path_tag: 10u64 };
-    sup_unsorted[1u64] = |csb|::BindingRow { claim: 1u64, path_tag: 20u64 };
-    assert_true(!|csb|::validate_binding_paths_sorted(@expected[..], @sup_unsorted[..], true));
+    mutable sup_unsorted: [|claims_state_and_bindings|::BindingRow; 2];
+    sup_unsorted[0u64] = |claims_state_and_bindings|::BindingRow { claim: 2u64, path_tag: 10u64 };
+    sup_unsorted[1u64] = |claims_state_and_bindings|::BindingRow { claim: 1u64, path_tag: 20u64 };
+    assert_true(!|claims_state_and_bindings|::validate_binding_paths_sorted(@expected[..], @sup_unsorted[..], true));
 
     // Partial subset allowed when complete == false, rejected when complete == true.
-    mutable sup_part: [|csb|::BindingRow; 1];
-    sup_part[0u64] = |csb|::BindingRow { claim: 1u64, path_tag: 10u64 };
-    assert_true(|csb|::validate_binding_paths_sorted(@expected[..], @sup_part[..], false));
-    assert_true(!|csb|::validate_binding_paths_sorted(@expected[..], @sup_part[..], true));
+    mutable sup_part: [|claims_state_and_bindings|::BindingRow; 1];
+    sup_part[0u64] = |claims_state_and_bindings|::BindingRow { claim: 1u64, path_tag: 10u64 };
+    assert_true(|claims_state_and_bindings|::validate_binding_paths_sorted(@expected[..], @sup_part[..], false));
+    assert_true(!|claims_state_and_bindings|::validate_binding_paths_sorted(@expected[..], @sup_part[..], true));
 
-    let p_field1: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
-    let p_field1_sub: |csb|::InlinePath = |csb|::InlinePath { len: 2u64, seg0: 1u64, seg1: 9u64 };
-    let p_field2: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 2u64, seg1: 0u64 };
-    let p_whole: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let p_field1: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_field1_sub: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 2u64, seg0: 1u64, seg1: 9u64 };
+    let p_field2: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 1u64, seg0: 2u64, seg1: 0u64 };
+    let p_whole: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
 
-    mutable live_claims: [|csb|::LiveClaimRow; 1];
-    live_claims[0u64] = |csb|::LiveClaimRow { live: true, identity: 1u64, place: 5u64, path: p_field1 };
+    mutable live_claims: [|claims_state_and_bindings|::LiveClaimRow; 1];
+    live_claims[0u64] = |claims_state_and_bindings|::LiveClaimRow { live: true, identity: 1u64, place: 5u64, path: p_field1 };
 
-    mutable no_win: [|csb|::VacancyWindowRow; 1];
-    no_win[0u64] = |csb|::VacancyWindowRow { place: 99u64, path: p_whole };
+    mutable no_win: [|claims_state_and_bindings|::VacancyWindowRow; 1];
+    no_win[0u64] = |claims_state_and_bindings|::VacancyWindowRow { place: 99u64, path: p_whole };
 
     // Putting a non-overlapping sibling claim succeeds; overlapping path fails (code 3).
-    let put_ok: |csb|::ClaimOpOutcome = |csb|::check_put_claim(@live_claims[..], @no_win[..], 2u64, 5u64, p_field2);
+    let put_ok: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_put_claim(@live_claims[..], @no_win[..], 2u64, 5u64, p_field2);
     assert_true(put_ok.ok);
-    let put_ov: |csb|::ClaimOpOutcome = |csb|::check_put_claim(@live_claims[..], @no_win[..], 2u64, 5u64, p_field1_sub);
+    let put_ov: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_put_claim(
+        @live_claims[..],
+        @no_win[..],
+        2u64,
+        5u64,
+        p_field1_sub
+    );
     assert_true((!put_ov.ok) && put_ov.code == 3u64);
 
     // Taking a sub-path of an intrinsic claim splits it and is refused (code 4); taking whole place takes 1 claim.
-    let take_split: |csb|::ClaimOpOutcome = |csb|::check_take_claims(@live_claims[..], @no_win[..], true, true, 5u64, p_field1_sub);
+    let take_split: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_take_claims(
+        @live_claims[..],
+        @no_win[..],
+        true,
+        true,
+        5u64,
+        p_field1_sub
+    );
     assert_true((!take_split.ok) && take_split.code == 4u64);
-    let take_ok: |csb|::ClaimOpOutcome = |csb|::check_take_claims(@live_claims[..], @no_win[..], true, true, 5u64, p_whole);
+    let take_ok: |claims_state_and_bindings|::ClaimOpOutcome = |claims_state_and_bindings|::check_take_claims(
+        @live_claims[..],
+        @no_win[..],
+        true,
+        true,
+        5u64,
+        p_whole
+    );
     assert_true(take_ok.ok && take_ok.taken_count == 1u64);
 }
 
 data TestBoundsTable [copy] {
-    counts: |irt|::BoundsCounts;
-    eqs: [|irt|::AtomPair; 16];
-    weak: [|irt|::AtomPair; 16];
-    strict: [|irt|::AtomPair; 16];
-    ne: [|irt|::AtomPair; 16];
+    counts: |index_relations_and_transfers|::BoundsCounts;
+    eqs: [|index_relations_and_transfers|::AtomPair; 16];
+    weak: [|index_relations_and_transfers|::AtomPair; 16];
+    strict: [|index_relations_and_transfers|::AtomPair; 16];
+    ne: [|index_relations_and_transfers|::AtomPair; 16];
 }
 
 data TestClaimsPlanSiteTables [copy] {
-    frontier_state: |cpt|::PlanTableSliceState;
-    frontiers: [|cpt|::FrontierRow; 32];
+    frontier_state: |claims_plan_tables|::PlanTableSliceState;
+    frontiers: [|claims_plan_tables|::FrontierRow; 32];
     frontier_slots: [u64; 64];
-    unreachable_state: |cpt|::PlanTableSliceState;
-    unreachable: [|cpt|::InvocationSiteKey; 32];
+    unreachable_state: |claims_plan_tables|::PlanTableSliceState;
+    unreachable: [|claims_plan_tables|::InvocationSiteKey; 32];
     unreachable_slots: [u64; 64];
 }
 
 data TestAssignedClaimRoster [copy] {
-    state: |cpt|::AssignedClaimRosterSliceState;
+    state: |claims_plan_tables|::AssignedClaimRosterSliceState;
     dense_words: [u64; 8];
     sparse_slots: [u64; 64];
 }
 
 data TestClaimsPlanSiteRows [copy] {
-    state: |cpt|::PlanTableSliceState;
-    rows: [|cpt|::SiteRowsSummary; 32];
+    state: |claims_plan_tables|::PlanTableSliceState;
+    rows: [|claims_plan_tables|::SiteRowsSummary; 32];
     slots: [u64; 64];
 }
 
@@ -106,32 +126,38 @@ machine test_empty_bounds(
 
 machine test_add_equal(
     right: @mutable TestBoundsTable,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 )
     crashes? Trap
 {
-    assert_true(|irt|::add_equal_into(@mutable right.eqs[..], @mutable right.counts, first_value, second_value));
+    assert_true(|index_relations_and_transfers|::add_equal_into(@mutable right.eqs[..], @mutable right.counts, first_value, second_value));
 }
 
 machine test_add_weak(
     right: @mutable TestBoundsTable,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 )
     crashes? Trap
 {
-    assert_true(|irt|::add_weak_into(@mutable right.eqs[..], @mutable right.weak[..], @mutable right.counts, first_value, second_value));
+    assert_true(|index_relations_and_transfers|::add_weak_into(
+        @mutable right.eqs[..],
+        @mutable right.weak[..],
+        @mutable right.counts,
+        first_value,
+        second_value
+    ));
 }
 
 machine test_add_strict(
     right: @mutable TestBoundsTable,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 )
     crashes? Trap
 {
-    assert_true(|irt|::add_strict_into(
+    assert_true(|index_relations_and_transfers|::add_strict_into(
         @mutable right.eqs[..],
         @mutable right.weak[..],
         @mutable right.strict[..],
@@ -147,17 +173,17 @@ machine test_close_bounds(
 )
     crashes? Trap
 {
-    mutable unique_atoms: [|irt|::Atom; 64] = zero_value::<[|irt|::Atom; 64]>();
-    mutable weak_pairs: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
-    mutable strict_pairs: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
+    mutable unique_atoms: [|index_relations_and_transfers|::Atom; 64] = zero_value::<[|index_relations_and_transfers|::Atom; 64]>();
+    mutable weak_pairs: [|index_relations_and_transfers|::TermPair; 16] = zero_value::<[|index_relations_and_transfers|::TermPair; 16]>();
+    mutable strict_pairs: [|index_relations_and_transfers|::TermPair; 16] = zero_value::<[|index_relations_and_transfers|::TermPair; 16]>();
     mutable weak_out_offsets: [u64; 65] = zero_value::<[u64; 65]>();
     mutable weak_in_offsets: [u64; 65] = zero_value::<[u64; 65]>();
     mutable weak_in_sources: [u32; 16] = zero_value::<[u32; 16]>();
     mutable weak_in_cursor: [u64; 64] = zero_value::<[u64; 64]>();
     mutable strict_out_offsets: [u64; 65] = zero_value::<[u64; 65]>();
-    mutable pending_weak: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
-    mutable pending_strict: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
-    assert_true(|irt|::close_bounds_into(
+    mutable pending_weak: [|index_relations_and_transfers|::TermPair; 16] = zero_value::<[|index_relations_and_transfers|::TermPair; 16]>();
+    mutable pending_strict: [|index_relations_and_transfers|::TermPair; 16] = zero_value::<[|index_relations_and_transfers|::TermPair; 16]>();
+    assert_true(|index_relations_and_transfers|::close_bounds_into(
         @mutable right.eqs[..],
         @mutable right.weak[..],
         @mutable right.strict[..],
@@ -179,26 +205,26 @@ machine test_close_bounds(
 
 machine test_compare_atoms(
     right: @TestBoundsTable,
-    first_value: |irt|::Atom,
-    second_value: |irt|::Atom
+    first_value: |index_relations_and_transfers|::Atom,
+    second_value: |index_relations_and_transfers|::Atom
 ) -> u64 {
-    |irt|::compare_atoms_slice(@right.eqs[..], @right.ne[..], right.counts, first_value, second_value)
+    |index_relations_and_transfers|::compare_atoms_slice(@right.eqs[..], @right.ne[..], right.counts, first_value, second_value)
 }
 
 machine test_plan_reset(
     plan: @mutable TestClaimsPlanSiteTables
 ) {
-    plan.frontier_state = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
-    plan.unreachable_state = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    plan.frontier_state = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    plan.unreachable_state = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
 }
 
 machine test_plan_record_frontier(
     plan: @mutable TestClaimsPlanSiteTables,
-    site: |cpt|::InvocationSiteKey,
+    site: |claims_plan_tables|::InvocationSiteKey,
     claim_count: u64,
     first_claim_id: u64
 ) -> bool8 {
-    |cpt|::plan_record_frontier_slice(
+    |claims_plan_tables|::plan_record_frontier_slice(
         @mutable plan.frontier_state,
         @mutable plan.frontiers[..],
         @mutable plan.frontier_slots[..],
@@ -210,93 +236,101 @@ machine test_plan_record_frontier(
 
 machine test_plan_call_frontier(
     plan: @TestClaimsPlanSiteTables,
-    site: |cpt|::InvocationSiteKey
-) -> |cpt|::FrontierHit {
-    |cpt|::plan_call_frontier_slice(plan.frontier_state, @plan.frontiers[..], @plan.frontier_slots[..], site)
+    site: |claims_plan_tables|::InvocationSiteKey
+) -> |claims_plan_tables|::FrontierHit {
+    |claims_plan_tables|::plan_call_frontier_slice(plan.frontier_state, @plan.frontiers[..], @plan.frontier_slots[..], site)
 }
 
 machine test_plan_call_is_unreachable(
     plan: @TestClaimsPlanSiteTables,
-    site: |cpt|::InvocationSiteKey
+    site: |claims_plan_tables|::InvocationSiteKey
 ) -> bool8 {
-    |cpt|::plan_call_is_unreachable_slice(plan.unreachable_state, @plan.unreachable[..], @plan.unreachable_slots[..], site)
+    |claims_plan_tables|::plan_call_is_unreachable_slice(plan.unreachable_state, @plan.unreachable[..], @plan.unreachable_slots[..], site)
 }
 
 machine test_plan_mark_unreachable(
     plan: @mutable TestClaimsPlanSiteTables,
-    site: |cpt|::InvocationSiteKey
+    site: |claims_plan_tables|::InvocationSiteKey
 ) -> bool8 {
-    |cpt|::plan_mark_unreachable_slice(@mutable plan.unreachable_state, @mutable plan.unreachable[..], @mutable plan.unreachable_slots[..], site)
+    |claims_plan_tables|::plan_mark_unreachable_slice(@mutable plan.unreachable_state, @mutable plan.unreachable[..], @mutable plan.unreachable_slots[..], site)
 }
 
 machine test_site_rows_reset(
     table: @mutable TestClaimsPlanSiteRows
 ) {
-    table.state = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    table.state = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
 }
 
 machine test_site_rows_record(
     table: @mutable TestClaimsPlanSiteRows,
-    site: |cpt|::InvocationSiteKey,
+    site: |claims_plan_tables|::InvocationSiteKey,
     row_count: u64,
     first_claim_id: u64,
-    first_arg_index: u32
+    first_argument_index: u32
 ) -> bool8 {
-    |cpt|::site_rows_record_slice(@mutable table.state, @mutable table.rows[..], @mutable table.slots[..], site, row_count, first_claim_id, first_arg_index)
+    |claims_plan_tables|::site_rows_record_slice(
+        @mutable table.state,
+        @mutable table.rows[..],
+        @mutable table.slots[..],
+        site,
+        row_count,
+        first_claim_id,
+        first_argument_index
+    )
 }
 
 machine test_site_rows_at(
     table: @TestClaimsPlanSiteRows,
-    site: |cpt|::InvocationSiteKey
-) -> |cpt|::SiteRowsHit {
-    |cpt|::site_rows_at_slice(table.state, @table.rows[..], @table.slots[..], site)
+    site: |claims_plan_tables|::InvocationSiteKey
+) -> |claims_plan_tables|::SiteRowsHit {
+    |claims_plan_tables|::site_rows_at_slice(table.state, @table.rows[..], @table.slots[..], site)
 }
 
 public machine test_index_bounds_closure_and_comparison()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
 {
-    let first_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
-    let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
-    let third_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
-    let lit5: |irt|::Atom = |irt|::Atom { is_literal: true, val: 5u64 };
-    let lit7: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
+    let atom: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 1u64 };
+    let atom_2: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 2u64 };
+    let atom_3: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 3u64 };
+    let atom_4: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: true, val: 5u64 };
+    let atom_5: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: true, val: 7u64 };
 
     // Empty bounds fast path: distinct variables are Unknown (2), distinct literals are NotEqual (1).
     mutable right: TestBoundsTable = test_empty_bounds();
     test_close_bounds(@mutable right);
-    assert_true(test_compare_atoms(@right, first_value, second_value) == 2u64);
-    assert_true(test_compare_atoms(@right, lit5, lit7) == 1u64);
+    assert_true(test_compare_atoms(@right, atom, atom_2) == 2u64);
+    assert_true(test_compare_atoms(@right, atom_4, atom_5) == 1u64);
 
     // Antisymmetry (x <= y && y <= x => x == y) + literal collapse (y == 5 => x == 5).
-    test_add_weak(@mutable right, first_value, second_value);
-    test_add_weak(@mutable right, second_value, first_value);
-    test_add_equal(@mutable right, second_value, lit5);
-    assert_true(test_compare_atoms(@right, first_value, second_value) == 0u64);
-    assert_true(test_compare_atoms(@right, first_value, lit5) == 0u64);
-    assert_true(test_compare_atoms(@right, first_value, lit7) == 1u64);
+    test_add_weak(@mutable right, atom, atom_2);
+    test_add_weak(@mutable right, atom_2, atom);
+    test_add_equal(@mutable right, atom_2, atom_4);
+    assert_true(test_compare_atoms(@right, atom, atom_2) == 0u64);
+    assert_true(test_compare_atoms(@right, atom, atom_4) == 0u64);
+    assert_true(test_compare_atoms(@right, atom, atom_5) == 1u64);
 
     // Strict transitivity: x < y && y <= z => x != z after close_bounds_into.
     mutable slice: TestBoundsTable = test_empty_bounds();
-    test_add_strict(@mutable slice, first_value, second_value);
-    test_add_weak(@mutable slice, second_value, third_value);
+    test_add_strict(@mutable slice, atom, atom_2);
+    test_add_weak(@mutable slice, atom_2, atom_3);
     test_close_bounds(@mutable slice);
-    assert_true(test_compare_atoms(@slice, first_value, third_value) == 1u64);
+    assert_true(test_compare_atoms(@slice, atom, atom_3) == 1u64);
 }
 
 public machine test_transferred_input_second_move_detection()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
 {
-    let p_whole: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
-    let p_f1: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_whole: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let p_f1: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
 
-    mutable doms: [|irt|::DomEdge; 1];
-    doms[0u64] = |irt|::DomEdge { dominator: 1u64, dominated: 2u64 };
+    mutable doms: [|index_relations_and_transfers|::DomEdge; 1];
+    doms[0u64] = |index_relations_and_transfers|::DomEdge { dominator: 1u64, dominated: 2u64 };
 
     // Single move fast-path skips detection.
-    mutable one_move: [|irt|::MoveSiteRow; 1];
-    one_move[0u64] = |irt|::MoveSiteRow {
+    mutable one_move: [|index_relations_and_transfers|::MoveSiteRow; 1];
+    one_move[0u64] = |index_relations_and_transfers|::MoveSiteRow {
         op_id: 10u64,
         block_id: 1u64,
         op_pos: 0u64,
@@ -304,12 +338,15 @@ public machine test_transferred_input_second_move_detection()
         path: p_whole,
         stays_moved_after: true
     };
-    let second_value: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@one_move[..], @doms[..]);
-    assert_true(!second_value.found);
+    let find_second_explicit_move_result: |index_relations_and_transfers|::SecondMoveResult = |index_relations_and_transfers|::find_second_explicit_move(
+        @one_move[..],
+        @doms[..]
+    );
+    assert_true(!find_second_explicit_move_result.found);
 
     // Dominating first move on whole place followed by second move on sub-field detects op 20.
-    mutable two_moves: [|irt|::MoveSiteRow; 2];
-    two_moves[0u64] = |irt|::MoveSiteRow {
+    mutable two_moves: [|index_relations_and_transfers|::MoveSiteRow; 2];
+    two_moves[0u64] = |index_relations_and_transfers|::MoveSiteRow {
         op_id: 10u64,
         block_id: 1u64,
         op_pos: 0u64,
@@ -317,7 +354,7 @@ public machine test_transferred_input_second_move_detection()
         path: p_whole,
         stays_moved_after: true
     };
-    two_moves[1u64] = |irt|::MoveSiteRow {
+    two_moves[1u64] = |index_relations_and_transfers|::MoveSiteRow {
         op_id: 20u64,
         block_id: 2u64,
         op_pos: 0u64,
@@ -325,11 +362,14 @@ public machine test_transferred_input_second_move_detection()
         path: p_f1,
         stays_moved_after: true
     };
-    let r2: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@two_moves[..], @doms[..]);
-    assert_true(r2.found && r2.failing_op == 20u64 && r2.place == 1u64);
+    let second_move_result: |index_relations_and_transfers|::SecondMoveResult = |index_relations_and_transfers|::find_second_explicit_move(
+        @two_moves[..],
+        @doms[..]
+    );
+    assert_true(second_move_result.found && second_move_result.failing_op == 20u64 && second_move_result.place == 1u64);
 
     // If first move does NOT stay moved (re-initialized/borrowed), no false positive.
-    two_moves[0u64] = |irt|::MoveSiteRow {
+    two_moves[0u64] = |index_relations_and_transfers|::MoveSiteRow {
         op_id: 10u64,
         block_id: 1u64,
         op_pos: 0u64,
@@ -337,8 +377,11 @@ public machine test_transferred_input_second_move_detection()
         path: p_whole,
         stays_moved_after: false
     };
-    let r3: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@two_moves[..], @doms[..]);
-    assert_true(!r3.found);
+    let second_move_result_2: |index_relations_and_transfers|::SecondMoveResult = |index_relations_and_transfers|::find_second_explicit_move(
+        @two_moves[..],
+        @doms[..]
+    );
+    assert_true(!second_move_result_2.found);
 }
 
 public machine test_claims_plan_sorted_tables_and_assigned_roster()
@@ -348,28 +391,28 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
     mutable plan: TestClaimsPlanSiteTables;
     test_plan_reset(@mutable plan);
 
-    let s_op10: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-        kind: |cpt|::SITE_OPERATION,
+    let s_op10: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+        kind: |claims_plan_tables|::SITE_OPERATION,
         primary: 10u64,
         action_ordinal: 0u32
     };
-    let s_op2: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-        kind: |cpt|::SITE_OPERATION,
+    let s_op2: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+        kind: |claims_plan_tables|::SITE_OPERATION,
         primary: 2u64,
         action_ordinal: 0u32
     };
-    let s_clean1: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-        kind: |cpt|::SITE_CLEANUP,
+    let s_clean1: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+        kind: |claims_plan_tables|::SITE_CLEANUP,
         primary: 4u64,
         action_ordinal: 1u32
     };
-    let s_clean0: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-        kind: |cpt|::SITE_CLEANUP,
+    let s_clean0: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+        kind: |claims_plan_tables|::SITE_CLEANUP,
         primary: 4u64,
         action_ordinal: 0u32
     };
-    let s_missing: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-        kind: |cpt|::SITE_EXTERNAL_COMPLETION,
+    let s_missing: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+        kind: |claims_plan_tables|::SITE_EXTERNAL_COMPLETION,
         primary: 99u64,
         action_ordinal: 0u32
     };
@@ -389,9 +432,9 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
     assert_true(test_plan_record_frontier(@mutable plan, s_op10, 6u64, 15u64));
     assert_true(plan.frontier_state.len == 4u64);
 
-    let h_op10: |cpt|::FrontierHit = test_plan_call_frontier(@plan, s_op10);
+    let h_op10: |claims_plan_tables|::FrontierHit = test_plan_call_frontier(@plan, s_op10);
     assert_true(h_op10.found && h_op10.claim_count == 6u64 && h_op10.first_claim_id == 15u64);
-    let h_clean0: |cpt|::FrontierHit = test_plan_call_frontier(@plan, s_clean0);
+    let h_clean0: |claims_plan_tables|::FrontierHit = test_plan_call_frontier(@plan, s_clean0);
     assert_true(h_clean0.found && h_clean0.claim_count == 4u64 && h_clean0.first_claim_id == 13u64);
     // Negative twin: unrecorded site misses.
     assert_true(!test_plan_call_frontier(@plan, s_missing).found);
@@ -407,47 +450,113 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
 
     // Assigned claim ID roster: O(1) dense bitset + sparse open table, next_id high-water, duplicate/overflow refusal.
     mutable roster: TestAssignedClaimRoster;
-    |cpt|::roster_reset_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..]);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 9u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 3u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 5u64) == |cpt|::ROSTER_OK);
-    assert_true(roster.state.len == 3u64 && roster.state.next_id == 10u64);
-    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 3u64));
-    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 5u64));
-    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 9u64));
-    assert_true(!|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 4u64));
-
-    // Dense word boundary (64, 65, 512) and sparse open-table overflow (513, 100_000).
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 64u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 65u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 512u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 513u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 100000u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 64u64) && |cpt|::roster_contains_slice(
-        @roster.dense_words[..],
-        @roster.sparse_slots[..],
-        65u64
-    ));
-    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 512u64) && |cpt|::roster_contains_slice(
-        @roster.dense_words[..],
-        @roster.sparse_slots[..],
-        513u64
-    ));
-    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 100000u64));
-    assert_true(!|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 100001u64));
-    assert_true(roster.state.len == 8u64 && roster.state.next_id == 100001u64);
-
-    // Negative twins: dense/sparse duplicate ID, zero ID, and u64::MAX overflow all fail closed.
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 5u64) == |cpt|::ROSTER_ERR_DUPLICATE);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 100000u64) == |cpt|::ROSTER_ERR_DUPLICATE);
-    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 0u64) == |cpt|::ROSTER_ERR_ZERO);
-    assert_true(|cpt|::roster_check_and_insert_slice(
+    |claims_plan_tables|::roster_reset_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..]);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
         @mutable roster.state,
         @mutable roster.dense_words[..],
         @mutable roster.sparse_slots[..],
         48u64,
-        |cpt|::U64_MAX_VAL
-    ) == |cpt|::ROSTER_ERR_OVERFLOW);
+        9u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        3u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        5u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(roster.state.len == 3u64 && roster.state.next_id == 10u64);
+    assert_true(|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 3u64));
+    assert_true(|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 5u64));
+    assert_true(|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 9u64));
+    assert_true(!|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 4u64));
+
+    // Dense word boundary (64, 65, 512) and sparse open-table overflow (513, 100_000).
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        64u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        65u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        512u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        513u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        100000u64
+    ) == |claims_plan_tables|::ROSTER_OK);
+    assert_true(|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 64u64) && |claims_plan_tables|::roster_contains_slice(
+        @roster.dense_words[..],
+        @roster.sparse_slots[..],
+        65u64
+    ));
+    assert_true(|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 512u64) && |claims_plan_tables|::roster_contains_slice(
+        @roster.dense_words[..],
+        @roster.sparse_slots[..],
+        513u64
+    ));
+    assert_true(|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 100000u64));
+    assert_true(!|claims_plan_tables|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 100001u64));
+    assert_true(roster.state.len == 8u64 && roster.state.next_id == 100001u64);
+
+    // Negative twins: dense/sparse duplicate ID, zero ID, and u64::MAX overflow all fail closed.
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        5u64
+    ) == |claims_plan_tables|::ROSTER_ERR_DUPLICATE);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        100000u64
+    ) == |claims_plan_tables|::ROSTER_ERR_DUPLICATE);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        0u64
+    ) == |claims_plan_tables|::ROSTER_ERR_ZERO);
+    assert_true(|claims_plan_tables|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        |claims_plan_tables|::U64_MAX_VAL
+    ) == |claims_plan_tables|::ROSTER_ERR_OVERFLOW);
     assert_true(roster.state.len == 8u64 && roster.state.next_id == 100001u64);
 
     // Call transfers & completion receipts flat sorted site tables:
@@ -460,10 +569,10 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
     assert_true(transfers.state.len == 3u64);
     assert_true(test_site_rows_record(@mutable transfers, s_op2, 4u64, 40u64, 3u32));
     assert_true(transfers.state.len == 3u64);
-    let th2: |cpt|::SiteRowsHit = test_site_rows_at(@transfers, s_op2);
-    assert_true(th2.found && th2.row_count == 4u64 && th2.first_claim_id == 40u64 && th2.first_arg_index == 3u32);
-    let th10: |cpt|::SiteRowsHit = test_site_rows_at(@transfers, s_op10);
-    assert_true(th10.found && th10.row_count == 3u64 && th10.first_claim_id == 30u64 && th10.first_arg_index == 2u32);
+    let site_rows_hit: |claims_plan_tables|::SiteRowsHit = test_site_rows_at(@transfers, s_op2);
+    assert_true(site_rows_hit.found && site_rows_hit.row_count == 4u64 && site_rows_hit.first_claim_id == 40u64 && site_rows_hit.first_arg_index == 3u32);
+    let site_rows_hit_2: |claims_plan_tables|::SiteRowsHit = test_site_rows_at(@transfers, s_op10);
+    assert_true(site_rows_hit_2.found && site_rows_hit_2.row_count == 3u64 && site_rows_hit_2.first_claim_id == 30u64 && site_rows_hit_2.first_arg_index == 2u32);
     // Negative twin: absent site misses cleanly.
     assert_true(!test_site_rows_at(@transfers, s_missing).found);
 }
@@ -474,43 +583,43 @@ public machine test_fast_binding_validation_and_sorted_vacancy_windows()
 {
     // Single-binding fast path and sorted binary-search binding validation.
     let expected_sorted: [u64; 3] = [10u64, 20u64, 30u64];
-    let single_ok: [|csb|::BindingRow; 1] = [|csb|::BindingRow { claim: 5u64, path_tag: 20u64 }];
-    let single_miss: [|csb|::BindingRow; 1] = [|csb|::BindingRow { claim: 5u64, path_tag: 25u64 }];
-    assert_true(|csb|::validate_binding_paths_sorted(@expected_sorted[..], @single_ok[..], false));
-    assert_true(!|csb|::validate_binding_paths_sorted(@expected_sorted[..], @single_ok[..], true));
-    assert_true(!|csb|::validate_binding_paths_sorted(@expected_sorted[..], @single_miss[..], false));
+    let single_ok: [|claims_state_and_bindings|::BindingRow; 1] = [|claims_state_and_bindings|::BindingRow { claim: 5u64, path_tag: 20u64 }];
+    let single_miss: [|claims_state_and_bindings|::BindingRow; 1] = [|claims_state_and_bindings|::BindingRow { claim: 5u64, path_tag: 25u64 }];
+    assert_true(|claims_state_and_bindings|::validate_binding_paths_sorted(@expected_sorted[..], @single_ok[..], false));
+    assert_true(!|claims_state_and_bindings|::validate_binding_paths_sorted(@expected_sorted[..], @single_ok[..], true));
+    assert_true(!|claims_state_and_bindings|::validate_binding_paths_sorted(@expected_sorted[..], @single_miss[..], false));
 
-    let supplied_full: [|csb|::BindingRow; 3] = [
-        |csb|::BindingRow { claim: 1u64, path_tag: 10u64 },
-        |csb|::BindingRow { claim: 2u64, path_tag: 20u64 },
-        |csb|::BindingRow { claim: 3u64, path_tag: 30u64 }
+    let supplied_full: [|claims_state_and_bindings|::BindingRow; 3] = [
+        |claims_state_and_bindings|::BindingRow { claim: 1u64, path_tag: 10u64 },
+        |claims_state_and_bindings|::BindingRow { claim: 2u64, path_tag: 20u64 },
+        |claims_state_and_bindings|::BindingRow { claim: 3u64, path_tag: 30u64 }
     ];
-    let supplied_dup: [|csb|::BindingRow; 2] = [
-        |csb|::BindingRow { claim: 1u64, path_tag: 20u64 },
-        |csb|::BindingRow { claim: 2u64, path_tag: 20u64 }
+    let supplied_dup: [|claims_state_and_bindings|::BindingRow; 2] = [
+        |claims_state_and_bindings|::BindingRow { claim: 1u64, path_tag: 20u64 },
+        |claims_state_and_bindings|::BindingRow { claim: 2u64, path_tag: 20u64 }
     ];
-    assert_true(|csb|::validate_binding_paths_sorted(@expected_sorted[..], @supplied_full[..], true));
-    assert_true(!|csb|::validate_binding_paths_sorted(@expected_sorted[..], @supplied_dup[..], false));
+    assert_true(|claims_state_and_bindings|::validate_binding_paths_sorted(@expected_sorted[..], @supplied_full[..], true));
+    assert_true(!|claims_state_and_bindings|::validate_binding_paths_sorted(@expected_sorted[..], @supplied_dup[..], false));
 
     // Sorted vacancy window insertion: ascending tail fast path + out-of-order binary-search insert.
-    let zero_path: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
-    let zero_window: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow { place: 0u64, path: zero_path };
-    mutable windows: [|csb|::VacancyWindowRow; 4] = [zero_window, zero_window, zero_window, zero_window];
-    let w1: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow {
+    let zero_path: |claims_state_and_bindings|::InlinePath = |claims_state_and_bindings|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let zero_window: |claims_state_and_bindings|::VacancyWindowRow = |claims_state_and_bindings|::VacancyWindowRow { place: 0u64, path: zero_path };
+    mutable windows: [|claims_state_and_bindings|::VacancyWindowRow; 4] = [zero_window, zero_window, zero_window, zero_window];
+    let vacancy_window_row: |claims_state_and_bindings|::VacancyWindowRow = |claims_state_and_bindings|::VacancyWindowRow {
         place: 20u64,
-        path: |csb|::InlinePath { len: 1u64, seg0: 2u64, seg1: 0u64 }
+        path: |claims_state_and_bindings|::InlinePath { len: 1u64, seg0: 2u64, seg1: 0u64 }
     };
-    let w2: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow {
+    let vacancy_window_row_2: |claims_state_and_bindings|::VacancyWindowRow = |claims_state_and_bindings|::VacancyWindowRow {
         place: 30u64,
-        path: |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 }
+        path: |claims_state_and_bindings|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 }
     };
-    let w3: |csb|::VacancyWindowRow = |csb|::VacancyWindowRow {
+    let vacancy_window_row_3: |claims_state_and_bindings|::VacancyWindowRow = |claims_state_and_bindings|::VacancyWindowRow {
         place: 20u64,
-        path: |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 }
+        path: |claims_state_and_bindings|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 }
     };
-    let count1: u64 = |csb|::insert_vacancy_window_sorted(@mutable windows[..], 0u64, w1);
-    let count2: u64 = |csb|::insert_vacancy_window_sorted(@mutable windows[..], count1, w2);
-    let count3: u64 = |csb|::insert_vacancy_window_sorted(@mutable windows[..], count2, w3);
+    let count1: u64 = |claims_state_and_bindings|::insert_vacancy_window_sorted(@mutable windows[..], 0u64, vacancy_window_row);
+    let count2: u64 = |claims_state_and_bindings|::insert_vacancy_window_sorted(@mutable windows[..], count1, vacancy_window_row_2);
+    let count3: u64 = |claims_state_and_bindings|::insert_vacancy_window_sorted(@mutable windows[..], count2, vacancy_window_row_3);
     assert_true(count3 == 3u64);
     assert_true(windows[0u64].place == 20u64 && windows[0u64].path.seg0 == 1u64);
     assert_true(windows[1u64].place == 20u64 && windows[1u64].path.seg0 == 2u64);
@@ -521,15 +630,15 @@ public machine test_csr_block_edge_facts_bucketing()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
 {
-    let raw_facts: [|irt|::RawBlockEdgeFact; 4] = [
-        |irt|::RawBlockEdgeFact { block_slot: 2u32, fact_id: 10u32, truth: true },
-        |irt|::RawBlockEdgeFact { block_slot: 0u32, fact_id: 11u32, truth: false },
-        |irt|::RawBlockEdgeFact { block_slot: 2u32, fact_id: 12u32, truth: false },
-        |irt|::RawBlockEdgeFact { block_slot: 1u32, fact_id: 13u32, truth: true }
+    let raw_facts: [|index_relations_and_transfers|::RawBlockEdgeFact; 4] = [
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 2u32, fact_id: 10u32, truth: true },
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 0u32, fact_id: 11u32, truth: false },
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 2u32, fact_id: 12u32, truth: false },
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 1u32, fact_id: 13u32, truth: true }
     ];
     mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
     mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable bucketed: [|irt|::RawBlockEdgeFact; 4] = [
+    mutable bucketed: [|index_relations_and_transfers|::RawBlockEdgeFact; 4] = [
         raw_facts[0u64],
         raw_facts[0u64],
         raw_facts[0u64],
@@ -554,13 +663,13 @@ public machine test_csr_block_edge_facts_bucketing()
     // Unbounded CSR bucketing scales past the old 4096-block cap (4200 blocks) and ignores OOB slots.
     mutable large_cursors: [u64; 4200];
     mutable large_offsets: [u64; 4201];
-    let large_facts: [|irt|::RawBlockEdgeFact; 4] = [
-        |irt|::RawBlockEdgeFact { block_slot: 4199u32, fact_id: 100u32, truth: true },
-        |irt|::RawBlockEdgeFact { block_slot: 4200u32, fact_id: 999u32, truth: false },
-        |irt|::RawBlockEdgeFact { block_slot: 4150u32, fact_id: 101u32, truth: false },
-        |irt|::RawBlockEdgeFact { block_slot: 4199u32, fact_id: 102u32, truth: false }
+    let large_facts: [|index_relations_and_transfers|::RawBlockEdgeFact; 4] = [
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 4199u32, fact_id: 100u32, truth: true },
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 4200u32, fact_id: 999u32, truth: false },
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 4150u32, fact_id: 101u32, truth: false },
+        |index_relations_and_transfers|::RawBlockEdgeFact { block_slot: 4199u32, fact_id: 102u32, truth: false }
     ];
-    mutable large_bucketed: [|irt|::RawBlockEdgeFact; 4];
+    mutable large_bucketed: [|index_relations_and_transfers|::RawBlockEdgeFact; 4];
     let large_total: u64 = |entry|::claims_and_indices_bucket_block_edge_facts_csr(
         4200u64,
         @large_facts[..],
@@ -580,23 +689,27 @@ public machine test_flat_sorted_place_claims_index()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
 {
-    let empty_slot: |csb|::PlaceClaimSlot = |csb|::PlaceClaimSlot { place_slot: 0u32, claim_slot: 0u32 };
-    mutable place_claims: [|csb|::PlaceClaimSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
-    let live_count1: u64 = |csb|::insert_place_claim_sorted(@mutable place_claims[..], 0u64, |csb|::PlaceClaimSlot { place_slot: 2u32, claim_slot: 5u32 });
-    let live_count2: u64 = |csb|::insert_place_claim_sorted(
+    let empty_slot: |claims_state_and_bindings|::PlaceClaimSlot = |claims_state_and_bindings|::PlaceClaimSlot { place_slot: 0u32, claim_slot: 0u32 };
+    mutable place_claims: [|claims_state_and_bindings|::PlaceClaimSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+    let live_count1: u64 = |claims_state_and_bindings|::insert_place_claim_sorted(
+        @mutable place_claims[..],
+        0u64,
+        |claims_state_and_bindings|::PlaceClaimSlot { place_slot: 2u32, claim_slot: 5u32 }
+    );
+    let live_count2: u64 = |claims_state_and_bindings|::insert_place_claim_sorted(
         @mutable place_claims[..],
         live_count1,
-        |csb|::PlaceClaimSlot { place_slot: 0u32, claim_slot: 1u32 }
+        |claims_state_and_bindings|::PlaceClaimSlot { place_slot: 0u32, claim_slot: 1u32 }
     );
-    let live_count3: u64 = |csb|::insert_place_claim_sorted(
+    let live_count3: u64 = |claims_state_and_bindings|::insert_place_claim_sorted(
         @mutable place_claims[..],
         live_count2,
-        |csb|::PlaceClaimSlot { place_slot: 2u32, claim_slot: 3u32 }
+        |claims_state_and_bindings|::PlaceClaimSlot { place_slot: 2u32, claim_slot: 3u32 }
     );
-    let live_count4: u64 = |csb|::insert_place_claim_sorted(
+    let live_count4: u64 = |claims_state_and_bindings|::insert_place_claim_sorted(
         @mutable place_claims[..],
         live_count3,
-        |csb|::PlaceClaimSlot { place_slot: 3u32, claim_slot: 7u32 }
+        |claims_state_and_bindings|::PlaceClaimSlot { place_slot: 3u32, claim_slot: 7u32 }
     );
     assert_true(live_count4 == 4u64);
     assert_true(place_claims[0u64].place_slot == 0u32 && place_claims[0u64].claim_slot == 1u32);
@@ -604,14 +717,14 @@ public machine test_flat_sorted_place_claims_index()
     assert_true(place_claims[2u64].place_slot == 2u32 && place_claims[2u64].claim_slot == 5u32);
     assert_true(place_claims[3u64].place_slot == 3u32 && place_claims[3u64].claim_slot == 7u32);
 
-    let span_place2: |csb|::PlaceClaimSpan = |csb|::place_claim_range(@place_claims[..], live_count4, 2u32);
+    let span_place2: |claims_state_and_bindings|::PlaceClaimSpan = |claims_state_and_bindings|::place_claim_range(@place_claims[..], live_count4, 2u32);
     assert_true(span_place2.start_index == 1u64 && span_place2.end_index == 3u64);
-    let span_missing: |csb|::PlaceClaimSpan = |csb|::place_claim_range(@place_claims[..], live_count4, 1u32);
+    let span_missing: |claims_state_and_bindings|::PlaceClaimSpan = |claims_state_and_bindings|::place_claim_range(@place_claims[..], live_count4, 1u32);
     assert_true(span_missing.start_index == span_missing.end_index);
 
-    let after_remove: u64 = |csb|::remove_place_claim_entry(@mutable place_claims[..], live_count4, 2u32, 3u32);
+    let after_remove: u64 = |claims_state_and_bindings|::remove_place_claim_entry(@mutable place_claims[..], live_count4, 2u32, 3u32);
     assert_true(after_remove == 3u64);
-    let span_place2_after: |csb|::PlaceClaimSpan = |csb|::place_claim_range(@place_claims[..], after_remove, 2u32);
+    let span_place2_after: |claims_state_and_bindings|::PlaceClaimSpan = |claims_state_and_bindings|::place_claim_range(@place_claims[..], after_remove, 2u32);
     assert_true(span_place2_after.start_index == 1u64 && span_place2_after.end_index == 2u64);
     assert_true(place_claims[1u64].claim_slot == 5u32);
     assert_true(place_claims[2u64].place_slot == 3u32 && place_claims[2u64].claim_slot == 7u32);
@@ -623,47 +736,47 @@ public machine test_close_bounds_csr_multihop_transitivity_and_weak_cycle()
 {
     // Mirror Rust `close_propagates_multihop_weak_and_strict_transitivity_and_antisymmetry`:
     // Chain: v1 <= v2 <= v3 < v4 <= v5 <= v6
-    let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
-    let third_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
-    let v3: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
-    let v4: |irt|::Atom = |irt|::Atom { is_literal: false, val: 4u64 };
-    let v5: |irt|::Atom = |irt|::Atom { is_literal: false, val: 5u64 };
-    let v6: |irt|::Atom = |irt|::Atom { is_literal: false, val: 6u64 };
+    let atom: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 1u64 };
+    let atom_2: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 2u64 };
+    let atom_3: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 3u64 };
+    let atom_4: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 4u64 };
+    let atom_5: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 5u64 };
+    let atom_6: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 6u64 };
 
     mutable closed: TestBoundsTable = test_empty_bounds();
-    test_add_weak(@mutable closed, second_value, third_value);
-    test_add_weak(@mutable closed, third_value, v3);
-    test_add_strict(@mutable closed, v3, v4);
-    test_add_weak(@mutable closed, v4, v5);
-    test_add_weak(@mutable closed, v5, v6);
+    test_add_weak(@mutable closed, atom, atom_2);
+    test_add_weak(@mutable closed, atom_2, atom_3);
+    test_add_strict(@mutable closed, atom_3, atom_4);
+    test_add_weak(@mutable closed, atom_4, atom_5);
+    test_add_weak(@mutable closed, atom_5, atom_6);
     test_close_bounds(@mutable closed);
 
     // Multi-hop weak-before-strict and strict-before-weak both yield NotEqual (1).
-    assert_true(test_compare_atoms(@closed, second_value, v6) == 1u64);
-    assert_true(test_compare_atoms(@closed, second_value, v4) == 1u64);
-    assert_true(test_compare_atoms(@closed, third_value, v5) == 1u64);
-    assert_true(test_compare_atoms(@closed, v3, v6) == 1u64);
-    assert_true(|irt|::bounds_has_pair_slice(@closed.strict[..], closed.counts.strict_len, second_value, v6));
-    assert_true(|irt|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, second_value, v3));
-    assert_true(|irt|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, v4, v6));
+    assert_true(test_compare_atoms(@closed, atom, atom_6) == 1u64);
+    assert_true(test_compare_atoms(@closed, atom, atom_4) == 1u64);
+    assert_true(test_compare_atoms(@closed, atom_2, atom_5) == 1u64);
+    assert_true(test_compare_atoms(@closed, atom_3, atom_6) == 1u64);
+    assert_true(|index_relations_and_transfers|::bounds_has_pair_slice(@closed.strict[..], closed.counts.strict_len, atom, atom_6));
+    assert_true(|index_relations_and_transfers|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, atom, atom_3));
+    assert_true(|index_relations_and_transfers|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, atom_4, atom_6));
 
     // Weak-only pairs remain Unknown (2) for inequality.
-    assert_true(test_compare_atoms(@closed, second_value, v3) == 2u64);
-    assert_true(test_compare_atoms(@closed, v4, v6) == 2u64);
+    assert_true(test_compare_atoms(@closed, atom, atom_3) == 2u64);
+    assert_true(test_compare_atoms(@closed, atom_4, atom_6) == 2u64);
 
     // Multi-hop weak cycle collapses equalities via antisymmetry: v10 <= v11 <= v12 <= v10.
-    let v10: |irt|::Atom = |irt|::Atom { is_literal: false, val: 10u64 };
-    let v11: |irt|::Atom = |irt|::Atom { is_literal: false, val: 11u64 };
-    let v12: |irt|::Atom = |irt|::Atom { is_literal: false, val: 12u64 };
+    let atom_7: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 10u64 };
+    let atom_8: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 11u64 };
+    let atom_9: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 12u64 };
     mutable cycle_closed: TestBoundsTable = test_empty_bounds();
-    test_add_weak(@mutable cycle_closed, v10, v11);
-    test_add_weak(@mutable cycle_closed, v11, v12);
-    test_add_weak(@mutable cycle_closed, v12, v10);
+    test_add_weak(@mutable cycle_closed, atom_7, atom_8);
+    test_add_weak(@mutable cycle_closed, atom_8, atom_9);
+    test_add_weak(@mutable cycle_closed, atom_9, atom_7);
     test_close_bounds(@mutable cycle_closed);
 
-    assert_true(test_compare_atoms(@cycle_closed, v10, v11) == 0u64);
-    assert_true(test_compare_atoms(@cycle_closed, v10, v12) == 0u64);
-    assert_true(test_compare_atoms(@cycle_closed, v11, v12) == 0u64);
+    assert_true(test_compare_atoms(@cycle_closed, atom_7, atom_8) == 0u64);
+    assert_true(test_compare_atoms(@cycle_closed, atom_7, atom_9) == 0u64);
+    assert_true(test_compare_atoms(@cycle_closed, atom_8, atom_9) == 0u64);
 }
 
 machine insert_claims_sites_reverse_step(
@@ -678,8 +791,8 @@ machine insert_claims_sites_reverse_step(
     match remaining == 0u64 {
         true -> {},
         false -> {
-            let site: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-                kind: |cpt|::SITE_OPERATION,
+            let site: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+                kind: |claims_plan_tables|::SITE_OPERATION,
                 primary: remaining,
                 action_ordinal: 0u32
             };
@@ -705,15 +818,15 @@ machine verify_claims_sites_step(
     match site_id > limit {
         true -> {},
         false -> {
-            let site: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-                kind: |cpt|::SITE_OPERATION,
+            let site: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+                kind: |claims_plan_tables|::SITE_OPERATION,
                 primary: site_id,
                 action_ordinal: 0u32
             };
-            let hit: |cpt|::FrontierHit = test_plan_call_frontier(plan, site);
+            let hit: |claims_plan_tables|::FrontierHit = test_plan_call_frontier(plan, site);
             assert_true(hit.found && hit.claim_count == site_id && hit.first_claim_id == site_id * 10u64);
             assert_true(test_plan_call_is_unreachable(plan, site));
-            let row_hit: |cpt|::SiteRowsHit = test_site_rows_at(transfers, site);
+            let row_hit: |claims_plan_tables|::SiteRowsHit = test_site_rows_at(transfers, site);
             assert_true(row_hit.found && row_hit.row_count == site_id && row_hit.first_arg_index == site_id as u32);
             verify_claims_sites_step(plan, transfers, site_id + 1u64, limit)
         }
@@ -735,8 +848,8 @@ public machine test_claims_plan_site_tables_open_promotion()
     assert_true(transfers.state.len == 24u64 && transfers.state.using_open_slots);
     verify_claims_sites_step(@plan, @transfers, 1u64, 24u64);
 
-    let absent: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
-        kind: |cpt|::SITE_OPERATION,
+    let absent: |claims_plan_tables|::InvocationSiteKey = |claims_plan_tables|::InvocationSiteKey {
+        kind: |claims_plan_tables|::SITE_OPERATION,
         primary: 99u64,
         action_ordinal: 0u32
     };
@@ -746,7 +859,7 @@ public machine test_claims_plan_site_tables_open_promotion()
 }
 
 machine fill_value_index_map_loop(
-    map: @mutable |irt|::ValueIndexMap,
+    map: @mutable |index_relations_and_transfers|::ValueIndexMap,
     step: u64,
     limit: u64
 )
@@ -758,15 +871,15 @@ machine fill_value_index_map_loop(
         true -> {},
         false -> {
             let value_id: u64 = step + 1u64;
-            assert_true(|irt|::value_index_map_put(map, value_id, value_id * 10u64, false));
-            assert_true(|irt|::value_index_map_put(map, value_id, 999999u64, false));
+            assert_true(|index_relations_and_transfers|::value_index_map_put(map, value_id, value_id * 10u64, false));
+            assert_true(|index_relations_and_transfers|::value_index_map_put(map, value_id, 999999u64, false));
             fill_value_index_map_loop(map, step + 1u64, limit)
         }
     };
 }
 
 machine fill_atom_rep_map_loop(
-    map: @mutable |irt|::AtomRepMap,
+    map: @mutable |index_relations_and_transfers|::AtomRepMap,
     step: u64,
     limit: u64
 )
@@ -777,9 +890,9 @@ machine fill_atom_rep_map_loop(
     match step == limit {
         true -> {},
         false -> {
-            let var_atom: |irt|::Atom = |irt|::Atom { is_literal: false, val: step + 1u64 };
-            let lit_zero: |irt|::Atom = |irt|::Atom { is_literal: true, val: 0u64 };
-            assert_true(|irt|::atom_rep_map_record_equal(map, var_atom, lit_zero));
+            let var_atom: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: step + 1u64 };
+            let lit_zero: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: true, val: 0u64 };
+            assert_true(|index_relations_and_transfers|::atom_rep_map_record_equal(map, var_atom, lit_zero));
             fill_atom_rep_map_loop(map, step + 1u64, limit)
         }
     };
@@ -789,25 +902,28 @@ public machine test_index_relations_value_and_atom_rep_tables()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
 {
-    mutable values: |irt|::ValueIndexMap = |irt|::value_index_map_new();
+    mutable values: |index_relations_and_transfers|::ValueIndexMap = |index_relations_and_transfers|::value_index_map_new();
     fill_value_index_map_loop(@mutable values, 0u64, 16u64);
     assert_true(!values.promoted && values.entry_count == 16u64);
     fill_value_index_map_loop(@mutable values, 16u64, 32u64);
     assert_true(values.promoted && values.entry_count == 32u64);
-    let hit7: |irt|::ValueIndexLookup = |irt|::value_index_map_get(@values, 7u64);
-    assert_true(hit7.found && hit7.payload == 70u64);
-    assert_true(|irt|::value_index_map_put(@mutable values, 7u64, 777u64, true));
-    let updated7: |irt|::ValueIndexLookup = |irt|::value_index_map_get(@values, 7u64);
+    let value_index_lookup: |index_relations_and_transfers|::ValueIndexLookup = |index_relations_and_transfers|::value_index_map_get(@values, 7u64);
+    assert_true(value_index_lookup.found && value_index_lookup.payload == 70u64);
+    assert_true(|index_relations_and_transfers|::value_index_map_put(@mutable values, 7u64, 777u64, true));
+    let updated7: |index_relations_and_transfers|::ValueIndexLookup = |index_relations_and_transfers|::value_index_map_get(@values, 7u64);
     assert_true(updated7.found && updated7.payload == 777u64);
-    assert_true(!|irt|::value_index_map_get(@values, 999u64).found);
+    assert_true(!|index_relations_and_transfers|::value_index_map_get(@values, 999u64).found);
 
-    mutable reps: |irt|::AtomRepMap = |irt|::atom_rep_map_new();
+    mutable reps: |index_relations_and_transfers|::AtomRepMap = |index_relations_and_transfers|::atom_rep_map_new();
     fill_atom_rep_map_loop(@mutable reps, 0u64, 16u64);
     assert_true(!reps.promoted && reps.entry_count == 16u64);
     fill_atom_rep_map_loop(@mutable reps, 16u64, 24u64);
     assert_true(reps.promoted && reps.entry_count == 24u64);
-    let rep19: |irt|::Atom = |irt|::atom_rep_map_representative(@reps, |irt|::Atom { is_literal: false, val: 19u64 });
-    assert_true(rep19.is_literal && rep19.val == 0u64);
+    let atom: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::atom_rep_map_representative(
+        @reps,
+        |index_relations_and_transfers|::Atom { is_literal: false, val: 19u64 }
+    );
+    assert_true(atom.is_literal && atom.val == 0u64);
 }
 
 machine fill_released_claims_loop(
@@ -823,7 +939,7 @@ machine fill_released_claims_loop(
         true -> {},
         false -> {
             let operation_id: u64 = 32u64 - step;
-            assert_true(|cpt|::released_claim_record_slice(
+            assert_true(|claims_plan_tables|::released_claim_record_slice(
                 @mutable table.state,
                 @mutable table.rows[..],
                 @mutable table.slots[..],
@@ -848,7 +964,12 @@ machine verify_released_claims_loop(
         true -> {},
         false -> {
             let operation_id: u64 = step + 1u64;
-            let hit: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at_slice(table.state, @table.rows[..], @table.slots[..], operation_id);
+            let hit: |claims_plan_tables|::ReleasedClaimHit = |claims_plan_tables|::released_claim_at_slice(
+                table.state,
+                @table.rows[..],
+                @table.slots[..],
+                operation_id
+            );
             assert_true(hit.found && hit.claim_id == operation_id * 10u64);
             verify_released_claims_loop(table, step + 1u64, limit)
         }
@@ -864,26 +985,37 @@ public machine test_claims_plan_released_claims_rehash()
     fill_released_claims_loop(@mutable released, 0u64, 24u64);
     assert_true(released.state.using_open_slots && released.state.len == 24u64);
     verify_released_claims_loop(@released, 8u64, 32u64);
-    assert_true(|cpt|::released_claim_record_slice(@mutable released.state, @mutable released.rows[..], @mutable released.slots[..], 20u64, 777u64));
-    let overwritten: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at_slice(released.state, @released.rows[..], @released.slots[..], 20u64);
+    assert_true(|claims_plan_tables|::released_claim_record_slice(
+        @mutable released.state,
+        @mutable released.rows[..],
+        @mutable released.slots[..],
+        20u64,
+        777u64
+    ));
+    let overwritten: |claims_plan_tables|::ReleasedClaimHit = |claims_plan_tables|::released_claim_at_slice(
+        released.state,
+        @released.rows[..],
+        @released.slots[..],
+        20u64
+    );
     assert_true(overwritten.found && overwritten.claim_id == 777u64);
-    assert_true(!|cpt|::released_claim_at_slice(released.state, @released.rows[..], @released.slots[..], 999u64).found);
+    assert_true(!|claims_plan_tables|::released_claim_at_slice(released.state, @released.rows[..], @released.slots[..], 999u64).found);
 }
 
 public machine test_atom_pair_open_set_promotes_past_inline_limit()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
 {
-    mutable pair_set: |irt|::AtomPairOpenSet = |irt|::empty_atom_pair_open_set();
+    mutable pair_set: |index_relations_and_transfers|::AtomPairOpenSet = |index_relations_and_transfers|::empty_atom_pair_open_set();
     insert_pairs(@mutable pair_set, 0u64, 24u64);
     assert_true(pair_set.promoted && pair_set.entry_count == 24u64);
     verify_pairs(@pair_set, 0u64, 24u64);
-    let miss_left: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
-    let miss_right: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
-    assert_true(!|irt|::atom_pair_set_contains(@pair_set, miss_left, miss_right));
+    let miss_left: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 2u64 };
+    let miss_right: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 1u64 };
+    assert_true(!|index_relations_and_transfers|::atom_pair_set_contains(@pair_set, miss_left, miss_right));
 
     machine insert_pairs(
-        set: @mutable |irt|::AtomPairOpenSet,
+        set: @mutable |index_relations_and_transfers|::AtomPairOpenSet,
         step: u64,
         limit: u64
     )
@@ -895,17 +1027,17 @@ public machine test_atom_pair_open_set_promotes_past_inline_limit()
             true -> {},
             false -> {
                 let left_id: u64 = 24u64 - step;
-                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id };
-                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id + 1u64 };
-                assert_true(|irt|::atom_pair_set_insert(set, left, right));
-                assert_true(!|irt|::atom_pair_set_insert(set, left, right));
+                let left: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: left_id };
+                let right: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: left_id + 1u64 };
+                assert_true(|index_relations_and_transfers|::atom_pair_set_insert(set, left, right));
+                assert_true(!|index_relations_and_transfers|::atom_pair_set_insert(set, left, right));
                 insert_pairs(set, step + 1u64, limit)
             }
         };
     }
 
     machine verify_pairs(
-        set: @|irt|::AtomPairOpenSet,
+        set: @|index_relations_and_transfers|::AtomPairOpenSet,
         step: u64,
         limit: u64
     )
@@ -917,9 +1049,9 @@ public machine test_atom_pair_open_set_promotes_past_inline_limit()
             true -> {},
             false -> {
                 let left_id: u64 = step + 1u64;
-                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id };
-                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: left_id + 1u64 };
-                assert_true(|irt|::atom_pair_set_contains(set, left, right));
+                let left: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: left_id };
+                let right: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: left_id + 1u64 };
+                assert_true(|index_relations_and_transfers|::atom_pair_set_contains(set, left, right));
                 verify_pairs(set, step + 1u64, limit)
             }
         };
@@ -930,13 +1062,13 @@ public machine test_wired_all_claims_and_indices_entrypoints()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
 {
-    mutable sk: |cpt|::InvocationSiteKey;
+    mutable sk: |claims_plan_tables|::InvocationSiteKey;
     assert_true(|entry|::claims_and_indices_site_cmp(sk, sk) == 0i8);
 
-    mutable ip: |csb|::InlinePath;
+    mutable ip: |claims_state_and_bindings|::InlinePath;
     assert_true(|entry|::claims_and_indices_paths_equal(ip, ip));
 
-    let left: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
+    let left: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: true, val: 7u64 };
     assert_true(|entry|::claims_and_indices_atom_eq(left, left));
 }
 
@@ -946,54 +1078,54 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
 {
     // 1. 70-edge equality chain (exceeding old 16-entry cap & 64-bit visited_mask):
     // v_70 == v_69 == ... == v_1 == literal(7) -> representative(v_70) == literal(7) and compare(v_70, v_0) == 0.
-    mutable eqs: [|irt|::AtomPair; 80] = zero_value::<[|irt|::AtomPair; 80]>();
-    mutable weak: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
-    mutable strict: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
-    mutable ne: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
-    mutable counts: |irt|::BoundsCounts = |irt|::empty_bounds_counts();
+    mutable eqs: [|index_relations_and_transfers|::AtomPair; 80] = zero_value::<[|index_relations_and_transfers|::AtomPair; 80]>();
+    mutable weak: [|index_relations_and_transfers|::AtomPair; 128] = zero_value::<[|index_relations_and_transfers|::AtomPair; 128]>();
+    mutable strict: [|index_relations_and_transfers|::AtomPair; 128] = zero_value::<[|index_relations_and_transfers|::AtomPair; 128]>();
+    mutable ne: [|index_relations_and_transfers|::AtomPair; 128] = zero_value::<[|index_relations_and_transfers|::AtomPair; 128]>();
+    mutable counts: |index_relations_and_transfers|::BoundsCounts = |index_relations_and_transfers|::empty_bounds_counts();
 
-    let lit7: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
-    let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
-    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable eqs[..], @mutable counts, second_value, lit7));
+    let atom: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: true, val: 7u64 };
+    let atom_2: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 1u64 };
+    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable eqs[..], @mutable counts, atom_2, atom));
     add_eq_chain(@mutable eqs[..], @mutable counts, 1u64, 70u64);
     assert_true(counts.eq_len == 70u64);
 
-    let v70: |irt|::Atom = |irt|::Atom { is_literal: false, val: 70u64 };
-    let rep70: |irt|::Atom = |entry|::claims_and_indices_representative_slice(@eqs[..], counts.eq_len, v70);
-    assert_true(|irt|::atom_eq(rep70, lit7));
-    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@eqs[..], @ne[..], counts, v70, lit7) == 0u64);
+    let atom_3: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 70u64 };
+    let atom_4: |index_relations_and_transfers|::Atom = |entry|::claims_and_indices_representative_slice(@eqs[..], counts.eq_len, atom_3);
+    assert_true(|index_relations_and_transfers|::atom_eq(atom_4, atom));
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@eqs[..], @ne[..], counts, atom_3, atom) == 0u64);
 
     // 2. Disjoint multi-component CSR order closure exceeding old 16-pair & 64-atom caps:
     // 24 independent 3-node triples (72 distinct atoms, 48 initial weak edges, 24 initial strict edges):
     // For k in 0..24: a_k < b_k (strict+weak) and b_k <= c_k (weak) -> closure derives a_k < c_k, a_k <= c_k, a_k != c_k!
     // Plus 1 antisymmetry cycle: d0 <= d1 <= d2 <= d0 -> closure derives d0 == d1 == d2!
-    mutable c_eqs: [|irt|::AtomPair; 16] = zero_value::<[|irt|::AtomPair; 16]>();
-    mutable c_weak: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
-    mutable c_strict: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
-    mutable c_ne: [|irt|::AtomPair; 128] = zero_value::<[|irt|::AtomPair; 128]>();
-    mutable c_counts: |irt|::BoundsCounts = |irt|::empty_bounds_counts();
+    mutable c_eqs: [|index_relations_and_transfers|::AtomPair; 16] = zero_value::<[|index_relations_and_transfers|::AtomPair; 16]>();
+    mutable c_weak: [|index_relations_and_transfers|::AtomPair; 128] = zero_value::<[|index_relations_and_transfers|::AtomPair; 128]>();
+    mutable c_strict: [|index_relations_and_transfers|::AtomPair; 128] = zero_value::<[|index_relations_and_transfers|::AtomPair; 128]>();
+    mutable c_ne: [|index_relations_and_transfers|::AtomPair; 128] = zero_value::<[|index_relations_and_transfers|::AtomPair; 128]>();
+    mutable c_counts: |index_relations_and_transfers|::BoundsCounts = |index_relations_and_transfers|::empty_bounds_counts();
 
     add_triples(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_strict[..], @mutable c_ne[..], @mutable c_counts, 0u64, 24u64);
-    let d0: |irt|::Atom = |irt|::Atom { is_literal: false, val: 500u64 };
-    let d1: |irt|::Atom = |irt|::Atom { is_literal: false, val: 501u64 };
-    let d2: |irt|::Atom = |irt|::Atom { is_literal: false, val: 502u64 };
-    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, d0, d1));
-    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, d1, d2));
-    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, d2, d0));
+    let atom_5: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 500u64 };
+    let atom_6: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 501u64 };
+    let atom_7: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 502u64 };
+    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, atom_5, atom_6));
+    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, atom_6, atom_7));
+    assert_true(|entry|::claims_and_indices_add_weak_into(@mutable c_eqs[..], @mutable c_weak[..], @mutable c_counts, atom_7, atom_5));
 
-    mutable unique_atoms: [|irt|::Atom; 200] = zero_value::<[|irt|::Atom; 200]>();
-    mutable weak_pairs: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
-    mutable strict_pairs: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
+    mutable unique_atoms: [|index_relations_and_transfers|::Atom; 200] = zero_value::<[|index_relations_and_transfers|::Atom; 200]>();
+    mutable weak_pairs: [|index_relations_and_transfers|::TermPair; 128] = zero_value::<[|index_relations_and_transfers|::TermPair; 128]>();
+    mutable strict_pairs: [|index_relations_and_transfers|::TermPair; 128] = zero_value::<[|index_relations_and_transfers|::TermPair; 128]>();
     mutable weak_out_offsets: [u64; 96] = zero_value::<[u64; 96]>();
     mutable weak_in_offsets: [u64; 96] = zero_value::<[u64; 96]>();
     mutable weak_in_sources: [u32; 128] = zero_value::<[u32; 128]>();
     mutable weak_in_cursor: [u64; 96] = zero_value::<[u64; 96]>();
     mutable strict_out_offsets: [u64; 96] = zero_value::<[u64; 96]>();
-    mutable pending_weak: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
-    mutable pending_strict: [|irt|::TermPair; 128] = zero_value::<[|irt|::TermPair; 128]>();
+    mutable pending_weak: [|index_relations_and_transfers|::TermPair; 128] = zero_value::<[|index_relations_and_transfers|::TermPair; 128]>();
+    mutable pending_strict: [|index_relations_and_transfers|::TermPair; 128] = zero_value::<[|index_relations_and_transfers|::TermPair; 128]>();
 
     // Fail-closed when unique_atoms scratch is undersized (< (weak_len + strict_len) * 2):
-    mutable small_atoms: [|irt|::Atom; 16] = zero_value::<[|irt|::Atom; 16]>();
+    mutable small_atoms: [|index_relations_and_transfers|::Atom; 16] = zero_value::<[|index_relations_and_transfers|::Atom; 16]>();
     assert_true(!|entry|::claims_and_indices_close_bounds_into(
         @mutable c_eqs[..],
         @mutable c_weak[..],
@@ -1034,26 +1166,26 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     ));
 
     // Verify derived strict + ne facts for first and last triple (triple 0 and triple 23):
-    let first_arg: |irt|::Atom = |irt|::Atom { is_literal: false, val: 100u64 };
-    let c0: |irt|::Atom = |irt|::Atom { is_literal: false, val: 102u64 };
-    let a23: |irt|::Atom = |irt|::Atom { is_literal: false, val: 169u64 };
-    let c23: |irt|::Atom = |irt|::Atom { is_literal: false, val: 171u64 };
-    assert_true(|entry|::claims_and_indices_bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, first_arg, c0));
-    assert_true(|entry|::claims_and_indices_bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, a23, c23));
-    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, a23, c23) == 1u64);
-    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, first_arg, a23) == 2u64);
+    let atom_8: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 100u64 };
+    let atom_9: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 102u64 };
+    let atom_10: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 169u64 };
+    let atom_11: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: 171u64 };
+    assert_true(|entry|::claims_and_indices_bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, atom_8, atom_9));
+    assert_true(|entry|::claims_and_indices_bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, atom_10, atom_11));
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, atom_10, atom_11) == 1u64);
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, atom_8, atom_10) == 2u64);
     // Antisymmetry cycle collapsed d0 == d1 == d2:
-    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, d0, d2) == 0u64);
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, atom_5, atom_7) == 0u64);
 
     // Fail-closed on undersized equality table:
-    mutable tiny_eqs: [|irt|::AtomPair; 1] = zero_value::<[|irt|::AtomPair; 1]>();
-    mutable tiny_counts: |irt|::BoundsCounts = |irt|::empty_bounds_counts();
-    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable tiny_eqs[..], @mutable tiny_counts, d0, d1));
-    assert_true(!|entry|::claims_and_indices_add_equal_into(@mutable tiny_eqs[..], @mutable tiny_counts, d1, d2));
+    mutable tiny_eqs: [|index_relations_and_transfers|::AtomPair; 1] = zero_value::<[|index_relations_and_transfers|::AtomPair; 1]>();
+    mutable tiny_counts: |index_relations_and_transfers|::BoundsCounts = |index_relations_and_transfers|::empty_bounds_counts();
+    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable tiny_eqs[..], @mutable tiny_counts, atom_5, atom_6));
+    assert_true(!|entry|::claims_and_indices_add_equal_into(@mutable tiny_eqs[..], @mutable tiny_counts, atom_6, atom_7));
 
     machine add_eq_chain(
-        eqs: @mutable [|irt|::AtomPair],
-        counts: @mutable |irt|::BoundsCounts,
+        eqs: @mutable [|index_relations_and_transfers|::AtomPair],
+        counts: @mutable |index_relations_and_transfers|::BoundsCounts,
         current: u64,
         limit: u64
     )
@@ -1064,8 +1196,8 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
         match current == limit {
             true -> {},
             false -> {
-                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: current + 1u64 };
-                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: current };
+                let left: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: current + 1u64 };
+                let right: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: current };
                 assert_true(|entry|::claims_and_indices_add_equal_into(eqs, counts, left, right));
                 add_eq_chain(eqs, counts, current + 1u64, limit)
             }
@@ -1073,11 +1205,11 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     }
 
     machine add_triples(
-        eqs: @mutable [|irt|::AtomPair],
-        weak: @mutable [|irt|::AtomPair],
-        strict: @mutable [|irt|::AtomPair],
-        ne: @mutable [|irt|::AtomPair],
-        counts: @mutable |irt|::BoundsCounts,
+        eqs: @mutable [|index_relations_and_transfers|::AtomPair],
+        weak: @mutable [|index_relations_and_transfers|::AtomPair],
+        strict: @mutable [|index_relations_and_transfers|::AtomPair],
+        ne: @mutable [|index_relations_and_transfers|::AtomPair],
+        counts: @mutable |index_relations_and_transfers|::BoundsCounts,
         key: u64,
         limit: u64
     )
@@ -1089,9 +1221,9 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
             true -> {},
             false -> {
                 let base: u64 = 100u64 + (key * 3u64);
-                let ak: |irt|::Atom = |irt|::Atom { is_literal: false, val: base };
-                let bk: |irt|::Atom = |irt|::Atom { is_literal: false, val: base + 1u64 };
-                let ck: |irt|::Atom = |irt|::Atom { is_literal: false, val: base + 2u64 };
+                let ak: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: base };
+                let bk: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: base + 1u64 };
+                let ck: |index_relations_and_transfers|::Atom = |index_relations_and_transfers|::Atom { is_literal: false, val: base + 2u64 };
                 assert_true(|entry|::claims_and_indices_add_strict_into(eqs, weak, strict, ne, counts, ak, bk));
                 assert_true(|entry|::claims_and_indices_add_weak_into(eqs, weak, counts, bk, ck));
                 add_triples(eqs, weak, strict, ne, counts, key + 1u64, limit)
@@ -1105,28 +1237,28 @@ public machine test_claims_plan_tables_unbounded_slices()
     crashes? Trap
 {
     // 1. Frontiers beyond PLAN_MAX_SITES=32 (50 rows) with non-power-of-two slots (97).
-    mutable f_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
-    mutable frontiers: [|cpt|::FrontierRow; 50] = zero_value::<[|cpt|::FrontierRow; 50]>();
+    mutable f_state: |claims_plan_tables|::PlanTableSliceState = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable frontiers: [|claims_plan_tables|::FrontierRow; 50] = zero_value::<[|claims_plan_tables|::FrontierRow; 50]>();
     mutable f_slots: [u64; 97] = zero_value::<[u64; 97]>();
     insert_50_frontiers(@mutable f_state, @mutable frontiers[..], @mutable f_slots[..], 0u64, 50u64);
     assert_true(f_state.len == 50u64 && f_state.using_open_slots);
 
-    let site0: |cpt|::InvocationSiteKey = make_site(0u64);
-    let site49: |cpt|::InvocationSiteKey = make_site(49u64);
-    let site99: |cpt|::InvocationSiteKey = make_site(99u64);
-    let hit49: |cpt|::FrontierHit = |entry|::claims_and_indices_plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site49);
-    assert_true(hit49.found && hit49.claim_count == 50u64 && hit49.first_claim_id == 1049u64);
+    let site0: |claims_plan_tables|::InvocationSiteKey = make_site(0u64);
+    let site49: |claims_plan_tables|::InvocationSiteKey = make_site(49u64);
+    let site99: |claims_plan_tables|::InvocationSiteKey = make_site(99u64);
+    let frontier_hit: |claims_plan_tables|::FrontierHit = |entry|::claims_and_indices_plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site49);
+    assert_true(frontier_hit.found && frontier_hit.claim_count == 50u64 && frontier_hit.first_claim_id == 1049u64);
     assert_true(!|entry|::claims_and_indices_plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site99).found);
 
     // Full table allows overwriting existing key, fails closed on new distinct key.
     assert_true(|entry|::claims_and_indices_plan_record_frontier_slice(@mutable f_state, @mutable frontiers[..], @mutable f_slots[..], site0, 777u64, 888u64));
-    let hit0: |cpt|::FrontierHit = |entry|::claims_and_indices_plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site0);
-    assert_true(hit0.found && hit0.claim_count == 777u64 && hit0.first_claim_id == 888u64);
+    let frontier_hit_2: |claims_plan_tables|::FrontierHit = |entry|::claims_and_indices_plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site0);
+    assert_true(frontier_hit_2.found && frontier_hit_2.claim_count == 777u64 && frontier_hit_2.first_claim_id == 888u64);
     assert_true(!|entry|::claims_and_indices_plan_record_frontier_slice(@mutable f_state, @mutable frontiers[..], @mutable f_slots[..], site99, 1u64, 1u64));
 
     // 2. Unreachable set beyond 32 (50 sites) with non-power-of-two slots (97).
-    mutable u_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
-    mutable unreach: [|cpt|::InvocationSiteKey; 50] = zero_value::<[|cpt|::InvocationSiteKey; 50]>();
+    mutable u_state: |claims_plan_tables|::PlanTableSliceState = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable unreach: [|claims_plan_tables|::InvocationSiteKey; 50] = zero_value::<[|claims_plan_tables|::InvocationSiteKey; 50]>();
     mutable u_slots: [u64; 97] = zero_value::<[u64; 97]>();
     insert_50_unreachable(@mutable u_state, @mutable unreach[..], @mutable u_slots[..], 0u64, 50u64);
     assert_true(u_state.len == 50u64 && u_state.using_open_slots);
@@ -1137,14 +1269,18 @@ public machine test_claims_plan_tables_unbounded_slices()
     assert_true(!|entry|::claims_and_indices_plan_mark_unreachable_slice(@mutable u_state, @mutable unreach[..], @mutable u_slots[..], site99));
 
     // 3. AssignedClaimRoster beyond 512 dense (16 words = 1024 dense) and beyond 48 sparse (60 sparse in 97 slots).
-    mutable r_state: |cpt|::AssignedClaimRosterSliceState = |cpt|::AssignedClaimRosterSliceState { sparse_len: 0u64, len: 0u64, next_id: 1u64 };
+    mutable r_state: |claims_plan_tables|::AssignedClaimRosterSliceState = |claims_plan_tables|::AssignedClaimRosterSliceState {
+        sparse_len: 0u64,
+        len: 0u64,
+        next_id: 1u64
+    };
     mutable dense_words: [u64; 16] = zero_value::<[u64; 16]>();
     mutable sparse_slots: [u64; 97] = zero_value::<[u64; 97]>();
     |entry|::claims_and_indices_roster_reset_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..]);
 
-    assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 70u64, 700u64) == |cpt|::ROSTER_OK);
+    assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 70u64, 700u64) == |claims_plan_tables|::ROSTER_OK);
     assert_true(|entry|::claims_and_indices_roster_contains_slice(@dense_words[..], @sparse_slots[..], 700u64));
-    assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 70u64, 700u64) == |cpt|::ROSTER_ERR_DUPLICATE);
+    assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 70u64, 700u64) == |claims_plan_tables|::ROSTER_ERR_DUPLICATE);
     assert_true(r_state.sparse_len == 0u64 && r_state.len == 1u64 && r_state.next_id == 701u64);
 
     insert_60_sparse_ids(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 0u64, 60u64);
@@ -1158,10 +1294,14 @@ public machine test_claims_plan_tables_unbounded_slices()
         @mutable sparse_slots[..],
         70u64,
         100059u64
-    ) == |cpt|::ROSTER_ERR_DUPLICATE);
+    ) == |claims_plan_tables|::ROSTER_ERR_DUPLICATE);
 
     // Fail-closed sparse capacity when limited to 2 slots (3-slot table => max 2 live + 1 empty sentinel).
-    mutable tiny_r_state: |cpt|::AssignedClaimRosterSliceState = |cpt|::AssignedClaimRosterSliceState { sparse_len: 0u64, len: 0u64, next_id: 1u64 };
+    mutable tiny_r_state: |claims_plan_tables|::AssignedClaimRosterSliceState = |claims_plan_tables|::AssignedClaimRosterSliceState {
+        sparse_len: 0u64,
+        len: 0u64,
+        next_id: 1u64
+    };
     mutable tiny_dense: [u64; 1] = zero_value::<[u64; 1]>();
     mutable tiny_sparse: [u64; 3] = zero_value::<[u64; 3]>();
     |entry|::claims_and_indices_roster_reset_slice(@mutable tiny_r_state, @mutable tiny_dense[..], @mutable tiny_sparse[..]);
@@ -1171,53 +1311,63 @@ public machine test_claims_plan_tables_unbounded_slices()
         @mutable tiny_sparse[..],
         3u64,
         200u64
-    ) == |cpt|::ROSTER_OK);
+    ) == |claims_plan_tables|::ROSTER_OK);
     assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(
         @mutable tiny_r_state,
         @mutable tiny_dense[..],
         @mutable tiny_sparse[..],
         3u64,
         201u64
-    ) == |cpt|::ROSTER_OK);
+    ) == |claims_plan_tables|::ROSTER_OK);
     assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(
         @mutable tiny_r_state,
         @mutable tiny_dense[..],
         @mutable tiny_sparse[..],
         3u64,
         202u64
-    ) == |cpt|::ROSTER_ERR_FULL);
+    ) == |claims_plan_tables|::ROSTER_ERR_FULL);
 
     // 4. SiteRows & ReleasedClaims beyond 32 (48 rows) with non-power-of-two slots (97).
-    mutable sr_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
-    mutable sr_rows: [|cpt|::SiteRowsSummary; 48] = zero_value::<[|cpt|::SiteRowsSummary; 48]>();
+    mutable sr_state: |claims_plan_tables|::PlanTableSliceState = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable sr_rows: [|claims_plan_tables|::SiteRowsSummary; 48] = zero_value::<[|claims_plan_tables|::SiteRowsSummary; 48]>();
     mutable sr_slots: [u64; 97] = zero_value::<[u64; 97]>();
     insert_48_released_claims(@mutable sr_state, @mutable sr_rows[..], @mutable sr_slots[..], 0u64, 48u64);
     assert_true(sr_state.len == 48u64 && sr_state.using_open_slots);
-    let rel47: |cpt|::ReleasedClaimHit = |entry|::claims_and_indices_released_claim_at_slice(sr_state, @sr_rows[..], @sr_slots[..], 47u64);
-    assert_true(rel47.found && rel47.claim_id == 5047u64);
+    let released_claim_hit: |claims_plan_tables|::ReleasedClaimHit = |entry|::claims_and_indices_released_claim_at_slice(
+        sr_state,
+        @sr_rows[..],
+        @sr_slots[..],
+        47u64
+    );
+    assert_true(released_claim_hit.found && released_claim_hit.claim_id == 5047u64);
     assert_true(!|entry|::claims_and_indices_released_claim_at_slice(sr_state, @sr_rows[..], @sr_slots[..], 99u64).found);
     assert_true(!|entry|::claims_and_indices_released_claim_record_slice(@mutable sr_state, @mutable sr_rows[..], @mutable sr_slots[..], 99u64, 1u64));
 
     // Direct facade check for site_rows_record_slice & site_rows_at_slice.
-    mutable site_rows_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
-    mutable site_rows_buf: [|cpt|::SiteRowsSummary; 4] = zero_value::<[|cpt|::SiteRowsSummary; 4]>();
+    mutable site_rows_state: |claims_plan_tables|::PlanTableSliceState = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable site_rows_buffer: [|claims_plan_tables|::SiteRowsSummary; 4] = zero_value::<[|claims_plan_tables|::SiteRowsSummary; 4]>();
     mutable site_rows_slots: [u64; 9] = zero_value::<[u64; 9]>();
     assert_true(|entry|::claims_and_indices_site_rows_record_slice(
         @mutable site_rows_state,
-        @mutable site_rows_buf[..],
+        @mutable site_rows_buffer[..],
         @mutable site_rows_slots[..],
         site49,
         3u64,
         700u64,
         2u32
     ));
-    let sr_hit: |cpt|::SiteRowsHit = |entry|::claims_and_indices_site_rows_at_slice(site_rows_state, @site_rows_buf[..], @site_rows_slots[..], site49);
+    let sr_hit: |claims_plan_tables|::SiteRowsHit = |entry|::claims_and_indices_site_rows_at_slice(
+        site_rows_state,
+        @site_rows_buffer[..],
+        @site_rows_slots[..],
+        site49
+    );
     assert_true(sr_hit.found && sr_hit.row_count == 3u64 && sr_hit.first_claim_id == 700u64 && sr_hit.first_arg_index == 2u32);
-    assert_true(!|entry|::claims_and_indices_site_rows_at_slice(site_rows_state, @site_rows_buf[..], @site_rows_slots[..], site99).found);
+    assert_true(!|entry|::claims_and_indices_site_rows_at_slice(site_rows_state, @site_rows_buffer[..], @site_rows_slots[..], site99).found);
 
     // Fail-closed promotion when open-addressing slots slice is undersized (17 rows > 16 inline, needs >= 18 slots).
-    mutable small_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
-    mutable small_rows: [|cpt|::FrontierRow; 20] = zero_value::<[|cpt|::FrontierRow; 20]>();
+    mutable small_state: |claims_plan_tables|::PlanTableSliceState = |claims_plan_tables|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable small_rows: [|claims_plan_tables|::FrontierRow; 20] = zero_value::<[|claims_plan_tables|::FrontierRow; 20]>();
     mutable small_slots: [u64; 17] = zero_value::<[u64; 17]>();
     insert_50_frontiers(@mutable small_state, @mutable small_rows[..], @mutable small_slots[..], 0u64, 16u64);
     assert_true(small_state.len == 16u64 && !small_state.using_open_slots);
@@ -1233,17 +1383,17 @@ public machine test_claims_plan_tables_unbounded_slices()
 
     machine make_site(
         id: u64
-    ) -> |cpt|::InvocationSiteKey {
-        |cpt|::InvocationSiteKey {
-            kind: |cpt|::SITE_OPERATION,
+    ) -> |claims_plan_tables|::InvocationSiteKey {
+        |claims_plan_tables|::InvocationSiteKey {
+            kind: |claims_plan_tables|::SITE_OPERATION,
             primary: id,
             action_ordinal: 0u32
         }
     }
 
     machine insert_50_frontiers(
-        state: @mutable |cpt|::PlanTableSliceState,
-        rows: @mutable [|cpt|::FrontierRow],
+        state: @mutable |claims_plan_tables|::PlanTableSliceState,
+        rows: @mutable [|claims_plan_tables|::FrontierRow],
         slots: @mutable [u64],
         current: u64,
         limit: u64
@@ -1262,8 +1412,8 @@ public machine test_claims_plan_tables_unbounded_slices()
     }
 
     machine insert_50_unreachable(
-        state: @mutable |cpt|::PlanTableSliceState,
-        rows: @mutable [|cpt|::InvocationSiteKey],
+        state: @mutable |claims_plan_tables|::PlanTableSliceState,
+        rows: @mutable [|claims_plan_tables|::InvocationSiteKey],
         slots: @mutable [u64],
         current: u64,
         limit: u64
@@ -1282,7 +1432,7 @@ public machine test_claims_plan_tables_unbounded_slices()
     }
 
     machine insert_60_sparse_ids(
-        state: @mutable |cpt|::AssignedClaimRosterSliceState,
+        state: @mutable |claims_plan_tables|::AssignedClaimRosterSliceState,
         dense: @mutable [u64],
         sparse: @mutable [u64],
         current: u64,
@@ -1295,15 +1445,15 @@ public machine test_claims_plan_tables_unbounded_slices()
         match current == limit {
             true -> {},
             false -> {
-                assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(state, dense, sparse, 70u64, 100000u64 + current) == |cpt|::ROSTER_OK);
+                assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(state, dense, sparse, 70u64, 100000u64 + current) == |claims_plan_tables|::ROSTER_OK);
                 insert_60_sparse_ids(state, dense, sparse, current + 1u64, limit)
             }
         };
     }
 
     machine insert_48_released_claims(
-        state: @mutable |cpt|::PlanTableSliceState,
-        rows: @mutable [|cpt|::SiteRowsSummary],
+        state: @mutable |claims_plan_tables|::PlanTableSliceState,
+        rows: @mutable [|claims_plan_tables|::SiteRowsSummary],
         slots: @mutable [u64],
         current: u64,
         limit: u64

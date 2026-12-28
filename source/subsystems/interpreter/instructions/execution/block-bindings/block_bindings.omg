@@ -4,14 +4,14 @@
 // - `arrival_memberships.omg`: block-arrival qualification memberships.
 // - `block_cleanup.omg`: block cleanup frontier settlement.
 
-use arrival_memberships.omg as am;
-use block_cleanup.omg as bc;
+use arrival_memberships.omg;
+use block_cleanup.omg;
 
 public machine access_covers(
     source_access: u64,
     requested: u64
 ) -> bool8 {
-    |am|::access_covers(source_access, requested)
+    |arrival_memberships|::access_covers(source_access, requested)
 }
 
 public machine borrowed_argument_source_check(
@@ -23,7 +23,7 @@ public machine borrowed_argument_source_check(
     carrier_access_valid: bool8,
     carrier_access: u64
 ) -> bool8 {
-    |am|::borrowed_argument_source_check(
+    |arrival_memberships|::borrowed_argument_source_check(
         is_block_source,
         source_access,
         source_multiplicity,
@@ -35,7 +35,7 @@ public machine borrowed_argument_source_check(
 }
 
 public machine present_arrival_memberships_slice(
-    rows: @[|am|::QualificationChangeRow],
+    rows: @[|arrival_memberships|::QualificationChangeRow],
     machine_id: u64,
     edge_id: u64,
     arg_ordinal: u64,
@@ -44,38 +44,48 @@ public machine present_arrival_memberships_slice(
     param_place: u64,
     value_mask: u64,
     param_mask: u64
-) -> |am|::ArrivalMembershipResult {
-    |am|::present_arrival_memberships_slice(rows, machine_id, edge_id, arg_ordinal, arg_place, arg_path_len, param_place, value_mask, param_mask)
+) -> |arrival_memberships|::ArrivalMembershipResult {
+    |arrival_memberships|::present_arrival_memberships_slice(
+        rows,
+        machine_id,
+        edge_id,
+        arg_ordinal,
+        arg_place,
+        arg_path_len,
+        param_place,
+        value_mask,
+        param_mask
+    )
 }
 
 public machine frontier_has_place_slice(
-    entries: @[|bc|::FrontierEntry],
+    entries: @[|block_cleanup|::FrontierEntry],
     place: u64
 ) -> bool8 {
-    |bc|::frontier_has_place_slice(entries, place)
+    |block_cleanup|::frontier_has_place_slice(entries, place)
 }
 
 public machine frontier_has_projected_place_slice(
-    entries: @[|bc|::FrontierEntry],
+    entries: @[|block_cleanup|::FrontierEntry],
     place: u64
 ) -> bool8 {
-    |bc|::frontier_has_projected_place_slice(entries, place)
+    |block_cleanup|::frontier_has_projected_place_slice(entries, place)
 }
 
 public machine check_block_entry_claims_with_scratch(
-    arrived: @[|bc|::ClaimEntry],
-    specs: @[|bc|::EntryClaimSpec],
+    arrived: @[|block_cleanup|::ClaimEntry],
+    specs: @[|block_cleanup|::EntryClaimSpec],
     param_place: u64,
     active_scratch: @mutable [bool8]
 ) -> bool8 {
-    |bc|::check_block_entry_claims_with_scratch(arrived, specs, param_place, active_scratch)
+    |block_cleanup|::check_block_entry_claims_with_scratch(arrived, specs, param_place, active_scratch)
 }
 
 public machine check_cleanup_exit_settled_slice(
     exit_kind: u64,
     returned_place: u64,
-    frontier: @[|bc|::FrontierEntry],
-    claims: @[|bc|::ClaimEntry]
+    frontier: @[|block_cleanup|::FrontierEntry],
+    claims: @[|block_cleanup|::ClaimEntry]
 ) -> bool8 {
-    |bc|::check_cleanup_exit_settled_slice(exit_kind, returned_place, frontier, claims)
+    |block_cleanup|::check_cleanup_exit_settled_slice(exit_kind, returned_place, frontier, claims)
 }

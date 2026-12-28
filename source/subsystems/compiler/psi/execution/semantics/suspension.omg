@@ -90,12 +90,12 @@ machine collect_path_value_ids_step(
     segments: @[SuspensionPathSegment],
     segment_index: u64,
     span_end: u64,
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_count: u64
 ) -> u64
     requires segment_index <= span_end
     requires span_end <= segments.length
-    requires out_count <= out.length
+    requires out_count <= output.length
     terminates by span_end - segment_index
 {
     let outcome: u64 = match segment_index == span_end {
@@ -103,13 +103,13 @@ machine collect_path_value_ids_step(
         false -> {
             let segment: SuspensionPathSegment = segments[segment_index];
             match segment.kind == SEG_RUNTIME_INDEX {
-                false -> collect_path_value_ids_step(segments, segment_index + 1u64, span_end, out, out_count),
+                false -> collect_path_value_ids_step(segments, segment_index + 1u64, span_end, output, out_count),
                 true -> {
-                    match out_count < out.length {
+                    match out_count < output.length {
                         false -> out_count,
                         true -> {
-                            out[out_count] = segment.primary;
-                            collect_path_value_ids_step(segments, segment_index + 1u64, span_end, out, out_count + 1u64)
+                            output[out_count] = segment.primary;
+                            collect_path_value_ids_step(segments, segment_index + 1u64, span_end, output, out_count + 1u64)
                         }
                     }
                 }
@@ -123,17 +123,17 @@ machine collect_path_span(
     segments: @[SuspensionPathSegment],
     start: u64,
     byte_length: u64,
-    out: @mutable [u64],
-    out_len: u64
+    output: @mutable [u64],
+    output_length: u64
 ) -> u64
-    requires out_len <= out.length
+    requires output_length <= output.length
 {
     let outcome: u64 = match start <= segments.length {
-        false -> out_len,
+        false -> output_length,
         true -> {
             match byte_length <= segments.length - start {
-                false -> out_len,
-                true -> collect_path_value_ids_step(segments, start, start + byte_length, out, out_len)
+                false -> output_length,
+                true -> collect_path_value_ids_step(segments, start, start + byte_length, output, output_length)
             }
         }
     };
@@ -145,12 +145,12 @@ machine collect_live_value_ids_step(
     live_index: u64,
     span_end: u64,
     segments: @[SuspensionPathSegment],
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_count: u64
 ) -> u64
     requires live_index <= span_end
     requires span_end <= lives.length
-    requires out_count <= out.length
+    requires out_count <= output.length
     terminates by span_end - live_index
 {
     let outcome: u64 = match live_index == span_end {
@@ -159,19 +159,19 @@ machine collect_live_value_ids_step(
             let live: SuspensionLiveValue = lives[live_index];
             match live.place_kind == PLACE_SCALAR {
                 true -> {
-                    match out_count < out.length {
+                    match out_count < output.length {
                         false -> out_count,
                         true -> {
-                            out[out_count] = live.scalar_or_place_id;
-                            collect_live_value_ids_step(lives, live_index + 1u64, span_end, segments, out, out_count + 1u64)
+                            output[out_count] = live.scalar_or_place_id;
+                            collect_live_value_ids_step(lives, live_index + 1u64, span_end, segments, output, out_count + 1u64)
                         }
                     }
                 },
                 false -> {
-                    let next_count: u64 = collect_path_span(segments, live.path_start, live.path_len, out, out_count);
-                    match next_count <= out.length {
+                    let next_count: u64 = collect_path_span(segments, live.path_start, live.path_len, output, out_count);
+                    match next_count <= output.length {
                         false -> out_count,
-                        true -> collect_live_value_ids_step(lives, live_index + 1u64, span_end, segments, out, next_count)
+                        true -> collect_live_value_ids_step(lives, live_index + 1u64, span_end, segments, output, next_count)
                     }
                 }
             }
@@ -185,14 +185,14 @@ machine collect_optional_path_span(
     segments: @[SuspensionPathSegment],
     start: u64,
     byte_length: u64,
-    out: @mutable [u64],
-    out_len: u64
+    output: @mutable [u64],
+    output_length: u64
 ) -> u64
-    requires out_len <= out.length
+    requires output_length <= output.length
 {
     transition enabled {
-        false -> out_len,
-        true -> collect_path_span(segments, start, byte_length, out, out_len)
+        false -> output_length,
+        true -> collect_path_span(segments, start, byte_length, output, output_length)
     }
 }
 
@@ -201,21 +201,28 @@ machine collect_loan_occurrence_ids_step(
     loan_index: u64,
     span_end: u64,
     segments: @[SuspensionPathSegment],
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_count: u64
 ) -> u64
     requires loan_index <= span_end
     requires span_end <= loans.length
-    requires out_count <= out.length
+    requires out_count <= output.length
     terminates by span_end - loan_index
 {
     let outcome: u64 = match loan_index == span_end {
         true -> out_count,
         false -> {
             let loan: SuspensionLoanRow = loans[loan_index];
-            let has_capture_arg: bool8 = loan.capture_kind == LOAN_CAPTURE_COMPLETED_OUTPUT || loan.capture_kind == LOAN_CAPTURE_CALL_INPUT;
-            let after_capture_count: u64 = collect_optional_path_span(has_capture_arg, segments, loan.capture_path_start, loan.capture_path_len, out, out_count);
-            match after_capture_count <= out.length {
+            let has_capture_argument: bool8 = loan.capture_kind == LOAN_CAPTURE_COMPLETED_OUTPUT || loan.capture_kind == LOAN_CAPTURE_CALL_INPUT;
+            let after_capture_count: u64 = collect_optional_path_span(
+                has_capture_argument,
+                segments,
+                loan.capture_path_start,
+                loan.capture_path_len,
+                output,
+                out_count
+            );
+            match after_capture_count <= output.length {
                 false -> out_count,
                 true -> {
                     let after_backing_count: u64 = collect_optional_path_span(
@@ -223,12 +230,12 @@ machine collect_loan_occurrence_ids_step(
                         segments,
                         loan.backing_path_start,
                         loan.backing_path_len,
-                        out,
+                        output,
                         after_capture_count
                     );
-                    match after_backing_count <= out.length {
+                    match after_backing_count <= output.length {
                         false -> after_capture_count,
-                        true -> collect_loan_occurrence_ids_step(loans, loan_index + 1u64, span_end, segments, out, after_backing_count)
+                        true -> collect_loan_occurrence_ids_step(loans, loan_index + 1u64, span_end, segments, output, after_backing_count)
                     }
                 }
             }
@@ -243,21 +250,21 @@ public machine collect_plan_value_ids(
     lives: @[SuspensionLiveValue],
     loans: @[SuspensionLoanRow],
     segments: @[SuspensionPathSegment],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64
     requires plan.live_start <= lives.length
     requires plan.live_len <= lives.length - plan.live_start
     requires plan.loans_start <= loans.length
     requires plan.loans_len <= loans.length - plan.loans_start
 {
-    let after_lives_count: u64 = collect_live_value_ids_step(lives, plan.live_start, plan.live_start + plan.live_len, segments, out, 0u64);
-    let outcome: u64 = match after_lives_count <= out.length {
+    let after_lives_count: u64 = collect_live_value_ids_step(lives, plan.live_start, plan.live_start + plan.live_len, segments, output, 0u64);
+    let outcome: u64 = match after_lives_count <= output.length {
         false -> after_lives_count,
         true -> {
-            let after_paths_count: u64 = collect_path_span(segments, plan.loan_paths_start, plan.loan_paths_len, out, after_lives_count);
-            match after_paths_count <= out.length {
+            let after_paths_count: u64 = collect_path_span(segments, plan.loan_paths_start, plan.loan_paths_len, output, after_lives_count);
+            match after_paths_count <= output.length {
                 false -> after_paths_count,
-                true -> collect_loan_occurrence_ids_step(loans, plan.loans_start, plan.loans_start + plan.loans_len, segments, out, after_paths_count)
+                true -> collect_loan_occurrence_ids_step(loans, plan.loans_start, plan.loans_start + plan.loans_len, segments, output, after_paths_count)
             }
         }
     };

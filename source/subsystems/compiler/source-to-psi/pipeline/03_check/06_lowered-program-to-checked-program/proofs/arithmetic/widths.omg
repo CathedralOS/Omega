@@ -186,21 +186,21 @@ machine mentions_parameter_width_step(
     let outcome: bool8 = match sp == 0u64 || steps_remaining == 0u64 {
         true -> false,
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            let current: u64 = stack[top_idx];
+            let top_index: u64 = sp - 1u64;
+            let current: u64 = stack[top_index];
             match current < byte_length {
-                false -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64),
+                false -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_index, visited, steps_remaining - 1u64),
                 true -> {
                     let count: WidthTermNode = nodes[current];
                     match count.kind == WT_VALUE {
                         true ->
                             match has_width_power_endpoint(count.carrier_kind, count.is_param_width, count.bit_width) {
                                 true -> true,
-                                false -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64)
+                                false -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_index, visited, steps_remaining - 1u64)
                             },
                         false ->
                             match count.kind == WT_LITERAL {
-                                true -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64),
+                                true -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_index, visited, steps_remaining - 1u64),
                                 false ->
                                     match count.kind == WT_SHIFT_LEFT && count.left < byte_length && count.right < byte_length {
                                         true -> {
@@ -213,7 +213,7 @@ machine mentions_parameter_width_step(
                                                 ) {
                                                 true -> true,
                                                 false -> {
-                                                    let sp1: u64 = push_unvisited_width_node(byte_length, count.left, stack, top_idx, visited);
+                                                    let sp1: u64 = push_unvisited_width_node(byte_length, count.left, stack, top_index, visited);
                                                     let sp2: u64 = push_unvisited_width_node(byte_length, count.right, stack, sp1, visited);
                                                     mentions_parameter_width_step(nodes, byte_length, binders, stack, sp2, visited, steps_remaining - 1u64)
                                                 }
@@ -222,9 +222,17 @@ machine mentions_parameter_width_step(
                                         false ->
                                             match count.kind == WT_ADD || count.kind == WT_SUB {
                                                 false ->
-                                                    mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64),
+                                                    mentions_parameter_width_step(
+                                                        nodes,
+                                                        byte_length,
+                                                        binders,
+                                                        stack,
+                                                        top_index,
+                                                        visited,
+                                                        steps_remaining - 1u64
+                                                    ),
                                                 true -> {
-                                                    let sp1: u64 = push_unvisited_width_node(byte_length, count.left, stack, top_idx, visited);
+                                                    let sp1: u64 = push_unvisited_width_node(byte_length, count.left, stack, top_index, visited);
                                                     let sp2: u64 = push_unvisited_width_node(byte_length, count.right, stack, sp1, visited);
                                                     mentions_parameter_width_step(nodes, byte_length, binders, stack, sp2, visited, steps_remaining - 1u64)
                                                 }
@@ -326,9 +334,9 @@ public machine width_goal_covered_with_scratch(
         true -> true,
         false -> mentions_parameter_width_with_scratch(nodes, byte_length, right, binders, stack, visited)
     };
-    let left_expr: WidthExprView = classify_width_expr(nodes, byte_length, left);
-    let right_expr: WidthExprView = classify_width_expr(nodes, byte_length, right);
-    mentions && (left_expr.kind != EXPR_NONE || right_expr.kind != EXPR_NONE)
+    let left_expression: WidthExprView = classify_width_expr(nodes, byte_length, left);
+    let right_expression: WidthExprView = classify_width_expr(nodes, byte_length, right);
+    mentions && (left_expression.kind != EXPR_NONE || right_expression.kind != EXPR_NONE)
 }
 
 // Symbolic carrier endpoints for parameter-width `u<N>` and `i<N>`:
@@ -534,10 +542,10 @@ public machine width_linear_le(
     high: WidthLinearBound,
     min_width: u64
 ) -> bool8 {
-    let diff: WidthLinearBound = combine_sub_bounds(high, low);
-    let dp: i64 = diff.power_coeff;
-    let dc: i64 = diff.const_offset;
-    let outcome: bool8 = match diff.ok && min_width >= 1u64 {
+    let difference: WidthLinearBound = combine_sub_bounds(high, low);
+    let dp: i64 = difference.power_coeff;
+    let dc: i64 = difference.const_offset;
+    let outcome: bool8 = match difference.ok && min_width >= 1u64 {
         false -> false,
         true ->
             match dp < 0i64 {
@@ -546,7 +554,7 @@ public machine width_linear_le(
                     match dp == 0i64 {
                         true -> dc >= 0i64,
                         false -> {
-                            let exp: u64 = match diff.power_is_half {
+                            let exp: u64 = match difference.power_is_half {
                                 true -> min_width - 1u64,
                                 false -> min_width
                             };
@@ -598,11 +606,11 @@ machine build_offset_chain_step(
                 next_len: byte_length
             },
         true -> {
-            let st: OffsetStep = steps[position];
+            let offset_step: OffsetStep = steps[position];
             match accumulator == NO_NODE {
                 true ->
-                    match st.kind == STEP_ADD {
-                        true -> build_offset_chain_step(nodes, byte_length, steps, step_count, position + 1u64, st.sibling),
+                    match offset_step.kind == STEP_ADD {
+                        true -> build_offset_chain_step(nodes, byte_length, steps, step_count, position + 1u64, offset_step.sibling),
                         false ->
                             match byte_length < nodes.length {
                                 false -> OffsetIsolationResult {
@@ -612,8 +620,8 @@ machine build_offset_chain_step(
                                         next_len: byte_length
                                     },
                                 true -> {
-                                    let next_len: u64 = byte_length + 1u64;
-                                    match next_len < nodes.length {
+                                    let next_length: u64 = byte_length + 1u64;
+                                    match next_length < nodes.length {
                                         false -> OffsetIsolationResult {
                                                 found: false,
                                                 has_zero_offset: false,
@@ -632,7 +640,7 @@ machine build_offset_chain_step(
                                                 left: NO_NODE,
                                                 right: NO_NODE
                                             };
-                                            nodes[next_len] = WidthTermNode {
+                                            nodes[next_length] = WidthTermNode {
                                                 kind: WT_SUB,
                                                 value_id: 0u64,
                                                 lit_val: 0i64,
@@ -641,9 +649,9 @@ machine build_offset_chain_step(
                                                 is_width_binder: false,
                                                 bit_width: 0u64,
                                                 left: byte_length,
-                                                right: st.sibling
+                                                right: offset_step.sibling
                                             };
-                                            build_offset_chain_step(nodes, next_len + 1u64, steps, step_count, position + 1u64, next_len)
+                                            build_offset_chain_step(nodes, next_length + 1u64, steps, step_count, position + 1u64, next_length)
                                         }
                                     }
                                 }
@@ -658,12 +666,12 @@ machine build_offset_chain_step(
                                 next_len: byte_length
                             },
                         true -> {
-                            let op_kind: u8 = match st.kind == STEP_ADD {
+                            let operation_kind: u8 = match offset_step.kind == STEP_ADD {
                                 true -> WT_ADD,
                                 false -> WT_SUB
                             };
                             nodes[byte_length] = WidthTermNode {
-                                kind: op_kind,
+                                kind: operation_kind,
                                 value_id: 0u64,
                                 lit_val: 0i64,
                                 carrier_kind: CARRIER_MATHEMATICAL,
@@ -671,7 +679,7 @@ machine build_offset_chain_step(
                                 is_width_binder: false,
                                 bit_width: 0u64,
                                 left: accumulator,
-                                right: st.sibling
+                                right: offset_step.sibling
                             };
                             build_offset_chain_step(nodes, byte_length + 1u64, steps, step_count, position + 1u64, byte_length)
                         }
@@ -709,8 +717,8 @@ machine find_offset_step(
                 next_len: byte_length
             },
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            let frame: FindOffsetFrame = stack[top_idx];
+            let top_index: u64 = sp - 1u64;
+            let frame: FindOffsetFrame = stack[top_index];
             match frame.node == subject {
                 true ->
                     match frame.depth == 0u64 {
@@ -733,17 +741,17 @@ machine find_offset_step(
                     },
                 false ->
                     match frame.node < byte_length {
-                        false -> find_offset_step(nodes, byte_length, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
+                        false -> find_offset_step(nodes, byte_length, subject, stack, top_index, steps, visited, steps_remaining - 1u64),
                         true -> {
                             let current: WidthTermNode = nodes[frame.node];
                             match frame.tried_right {
                                 true ->
                                     // Returning to a WT_ADD frame whose left branch did not contain `subject`.
                                     match current.kind == WT_ADD && frame.depth < steps.length {
-                                        false -> find_offset_step(nodes, byte_length, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
+                                        false -> find_offset_step(nodes, byte_length, subject, stack, top_index, steps, visited, steps_remaining - 1u64),
                                         true -> {
                                             steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: current.left };
-                                            stack[top_idx] = FindOffsetFrame {
+                                            stack[top_index] = FindOffsetFrame {
                                                 node: current.right,
                                                 depth: frame.depth + 1u64,
                                                 tried_right: false
@@ -753,19 +761,19 @@ machine find_offset_step(
                                     },
                                 false ->
                                     match visited[frame.node] {
-                                        true -> find_offset_step(nodes, byte_length, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
+                                        true -> find_offset_step(nodes, byte_length, subject, stack, top_index, steps, visited, steps_remaining - 1u64),
                                         false -> {
                                             visited[frame.node] = true;
                                             match current.kind == WT_ADD {
                                                 true ->
-                                                    match top_idx + 1u64 < stack.length && frame.depth < steps.length {
+                                                    match top_index + 1u64 < stack.length && frame.depth < steps.length {
                                                         false ->
                                                             find_offset_step(
                                                                 nodes,
                                                                 byte_length,
                                                                 subject,
                                                                 stack,
-                                                                top_idx,
+                                                                top_index,
                                                                 steps,
                                                                 visited,
                                                                 steps_remaining - 1u64
@@ -773,8 +781,8 @@ machine find_offset_step(
                                                         true -> {
                                                             // Try left branch first, recording right sibling as +offset.
                                                             steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: current.right };
-                                                            stack[top_idx] = FindOffsetFrame { node: frame.node, depth: frame.depth, tried_right: true };
-                                                            stack[top_idx + 1u64] = FindOffsetFrame {
+                                                            stack[top_index] = FindOffsetFrame { node: frame.node, depth: frame.depth, tried_right: true };
+                                                            stack[top_index + 1u64] = FindOffsetFrame {
                                                                 node: current.left,
                                                                 depth: frame.depth + 1u64,
                                                                 tried_right: false
@@ -784,7 +792,7 @@ machine find_offset_step(
                                                                 byte_length,
                                                                 subject,
                                                                 stack,
-                                                                top_idx + 2u64,
+                                                                top_index + 2u64,
                                                                 steps,
                                                                 visited,
                                                                 steps_remaining - 1u64
@@ -796,7 +804,7 @@ machine find_offset_step(
                                                         true -> {
                                                             // Only left operand of Subtract keeps positive sign of subject.
                                                             steps[frame.depth] = OffsetStep { kind: STEP_SUB, sibling: current.right };
-                                                            stack[top_idx] = FindOffsetFrame {
+                                                            stack[top_index] = FindOffsetFrame {
                                                                 node: current.left,
                                                                 depth: frame.depth + 1u64,
                                                                 tried_right: false
@@ -809,7 +817,7 @@ machine find_offset_step(
                                                                 byte_length,
                                                                 subject,
                                                                 stack,
-                                                                top_idx,
+                                                                top_index,
                                                                 steps,
                                                                 visited,
                                                                 steps_remaining - 1u64

@@ -4,8 +4,8 @@
 
 use keywords.omg;
 use punctuation.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // The canonical publisher uses over 175,000 tokens. Keep one kind
 // and one start per token plus the trailing start sentinel.
@@ -171,12 +171,12 @@ public data CompactTokenStream [linear] {
     token_len: u64;
     source_len: u32;
     finished: bool8;
-    kinds: |dyn|::DynamicBuffer<u8>;
-    starts: |dyn|::DynamicBuffer<u32>;
+    kinds: |dynamic_buffer|::DynamicBuffer<u8>;
+    starts: |dynamic_buffer|::DynamicBuffer<u32>;
     decoded_len: u64;
-    decoded_entries: |dyn|::DynamicBuffer<DecodedLiteralEntry>;
+    decoded_entries: |dynamic_buffer|::DynamicBuffer<DecodedLiteralEntry>;
     decoded_byte_len: u64;
-    decoded_bytes: |dyn|::DynamicBuffer<u8>;
+    decoded_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data CompactTokenStreamCreateOutcome {
@@ -186,32 +186,32 @@ public data CompactTokenStreamCreateOutcome {
 
 public machine compact_token_stream_create(
 ) -> CompactTokenStreamCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: CompactTokenStreamCreateOutcome = match |dyn|::allocate::<u8>(0u64) {
-        |dyn|::CreateOutcome::Failed -> CompactTokenStreamCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as kinds } -> {
-            match |dyn|::allocate::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u8>(move kinds);
+    let outcome: CompactTokenStreamCreateOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CompactTokenStreamCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as kinds } -> {
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move kinds);
                     CompactTokenStreamCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as starts } -> {
-                    match |dyn|::allocate::<DecodedLiteralEntry>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move starts);
-                            |dyn|::release::<u8>(move kinds);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as starts } -> {
+                    match |dynamic_buffer|::allocate::<DecodedLiteralEntry>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move starts);
+                            |dynamic_buffer|::release::<u8>(move kinds);
                             CompactTokenStreamCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as decoded_entries } -> {
-                            match |dyn|::allocate::<u8>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<DecodedLiteralEntry>(move decoded_entries);
-                                    |dyn|::release::<u32>(move starts);
-                                    |dyn|::release::<u8>(move kinds);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as decoded_entries } -> {
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<DecodedLiteralEntry>(move decoded_entries);
+                                    |dynamic_buffer|::release::<u32>(move starts);
+                                    |dynamic_buffer|::release::<u8>(move kinds);
                                     CompactTokenStreamCreateOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as decoded_bytes } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as decoded_bytes } ->
                                     CompactTokenStreamCreateOutcome::Ok {
                                         stream: CompactTokenStream {
                                             token_len: 0u64,
@@ -238,7 +238,7 @@ public machine compact_token_stream_create(
 public machine compact_token_stream_release(
     stream: CompactTokenStream
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         token_len as _,
@@ -251,10 +251,10 @@ public machine compact_token_stream_release(
         decoded_byte_len as _,
         decoded_bytes
     } = move stream;
-    |dyn|::release::<u8>(move decoded_bytes);
-    |dyn|::release::<DecodedLiteralEntry>(move decoded_entries);
-    |dyn|::release::<u32>(move starts);
-    |dyn|::release::<u8>(move kinds);
+    |dynamic_buffer|::release::<u8>(move decoded_bytes);
+    |dynamic_buffer|::release::<DecodedLiteralEntry>(move decoded_entries);
+    |dynamic_buffer|::release::<u32>(move starts);
+    |dynamic_buffer|::release::<u8>(move kinds);
 }
 
 public machine stream_kinds(
@@ -263,7 +263,7 @@ public machine stream_kinds(
     ensures result.length == stream.kinds.length
     reaches none
 {
-    |dyn|::as_slice::<u8>(@stream.kinds)
+    |dynamic_buffer|::as_slice::<u8>(@stream.kinds)
 }
 
 public machine stream_starts(
@@ -272,7 +272,7 @@ public machine stream_starts(
     ensures result.length == stream.starts.length
     reaches none
 {
-    |dyn|::as_slice::<u32>(@stream.starts)
+    |dynamic_buffer|::as_slice::<u32>(@stream.starts)
 }
 
 public machine stream_decoded_entries(
@@ -281,7 +281,7 @@ public machine stream_decoded_entries(
     ensures result.length == stream.decoded_entries.length
     reaches none
 {
-    |dyn|::as_slice::<DecodedLiteralEntry>(@stream.decoded_entries)
+    |dynamic_buffer|::as_slice::<DecodedLiteralEntry>(@stream.decoded_entries)
 }
 
 public machine stream_decoded_bytes(
@@ -290,7 +290,7 @@ public machine stream_decoded_bytes(
     ensures result.length == stream.decoded_bytes.length
     reaches none
 {
-    |dyn|::as_slice::<u8>(@stream.decoded_bytes)
+    |dynamic_buffer|::as_slice::<u8>(@stream.decoded_bytes)
 }
 
 public machine stream_decoded_bytes_mut(
@@ -299,7 +299,7 @@ public machine stream_decoded_bytes_mut(
     ensures result.length == stream.decoded_bytes.length
     reaches none
 {
-    |dyn|::as_mut_slice::<u8>(@mutable stream.decoded_bytes)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable stream.decoded_bytes)
 }
 
 public machine stream_kinds_len(
@@ -308,7 +308,7 @@ public machine stream_kinds_len(
     ensures result == stream.kinds.length
     reaches none
 {
-    |dyn|::len::<u8>(@stream.kinds)
+    |dynamic_buffer|::len::<u8>(@stream.kinds)
 }
 
 public machine stream_starts_len(
@@ -317,7 +317,7 @@ public machine stream_starts_len(
     ensures result == stream.starts.length
     reaches none
 {
-    |dyn|::len::<u32>(@stream.starts)
+    |dynamic_buffer|::len::<u32>(@stream.starts)
 }
 
 public machine stream_decoded_bytes_len(
@@ -326,7 +326,7 @@ public machine stream_decoded_bytes_len(
     ensures result == stream.decoded_bytes.length
     reaches none
 {
-    |dyn|::len::<u8>(@stream.decoded_bytes)
+    |dynamic_buffer|::len::<u8>(@stream.decoded_bytes)
 }
 
 public machine stream_kinds_range(
@@ -338,7 +338,7 @@ public machine stream_kinds_range(
     ensures (start <= end && end <= stream.kinds.length) || result.length == 0u64
     reaches none
 {
-    let view: @[u8] = |dyn|::as_slice::<u8>(@stream.kinds);
+    let view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@stream.kinds);
     transition start <= end && end <= view.length {
         true -> @view[start..end],
         false -> @view[0u64..0u64]
@@ -354,7 +354,7 @@ public machine stream_starts_range(
     ensures (start <= end && end <= stream.starts.length) || result.length == 0u64
     reaches none
 {
-    let view: @[u32] = |dyn|::as_slice::<u32>(@stream.starts);
+    let view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stream.starts);
     transition start <= end && end <= view.length {
         true -> @view[start..end],
         false -> @view[0u64..0u64]
@@ -370,7 +370,7 @@ public machine stream_decoded_range(
     ensures (start <= end && end <= stream.decoded_bytes.length) || result.length == 0u64
     reaches none
 {
-    let view: @[u8] = |dyn|::as_slice::<u8>(@stream.decoded_bytes);
+    let view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@stream.decoded_bytes);
     transition start <= end && end <= view.length {
         true -> @view[start..end],
         false -> @view[0u64..0u64]
@@ -386,7 +386,7 @@ public machine stream_next_semantic(
     ensures result >= index && result <= limit
     reaches none
 {
-    let view: @[u8] = |dyn|::as_slice::<u8>(@stream.kinds);
+    let view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@stream.kinds);
     let clamped_limit: u64 = match limit <= view.length {
         true -> limit,
         false -> view.length
@@ -403,7 +403,7 @@ public machine stream_kind(
 ) -> u8
     reaches none
 {
-    let view: @[u8] = |dyn|::as_slice::<u8>(@stream.kinds);
+    let view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@stream.kinds);
     transition index < view.length {
         true -> view[index],
         false -> TAG_INVALID
@@ -416,7 +416,7 @@ public machine stream_start(
 ) -> u32
     reaches none
 {
-    let view: @[u32] = |dyn|::as_slice::<u32>(@stream.starts);
+    let view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stream.starts);
     transition index < view.length {
         true -> view[index],
         false -> 0u32
@@ -427,12 +427,12 @@ public machine stream_reserve_tokens(
     stream: @mutable CompactTokenStream,
     needed_tokens: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match needed_tokens == 18446744073709551615u64 {
         true -> false,
         false ->
-            |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable stream.kinds, needed_tokens) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+            |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable stream.kinds, needed_tokens) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
                 @mutable stream.starts,
                 needed_tokens + 1u64
             )
@@ -444,9 +444,9 @@ public machine stream_reserve_literal_bytes(
     stream: @mutable CompactTokenStream,
     needed_bytes: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable stream.decoded_bytes, needed_bytes)
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable stream.decoded_bytes, needed_bytes)
 }
 
 // --- O(1) category predicates directly on the 1-byte compact code ---
@@ -686,21 +686,21 @@ public machine stream_push_raw(
     kind_code: u8,
     start: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let token_count: u64 = stream.token_len;
     let outcome: bool8 = match !stream.finished && token_count < 4294967294u64 && kind_code < COMPACT_KIND_COUNT && kind_code != KIND_STRING_LITERAL {
         false -> false,
         true -> {
             let needed: u64 = token_count + 1u64;
-            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable stream.kinds, needed) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable stream.kinds, needed) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
                     @mutable stream.starts,
                     needed + 1u64
                 ) {
                 false -> false,
                 true -> {
-                    let kinds_view: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable stream.kinds);
-                    let starts_view: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stream.starts);
+                    let kinds_view: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable stream.kinds);
+                    let starts_view: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stream.starts);
                     kinds_view[token_count] = kind_code;
                     starts_view[token_count] = start;
                     stream.token_len = needed;
@@ -720,7 +720,7 @@ public machine stream_finish_string_literal(
     start: u32,
     byte_length: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let token_count: u64 = stream.token_len;
     let decoded_count: u64 = stream.decoded_len;
@@ -732,18 +732,18 @@ public machine stream_finish_string_literal(
             let next_tokens: u64 = token_count + 1u64;
             let next_entries: u64 = decoded_count + 1u64;
             let next_bytes: u64 = decoded_byte_count + byte_length;
-            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable stream.kinds, next_tokens) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable stream.kinds, next_tokens) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
                     @mutable stream.starts,
                     next_tokens + 1u64
-                ) && |dyn|::ensure_len_zeroed_in_place::<DecodedLiteralEntry>(@mutable stream.decoded_entries, next_entries) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+                ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<DecodedLiteralEntry>(@mutable stream.decoded_entries, next_entries) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
                     @mutable stream.decoded_bytes,
                     next_bytes
                 ) {
                 false -> false,
                 true -> {
-                    let entries_view: @mutable [DecodedLiteralEntry] = |dyn|::as_mut_slice::<DecodedLiteralEntry>(@mutable stream.decoded_entries);
-                    let kinds_view: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable stream.kinds);
-                    let starts_view: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stream.starts);
+                    let entries_view: @mutable [DecodedLiteralEntry] = |dynamic_buffer|::as_mut_slice::<DecodedLiteralEntry>(@mutable stream.decoded_entries);
+                    let kinds_view: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable stream.kinds);
+                    let starts_view: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stream.starts);
                     match decoded_count < entries_view.length && token_count < kinds_view.length && token_count < starts_view.length {
                         false -> false,
                         true -> {
@@ -767,15 +767,15 @@ public machine stream_finish_string_literal(
 public machine stream_finish(
     stream: @mutable CompactTokenStream
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let token_count: u64 = stream.token_len;
     match !stream.finished && token_count < 4294967295u64 {
         true -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable stream.starts, token_count + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable stream.starts, token_count + 1u64) {
                 false -> {},
                 true -> {
-                    let starts_view: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stream.starts);
+                    let starts_view: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stream.starts);
                     match token_count < starts_view.length {
                         true -> {
                             starts_view[token_count] = stream.source_len;
@@ -794,7 +794,7 @@ public machine stream_span(
     stream: @CompactTokenStream,
     index: u64
 ) -> TokenSpan {
-    let starts_view: @[u32] = |dyn|::as_slice::<u32>(@stream.starts);
+    let starts_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stream.starts);
     transition stream.finished && index < stream.token_len && stream.token_len < starts_view.length {
         true -> TokenSpan { start: starts_view[index], end: starts_view[index + 1u64] },
         _ -> TokenSpan { .. }
@@ -808,8 +808,8 @@ public machine stream_literal_bytes(
 ) -> LiteralBytesSlice
     ensures result.byte_start <= result.byte_end
 {
-    let kinds_view: @[u8] = |dyn|::as_slice::<u8>(@stream.kinds);
-    let entries_view: @[DecodedLiteralEntry] = |dyn|::as_slice::<DecodedLiteralEntry>(@stream.decoded_entries);
+    let kinds_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@stream.kinds);
+    let entries_view: @[DecodedLiteralEntry] = |dynamic_buffer|::as_slice::<DecodedLiteralEntry>(@stream.decoded_entries);
     transition {
         token_index >= stream.token_len || token_index >= kinds_view.length || token_index > 4294967295u64 -> missing(),
         stream.decoded_len > entries_view.length || stream.decoded_byte_len > 4294967295u64 -> missing(),

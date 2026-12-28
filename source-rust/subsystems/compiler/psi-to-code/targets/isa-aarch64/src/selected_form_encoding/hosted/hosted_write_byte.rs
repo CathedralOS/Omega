@@ -44,7 +44,7 @@ pub fn encode_aarch64_selected_hosted_write_byte_form(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let reg = match operands {
+    let register = match operands {
         [only] => resolve_gpr64(physical, *only)?,
         _ => {
             for &id in operands {
@@ -56,7 +56,7 @@ pub fn encode_aarch64_selected_hosted_write_byte_form(
     let mut words = enc::WordBuf::<16>::new();
     if disp <= 4095 {
         words.extend_slice(&[
-            enc::ldst_imm(0x3900_0000, reg, 31, disp),
+            enc::ldst_imm(0x3900_0000, register, 31, disp),
             enc::movz(0, 1, 0),
             enc::rri12(0x9100_0000, 1, 31, disp as u16),
             enc::movz(2, 1, 0),
@@ -64,7 +64,7 @@ pub fn encode_aarch64_selected_hosted_write_byte_form(
     } else {
         // Stage the byte in w2 first so `address_words` can materialize
         // `sp + disp` into x1 without clobbering `reg` if `reg == x1`.
-        words.push(0x2a00_03e2 | (u32::from(reg) << 16));
+        words.push(0x2a00_03e2 | (u32::from(register) << 16));
         words.extend_slice(&address_words(1, 31, u64::from(disp)));
         words.extend_slice(&[0x3900_0022, enc::movz(0, 1, 0), enc::movz(2, 1, 0)]);
     }

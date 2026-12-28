@@ -15,14 +15,14 @@ public machine fnv1a_u64_le(
     hash: u64,
     value: u64
 ) -> u64 {
-    let h0: u64 = fnv1a_byte(hash, (value & 255u64) as u8);
-    let h1: u64 = fnv1a_byte(h0, ((value >> 8u64) & 255u64) as u8);
-    let h2: u64 = fnv1a_byte(h1, ((value >> 16u64) & 255u64) as u8);
-    let h3: u64 = fnv1a_byte(h2, ((value >> 24u64) & 255u64) as u8);
-    let h4: u64 = fnv1a_byte(h3, ((value >> 32u64) & 255u64) as u8);
-    let h5: u64 = fnv1a_byte(h4, ((value >> 40u64) & 255u64) as u8);
-    let h6: u64 = fnv1a_byte(h5, ((value >> 48u64) & 255u64) as u8);
-    fnv1a_byte(h6, ((value >> 56u64) & 255u64) as u8)
+    let fnv1a_byte_result: u64 = fnv1a_byte(hash, (value & 255u64) as u8);
+    let fnv1a_byte_result_2: u64 = fnv1a_byte(fnv1a_byte_result, ((value >> 8u64) & 255u64) as u8);
+    let fnv1a_byte_result_3: u64 = fnv1a_byte(fnv1a_byte_result_2, ((value >> 16u64) & 255u64) as u8);
+    let fnv1a_byte_result_4: u64 = fnv1a_byte(fnv1a_byte_result_3, ((value >> 24u64) & 255u64) as u8);
+    let fnv1a_byte_result_5: u64 = fnv1a_byte(fnv1a_byte_result_4, ((value >> 32u64) & 255u64) as u8);
+    let fnv1a_byte_result_6: u64 = fnv1a_byte(fnv1a_byte_result_5, ((value >> 40u64) & 255u64) as u8);
+    let fnv1a_byte_result_7: u64 = fnv1a_byte(fnv1a_byte_result_6, ((value >> 48u64) & 255u64) as u8);
+    fnv1a_byte(fnv1a_byte_result_7, ((value >> 56u64) & 255u64) as u8)
 }
 
 machine fnv1a_slice_step(
@@ -51,8 +51,8 @@ public machine fnv1a_length_prefixed(
     requires start <= bytes.length
     requires length <= bytes.length - start
 {
-    let h1: u64 = fnv1a_u64_le(hash, length);
-    fnv1a_slice_step(h1, bytes, start, start + length)
+    let fnv1a_u64_le_result: u64 = fnv1a_u64_le(hash, length);
+    fnv1a_slice_step(fnv1a_u64_le_result, bytes, start, start + length)
 }
 
 public data TextSpan [copy] {
@@ -120,8 +120,8 @@ machine hash_family_tuple_step(
     let outcome: u64 = match tuple_index == end {
         true -> hash,
         false -> {
-            let h1: u64 = hash_text_id(hash, text_spans, text_pool, tuple_ids[tuple_index]);
-            hash_family_tuple_step(h1, tuple_ids, tuple_index + 1u64, end, text_spans, text_pool)
+            let hash_text_id_result: u64 = hash_text_id(hash, text_spans, text_pool, tuple_ids[tuple_index]);
+            hash_family_tuple_step(hash_text_id_result, tuple_ids, tuple_index + 1u64, end, text_spans, text_pool)
         }
     };
     outcome
@@ -144,25 +144,25 @@ machine hash_rows_step(
         true -> hash,
         false -> {
             let row: ConformanceRow = rows[row_index];
-            let h1: u64 = hash_text_id(hash, text_spans, text_pool, row.requirement_decl_text);
-            let h2: u64 = hash_text_id(h1, text_spans, text_pool, row.declaring_trait_text);
-            let h3: u64 = hash_text_id(h2, text_spans, text_pool, row.public_requirement_text);
-            let h4: u64 = fnv1a_u64_le(h3, row.family_tuple_len);
+            let hash_text_id_result: u64 = hash_text_id(hash, text_spans, text_pool, row.requirement_decl_text);
+            let hash_text_id_result_2: u64 = hash_text_id(hash_text_id_result, text_spans, text_pool, row.declaring_trait_text);
+            let hash_text_id_result_3: u64 = hash_text_id(hash_text_id_result_2, text_spans, text_pool, row.public_requirement_text);
+            let fnv1a_u64_le_result: u64 = fnv1a_u64_le(hash_text_id_result_3, row.family_tuple_len);
             let tuple_start: u64 = row.family_tuple_start;
             let tuple_length: u64 = row.family_tuple_len;
             let h5: u64 = match tuple_start <= tuple_ids.length {
-                false -> h4,
+                false -> fnv1a_u64_le_result,
                 true ->
                     match tuple_length <= tuple_ids.length - tuple_start {
-                        false -> h4,
-                        true -> hash_family_tuple_step(h4, tuple_ids, tuple_start, tuple_start + tuple_length, text_spans, text_pool)
+                        false -> fnv1a_u64_le_result,
+                        true -> hash_family_tuple_step(fnv1a_u64_le_result, tuple_ids, tuple_start, tuple_start + tuple_length, text_spans, text_pool)
                     }
             };
-            let h6: u64 = hash_text_id(h5, text_spans, text_pool, row.requirement_text);
-            let h7: u64 = hash_text_id(h6, text_spans, text_pool, row.realization_text);
+            let hash_text_id_result_4: u64 = hash_text_id(h5, text_spans, text_pool, row.requirement_text);
+            let hash_text_id_result_5: u64 = hash_text_id(hash_text_id_result_4, text_spans, text_pool, row.realization_text);
             let h8: u64 = match row.has_realization_callable {
-                false -> fnv1a_byte(h7, 0u8),
-                true -> hash_text_id(fnv1a_byte(h7, 1u8), text_spans, text_pool, row.realization_callable_text)
+                false -> fnv1a_byte(hash_text_id_result_5, 0u8),
+                true -> hash_text_id(fnv1a_byte(hash_text_id_result_5, 1u8), text_spans, text_pool, row.realization_callable_text)
             };
             hash_rows_step(h8, rows, row_index + 1u64, end, tuple_ids, text_spans, text_pool)
         }
@@ -178,17 +178,17 @@ public machine conformance_report_fingerprint(
     text_spans: @[TextSpan],
     text_pool: @[u8]
 ) -> u64 {
-    let h0: u64 = hash_text_id(FNV1A_OFFSET_BASIS, text_spans, text_pool, app.declaration_text);
-    let h1: u64 = hash_text_id(h0, text_spans, text_pool, app.trait_text);
-    let h2: u64 = fnv1a_u64_le(h1, app.rows_len);
+    let hash_text_id_result: u64 = hash_text_id(FNV1A_OFFSET_BASIS, text_spans, text_pool, app.declaration_text);
+    let hash_text_id_result_2: u64 = hash_text_id(hash_text_id_result, text_spans, text_pool, app.trait_text);
+    let fnv1a_u64_le_result: u64 = fnv1a_u64_le(hash_text_id_result_2, app.rows_len);
     let rows_start: u64 = app.rows_start;
     let rows_length: u64 = app.rows_len;
     let outcome: u64 = match rows_start <= rows.length {
-        false -> h2,
+        false -> fnv1a_u64_le_result,
         true -> {
             match rows_length <= rows.length - rows_start {
-                false -> h2,
-                true -> hash_rows_step(h2, rows, rows_start, rows_start + rows_length, tuple_ids, text_spans, text_pool)
+                false -> fnv1a_u64_le_result,
+                true -> hash_rows_step(fnv1a_u64_le_result, rows, rows_start, rows_start + rows_length, tuple_ids, text_spans, text_pool)
             }
         }
     };

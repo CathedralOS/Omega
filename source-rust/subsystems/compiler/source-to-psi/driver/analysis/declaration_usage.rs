@@ -199,7 +199,7 @@ impl DeclarationUsageAdvisories {
         if queue.len() < item_count {
             let mut item_spans: Vec<(source_text::SourceId, usize, usize)> =
                 Vec::with_capacity(item_count);
-            let mut sym_to_items: Vec<(u32, usize)> = Vec::with_capacity(item_count * 2);
+            let mut symbol_to_items: Vec<(u32, usize)> = Vec::with_capacity(item_count * 2);
             let mut unreached_sym_to_items: Vec<(u32, usize)> = Vec::new();
 
             for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
@@ -212,7 +212,7 @@ impl DeclarationUsageAdvisories {
                     .and_then(|slot| resolved.item_syms.get_raw_slot(slot as usize))
                     .unwrap_or(0);
                 if item_sym != 0 {
-                    sym_to_items.push((item_sym, item_idx));
+                    symbol_to_items.push((item_sym, item_idx));
                     if !reachable[item_idx] {
                         unreached_sym_to_items.push((item_sym, item_idx));
                     }
@@ -221,15 +221,15 @@ impl DeclarationUsageAdvisories {
 
             // Map derived symbols (machine overloads, sum variants, record fields,
             // and conformance member machines) to their owning item indices.
-            sym_to_items.sort_unstable();
-            sym_to_items.dedup();
+            symbol_to_items.sort_unstable();
+            symbol_to_items.dedup();
             unreached_sym_to_items.sort_unstable();
             unreached_sym_to_items.dedup();
             let mut derived_edges: Vec<(u32, usize)> = Vec::new();
             let mut unreached_derived_edges: Vec<(u32, usize)> = Vec::new();
             let mut map_derived = |derived_sym: u32, owner_sym: u32| {
-                let start = sym_to_items.partition_point(|&(sym, _)| sym < owner_sym);
-                for &(sym, item_idx) in &sym_to_items[start..] {
+                let start = symbol_to_items.partition_point(|&(sym, _)| sym < owner_sym);
+                for &(sym, item_idx) in &symbol_to_items[start..] {
                     if sym != owner_sym {
                         break;
                     }
@@ -252,9 +252,9 @@ impl DeclarationUsageAdvisories {
                 map_derived(member_sym.raw(), owner_sym.raw());
             }
             if !derived_edges.is_empty() {
-                sym_to_items.extend(derived_edges);
-                sym_to_items.sort_unstable();
-                sym_to_items.dedup();
+                symbol_to_items.extend(derived_edges);
+                symbol_to_items.sort_unstable();
+                symbol_to_items.dedup();
             }
             if !unreached_derived_edges.is_empty() {
                 unreached_sym_to_items.extend(unreached_derived_edges);
@@ -561,8 +561,8 @@ impl DeclarationUsageAdvisories {
                     };
                     let owner_raw = owner_sym.raw();
                     let start =
-                        sym_to_items.partition_point(|&(candidate, _)| candidate < owner_raw);
-                    for &(candidate, owner) in &sym_to_items[start..] {
+                        symbol_to_items.partition_point(|&(candidate, _)| candidate < owner_raw);
+                    for &(candidate, owner) in &symbol_to_items[start..] {
                         if candidate != owner_raw {
                             break;
                         }
@@ -578,8 +578,8 @@ impl DeclarationUsageAdvisories {
                     {
                         let symbol = caller.declaration_symbol_id;
                         let start =
-                            sym_to_items.partition_point(|&(candidate, _)| candidate < symbol);
-                        for &(candidate, owner) in &sym_to_items[start..] {
+                            symbol_to_items.partition_point(|&(candidate, _)| candidate < symbol);
+                        for &(candidate, owner) in &symbol_to_items[start..] {
                             if candidate != symbol {
                                 break;
                             }
@@ -907,24 +907,24 @@ mod tests {
         let path_b = PathBuf::from("b.omg");
         let path_c = PathBuf::from("c.omg");
         let path_d = PathBuf::from("d.omg");
-        let src = source_files::SlabStr::from("machine x() {}");
+        let source = source_files::SlabStr::from("machine x() {}");
 
         let mut left = DeclarationUsageAdvisories::default();
-        upsert_sorted_ref(&mut left.0, &path_a, 1, &src, || {
+        upsert_sorted_ref(&mut left.0, &path_a, 1, &source, || {
             ("machine", Box::from("a"), false)
         });
-        upsert_sorted_ref(&mut left.0, &path_c, 3, &src, || {
+        upsert_sorted_ref(&mut left.0, &path_c, 3, &source, || {
             ("const", Box::from("c"), true)
         });
 
         let mut right = DeclarationUsageAdvisories::default();
-        upsert_sorted_ref(&mut right.0, &path_b, 2, &src, || {
+        upsert_sorted_ref(&mut right.0, &path_b, 2, &source, || {
             ("data", Box::from("b"), false)
         });
-        upsert_sorted_ref(&mut right.0, &path_c, 3, &src, || {
+        upsert_sorted_ref(&mut right.0, &path_c, 3, &source, || {
             ("const", Box::from("c"), false)
         });
-        upsert_sorted_ref(&mut right.0, &path_d, 4, &src, || {
+        upsert_sorted_ref(&mut right.0, &path_d, 4, &source, || {
             ("domain", Box::from("d"), true)
         });
 
@@ -948,22 +948,22 @@ mod tests {
     fn merge_owned_advisories_sorts_coalesces_duplicates_and_merges_with_existing() {
         let path_a = PathBuf::from("a.omg");
         let path_b = PathBuf::from("b.omg");
-        let src = source_files::SlabStr::from("machine x() {}");
+        let source = source_files::SlabStr::from("machine x() {}");
         let mut target = vec![(
-            AdvisoryKey::new(&path_a, 1, &src),
+            AdvisoryKey::new(&path_a, 1, &source),
             ("machine", "a".to_owned(), false),
         )];
         let incoming = vec![
             (
-                AdvisoryKey::new(&path_b, 2, &src),
+                AdvisoryKey::new(&path_b, 2, &source),
                 ("const", "b".to_owned(), false),
             ),
             (
-                AdvisoryKey::new(&path_a, 1, &src),
+                AdvisoryKey::new(&path_a, 1, &source),
                 ("machine", "a".to_owned(), true),
             ),
             (
-                AdvisoryKey::new(&path_b, 2, &src),
+                AdvisoryKey::new(&path_b, 2, &source),
                 ("const", "b".to_owned(), true),
             ),
         ];

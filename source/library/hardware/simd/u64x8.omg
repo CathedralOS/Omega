@@ -167,8 +167,8 @@ public machine cmp_ne(
 ) -> |mask|::Mask<u64, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let eq: |mask|::Mask<u64, 8> = cmp_eq(left, right);
-    |mask|::not_u64x8(@eq)
+    let equal_mask: |mask|::Mask<u64, 8> = cmp_eq(left, right);
+    |mask|::not_u64x8(@equal_mask)
 }
 
 public machine cmp_gt(
@@ -189,16 +189,16 @@ public machine cmp_ge(
     left: @|simd|::Lanes<u64, 8>,
     right: @|simd|::Lanes<u64, 8>
 ) -> |mask|::Mask<u64, 8> {
-    let lt: |mask|::Mask<u64, 8> = cmp_gt(right, left);
-    |mask|::not_u64x8(@lt)
+    let less_than_mask: |mask|::Mask<u64, 8> = cmp_gt(right, left);
+    |mask|::not_u64x8(@less_than_mask)
 }
 
 public machine cmp_le(
     left: @|simd|::Lanes<u64, 8>,
     right: @|simd|::Lanes<u64, 8>
 ) -> |mask|::Mask<u64, 8> {
-    let gt: |mask|::Mask<u64, 8> = cmp_gt(left, right);
-    |mask|::not_u64x8(@gt)
+    let greater_than_mask: |mask|::Mask<u64, 8> = cmp_gt(left, right);
+    |mask|::not_u64x8(@greater_than_mask)
 }
 
 public machine min(
@@ -220,8 +220,8 @@ public machine clamp(
     lo: @|simd|::Lanes<u64, 8>,
     hi: @|simd|::Lanes<u64, 8>
 ) -> |simd|::Lanes<u64, 8> {
-    let bounded_lo: |simd|::Lanes<u64, 8> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<u64, 8> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine select(

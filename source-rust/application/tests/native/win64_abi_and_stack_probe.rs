@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 
 fn build_windows_x64(
     directory: &Path,
-    out_dir: &str,
+    output_directory: &str,
     disable_optimizations: bool,
     case: &str,
 ) -> std::path::PathBuf {
@@ -56,8 +56,8 @@ fn build_windows_x64(
     } else {
         "build.omg"
     };
-    let report_path = directory.join(format!("{out_dir}.report"));
-    let args = [
+    let report_path = directory.join(format!("{output_directory}.report"));
+    let arguments = [
         "build",
         "--report-file",
         report_path.to_str().unwrap(),
@@ -65,13 +65,13 @@ fn build_windows_x64(
         "--target",
         "windows_x86_64",
         "--build-dir",
-        out_dir,
+        output_directory,
         manifest,
     ];
-    let output = project::omega(directory, &args);
-    let (ok, report) = project::status(&output);
+    let output = project::omega(directory, &arguments);
+    let (command_succeeded, report) = project::status(&output);
     assert!(
-        ok,
+        command_succeeded,
         "[{case}] windows_x86_64 build (disable_optimizations={disable_optimizations}) failed:\n{report}"
     );
     let publication = std::fs::read_to_string(report_path).unwrap();
@@ -118,8 +118,8 @@ fn run_psi(directory: &Path, case: &str) {
         directory,
         &["run", "--target", "windows_x86_64", "build.omg"],
     );
-    let (ok, report) = project::status(&output);
-    assert!(ok, "[{case}] Psi run failed:\n{report}");
+    let (command_succeeded, report) = project::status(&output);
+    assert!(command_succeeded, "[{case}] Psi run failed:\n{report}");
 }
 
 fn pure_omega_build_plan(name: &str) -> String {
@@ -184,8 +184,9 @@ public machine main() reaches |process_exit|::ProcessExit {
         &[("build.omg", &build), ("main.omg", source)],
     );
     run_psi(scratch.path(), "private-slices");
-    for (mode, no_opt) in [("no-opt", true), ("opt", false)] {
-        let executable = build_windows_x64(scratch.path(), mode, no_opt, "private-slices");
+    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
+        let executable =
+            build_windows_x64(scratch.path(), mode, without_optimization, "private-slices");
         run_windows_x64_if_host(&executable, "private-slices");
     }
 }
@@ -263,20 +264,20 @@ public machine main() reaches |process_exit|::ProcessExit {{
             &[("build.omg", &build), ("main.omg", &source)],
         );
         run_psi(scratch.path(), &format!("stack-probe-{label}"));
-        for (mode, no_opt) in [("no-opt", true), ("opt", false)] {
-            let exe = build_windows_x64(
+        for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
+            let executable_path = build_windows_x64(
                 scratch.path(),
                 &format!("out-{mode}"),
-                no_opt,
+                without_optimization,
                 &format!("stack-probe-{label}-{mode}"),
             );
-            let image = std::fs::read(&exe).expect("read built PE image");
+            let image = std::fs::read(&executable_path).expect("read built PE image");
             assert_eq!(
                 pe_stack_commit(&image),
                 4096,
                 "[stack-probe-{label}-{mode}] expected 4 KiB initial PE stack commit so >4 KiB frames genuinely hit uncommitted guard pages"
             );
-            run_windows_x64_if_host(&exe, &format!("stack-probe-{label}-{mode}"));
+            run_windows_x64_if_host(&executable_path, &format!("stack-probe-{label}-{mode}"));
         }
     }
 
@@ -330,14 +331,14 @@ public machine main() reaches |process_exit|::ProcessExit {
         &[("build.omg", &nested_build), ("main.omg", nested_source)],
     );
     run_psi(scratch.path(), "stack-probe-nested");
-    for (mode, no_opt) in [("no-opt", true), ("opt", false)] {
-        let exe = build_windows_x64(
+    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
+        let executable_path = build_windows_x64(
             scratch.path(),
             &format!("out-{mode}"),
-            no_opt,
+            without_optimization,
             &format!("stack-probe-nested-{mode}"),
         );
-        run_windows_x64_if_host(&exe, &format!("stack-probe-nested-{mode}"));
+        run_windows_x64_if_host(&executable_path, &format!("stack-probe-nested-{mode}"));
     }
 }
 
@@ -646,14 +647,14 @@ machine build(builder: @mutable BuildPlan) {
         "win64-xmm6-to-xmm15",
         &[("build.omg", build), ("main.omg", source)],
     );
-    for (mode, no_opt) in [("no-opt", true), ("opt", false)] {
-        let exe = build_windows_x64(
+    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
+        let executable_path = build_windows_x64(
             scratch.path(),
             &format!("out-{mode}"),
-            no_opt,
+            without_optimization,
             &format!("xmm6-to-xmm15-{mode}"),
         );
-        run_windows_x64_if_host(&exe, &format!("xmm6-to-xmm15-{mode}"));
+        run_windows_x64_if_host(&executable_path, &format!("xmm6-to-xmm15-{mode}"));
     }
 }
 
@@ -887,13 +888,13 @@ machine build(builder: @mutable BuildPlan) {
         "win64-shadow-and-align",
         &[("build.omg", build), ("main.omg", source)],
     );
-    for (mode, no_opt) in [("no-opt", true), ("opt", false)] {
-        let exe = build_windows_x64(
+    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
+        let executable_path = build_windows_x64(
             scratch.path(),
             &format!("out-{mode}"),
-            no_opt,
+            without_optimization,
             &format!("shadow-and-align-{mode}"),
         );
-        run_windows_x64_if_host(&exe, &format!("shadow-and-align-{mode}"));
+        run_windows_x64_if_host(&executable_path, &format!("shadow-and-align-{mode}"));
     }
 }

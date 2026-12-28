@@ -3,14 +3,14 @@
 // `field_shared_reference_propagates_escape_only_when_reference_escapes`,
 // `#28516` scalar wrapper classification, and fail-closed unknown operation tags).
 
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
-use {operation_operands}/place_facts.omg as opf;
-use abstract_operations.omg as ao;
+use {operation_operands}/place_facts.omg;
+use abstract_operations.omg;
 use place_facts.omg as pf;
 
 public data PlaceFactsTestBufs {
-    facts: [|opf|::PlaceFact; 16];
+    facts: [|place_facts|::PlaceFact; 16];
     escaped: [u64; 32];
     owned_args: [u64; 16];
     shared_refs: [|pf|::PfPlacePair; 16];
@@ -22,8 +22,8 @@ public data PlaceFactsTestFn = machine(bufs: @mutable PlaceFactsTestBufs) crashe
 public machine with_place_facts_bufs<const Test: PlaceFactsTestFn>()
     crashes? Trap
 {
-    mutable bufs: PlaceFactsTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: PlaceFactsTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait PlaceFactsTests {
@@ -34,11 +34,11 @@ public trait PlaceFactsTests {
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -47,7 +47,7 @@ machine require_ok(
 }
 
 machine find_fact(
-    facts: @[|opf|::PlaceFact],
+    facts: @[|place_facts|::PlaceFact],
     count: u64,
     place: u64,
     index: u64
@@ -68,10 +68,10 @@ machine find_fact(
 }
 
 machine mk_scalar_u8(
-) -> |sc|::ScalarTypeDesc {
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_INTEGER,
-        int_carrier: |sc|::INT_CARRIER_FIXED,
+) -> |scalars|::ScalarTypeDesc {
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_INTEGER,
+        int_carrier: |scalars|::INT_CARRIER_FIXED,
         int_sign: 0u8,
         int_bits: 8u16,
         float_format: 0u8,
@@ -80,22 +80,22 @@ machine mk_scalar_u8(
 }
 
 machine mk_scalar_f32(
-) -> |sc|::ScalarTypeDesc {
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+) -> |scalars|::ScalarTypeDesc {
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_IEEE_FLOAT,
         int_carrier: 0u8,
         int_sign: 0u8,
         int_bits: 0u16,
-        float_format: |sc|::IEEE_FMT_BINARY32,
+        float_format: |scalars|::IEEE_FMT_BINARY32,
         callable_contract_id: 0u64
     }
 }
 
 machine mk_empty_op(
-    op_kind: u8
+    operation_kind: u8
 ) -> |pf|::PfOpRow {
     |pf|::PfOpRow {
-        op_kind: op_kind,
+        op_kind: operation_kind,
         has_result: false,
         result_place: 0u64,
         result_type: 0u64,
@@ -124,12 +124,12 @@ public machine test_owned_vector_vs_borrowed_reference_escape(
     satisfies PlaceFactsTests::run
     crashes? Trap
 {
-    let u8_desc: |sc|::ScalarTypeDesc = mk_scalar_u8();
+    let u8_descriptor: |scalars|::ScalarTypeDesc = mk_scalar_u8();
     let types: [|pf|::PfStructuralTypeRow; 3] = [
         |pf|::PfStructuralTypeRow {
             type_id: 1u64,
             shape_kind: |pf|::PF_SHAPE_PRIMITIVE_SCALAR,
-            scalar: u8_desc,
+            scalar: u8_descriptor,
             ..
         },
         |pf|::PfStructuralTypeRow {
@@ -149,8 +149,8 @@ public machine test_owned_vector_vs_borrowed_reference_escape(
         }
     ];
     let fields: [|pf|::PfRecordFieldRow; 0] = [];
-    let params: [|pf|::PfStructuralParamRow; 0] = [];
-    let ops: [|pf|::PfOpRow; 5] = [
+    let parameters: [|pf|::PfStructuralParamRow; 0] = [];
+    let operations: [|pf|::PfOpRow; 5] = [
         |pf|::PfOpRow {
             op_kind: |pf|::PF_OP_REGISTER_ONLY,
             has_result: true,
@@ -184,7 +184,7 @@ public machine test_owned_vector_vs_borrowed_reference_escape(
         },
         mk_empty_op(|pf|::PF_OP_NO_PLACE_EFFECT)
     ];
-    let args: [|pf|::PfStructuralArgRow; 2] = [
+    let arguments: [|pf|::PfStructuralArgRow; 2] = [
         |pf|::PfStructuralArgRow {
             place: 10u64,
             access: |osto|::ACCESS_OWNED,
@@ -198,29 +198,29 @@ public machine test_owned_vector_vs_borrowed_reference_escape(
             path_empty: true
         }
     ];
-    let res: |pf|::PfComputeResult = |ao|::ao_compute_function_place_facts(
+    let computed_place_facts: |pf|::PfComputeResult = |abstract_operations|::ao_compute_function_place_facts(
         @types[..],
         @fields[..],
-        @params[..],
+        @parameters[..],
         false,
         0u64,
         0u64,
-        @ops[..],
-        @args[..],
+        @operations[..],
+        @arguments[..],
         @mutable bufs.facts[..],
         @mutable bufs.escaped[..],
         @mutable bufs.owned_args[..],
         @mutable bufs.shared_refs[..],
         @mutable bufs.field_shared[..]
     );
-    require_ok(res.ok && res.fact_count == 3u64);
-    let owned_idx: u64 = find_fact(@bufs.facts[..], res.fact_count, 10u64, 0u64);
-    let borrowed_idx: u64 = find_fact(@bufs.facts[..], res.fact_count, 11u64, 0u64);
-    require_ok(owned_idx < res.fact_count && borrowed_idx < res.fact_count);
-    match owned_idx < 16u64 && borrowed_idx < 16u64 {
+    require_ok(computed_place_facts.ok && computed_place_facts.fact_count == 3u64);
+    let owned_index: u64 = find_fact(@bufs.facts[..], computed_place_facts.fact_count, 10u64, 0u64);
+    let borrowed_index: u64 = find_fact(@bufs.facts[..], computed_place_facts.fact_count, 11u64, 0u64);
+    require_ok(owned_index < computed_place_facts.fact_count && borrowed_index < computed_place_facts.fact_count);
+    match owned_index < 16u64 && borrowed_index < 16u64 {
         true -> {
-            require_ok(bufs.facts[owned_idx].reg_class.kind == |opf|::PLACE_REG_CLASS_VECTOR_128 && !bufs.facts[owned_idx].escapes_address);
-            require_ok(bufs.facts[borrowed_idx].reg_class.kind == |opf|::PLACE_REG_CLASS_VECTOR_128 && bufs.facts[borrowed_idx].escapes_address);
+            require_ok(bufs.facts[owned_index].reg_class.kind == |place_facts|::PLACE_REG_CLASS_VECTOR_128 && !bufs.facts[owned_index].escapes_address);
+            require_ok(bufs.facts[borrowed_index].reg_class.kind == |place_facts|::PLACE_REG_CLASS_VECTOR_128 && bufs.facts[borrowed_index].escapes_address);
         },
         false -> {
             crash Trap;
@@ -234,13 +234,13 @@ public machine test_field_shared_ref_wrappers_and_unknown_op_fail_closed(
     satisfies PlaceFactsTests::run
     crashes? Trap
 {
-    let u8_desc: |sc|::ScalarTypeDesc = mk_scalar_u8();
-    let f32_desc: |sc|::ScalarTypeDesc = mk_scalar_f32();
+    let u8_descriptor: |scalars|::ScalarTypeDesc = mk_scalar_u8();
+    let f32_descriptor: |scalars|::ScalarTypeDesc = mk_scalar_f32();
     let types: [|pf|::PfStructuralTypeRow; 8] = [
         |pf|::PfStructuralTypeRow {
             type_id: 1u64,
             shape_kind: |pf|::PF_SHAPE_PRIMITIVE_SCALAR,
-            scalar: u8_desc,
+            scalar: u8_descriptor,
             ..
         },
         |pf|::PfStructuralTypeRow {
@@ -268,7 +268,7 @@ public machine test_field_shared_ref_wrappers_and_unknown_op_fail_closed(
         |pf|::PfStructuralTypeRow {
             type_id: 5u64,
             shape_kind: |pf|::PF_SHAPE_PRIMITIVE_SCALAR,
-            scalar: f32_desc,
+            scalar: f32_descriptor,
             ..
         },
         |pf|::PfStructuralTypeRow {
@@ -306,7 +306,7 @@ public machine test_field_shared_ref_wrappers_and_unknown_op_fail_closed(
         },
         |pf|::PfRecordFieldRow {
             field_kind: |pf|::PF_FIELD_IEEE_FLOAT,
-            float_format: |sc|::IEEE_FMT_BINARY32,
+            float_format: |scalars|::IEEE_FMT_BINARY32,
             ..
         },
         |pf|::PfRecordFieldRow {
@@ -316,13 +316,13 @@ public machine test_field_shared_ref_wrappers_and_unknown_op_fail_closed(
         }
     ];
     // #28516: single-field float wrapper is Aggregate (4B/4B), single-field vector wrapper stays Vector128 (16B/16B).
-    let fw_layout: |pf|::PfLayoutResult = |ao|::ao_classify_structural_type(@types[..], @fields[..], 6u64);
-    let vw_layout: |pf|::PfLayoutResult = |ao|::ao_classify_structural_type(@types[..], @fields[..], 8u64);
-    require_ok(fw_layout.byte_size == 4u32 && fw_layout.alignment == 4u16 && fw_layout.reg_class.kind == |opf|::PLACE_REG_CLASS_AGGREGATE);
-    require_ok(vw_layout.byte_size == 16u32 && vw_layout.alignment == 16u16 && vw_layout.reg_class.kind == |opf|::PLACE_REG_CLASS_VECTOR_128);
+    let fw_layout: |pf|::PfLayoutResult = |abstract_operations|::ao_classify_structural_type(@types[..], @fields[..], 6u64);
+    let vw_layout: |pf|::PfLayoutResult = |abstract_operations|::ao_classify_structural_type(@types[..], @fields[..], 8u64);
+    require_ok(fw_layout.byte_size == 4u32 && fw_layout.alignment == 4u16 && fw_layout.reg_class.kind == |place_facts|::PLACE_REG_CLASS_AGGREGATE);
+    require_ok(vw_layout.byte_size == 16u32 && vw_layout.alignment == 16u16 && vw_layout.reg_class.kind == |place_facts|::PLACE_REG_CLASS_VECTOR_128);
 
-    let params: [|pf|::PfStructuralParamRow; 0] = [];
-    let ops: [|pf|::PfOpRow; 7] = [
+    let parameters: [|pf|::PfStructuralParamRow; 0] = [];
+    let operations: [|pf|::PfOpRow; 7] = [
         |pf|::PfOpRow {
             op_kind: |pf|::PF_OP_REGISTER_ONLY,
             has_result: true,
@@ -384,32 +384,32 @@ public machine test_field_shared_ref_wrappers_and_unknown_op_fail_closed(
             ..
         }
     ];
-    let args: [|pf|::PfStructuralArgRow; 1] = [|pf|::PfStructuralArgRow { place: 23u64, access: |osto|::ACCESS_OWNED, has_non_field_segment: false, path_empty: true }];
-    let res: |pf|::PfComputeResult = |ao|::ao_compute_function_place_facts(
+    let arguments: [|pf|::PfStructuralArgRow; 1] = [|pf|::PfStructuralArgRow { place: 23u64, access: |osto|::ACCESS_OWNED, has_non_field_segment: false, path_empty: true }];
+    let computed_place_facts: |pf|::PfComputeResult = |abstract_operations|::ao_compute_function_place_facts(
         @types[..],
         @fields[..],
-        @params[..],
+        @parameters[..],
         false,
         0u64,
         0u64,
-        @ops[..],
-        @args[..],
+        @operations[..],
+        @arguments[..],
         @mutable bufs.facts[..],
         @mutable bufs.escaped[..],
         @mutable bufs.owned_args[..],
         @mutable bufs.shared_refs[..],
         @mutable bufs.field_shared[..]
     );
-    require_ok(res.ok && res.fact_count == 6u64);
-    let local_idx: u64 = find_fact(@bufs.facts[..], res.fact_count, 20u64, 0u64);
-    let escaped_idx: u64 = find_fact(@bufs.facts[..], res.fact_count, 22u64, 0u64);
-    let float_idx: u64 = find_fact(@bufs.facts[..], res.fact_count, 24u64, 0u64);
-    require_ok(local_idx < res.fact_count && escaped_idx < res.fact_count && float_idx < res.fact_count);
-    match local_idx < 16u64 && escaped_idx < 16u64 && float_idx < 16u64 {
+    require_ok(computed_place_facts.ok && computed_place_facts.fact_count == 6u64);
+    let local_index: u64 = find_fact(@bufs.facts[..], computed_place_facts.fact_count, 20u64, 0u64);
+    let escaped_index: u64 = find_fact(@bufs.facts[..], computed_place_facts.fact_count, 22u64, 0u64);
+    let float_index: u64 = find_fact(@bufs.facts[..], computed_place_facts.fact_count, 24u64, 0u64);
+    require_ok(local_index < computed_place_facts.fact_count && escaped_index < computed_place_facts.fact_count && float_index < computed_place_facts.fact_count);
+    match local_index < 16u64 && escaped_index < 16u64 && float_index < 16u64 {
         true -> {
-            require_ok(!bufs.facts[local_idx].escapes_address);
-            require_ok(bufs.facts[escaped_idx].escapes_address);
-            require_ok(bufs.facts[float_idx].escapes_address);
+            require_ok(!bufs.facts[local_index].escapes_address);
+            require_ok(bufs.facts[escaped_index].escapes_address);
+            require_ok(bufs.facts[float_index].escapes_address);
         },
         false -> {
             crash Trap;
@@ -417,22 +417,22 @@ public machine test_field_shared_ref_wrappers_and_unknown_op_fail_closed(
     };
 
     // Unknown op tag must fail closed.
-    let bad_ops: [|pf|::PfOpRow; 1] = [mk_empty_op(250u8)];
-    let empty_args: [|pf|::PfStructuralArgRow; 0] = [];
-    let bad_res: |pf|::PfComputeResult = |ao|::ao_compute_function_place_facts(
+    let bad_operations: [|pf|::PfOpRow; 1] = [mk_empty_op(250u8)];
+    let empty_arguments: [|pf|::PfStructuralArgRow; 0] = [];
+    let invalid_result: |pf|::PfComputeResult = |abstract_operations|::ao_compute_function_place_facts(
         @types[..],
         @fields[..],
-        @params[..],
+        @parameters[..],
         false,
         0u64,
         0u64,
-        @bad_ops[..],
-        @empty_args[..],
+        @bad_operations[..],
+        @empty_arguments[..],
         @mutable bufs.facts[..],
         @mutable bufs.escaped[..],
         @mutable bufs.owned_args[..],
         @mutable bufs.shared_refs[..],
         @mutable bufs.field_shared[..]
     );
-    require_ok(!bad_res.ok);
+    require_ok(!invalid_result.ok);
 }

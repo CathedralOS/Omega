@@ -64,13 +64,13 @@ machine operand_pair_aliases(
     left_operand: u16,
     right_operand: u16
 ) -> u8 {
-    let left_pos: u64 = left_operand as u64;
-    let right_pos: u64 = right_operand as u64;
-    let outcome: u8 = match left_pos < operand_views.length && right_pos < operand_views.length {
+    let left_position: u64 = left_operand as u64;
+    let right_position: u64 = right_operand as u64;
+    let outcome: u8 = match left_position < operand_views.length && right_position < operand_views.length {
         false -> 2u8,
         true -> {
-            let left_view: u64 = operand_views[left_pos] as u64;
-            let right_view: u64 = operand_views[right_pos] as u64;
+            let left_view: u64 = operand_views[left_position] as u64;
+            let right_view: u64 = operand_views[right_position] as u64;
             match left_view < view_count && right_view < view_count && left_view < unit_masks.length && right_view < unit_masks.length {
                 false -> 2u8,
                 true ->
@@ -92,16 +92,16 @@ machine operand_aliases_view(
     operand_slot: u16,
     target_view: u16
 ) -> u8 {
-    let op_pos: u64 = operand_slot as u64;
+    let operand_position: u64 = operand_slot as u64;
     let tv: u64 = target_view as u64;
-    let outcome: u8 = match op_pos < operand_views.length && tv < view_count && tv < unit_masks.length {
+    let outcome: u8 = match operand_position < operand_views.length && tv < view_count && tv < unit_masks.length {
         false -> 2u8,
         true -> {
-            let op_view: u64 = operand_views[op_pos] as u64;
-            match op_view < view_count && op_view < unit_masks.length {
+            let operand_view: u64 = operand_views[operand_position] as u64;
+            match operand_view < view_count && operand_view < unit_masks.length {
                 false -> 2u8,
                 true ->
-                    match (unit_masks[op_view] & unit_masks[tv]) != 0u64 {
+                    match (unit_masks[operand_view] & unit_masks[tv]) != 0u64 {
                         true -> 1u8,
                         false -> 0u8
                     }
@@ -143,12 +143,24 @@ machine eval_alternative_applicability(
                                 false ->
                                     match spec.applicability == APP_RESULT_ALIASES_OPERANDS {
                                         true -> {
-                                            let left_arg: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
-                                            let right_arg: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
-                                            match left_arg == 2u8 || right_arg == 2u8 {
+                                            let left_argument: u8 = operand_pair_aliases(
+                                                view_count,
+                                                unit_masks,
+                                                operand_views,
+                                                spec.result_operand,
+                                                spec.operand0
+                                            );
+                                            let right_argument: u8 = operand_pair_aliases(
+                                                view_count,
+                                                unit_masks,
+                                                operand_views,
+                                                spec.result_operand,
+                                                spec.operand1
+                                            );
+                                            match left_argument == 2u8 || right_argument == 2u8 {
                                                 true -> 2u8,
                                                 false ->
-                                                    match left_arg == 1u8 && right_arg == 1u8 {
+                                                    match left_argument == 1u8 && right_argument == 1u8 {
                                                         true -> 1u8,
                                                         false -> 0u8
                                                     }
@@ -229,7 +241,7 @@ machine resolve_baseline_key_loop(
     requires alternative_index <= alternatives.length
     terminates by alternatives.length - alternative_index
 {
-    let none_res: BaselineKeyResult = BaselineKeyResult {
+    let absent_result: BaselineKeyResult = BaselineKeyResult {
         found: false,
         key: AlternativeKey { family: 0u16, variant: 0u16 }
     };
@@ -238,12 +250,12 @@ machine resolve_baseline_key_loop(
             let alt: AlternativeSpec = alternatives[alternative_index];
             let eval_res: u8 = eval_alternative_applicability(alt, view_count, unit_masks, operand_views);
             match eval_res == 2u8 {
-                true -> none_res,
+                true -> absent_result,
                 false ->
                     match eval_res == 1u8 {
                         true ->
                             match has_chosen {
-                                true -> none_res,
+                                true -> absent_result,
                                 false -> resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, alternative_index + 1u64, true, alt.key)
                             },
                         false ->
@@ -269,7 +281,7 @@ public machine resolve_baseline_key(
 
 machine check_inputs_loop(
     operands: @[OperandBindingSpec],
-    result_vreg: u32,
+    result_virtual_register: u32,
     input_count: u64,
     input_index: u64
 ) -> bool8
@@ -279,9 +291,9 @@ machine check_inputs_loop(
     let outcome: bool8 = match input_index < input_count {
         true -> {
             let inp: OperandBindingSpec = operands[input_index];
-            match inp.is_def || inp.virtual_register == result_vreg {
+            match inp.is_def || inp.virtual_register == result_virtual_register {
                 true -> false,
-                false -> check_inputs_loop(operands, result_vreg, input_count, input_index + 1u64)
+                false -> check_inputs_loop(operands, result_virtual_register, input_count, input_index + 1u64)
             }
         },
         false -> true
@@ -292,7 +304,7 @@ machine check_inputs_loop(
 machine find_earlier_vreg_slot_loop(
     operands: @[OperandBindingSpec],
     limit: u64,
-    target_vreg: u32,
+    target_virtual_register: u32,
     earlier_index: u64
 ) -> u64
     requires limit <= operands.length && earlier_index <= limit
@@ -301,9 +313,9 @@ machine find_earlier_vreg_slot_loop(
 {
     let outcome: u64 = match earlier_index < limit {
         true ->
-            match operands[earlier_index].virtual_register == target_vreg {
+            match operands[earlier_index].virtual_register == target_virtual_register {
                 true -> earlier_index,
-                false -> find_earlier_vreg_slot_loop(operands, limit, target_vreg, earlier_index + 1u64)
+                false -> find_earlier_vreg_slot_loop(operands, limit, target_virtual_register, earlier_index + 1u64)
             },
         false -> limit
     };
@@ -314,26 +326,26 @@ machine bind_operands_loop(
     operands: @[OperandBindingSpec],
     scalar_views: @[u16],
     vector_views: @[u16],
-    out_views: @mutable [u16],
+    output_views: @mutable [u16],
     operand_index: u64
 ) -> bool8
-    requires operands.length <= 4u64 && out_views.length == 4u64 && scalar_views.length >= 4u64 && vector_views.length >= 4u64
+    requires operands.length <= 4u64 && output_views.length == 4u64 && scalar_views.length >= 4u64 && vector_views.length >= 4u64
     requires operand_index <= operands.length
     terminates by operands.length - operand_index
 {
     let outcome: bool8 = match operand_index < operands.length {
         true -> {
-            let operation: OperandBindingSpec = operands[operand_index];
-            match (operation.operand_position as u64) != operand_index || operation.has_fixed_view || operation.has_tied_to {
+            let operand: OperandBindingSpec = operands[operand_index];
+            match (operand.operand_position as u64) != operand_index || operand.has_fixed_view || operand.has_tied_to {
                 true -> false,
                 false -> {
-                    let slot: u64 = find_earlier_vreg_slot_loop(operands, operand_index, operation.virtual_register, 0u64);
-                    let picked: u16 = match operation.is_vector_class {
+                    let slot: u64 = find_earlier_vreg_slot_loop(operands, operand_index, operand.virtual_register, 0u64);
+                    let picked: u16 = match operand.is_vector_class {
                         true -> vector_views[slot],
                         false -> scalar_views[slot]
                     };
-                    out_views[operand_index] = picked;
-                    bind_operands_loop(operands, scalar_views, vector_views, out_views, operand_index + 1u64)
+                    output_views[operand_index] = picked;
+                    bind_operands_loop(operands, scalar_views, vector_views, output_views, operand_index + 1u64)
                 }
             }
         },
@@ -359,8 +371,8 @@ public machine bind_baseline_operand_views(
         true -> invalid,
         false -> {
             let input_count: u64 = operands.length - 1u64;
-            let result_op: OperandBindingSpec = operands[input_count];
-            match !result_op.is_def || !check_inputs_loop(operands, result_op.virtual_register, input_count, 0u64) {
+            let result_operand: OperandBindingSpec = operands[input_count];
+            match !result_operand.is_def || !check_inputs_loop(operands, result_operand.virtual_register, input_count, 0u64) {
                 true -> invalid,
                 false -> {
                     mutable bound: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
@@ -427,10 +439,10 @@ machine arm64_nonzero_chunks(
 public machine arm64_mov_imm64_bytes(
     bits: u64
 ) -> u32 {
-    let pos_chunks: u32 = arm64_nonzero_chunks(bits);
+    let position_chunks: u32 = arm64_nonzero_chunks(bits);
     let inv_chunks: u32 = arm64_nonzero_chunks(bits ^ 18446744073709551615u64);
-    let best: u32 = match pos_chunks <= inv_chunks {
-        true -> pos_chunks,
+    let best: u32 = match position_chunks <= inv_chunks {
+        true -> position_chunks,
         false -> inv_chunks
     };
     let words: u32 = match best == 0u32 {

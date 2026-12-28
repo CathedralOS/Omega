@@ -68,18 +68,18 @@ public machine plan_distance_operands(
                 upper_context: CTX_NONE
             },
         false -> {
-            let lower_ctx: u64 = match lower_anonymous {
+            let lower_context: u64 = match lower_anonymous {
                 true -> CTX_CATALOG_U64,
                 false -> CTX_NONE
             };
-            let upper_ctx: u64 = match upper_anonymous {
+            let upper_context: u64 = match upper_anonymous {
                 true -> CTX_FROM_LOWER,
                 false -> CTX_NONE
             };
             DistanceOrderPlan {
                 eval_upper_first: false,
-                lower_context: lower_ctx,
-                upper_context: upper_ctx
+                lower_context: lower_context,
+                upper_context: upper_context
             }
         }
     };
@@ -115,8 +115,8 @@ public machine measure_owner_prefix_matches(
     let outcome: bool8 = match measure_segments.length < 2u64 {
         true -> true,
         false -> {
-            let prefix_len: u64 = measure_segments.length - 1u64;
-            match owner_segments.length != prefix_len {
+            let prefix_length: u64 = measure_segments.length - 1u64;
+            match owner_segments.length != prefix_length {
                 true -> false,
                 false -> match_segments_loop(measure_segments, owner_segments, 0u64)
             }

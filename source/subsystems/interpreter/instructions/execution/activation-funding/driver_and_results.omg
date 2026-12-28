@@ -341,19 +341,19 @@ public machine flat_claim_spans_new(
 
 machine copy_claim_segments(
     destination: @mutable [ActivationPathSegment],
-    dst_start: u64,
+    destination_start: u64,
     source: @[ActivationPathSegment],
     index: u64
 )
-    requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
+    requires index <= source.length && destination_start <= destination.length && source.length <= destination.length - destination_start
     reaches none
     terminates by source.length - index
 {
     match index < source.length {
         false -> {},
         true -> {
-            destination[dst_start + index] = source[index];
-            copy_claim_segments(destination, dst_start, source, index + 1u64)
+            destination[destination_start + index] = source[index];
+            copy_claim_segments(destination, destination_start, source, index + 1u64)
         }
     };
 }
@@ -371,19 +371,19 @@ public machine flat_claim_spans_push(
     match !pool_state.ok {
         true -> {},
         false -> {
-            let seg_start: u64 = pool_state.segment_count;
-            let span_idx: u64 = pool_state.span_count;
-            let path_len: u64 = path.length;
-            match span_idx < out_spans.length && seg_start <= out_segments.length && path_len <= out_segments.length - seg_start {
+            let segment_start: u64 = pool_state.segment_count;
+            let span_index: u64 = pool_state.span_count;
+            let path_length: u64 = path.length;
+            match span_index < out_spans.length && segment_start <= out_segments.length && path_length <= out_segments.length - segment_start {
                 false -> {
                     pool_state.ok = false;
                 },
                 true -> {
-                    let next_seg_count: u64 = seg_start + path_len;
-                    copy_claim_segments(out_segments, seg_start, path, 0u64);
-                    out_spans[span_idx] = ActivationPathSpan { start: seg_start, len: path_len };
-                    pool_state.segment_count = next_seg_count;
-                    pool_state.span_count = span_idx + 1u64;
+                    let next_segment_count: u64 = segment_start + path_length;
+                    copy_claim_segments(out_segments, segment_start, path, 0u64);
+                    out_spans[span_index] = ActivationPathSpan { start: segment_start, len: path_length };
+                    pool_state.segment_count = next_segment_count;
+                    pool_state.span_count = span_index + 1u64;
                 }
             }
         }
@@ -405,28 +405,28 @@ public machine flat_claim_spans_push_joined(
     match !pool_state.ok {
         true -> {},
         false -> {
-            let seg_start: u64 = pool_state.segment_count;
-            let span_idx: u64 = pool_state.span_count;
-            let p_len: u64 = prefix.length;
-            let s_len: u64 = suffix.length;
-            match span_idx < out_spans.length && seg_start <= out_segments.length && p_len <= out_segments.length - seg_start {
+            let segment_start: u64 = pool_state.segment_count;
+            let span_index: u64 = pool_state.span_count;
+            let p_length: u64 = prefix.length;
+            let s_length: u64 = suffix.length;
+            match span_index < out_spans.length && segment_start <= out_segments.length && p_length <= out_segments.length - segment_start {
                 false -> {
                     pool_state.ok = false;
                 },
                 true -> {
-                    let after_prefix: u64 = seg_start + p_len;
-                    match s_len <= out_segments.length - after_prefix && s_len <= 18446744073709551615u64 - p_len && s_len <= 18446744073709551615u64 - after_prefix {
+                    let after_prefix: u64 = segment_start + p_length;
+                    match s_length <= out_segments.length - after_prefix && s_length <= 18446744073709551615u64 - p_length && s_length <= 18446744073709551615u64 - after_prefix {
                         false -> {
                             pool_state.ok = false;
                         },
                         true -> {
-                            let total_len: u64 = p_len + s_len;
-                            let next_seg_count: u64 = after_prefix + s_len;
-                            copy_claim_segments(out_segments, seg_start, prefix, 0u64);
+                            let total_length: u64 = p_length + s_length;
+                            let next_segment_count: u64 = after_prefix + s_length;
+                            copy_claim_segments(out_segments, segment_start, prefix, 0u64);
                             copy_claim_segments(out_segments, after_prefix, suffix, 0u64);
-                            out_spans[span_idx] = ActivationPathSpan { start: seg_start, len: total_len };
-                            pool_state.segment_count = next_seg_count;
-                            pool_state.span_count = span_idx + 1u64;
+                            out_spans[span_index] = ActivationPathSpan { start: segment_start, len: total_length };
+                            pool_state.segment_count = next_segment_count;
+                            pool_state.span_count = span_index + 1u64;
                         }
                     }
                 }
@@ -436,46 +436,56 @@ public machine flat_claim_spans_push_joined(
 }
 
 machine compare_claim_spans_loop(
-    a_segs: @[ActivationPathSegment],
+    left_segments: @[ActivationPathSegment],
     a_start: u64,
-    a_len: u64,
-    b_segs: @[ActivationPathSegment],
+    left_length: u64,
+    right_segments: @[ActivationPathSegment],
     b_start: u64,
-    b_len: u64,
+    right_length: u64,
     offset: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> i8
-    requires a_start <= a_segs.length && a_len <= a_segs.length - a_start
-    requires b_start <= b_segs.length && b_len <= b_segs.length - b_start
-    requires min_len <= a_len && min_len <= b_len && offset <= min_len
+    requires a_start <= left_segments.length && left_length <= left_segments.length - a_start
+    requires b_start <= right_segments.length && right_length <= right_segments.length - b_start
+    requires minimum_length <= left_length && minimum_length <= right_length && offset <= minimum_length
     reaches none
-    terminates by min_len - offset
+    terminates by minimum_length - offset
 {
-    let outcome: i8 = match offset < min_len {
+    let outcome: i8 = match offset < minimum_length {
         false ->
-            match a_len < b_len {
+            match left_length < right_length {
                 true -> CLAIM_CMP_LESS,
                 false ->
-                    match a_len > b_len {
+                    match left_length > right_length {
                         true -> CLAIM_CMP_GREATER,
                         false -> CLAIM_CMP_EQUAL
                     }
             },
         true -> {
-            let sa: ActivationPathSegment = a_segs[a_start + offset];
-            let sb: ActivationPathSegment = b_segs[b_start + offset];
-            match sa.kind < sb.kind {
+            let segment: ActivationPathSegment = left_segments[a_start + offset];
+            let sb: ActivationPathSegment = right_segments[b_start + offset];
+            match segment.kind < sb.kind {
                 true -> CLAIM_CMP_LESS,
                 false ->
-                    match sa.kind > sb.kind {
+                    match segment.kind > sb.kind {
                         true -> CLAIM_CMP_GREATER,
                         false ->
-                            match sa.value < sb.value {
+                            match segment.value < sb.value {
                                 true -> CLAIM_CMP_LESS,
                                 false ->
-                                    match sa.value > sb.value {
+                                    match segment.value > sb.value {
                                         true -> CLAIM_CMP_GREATER,
-                                        false -> compare_claim_spans_loop(a_segs, a_start, a_len, b_segs, b_start, b_len, offset + 1u64, min_len)
+                                        false ->
+                                            compare_claim_spans_loop(
+                                                left_segments,
+                                                a_start,
+                                                left_length,
+                                                right_segments,
+                                                b_start,
+                                                right_length,
+                                                offset + 1u64,
+                                                minimum_length
+                                            )
                                     }
                             }
                     }
@@ -486,32 +496,33 @@ machine compare_claim_spans_loop(
 }
 
 machine compare_claim_spans(
-    a_segs: @[ActivationPathSegment],
+    left_segments: @[ActivationPathSegment],
     left: ActivationPathSpan,
-    b_segs: @[ActivationPathSegment],
+    right_segments: @[ActivationPathSegment],
     right: ActivationPathSpan
 ) -> i8
     reaches none
 {
     let a_start: u64 = left.start;
-    let a_len: u64 = left.len;
+    let left_length: u64 = left.len;
     let b_start: u64 = right.start;
-    let b_len: u64 = right.len;
-    let outcome: i8 = match a_start <= a_segs.length && a_len <= a_segs.length - a_start && b_start <= b_segs.length && b_len <= b_segs.length - b_start {
+    let right_length: u64 = right.len;
+    let outcome: i8 = match a_start <= left_segments.length && left_length <= left_segments.length - a_start && b_start <= right_segments.length
+            && right_length <= right_segments.length - b_start {
         false -> CLAIM_CMP_LESS,
         true -> {
-            let min_len: u64 = match a_len < b_len {
-                true -> a_len,
-                false -> b_len
+            let minimum_length: u64 = match left_length < right_length {
+                true -> left_length,
+                false -> right_length
             };
-            compare_claim_spans_loop(a_segs, a_start, a_len, b_segs, b_start, b_len, 0u64, min_len)
+            compare_claim_spans_loop(left_segments, a_start, left_length, right_segments, b_start, right_length, 0u64, minimum_length)
         }
     };
     outcome
 }
 
 machine claim_spans_in_bounds(
-    segs_len: u64,
+    segments_length: u64,
     spans: @[ActivationPathSpan],
     count: u64,
     index: u64
@@ -523,10 +534,10 @@ machine claim_spans_in_bounds(
     let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            let sp: ActivationPathSpan = spans[index];
-            match sp.start <= segs_len && sp.len <= segs_len - sp.start {
+            let path_span: ActivationPathSpan = spans[index];
+            match path_span.start <= segments_length && path_span.len <= segments_length - path_span.start {
                 false -> false,
-                true -> claim_spans_in_bounds(segs_len, spans, count, index + 1u64)
+                true -> claim_spans_in_bounds(segments_length, spans, count, index + 1u64)
             }
         }
     };
@@ -534,9 +545,9 @@ machine claim_spans_in_bounds(
 }
 
 machine claim_spans_lockstep_equal(
-    a_segs: @[ActivationPathSegment],
+    left_segments: @[ActivationPathSegment],
     a_spans: @[ActivationPathSpan],
-    b_segs: @[ActivationPathSegment],
+    right_segments: @[ActivationPathSegment],
     b_spans: @[ActivationPathSpan],
     count: u64,
     index: u64
@@ -548,9 +559,9 @@ machine claim_spans_lockstep_equal(
     let outcome: bool8 = match index < count {
         false -> true,
         true ->
-            match compare_claim_spans(a_segs, a_spans[index], b_segs, b_spans[index]) == CLAIM_CMP_EQUAL {
+            match compare_claim_spans(left_segments, a_spans[index], right_segments, b_spans[index]) == CLAIM_CMP_EQUAL {
                 false -> false,
-                true -> claim_spans_lockstep_equal(a_segs, a_spans, b_segs, b_spans, count, index + 1u64)
+                true -> claim_spans_lockstep_equal(left_segments, a_spans, right_segments, b_spans, count, index + 1u64)
             }
     };
     outcome
@@ -578,7 +589,7 @@ public machine flat_claim_spans_is_sorted(
     outcome
 
     machine check_sorted(
-        segs: @[ActivationPathSegment],
+        segments: @[ActivationPathSegment],
         spans: @[ActivationPathSpan],
         count: u64,
         index: u64
@@ -590,9 +601,9 @@ public machine flat_claim_spans_is_sorted(
         let outcome: bool8 = match index < count - 1u64 {
             false -> true,
             true ->
-                match compare_claim_spans(segs, spans[index], segs, spans[index + 1u64]) == CLAIM_CMP_GREATER {
+                match compare_claim_spans(segments, spans[index], segments, spans[index + 1u64]) == CLAIM_CMP_GREATER {
                     true -> false,
-                    false -> check_sorted(segs, spans, count, index + 1u64)
+                    false -> check_sorted(segments, spans, count, index + 1u64)
                 }
         };
         outcome
@@ -600,39 +611,39 @@ public machine flat_claim_spans_is_sorted(
 }
 
 machine claim_spans_sift_down(
-    segs: @[ActivationPathSegment],
+    segments: @[ActivationPathSegment],
     spans: @mutable [ActivationPathSpan],
-    heap_len: u64,
+    heap_length: u64,
     root: u64
 )
-    requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
+    requires heap_length <= spans.length && root < heap_length && heap_length <= 9223372036854775807u64
     reaches none
-    terminates by heap_len - root
+    terminates by heap_length - root
 {
     let left: u64 = root * 2u64 + 1u64;
-    match left < heap_len {
+    match left < heap_length {
         false -> {},
         true -> {
-            let best1: u64 = match compare_claim_spans(segs, spans[left], segs, spans[root]) == CLAIM_CMP_GREATER {
+            let best1: u64 = match compare_claim_spans(segments, spans[left], segments, spans[root]) == CLAIM_CMP_GREATER {
                 true -> left,
                 false -> root
             };
             let right: u64 = left + 1u64;
-            let best: u64 = match right < heap_len {
+            let best: u64 = match right < heap_length {
                 false -> best1,
                 true ->
-                    match compare_claim_spans(segs, spans[right], segs, spans[best1]) == CLAIM_CMP_GREATER {
+                    match compare_claim_spans(segments, spans[right], segments, spans[best1]) == CLAIM_CMP_GREATER {
                         true -> right,
                         false -> best1
                     }
             };
-            match best != root && best < heap_len && heap_len - best < heap_len - root {
+            match best != root && best < heap_length && heap_length - best < heap_length - root {
                 false -> {},
                 true -> {
                     let temporary: ActivationPathSpan = spans[root];
                     spans[root] = spans[best];
                     spans[best] = temporary;
-                    claim_spans_sift_down(segs, spans, heap_len, best)
+                    claim_spans_sift_down(segments, spans, heap_length, best)
                 }
             }
         }
@@ -662,12 +673,12 @@ public machine flat_claim_spans_sort(
     };
 
     machine build_heap(
-        segs: @[ActivationPathSegment],
+        segments: @[ActivationPathSegment],
         spans: @mutable [ActivationPathSpan],
-        heap_len: u64,
+        heap_length: u64,
         remaining: u64
     )
-        requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
+        requires heap_length <= spans.length && heap_length <= 9223372036854775807u64 && remaining <= heap_length
         reaches none
         terminates by remaining
     {
@@ -675,30 +686,30 @@ public machine flat_claim_spans_sort(
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
-                claim_spans_sift_down(segs, spans, heap_len, root);
-                build_heap(segs, spans, heap_len, root)
+                claim_spans_sift_down(segments, spans, heap_length, root);
+                build_heap(segments, spans, heap_length, root)
             }
         };
     }
 
     machine drain_heap(
-        segs: @[ActivationPathSegment],
+        segments: @[ActivationPathSegment],
         spans: @mutable [ActivationPathSpan],
-        end_idx: u64
+        end_index: u64
     )
-        requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
+        requires end_index <= spans.length && end_index <= 9223372036854775807u64
         reaches none
-        terminates by end_idx
+        terminates by end_index
     {
-        match end_idx <= 1u64 {
+        match end_index <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = end_idx - 1u64;
+                let last: u64 = end_index - 1u64;
                 let temporary: ActivationPathSpan = spans[0u64];
                 spans[0u64] = spans[last];
                 spans[last] = temporary;
-                claim_spans_sift_down(segs, spans, last, 0u64);
-                drain_heap(segs, spans, last)
+                claim_spans_sift_down(segments, spans, last, 0u64);
+                drain_heap(segments, spans, last)
             }
         };
     }

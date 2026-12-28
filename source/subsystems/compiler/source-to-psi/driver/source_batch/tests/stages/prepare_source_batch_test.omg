@@ -1,12 +1,12 @@
 use driver/source_batch/tests/page_rows.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega}/language/core/collections/slice.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use driver/source_batch/support/adapter_requests.omg as adapters;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {omega}/language/core/memory/layout.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use source_to_psi_envelope.omg as envelope;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
@@ -22,7 +22,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as side;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 
 public trait PrepareSourceBatchTests {
@@ -603,7 +603,7 @@ public machine test_prepare_calls_across_pages()
                                                 },
                                                 |prepare|::BatchAllocation::Ready { storage } -> move storage
                                             };
-                                            let ranges_5: @mutable [|type_batch|::TypedRange] = |dyn|::as_mut_slice::<|type_batch|::TypedRange>(@mutable output.ranges);
+                                            let ranges_5: @mutable [|type_batch|::TypedRange] = |dynamic_buffer|::as_mut_slice::<|type_batch|::TypedRange>(@mutable output.ranges);
                                             check(ranges_5.length == 2);
                                             ranges_5[1].generation = 5;
                                             check(|prepare|::prepare_with_entry(
@@ -619,7 +619,7 @@ public machine test_prepare_calls_across_pages()
                                             ) in |prepare|::ModuleResult::InvalidPage);
                                             check(|side|::expr_syms_get(@symbols, 0) == |side|::SYMBOL_NONE);
                                             check(|types|::expr_types_get(@typed, 0) == |types|::TYPE_NONE);
-                                            let ranges_6: @mutable [|type_batch|::TypedRange] = |dyn|::as_mut_slice::<|type_batch|::TypedRange>(@mutable output.ranges);
+                                            let ranges_6: @mutable [|type_batch|::TypedRange] = |dynamic_buffer|::as_mut_slice::<|type_batch|::TypedRange>(@mutable output.ranges);
                                             check(ranges_6.length == 2);
                                             ranges_6[1].generation = 6;
                                             check(|prepare|::prepare_with_entry(
@@ -767,9 +767,9 @@ public machine test_prepare_machine_preconditions_on_their_own_pages()
                                             let typed_entry: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
                                             let typed_import: |type_batch|::TypedPage = |type_batch|::page_at(@output, 1);
                                             check(typed_entry.valid && typed_import.valid);
-                                            check(|page_rows|::at::<|rel|::PageHandleSpan>(typed_entry.fact_indices, 1).count == 1);
-                                            check(|page_rows|::at::<|rel|::PageHandleSpan>(typed_entry.fact_indices, 1).start.generation == 5);
-                                            check(|page_rows|::at::<|rel|::PageHandleSpan>(typed_import.fact_indices, 1).count == 0);
+                                            check(|page_rows|::at::<|relocation|::PageHandleSpan>(typed_entry.fact_indices, 1).count == 1);
+                                            check(|page_rows|::at::<|relocation|::PageHandleSpan>(typed_entry.fact_indices, 1).start.generation == 5);
+                                            check(|page_rows|::at::<|relocation|::PageHandleSpan>(typed_import.fact_indices, 1).count == 0);
                                             check(|types|::fact_indices_get(@typed, 1).count == 0);
                                             check(|prepare|::prepare_with_entry(
                                                 @pages_entry.roots,
@@ -1263,7 +1263,7 @@ public machine test_measure_body_diagnostics_precede_preparation()
         symbols: @|side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         match expected == |types|::TYPE_REFUSAL_NONE {
@@ -1358,7 +1358,7 @@ public machine test_ranking_defaults_follow_the_typed_subject()
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
@@ -1598,7 +1598,7 @@ public machine test_ranking_arguments_and_bounds_reach_template_validation()
                                     |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
                                     check(prepared.refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID);
                                     check(prepared.refusal.related_symbol == walk);
-                                    mutable h_row: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
+                                    mutable h_row: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
                                     h_row.generation = 2;
                                     |exprs|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 2, h_row);
                                     |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
@@ -1751,17 +1751,17 @@ machine verify_value_call(
                                     check(prepared.open_count == 0);
                                     match call.target {
                                         |prep|::CallTarget::Value { symbol, signature } -> {
-                                            let id: u64 = symbol as u64;
-                                            check(id > 0);
-                                            check(id <= symbols.symbol_kind.length);
-                                            check(id <= typed.sym_types.length);
-                                            check(|side|::symbol_kind_get(@symbols, id - 1) == kind);
-                                            check(|types|::sym_types_get(@typed, id - 1) == signature);
+                                            let symbol_id: u64 = symbol as u64;
+                                            check(symbol_id > 0);
+                                            check(symbol_id <= symbols.symbol_kind.length);
+                                            check(symbol_id <= typed.sym_types.length);
+                                            check(|side|::symbol_kind_get(@symbols, symbol_id - 1) == kind);
+                                            check(|types|::sym_types_get(@typed, symbol_id - 1) == signature);
                                             check(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
                                             check(|types|::type_data_b(@typed.pool, signature) == 1);
                                             check(|types|::type_data_c(@typed.pool, signature) == |types|::TYPE_I32);
                                             check(|prep|::find_monomorphic_spec(@prepared.specs, symbol) == |prep|::SPEC_NONE);
-                                            |types|::sym_types_set(@mutable typed, id - 1, |types|::TYPE_BOOL);
+                                            |types|::sym_types_set(@mutable typed, symbol_id - 1, |types|::TYPE_BOOL);
                                             |prepare|::prepare_typed_file(@page.roots, @symbols, @mutable typed, @mutable prepared);
                                             check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
                                         },
@@ -2025,14 +2025,14 @@ public machine test_forwarded_type_arguments_close_per_copy()
                                     check(prepared.open_count == 1);
                                     check(prepared.closed_count == 2);
                                     check(prepared.specs.type_args_count == 4);
-                                    let app: |prep|::OpenCall = |prep|::open_calls_get(@prepared, 0);
-                                    let slot: u64 = app.site as u64;
+                                    let open_call: |prep|::OpenCall = |prep|::open_calls_get(@prepared, 0);
+                                    let slot: u64 = open_call.site as u64;
                                     check(slot < prepared.calls.length);
                                     check(|prep|::calls_get(@prepared, slot).target in |prep|::CallTarget::Missing);
                                     let first: |prep|::ClosedCall = |prep|::closed_calls_get(@prepared, 0);
                                     let second: |prep|::ClosedCall = |prep|::closed_calls_get(@prepared, 1);
-                                    check(first.site == app.site);
-                                    check(second.site == app.site);
+                                    check(first.site == open_call.site);
+                                    check(second.site == open_call.site);
                                     check(first.caller_spec != second.caller_spec);
                                     let left: u32 = selected(first.target);
                                     let right: u32 = selected(second.target);
@@ -2120,21 +2120,21 @@ public machine test_named_conformance_member_machines_prepare_and_close_dispatch
                                     check(|types|::is_ok(@typed));
                                     |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
                                     check(|prep|::is_ok(@prepared));
-                                    let conf_sym: u32 = |side|::find_child_by_name_and_kind(
+                                    let conformance_symbol: u32 = |side|::find_child_by_name_and_kind(
                                         @symbols,
                                         |side|::ROOT_SYMBOL,
                                         |side|::lookup_name_id(@symbols.names, "Selected"),
                                         |side|::KIND_CONFORMANCE
                                     );
-                                    let member_sym: u32 = |side|::find_child_by_name_and_kind(
+                                    let member_symbol: u32 = |side|::find_child_by_name_and_kind(
                                         @symbols,
-                                        conf_sym,
+                                        conformance_symbol,
                                         |side|::lookup_name_id(@symbols.names, "combine"),
                                         |side|::KIND_MACHINE
                                     );
-                                    let member_spec: u32 = |prep|::find_monomorphic_spec(@prepared.specs, member_sym);
-                                    check(conf_sym != 0);
-                                    check(member_sym != 0);
+                                    let member_spec: u32 = |prep|::find_monomorphic_spec(@prepared.specs, member_symbol);
+                                    check(conformance_symbol != 0);
+                                    check(member_symbol != 0);
                                     check(member_spec != |prep|::SPEC_NONE);
                                     let call_count: u64 = file.roots.tables.expressions.count;
                                     check(call_count > 0);
@@ -2264,11 +2264,11 @@ machine check_returned_layout(
     let member: u32 = |side|::insert_symbol_raw(@mutable work.resolved, |side|::KIND_MACHINE, provider, leaf, true, 0, 0, 1);
     check(member != 0);
     let policy: u32 = |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, schema.subject);
-    let args: u32 = work.typed.pool.args_count;
+    let argument_count: u32 = work.typed.pool.args_count;
     check(|types|::append_type_arg(@mutable work.typed.pool, schema.subject));
     check(|types|::append_type_arg(@mutable work.typed.pool, policy));
-    let app: |plans|::Application = |plans|::Application {
-        record_type: |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage, args, 2),
+    let application: |plans|::Application = |plans|::Application {
+        record_type: |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage, argument_count, 2),
         schema_type: schema.subject,
         record_name: |side|::intern_name(@mutable work.resolved.names, "PackedFlags"),
         policy_name: policy_name,
@@ -2292,44 +2292,44 @@ machine check_returned_layout(
     returned.entries[2].representation = mode(3);
     returned.entries[3].representation = |layout|::FieldPlan::Varint { tag: 9 };
     mutable spans: [|envelope|::LayoutBitSpan; 3];
-    mutable result: |envelope|::RecordLayoutOutcome = apply(work, app, schema, @returned, @mutable spans[..]);
+    mutable result: |envelope|::RecordLayoutOutcome = apply(work, application, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_INVALID);
     check(work.prepared.record_plans.count == 0);
     check(storage > 0);
     check(storage <= work.resolved.layout_types.length);
     |side|::layout_types_set(@mutable work.resolved, (storage - 1) as u64, |side|::LAYOUT_STORAGE);
     returned.entry_count = 65;
-    check(apply(work, app, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
+    check(apply(work, application, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
     returned.entry_count = 3;
     returned.entries[2].representation = |layout|::FieldPlan::LengthPrefixed { tag: 1 };
-    check(apply(work, app, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
+    check(apply(work, application, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
     returned.entries[2].representation = mode(2);
-    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    result = apply(work, application, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_INVALID);
     check(result.first_key == schema.fields[0].key);
     check(work.prepared.record_plans.field_count == 0);
     returned.entries[2].representation = mode(3);
-    result = apply(work, app, schema, @returned, @mutable spans[..2]);
+    result = apply(work, application, schema, @returned, @mutable spans[..2]);
     check(result.status == |envelope|::LAYOUT_FULL);
     check(work.prepared.record_plans.count == 0);
-    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    result = apply(work, application, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_OK);
     check(work.prepared.record_plans.count == 1);
-    result = apply(work, app, schema, @returned, @mutable spans[..]);
+    result = apply(work, application, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_INVALID);
     check(work.prepared.record_plans.count == 1);
     returned.entries[2].representation = mode(1);
-    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-        |ir|::LoweredProgramCreateOutcome::Failed -> {
+    mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
-        |ir|::LoweredProgramCreateOutcome::Ok { program as created } -> move created
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created } -> move created
     };
     |stage05|::begin_prepared_program(@work.resolved, @work.typed, @work.prepared, @mutable program);
-    check(|ir|::is_ok(@program));
+    check(|lowered_program|::is_ok(@program));
     check(program.record_plans.count == 1);
     check(program.record_plans.field_count == 3);
-    check(program.record_plans.entries[0].application.record_type == app.record_type);
+    check(program.record_plans.entries[0].application.record_type == application.record_type);
     check(program.record_plans.entries[0].target.name == schema.target.name);
     check(program.record_plans.declaration_order[0] == 2);
     check(program.record_plans.declaration_order[1] == 0);
@@ -2344,7 +2344,7 @@ machine check_returned_layout(
         }
     );
 
-    |ir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 
     machine mode(
         width: u64
@@ -2383,10 +2383,10 @@ public machine test_prepared_range_crosses_block_boundary()
         |prepare|::BatchAllocation::Ready { storage } -> move storage
     };
     let last: u64 = |prep|::MAX_PREPARED_EXPRS - 1;
-    check(|dyn|::resize_zeroed_in_place::<|prepare|::PreparedRange>(@mutable storage.ranges, 3));
-    check(|dyn|::resize_zeroed_in_place::<|prep|::ConstValue>(@mutable storage.expr_const, last + 2));
-    check(|dyn|::resize_zeroed_in_place::<|prep|::PreparedCall>(@mutable storage.calls, last + 1));
-    let ranges: @mutable [|prepare|::PreparedRange] = |dyn|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|prepare|::PreparedRange>(@mutable storage.ranges, 3));
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|prep|::ConstValue>(@mutable storage.expr_const, last + 2));
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|prep|::PreparedCall>(@mutable storage.calls, last + 1));
+    let ranges: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
     check(ranges.length == 3);
     ranges[1].len = last;
     ranges[2] = |prepare|::PreparedRange {
@@ -2397,9 +2397,9 @@ public machine test_prepared_range_crosses_block_boundary()
         len: 2
     };
     check(!|prepare|::matches_additional(@storage, 1, last, 2));
-    check(|dyn|::resize_zeroed_in_place::<|prep|::PreparedCall>(@mutable storage.calls, last + 2));
-    let constants: @mutable [|prep|::ConstValue] = |dyn|::as_mut_slice::<|prep|::ConstValue>(@mutable storage.expr_const);
-    let calls: @mutable [|prep|::PreparedCall] = |dyn|::as_mut_slice::<|prep|::PreparedCall>(@mutable storage.calls);
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|prep|::PreparedCall>(@mutable storage.calls, last + 2));
+    let constants: @mutable [|prep|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prep|::ConstValue>(@mutable storage.expr_const);
+    let calls: @mutable [|prep|::PreparedCall] = |dynamic_buffer|::as_mut_slice::<|prep|::PreparedCall>(@mutable storage.calls);
     check(last + 1 < constants.length && last + 1 < calls.length);
     constants[last] = |prep|::const_uint(47);
     constants[last + 1] = |prep|::const_uint(53);
@@ -2408,11 +2408,11 @@ public machine test_prepared_range_crosses_block_boundary()
     check(!|prepare|::matches_additional(@storage, 1, 0, 2));
     check(|prepare|::matches_additional(@storage, 1, last, 2));
     verify_page(|prepare|::page_at(@storage, 2));
-    let shorter: @mutable [|prepare|::PreparedRange] = |dyn|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
+    let shorter: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
     check(shorter.length == 3);
     shorter[2].len = 1;
     verify_prefix(|prepare|::page_at(@storage, 2));
-    let empty: @mutable [|prepare|::PreparedRange] = |dyn|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
+    let empty: @mutable [|prepare|::PreparedRange] = |dynamic_buffer|::as_mut_slice::<|prepare|::PreparedRange>(@mutable storage.ranges);
     check(empty.length == 3);
     empty[2].len = 0;
     verify_cleared(|prepare|::page_at(@storage, 2));
@@ -2720,7 +2720,7 @@ public machine test_retained_storage_budget()
     let syntax_bytes: u64 = |packed|::blocks_for(files) *| size_of::<|batch|::ParsedSource>();
     let resolution_bytes: u64 = files *| size_of::<|resolve_batch|::ResolvedPage>() +| (|side|::RETAINED_EXPRESSIONS *| (8 +| size_of::<|side|::CallRoute>()));
     let expression_bytes: u64 = 8 *| size_of::<u32>() +| 2 *| size_of::<u8>();
-    let syntax_row_bytes: u64 = 3 *| size_of::<u32>() +| size_of::<|rel|::PageHandleSpan>() +| size_of::<|rel|::PageHandle>();
+    let syntax_row_bytes: u64 = 3 *| size_of::<u32>() +| size_of::<|relocation|::PageHandleSpan>() +| size_of::<|relocation|::PageHandle>();
     let typing_bytes: u64 = size_of::<|type_batch|::TypedBatch>() +| files *| size_of::<|type_batch|::TypedRange>() +| |side|::RETAINED_EXPRESSIONS *| (expression_bytes +| syntax_row_bytes);
     let preparation_bytes: u64 = size_of::<|prepare|::PreparedBatch>() +| files *| size_of::<|prepare|::PreparedRange>() +| |side|::RETAINED_EXPRESSIONS *| (size_of::<|prep|::ConstValue>() +| size_of::<|prep|::PreparedCall>());
     check(syntax_bytes > 0);

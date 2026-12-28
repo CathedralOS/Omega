@@ -76,8 +76,8 @@ public data DepClosureSummary [copy] {
 public machine classify_constant_call_target(
     input: CallTargetInput
 ) -> CallDispatchAction {
-    let trait_req: bool8 = input.symbol_kind == SYM_KIND_STATE && input.is_trait_requirement;
-    let outcome: CallDispatchAction = match trait_req {
+    let trait_requirement: bool8 = input.symbol_kind == SYM_KIND_STATE && input.is_trait_requirement;
+    let outcome: CallDispatchAction = match trait_requirement {
         true ->
             CallDispatchAction {
                 action: CALL_ACTION_LOGICAL_ONLY,
@@ -86,8 +86,8 @@ public machine classify_constant_call_target(
                 use_parent_as_machine: false
             },
         false -> {
-            let bound_req: bool8 = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_CONFORMANCE_PARAM;
-            let logical_only: bool8 = input.symbol_kind == SYM_KIND_OPERATOR || input.symbol_kind == SYM_KIND_MACHINE_PARAM || bound_req;
+            let bound_requirement: bool8 = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_CONFORMANCE_PARAM;
+            let logical_only: bool8 = input.symbol_kind == SYM_KIND_OPERATOR || input.symbol_kind == SYM_KIND_MACHINE_PARAM || bound_requirement;
             match logical_only {
                 true ->
                     CallDispatchAction {
@@ -195,10 +195,10 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    let max_u64: u64 = 18446744073709551615u64;
-    transition left <= max_u64 - right {
+    let maximum_u64: u64 = 18446744073709551615u64;
+    transition left <= maximum_u64 - right {
         true -> left + right,
-        false -> max_u64
+        false -> maximum_u64
     }
 }
 
@@ -323,10 +323,10 @@ machine push_dep_children(
         true -> top,
         false -> {
             let offset: u64 = remaining - 1u64;
-            let edge_idx: u64 = child_start + offset;
-            match edge_idx < child_edges.length && top < work_stack.length {
+            let edge_index: u64 = child_start + offset;
+            match edge_index < child_edges.length && top < work_stack.length {
                 true -> {
-                    work_stack[top] = child_edges[edge_idx];
+                    work_stack[top] = child_edges[edge_index];
                     push_dep_children(child_edges, child_start, offset, work_stack, top + 1u64)
                 },
                 false -> push_dep_children(child_edges, child_start, offset, work_stack, top)
@@ -389,8 +389,8 @@ machine traverse_dep_loop(
                 followed_data_or_alias: followed_data_or_alias
             },
         false -> {
-            let pop_idx: u64 = top - 1u64;
-            match pop_idx < work_stack.length {
+            let pop_index: u64 = top - 1u64;
+            match pop_index < work_stack.length {
                 false ->
                     DepClosureSummary {
                         visited_nodes: visited_nodes,
@@ -399,8 +399,8 @@ machine traverse_dep_loop(
                         followed_data_or_alias: followed_data_or_alias
                     },
                 true -> {
-                    let node_idx: u64 = work_stack[pop_idx] as u64;
-                    match node_idx < nodes.length && node_idx < visited.length {
+                    let node_index: u64 = work_stack[pop_index] as u64;
+                    match node_index < nodes.length && node_index < visited.length {
                         false ->
                             traverse_dep_loop(
                                 nodes,
@@ -409,7 +409,7 @@ machine traverse_dep_loop(
                                 declaration_readiness,
                                 visited,
                                 work_stack,
-                                pop_idx,
+                                pop_index,
                                 budget - 1u64,
                                 visited_nodes,
                                 recorded_operators,
@@ -417,7 +417,7 @@ machine traverse_dep_loop(
                                 followed_data_or_alias
                             ),
                         true ->
-                            match visited[node_idx] != 0u8 {
+                            match visited[node_index] != 0u8 {
                                 true ->
                                     traverse_dep_loop(
                                         nodes,
@@ -426,7 +426,7 @@ machine traverse_dep_loop(
                                         declaration_readiness,
                                         visited,
                                         work_stack,
-                                        pop_idx,
+                                        pop_index,
                                         budget - 1u64,
                                         visited_nodes,
                                         recorded_operators,
@@ -434,8 +434,8 @@ machine traverse_dep_loop(
                                         followed_data_or_alias
                                     ),
                                 false -> {
-                                    visited[node_idx] = 1u8;
-                                    let node: DepWorkNode = nodes[node_idx];
+                                    visited[node_index] = 1u8;
+                                    let node: DepWorkNode = nodes[node_index];
                                     let next_visited: u32 = sat_inc_u32(visited_nodes);
                                     match node.node_kind == DEP_NODE_EXPR {
                                         true -> {
@@ -448,7 +448,7 @@ machine traverse_dep_loop(
                                                 node.child_start as u64,
                                                 node.child_count as u64,
                                                 work_stack,
-                                                pop_idx
+                                                pop_index
                                             );
                                             traverse_dep_loop(
                                                 nodes,
@@ -476,7 +476,7 @@ machine traverse_dep_loop(
                                                         declaration_readiness,
                                                         visited,
                                                         work_stack,
-                                                        pop_idx,
+                                                        pop_index,
                                                         budget - 1u64,
                                                         next_visited,
                                                         recorded_operators,
@@ -497,7 +497,7 @@ machine traverse_dep_loop(
                                                         node.child_start as u64,
                                                         node.child_count as u64,
                                                         work_stack,
-                                                        pop_idx
+                                                        pop_index
                                                     );
                                                     traverse_dep_loop(
                                                         nodes,

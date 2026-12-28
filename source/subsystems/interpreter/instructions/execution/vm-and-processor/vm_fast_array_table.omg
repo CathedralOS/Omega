@@ -1,7 +1,7 @@
 // Flat cached fixed-array element table for the fast VM interpreter.
 // Mirrors `source-rust/subsystems/interpreter/instructions/vm.rs::FastArrayTable`.
 
-use vm_dispatch.omg as vm;
+use vm_dispatch.omg as virtual_machine_dispatch;
 
 machine max_u64(
     left: u64,
@@ -69,7 +69,7 @@ machine find_fast_array_descriptor_slice(
     terminates by active_count - entry_position
 {
     let outcome: u64 = match entry_position < active_count {
-        false -> |vm|::MISSING_INDEX,
+        false -> |virtual_machine_dispatch|::MISSING_INDEX,
         true ->
             match descriptors[entry_position].field_identity == field_identity {
                 true -> entry_position,
@@ -109,9 +109,9 @@ public machine fast_array_table_get_slices(
     field_identity: u64,
     element_index: u64
 ) -> FastArrayLookup {
-    let outcome: FastArrayLookup = match !state.valid || state.version != version || state.opaque_identity != opaque_identity {
-        true -> FastArrayLookup { found: false, value: 0u64 },
-        false -> {
+    let outcome: FastArrayLookup = match !
+    state.valid || state.version != version || state.opaque_identity != opaque_identity {
+        true -> FastArrayLookup { found: false, value: 0u64 }, false -> {
             let active_count: u64 = min_u64(state.active_count, descriptors.length);
             let slot_index: u64 = find_fast_array_descriptor_slice(descriptors, 0u64, active_count, field_identity);
             match slot_index >= active_count {
@@ -136,7 +136,8 @@ public machine fast_array_table_get_slices(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 

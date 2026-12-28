@@ -89,11 +89,11 @@ machine build_internal_nodes_loop(
 {
     match index > 0u64 {
         true -> {
-            let left_idx: u64 = 2u64 * index;
-            let right_idx: u64 = left_idx + 1u64;
-            match index < tree.length && left_idx < tree.length && right_idx < tree.length {
+            let left_index: u64 = 2u64 * index;
+            let right_index: u64 = left_index + 1u64;
+            match index < tree.length && left_index < tree.length && right_index < tree.length {
                 true -> {
-                    tree[index] = u64_min(tree[left_idx], tree[right_idx]);
+                    tree[index] = u64_min(tree[left_index], tree[right_index]);
                 },
                 false -> {}
             };
@@ -123,18 +123,18 @@ machine sift_up_loop(
 {
     match index > 0u64 && index <= 65536u64 {
         true -> {
-            let left_idx: u64 = 2u64 * index;
-            let right_idx: u64 = left_idx + 1u64;
-            match index < tree.length && left_idx < tree.length && right_idx < tree.length {
+            let left_index: u64 = 2u64 * index;
+            let right_index: u64 = left_index + 1u64;
+            match index < tree.length && left_index < tree.length && right_index < tree.length {
                 true -> {
-                    let winner: u64 = u64_min(tree[left_idx], tree[right_idx]);
+                    let winner: u64 = u64_min(tree[left_index], tree[right_index]);
                     match tree[index] == winner {
                         true -> {},
                         false -> {
                             tree[index] = winner;
-                            let parent_idx: u64 = index >> 1u64;
-                            match parent_idx < index {
-                                true -> sift_up_loop(parent_idx, tree),
+                            let parent_index: u64 = index >> 1u64;
+                            match parent_index < index {
+                                true -> sift_up_loop(parent_index, tree),
                                 false -> {}
                             }
                         }
@@ -169,21 +169,21 @@ machine sift_up_increased_loop(
 {
     match index > 0u64 && index <= 65536u64 {
         true -> {
-            let left_idx: u64 = 2u64 * index;
-            let right_idx: u64 = left_idx + 1u64;
-            match index < tree.length && left_idx < tree.length && right_idx < tree.length {
+            let left_index: u64 = 2u64 * index;
+            let right_index: u64 = left_index + 1u64;
+            match index < tree.length && left_index < tree.length && right_index < tree.length {
                 true -> {
                     match tree[index] != old_key {
                         true -> {},
                         false -> {
-                            let winner: u64 = u64_min(tree[left_idx], tree[right_idx]);
+                            let winner: u64 = u64_min(tree[left_index], tree[right_index]);
                             match tree[index] == winner {
                                 true -> {},
                                 false -> {
                                     tree[index] = winner;
-                                    let parent_idx: u64 = index >> 1u64;
-                                    match parent_idx < index {
-                                        true -> sift_up_increased_loop(parent_idx, old_key, tree),
+                                    let parent_index: u64 = index >> 1u64;
+                                    match parent_index < index {
+                                        true -> sift_up_increased_loop(parent_index, old_key, tree),
                                         false -> {}
                                     }
                                 }

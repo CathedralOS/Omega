@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -123,7 +123,7 @@ machine resolve(
                                     let entry: @[u8] = @bytes[..split];
                                     check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
                                     check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                                    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                                    let module_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
                                         entry,
                                         files[0],
                                         @pages_entry.roots,
@@ -136,7 +136,7 @@ machine resolve(
                                         @mutable symbols
                                     );
                                     let _wrap_res_typed: Result = check_ns_type_res(
-                                        res,
+                                        module_result,
                                         entry,
                                         bytes,
                                         @pages_entry,
@@ -272,7 +272,7 @@ machine check_import(
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
                             check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                            let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                            let module_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
                                 entry,
                                 files[0],
                                 @pages_entry.roots,
@@ -285,7 +285,7 @@ machine check_import(
                                 @mutable symbols
                             );
                             check_ns_res(
-                                res,
+                                module_result,
                                 accepted,
                                 entry,
                                 bytes,
@@ -317,7 +317,7 @@ machine check_import(
         symbols: @mutable |side|::ResolvedSyntaxSideTable
     )
         requires bindings.length >= 2
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         match res {

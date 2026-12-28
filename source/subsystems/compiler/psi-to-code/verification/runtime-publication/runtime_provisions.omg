@@ -333,17 +333,17 @@ public machine admit_runtime_foreign_call(
 
     machine param_order_valid(
         order: @[u8],
-        param_index: u64
+        parameter_index: u64
     ) -> bool8
-        requires param_index <= order.length
-        terminates by order.length - param_index
+        requires parameter_index <= order.length
+        terminates by order.length - parameter_index
     {
-        let outcome: bool8 = match param_index < order.length {
+        let outcome: bool8 = match parameter_index < order.length {
             false -> true,
             true -> {
-                let kind: u8 = order[param_index];
+                let kind: u8 = order[parameter_index];
                 match kind == PARAM_KIND_SCALAR || kind == PARAM_KIND_STRUCTURAL {
-                    true -> param_order_valid(order, param_index + 1u64),
+                    true -> param_order_valid(order, parameter_index + 1u64),
                     false -> false
                 }
             }
@@ -353,17 +353,17 @@ public machine admit_runtime_foreign_call(
 
     machine count_scalars(
         order: @[u8],
-        param_index: u64,
+        parameter_index: u64,
         scalar_count: u64
     ) -> u64
-        requires param_index <= order.length && scalar_count <= param_index
-        terminates by order.length - param_index
+        requires parameter_index <= order.length && scalar_count <= parameter_index
+        terminates by order.length - parameter_index
     {
-        let outcome: u64 = match param_index < order.length {
+        let outcome: u64 = match parameter_index < order.length {
             true ->
-                match order[param_index] == PARAM_KIND_SCALAR {
-                    true -> count_scalars(order, param_index + 1u64, scalar_count + 1u64),
-                    false -> count_scalars(order, param_index + 1u64, scalar_count)
+                match order[parameter_index] == PARAM_KIND_SCALAR {
+                    true -> count_scalars(order, parameter_index + 1u64, scalar_count + 1u64),
+                    false -> count_scalars(order, parameter_index + 1u64, scalar_count)
                 },
             false -> scalar_count
         };
@@ -374,24 +374,27 @@ public machine admit_runtime_foreign_call(
         order: @[u8],
         types: @[u8],
         destination: @mutable [ScalarFormalPos],
-        param_index: u64,
+        parameter_index: u64,
         scalar_index: u64
     )
-        requires param_index <= order.length && scalar_index <= types.length && types.length <= destination.length
-        terminates by order.length - param_index
+        requires parameter_index <= order.length && scalar_index <= types.length && types.length <= destination.length
+        terminates by order.length - parameter_index
     {
-        match param_index < order.length {
+        match parameter_index < order.length {
             true ->
-                match order[param_index] == PARAM_KIND_SCALAR {
+                match order[parameter_index] == PARAM_KIND_SCALAR {
                     true ->
                         match scalar_index < types.length {
                             true -> {
-                                destination[scalar_index] = ScalarFormalPos { position: param_index, scalar_type_tag: types[scalar_index] };
-                                extract_loop(order, types, destination, param_index + 1u64, scalar_index + 1u64)
+                                destination[scalar_index] = ScalarFormalPos {
+                                    position: parameter_index,
+                                    scalar_type_tag: types[scalar_index]
+                                };
+                                extract_loop(order, types, destination, parameter_index + 1u64, scalar_index + 1u64)
                             },
                             false -> done()
                         },
-                    false -> extract_loop(order, types, destination, param_index + 1u64, scalar_index)
+                    false -> extract_loop(order, types, destination, parameter_index + 1u64, scalar_index)
                 },
             false -> done()
         };
@@ -491,10 +494,10 @@ public machine lookup_unique_boundary_sorted(
                 match half_span < remaining_span && half_span < ids.length - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        match ids[mid] < target_id {
+                        let midpoint: u64 = low_index + half_span;
+                        match ids[midpoint] < target_id {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(ids, target_id, next_low, next_span),
@@ -714,17 +717,17 @@ public machine lookup_host_requirement_sorted(
         target_boundary: u64,
         index: u64,
         seen: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> HostRequirementLookupResult
         requires index <= requirements.length
-        requires !seen || found_idx < requirements.length
+        requires !seen || found_index < requirements.length
         ensures result.status != PROV_OK || result.row_index < requirements.length
         terminates by requirements.length - index
     {
         let outcome: HostRequirementLookupResult = match index < requirements.length {
             false ->
                 match seen {
-                    true -> HostRequirementLookupResult { status: PROV_OK, row_index: found_idx },
+                    true -> HostRequirementLookupResult { status: PROV_OK, row_index: found_index },
                     false -> HostRequirementLookupResult { status: PROV_ERR_MISSING_BOUNDARY, row_index: 0u64 }
                 },
             true ->
@@ -734,7 +737,7 @@ public machine lookup_host_requirement_sorted(
                             true -> HostRequirementLookupResult { status: PROV_ERR_DUPLICATE_BOUNDARY, row_index: 0u64 },
                             false -> lookup_linear(requirements, target_boundary, index + 1u64, true, index)
                         },
-                    false -> lookup_linear(requirements, target_boundary, index + 1u64, seen, found_idx)
+                    false -> lookup_linear(requirements, target_boundary, index + 1u64, seen, found_index)
                 }
         };
         outcome
@@ -756,10 +759,10 @@ public machine lookup_host_requirement_sorted(
                 match half_span < remaining_span && half_span < requirements.length - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        match requirements[mid].boundary_id < target_boundary {
+                        let midpoint: u64 = low_index + half_span;
+                        match requirements[midpoint].boundary_id < target_boundary {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= requirements.length && next_span <= requirements.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(requirements, target_boundary, next_low, next_span),
@@ -977,15 +980,15 @@ public machine external_binding_unique_match_sorted(
         let outcome: bool8 = match index < targets.length {
             false -> true,
             true -> {
-                let prev: ExternalBindingTargetRow = targets[index - 1u64];
+                let previous: ExternalBindingTargetRow = targets[index - 1u64];
                 let curr: ExternalBindingTargetRow = targets[index];
                 match external_binding_key_lt(
                         curr.requirement_hash,
                         curr.has_plan_identity,
                         curr.plan_identity,
-                        prev.requirement_hash,
-                        prev.has_plan_identity,
-                        prev.plan_identity
+                        previous.requirement_hash,
+                        previous.has_plan_identity,
+                        previous.plan_identity
                     ) {
                     true -> false,
                     false -> rows_sorted(targets, index + 1u64)
@@ -1013,11 +1016,11 @@ public machine external_binding_unique_match_sorted(
                 match half_span < remaining_span && half_span < targets.length - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let row: ExternalBindingTargetRow = targets[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let row: ExternalBindingTargetRow = targets[midpoint];
                         match external_binding_key_lt(row.requirement_hash, row.has_plan_identity, row.plan_identity, req_hash, target_has_plan, target_plan) {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= targets.length && next_span <= targets.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(targets, req_hash, target_has_plan, target_plan, next_low, next_span),

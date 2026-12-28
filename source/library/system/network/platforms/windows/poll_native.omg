@@ -1,4 +1,4 @@
-use network/network.omg as net;
+use network/network.omg;
 use network/platforms/windows/network_adapter.omg as adapter;
 use network/platforms/windows/network_host.omg as raw_net;
 use network/platforms/windows/poll_io.omg as windows_poll_io;
@@ -10,12 +10,12 @@ use {omega}/language/core/authority/network_authority.omg as authority;
 
 machine windows_connection_status(
     socket: u64
-) -> |net|::NetworkUnitOutcome
+) -> |network|::NetworkUnitOutcome
     reaches |authority|::Network
 {
     mutable error_code: i32 = -1;
     mutable option_length: u32 = 4;
-    let outcome: |net|::NetworkUnitOutcome = match socket > 0 && |windows_poll_io|::TcpIo::socket_error(
+    let outcome: |network|::NetworkUnitOutcome = match socket > 0 && |windows_poll_io|::TcpIo::socket_error(
             socket,
             65535,
             4103,
@@ -24,11 +24,11 @@ machine windows_connection_status(
         ) == 0 && option_length == 4 {
         true ->
             match {
-                error_code == 0 -> |net|::NetworkUnitOutcome::Ok,
-                error_code > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::windows_wsa_error_to_kind(error_code) },
-                _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+                error_code == 0 -> |network|::NetworkUnitOutcome::Ok,
+                error_code > 0 -> |network|::NetworkUnitOutcome::Error { kind: |raw_net|::windows_wsa_error_to_kind(error_code) },
+                _ -> |network|::NetworkUnitOutcome::Error { kind: |network|::NetworkErrorKind::Other }
             },
-        false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+        false -> |network|::NetworkUnitOutcome::Error { kind: |network|::NetworkErrorKind::Other }
     };
     outcome
 }
@@ -65,7 +65,7 @@ public X64Poll satisfies |poll|::PollHost {
 
     machine connection_status(
         socket: u64
-    ) -> |net|::NetworkUnitOutcome
+    ) -> |network|::NetworkUnitOutcome
         reaches |authority|::Network
     {
         windows_connection_status(socket)
@@ -104,7 +104,7 @@ public X64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network
@@ -125,7 +125,7 @@ public Arm64Poll satisfies |poll|::PollHost {
 
     machine connection_status(
         socket: u64
-    ) -> |net|::NetworkUnitOutcome
+    ) -> |network|::NetworkUnitOutcome
         reaches |authority|::Network
     {
         windows_connection_status(socket)
@@ -164,7 +164,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network
@@ -177,11 +177,11 @@ public Arm64Poll satisfies |poll|::PollHost {
 machine poll_result(
     status: i32,
     capacity: u64
-) -> |net|::TransferOutcome {
-    let outcome: |net|::TransferOutcome = match {
-        status < 0 -> |net|::TransferOutcome::Error { kind: |adapter|::socket_error() },
-        status >= 0 && (status as u64) <= capacity -> |net|::TransferOutcome::Ok { count: status as u64 },
-        _ -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+) -> |network|::TransferOutcome {
+    let outcome: |network|::TransferOutcome = match {
+        status < 0 -> |network|::TransferOutcome::Error { kind: |adapter|::socket_error() },
+        status >= 0 && (status as u64) <= capacity -> |network|::TransferOutcome::Ok { count: status as u64 },
+        _ -> |network|::TransferOutcome::Error { kind: |network|::NetworkErrorKind::Other }
     };
     outcome
 }

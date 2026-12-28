@@ -268,9 +268,9 @@ fn solve_slot_accesses(
             }
         }
         while let Some(block_index) = scratch.pending.pop() {
-            let b = block_index as usize;
-            let pred_start = blocks[b].pred_offset as usize;
-            let pred_end = blocks[b + 1].pred_offset as usize;
+            let block_slot = block_index as usize;
+            let pred_start = blocks[block_slot].pred_offset as usize;
+            let pred_end = blocks[block_slot + 1].pred_offset as usize;
             for &predecessor_index in &pred_blocks[pred_start..pred_end] {
                 let pred = predecessor_index as usize;
                 let state = blocks[pred].state;
@@ -912,24 +912,24 @@ mod tests {
     #[test]
     fn exclusive_arms_and_dead_writes() {
         let cfg = [vec![], vec![0], vec![0]];
-        let a = span(&[(1, 0, 0, 8, true), (1, 5, 0, 8, false)], &cfg);
-        let b = span(&[(2, 0, 0, 8, true), (2, 5, 0, 8, false)], &cfg);
+        let first_span = span(&[(1, 0, 0, 8, true), (1, 5, 0, 8, false)], &cfg);
+        let second_span = span(&[(2, 0, 0, 8, true), (2, 5, 0, 8, false)], &cfg);
         let clobber = span(&[(1, 3, 0, 8, true)], &cfg);
-        assert!(!a.pinned && !b.pinned);
-        assert!(a.disjoint(&b));
-        assert!(!a.disjoint(&clobber));
+        assert!(!first_span.pinned && !second_span.pinned);
+        assert!(first_span.disjoint(&second_span));
+        assert!(!first_span.disjoint(&clobber));
     }
 
     #[test]
     fn loop_carried_partial_value_survives_intervening_stores() {
         let cfg = [vec![], vec![0, 2], vec![1]];
-        let a = span(
+        let first_span = span(
             &[(0, 2, 0, 8, true), (1, 1, 0, 4, true), (1, 3, 0, 8, false)],
             &cfg,
         );
-        let b = span(&[(2, 4, 0, 8, true)], &cfg);
-        assert!(!a.pinned);
-        assert!(!a.disjoint(&b));
+        let second_span = span(&[(2, 4, 0, 8, true)], &cfg);
+        assert!(!first_span.pinned);
+        assert!(!first_span.disjoint(&second_span));
     }
 
     fn uniform_slots(count: u32) -> Vec<selected_instructions::SelectedLocalStorageSlot> {
@@ -1043,23 +1043,25 @@ mod tests {
         let slots: Vec<_> = [(384, 16), (16, 8), (32, 8), (512, 16), (8, 32), (8, 8)]
             .into_iter()
             .enumerate()
-            .map(|(i, (byte_size, alignment))| SelectedLocalStorageSlot {
-                id: LocalStorageSlotId::Spill {
-                    register: VirtualRegisterId(i as u32),
-                },
-                byte_size,
-                alignment,
-                reason: selected_instructions::StackSlotReason::for_test_slot(
-                    LocalStorageSlotId::Spill {
-                        register: VirtualRegisterId(i as u32),
+            .map(
+                |(slot_index, (byte_size, alignment))| SelectedLocalStorageSlot {
+                    id: LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(slot_index as u32),
                     },
-                ),
-            })
+                    byte_size,
+                    alignment,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(
+                        LocalStorageSlotId::Spill {
+                            register: VirtualRegisterId(slot_index as u32),
+                        },
+                    ),
+                },
+            )
             .collect();
         let pool = [(0, 1), (3, 5), (4, 6), (7, 8), (9, 10), (11, 12)];
         let mut lives: Vec<_> = (0..pool.len())
-            .map(|i| Lifetime {
-                occupied_start: i as u32,
+            .map(|slot_index| Lifetime {
+                occupied_start: slot_index as u32,
                 occupied_len: 1,
                 ..Default::default()
             })
@@ -1081,38 +1083,38 @@ mod tests {
     #[test]
     fn read_of_unestablished_bytes_pins_home() {
         let cfg = [vec![]];
-        let a = span(&[(0, 1, 0, 4, true), (0, 2, 0, 8, false)], &cfg);
-        assert!(a.pinned);
+        let tested_span = span(&[(0, 1, 0, 4, true), (0, 2, 0, 8, false)], &cfg);
+        assert!(tested_span.pinned);
     }
 
     #[test]
     fn twenty_four_block_loop_and_twenty_four_slot_coloring_parity() {
         // 24-block chain 0 -> 1 -> ... -> 23 with backedge 23 -> 1 (exceeds legacy 16-block cap).
         let mut cfg: Vec<Vec<u32>> = vec![Vec::new(); 24];
-        for b in 1..24u32 {
-            cfg[b as usize].push(b - 1);
+        for block_number in 1..24u32 {
+            cfg[block_number as usize].push(block_number - 1);
         }
         cfg[1].push(23);
-        let a = span(
+        let tested_span = span(
             &[(0, 2, 0, 8, true), (1, 1, 0, 4, true), (23, 3, 0, 8, false)],
             &cfg,
         );
         let mid_clobber = span(&[(12, 4, 0, 8, true)], &cfg);
-        assert!(!a.pinned);
-        assert!(!a.disjoint(&mid_clobber));
+        assert!(!tested_span.pinned);
+        assert!(!tested_span.disjoint(&mid_clobber));
 
         // 24 uniform single-interval slots forming 3 parallel chains of 8 disjoint intervals:
         // peak occupancy = 3 -> exactly 3 physical homes (21 overlaid slots).
         let slots = uniform_slots(24);
         let mut pool = Vec::with_capacity(24);
         let mut lives: Vec<_> = (0..24u32)
-            .map(|i| {
-                let stage = i / 3;
+            .map(|slot_index| {
+                let stage = slot_index / 3;
                 let start = stage * 10;
                 let end = start + 5;
                 pool.push((start, end));
                 Lifetime {
-                    occupied_start: i,
+                    occupied_start: slot_index,
                     occupied_len: 1,
                     ..Default::default()
                 }
@@ -1120,7 +1122,10 @@ mod tests {
             .collect();
         let backing = super::color(&slots, &mut lives, &pool);
         assert_eq!(backing.len(), 24);
-        let shared = backing.iter().filter(|&&b| b != NO_LOCAL_OVERLAY).count();
+        let shared = backing
+            .iter()
+            .filter(|&&block_number| block_number != NO_LOCAL_OVERLAY)
+            .count();
         assert_eq!(shared, 21);
         assert_eq!(backing[0], NO_LOCAL_OVERLAY);
         assert_eq!(backing[1], NO_LOCAL_OVERLAY);
@@ -1135,8 +1140,8 @@ mod tests {
         // 24-block chain with all accesses write-before-read inside their own blocks:
         // must solve with zero per-block CFG state writes or boundary/pending allocations.
         let mut cfg: Vec<Vec<u32>> = vec![Vec::new(); 24];
-        for b in 1..24u32 {
-            cfg[b as usize].push(b - 1);
+        for block_number in 1..24u32 {
+            cfg[block_number as usize].push(block_number - 1);
         }
         let (mut blocks, pred_blocks) = build_blocks(&cfg, 10);
         let mut scratch = LifetimeSolveScratch::default();
@@ -1225,7 +1230,7 @@ mod tests {
         // instruction point 2 (with the write pushed first), then reads at 5.
         // Backward liveness from the read at (1, 2) must stay live back to (0, 1).
         let cfg = [vec![], vec![0]];
-        let a = span(
+        let tested_span = span(
             &[
                 (0, 1, 0, 8, true),
                 (1, 2, 0, 8, true),
@@ -1235,8 +1240,8 @@ mod tests {
             &cfg,
         );
         let intervening = span(&[(0, 5, 0, 8, true)], &cfg);
-        assert!(!a.pinned);
-        assert_eq!(a.occupied, vec![(1, 13)]);
-        assert!(!a.disjoint(&intervening));
+        assert!(!tested_span.pinned);
+        assert_eq!(tested_span.occupied, vec![(1, 13)]);
+        assert!(!tested_span.disjoint(&intervening));
     }
 }

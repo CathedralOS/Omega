@@ -1,7 +1,7 @@
 // Physical stack requirements and conditional arrival demands for installed handlers.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/src/interrupt_stack.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use {psi_program_identity}/identity.omg as pid;
 
 public const MAX_SIMULTANEOUS_PLACEMENTS: u64 = 64u64;
@@ -48,7 +48,7 @@ public data InstalledInterruptStackRequirement [copy] {
     has_fault_exclusion: bool8;
     fault_exclusion: InstalledBodyFaultPremises;
     psi: |pid|::TerminalPsiIdentity;
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     operation: u64;
     placement_index: u64;
     entry: u64;
@@ -61,27 +61,27 @@ public data InstalledInterruptStackRequirement [copy] {
 
 public machine requirement_own_bytes(
     req: @InstalledInterruptStackRequirement
-) -> |tp|::OptU64 {
+) -> |target_profile|::OptU64 {
     let bridge: u64 = req.bridge_bytes as u64;
     let bias: u64 = req.call_stack_bias as u64;
-    let outcome: |tp|::OptU64 = match req.body_bytes <= 18446744073709551615u64 - bridge {
+    let outcome: |target_profile|::OptU64 = match req.body_bytes <= 18446744073709551615u64 - bridge {
         true -> {
             let sum1: u64 = req.body_bytes + bridge;
             match sum1 <= 18446744073709551615u64 - bias {
-                true -> |tp|::OptU64 { some: true, value: sum1 + bias },
-                _ -> |tp|::OptU64 { some: false, value: 0u64 }
+                true -> |target_profile|::OptU64 { some: true, value: sum1 + bias },
+                _ -> |target_profile|::OptU64 { some: false, value: 0u64 }
             }
         },
-        _ -> |tp|::OptU64 { some: false, value: 0u64 }
+        _ -> |target_profile|::OptU64 { some: false, value: 0u64 }
     };
     outcome
 }
 
 public machine requirement_required_bytes(
     req: @InstalledInterruptStackRequirement
-) -> |tp|::OptU64 {
-    let own: |tp|::OptU64 = requirement_own_bytes(req);
-    let outcome: |tp|::OptU64 = match own.some {
+) -> |target_profile|::OptU64 {
+    let own: |target_profile|::OptU64 = requirement_own_bytes(req);
+    let outcome: |target_profile|::OptU64 = match own.some {
         true ->
             match req.has_arrival {
                 true -> {
@@ -89,7 +89,7 @@ public machine requirement_required_bytes(
                         true -> own.value,
                         _ -> req.arrival.domain_bytes
                     };
-                    |tp|::OptU64 { some: true, value: req_bytes }
+                    |target_profile|::OptU64 { some: true, value: req_bytes }
                 },
                 _ -> own
             },

@@ -289,10 +289,10 @@ public machine check_exact_add_order(
     right_id: u32,
     positive_is_zero_lt: bool8,
     positive_carrier_id: u32,
-    positive_rhs_id: u32,
+    positive_right_hand_side_id: u32,
     conclusion: BinaryRelation
 ) -> u8 {
-    let outcome: u8 = match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_rhs_id != right_id {
+    let outcome: u8 = match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_right_hand_side_id != right_id {
         true -> RULE_ERR_PREMISE_MISMATCH,
         false ->
             match conclusion.kind == PROP_LT && conclusion.carrier_id == carrier_id && conclusion.left == left_id && conclusion.right == result_id {
@@ -311,10 +311,10 @@ public machine check_exact_subtract_order(
     right_id: u32,
     positive_is_zero_lt: bool8,
     positive_carrier_id: u32,
-    positive_rhs_id: u32,
+    positive_right_hand_side_id: u32,
     conclusion: BinaryRelation
 ) -> u8 {
-    let outcome: u8 = match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_rhs_id != right_id {
+    let outcome: u8 = match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_right_hand_side_id != right_id {
         true -> RULE_ERR_PREMISE_MISMATCH,
         false ->
             match conclusion.kind == PROP_LT && conclusion.carrier_id == carrier_id && conclusion.left == result_id && conclusion.right == left_id {

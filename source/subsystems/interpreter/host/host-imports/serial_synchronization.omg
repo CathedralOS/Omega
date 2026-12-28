@@ -180,14 +180,14 @@ public machine binding_lookup_sorted(
                 match half_span < remaining_span && half_span < rows.length - low_index {
                     false -> INDEX_ABSENT,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: SerialBinding = rows[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: SerialBinding = rows[midpoint];
                         match entry.boundary_id == target_id && entry.is_exit == target_exit {
-                            true -> mid,
+                            true -> midpoint,
                             false ->
                                 match binding_key_lt(entry.boundary_id, entry.is_exit, target_id, target_exit) {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                             true -> search_binding(rows, target_id, target_exit, next_low, next_span),
@@ -244,14 +244,14 @@ public machine offer_exists_sorted(
                 match half_span < remaining_span && half_span < rows.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: SerialOffer = rows[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: SerialOffer = rows[midpoint];
                         match entry.boundary_id == target_boundary && entry.candidate_machine_id == target_candidate {
                             true -> true,
                             false ->
                                 match offer_key_lt(entry.boundary_id, entry.candidate_machine_id, target_boundary, target_candidate) {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                             true -> search_offer(rows, target_boundary, target_candidate, next_low, next_span),
@@ -296,14 +296,14 @@ machine lookup_id_slot(
                 match half_span < remaining_span && half_span < ids.length - low_index {
                     false -> INDEX_ABSENT,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: IdSlot = ids[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: IdSlot = ids[midpoint];
                         match entry.id == target {
                             true -> entry.slot,
                             false ->
                                 match entry.id < target {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
                                             true -> search_id(ids, target, next_low, next_span),
@@ -323,14 +323,14 @@ machine lookup_id_slot(
 
 machine insert_id_slot(
     ids: @mutable [IdSlot],
-    current_len: u64,
+    current_length: u64,
     entry: IdSlot
 ) -> bool8
-    requires current_len < ids.length
+    requires current_length < ids.length
     reaches none
 {
-    ids[current_len] = entry;
-    sift_down(ids, current_len)
+    ids[current_length] = entry;
+    sift_down(ids, current_length)
 
     machine sift_down(
         table: @mutable [IdSlot],
@@ -342,18 +342,18 @@ machine insert_id_slot(
         let outcome: bool8 = match position == 0u64 {
             true -> true,
             false -> {
-                let prev_idx: u64 = position - 1u64;
-                let prev: IdSlot = table[prev_idx];
+                let previous_index: u64 = position - 1u64;
+                let previous: IdSlot = table[previous_index];
                 let curr: IdSlot = table[position];
-                match prev.id == curr.id {
+                match previous.id == curr.id {
                     true -> false,
                     false ->
-                        match prev.id > curr.id {
+                        match previous.id > curr.id {
                             false -> true,
                             true -> {
-                                table[prev_idx] = curr;
-                                table[position] = prev;
-                                sift_down(table, prev_idx)
+                                table[previous_index] = curr;
+                                table[position] = previous;
+                                sift_down(table, previous_index)
                             }
                         }
                 }
@@ -365,8 +365,8 @@ machine insert_id_slot(
 
 machine build_sorted_id_index(
     bodies: @[SerialBodySlice],
-    calls_pool_len: u64,
-    rows_pool_len: u64,
+    calls_pool_length: u64,
+    rows_pool_length: u64,
     id_slots: @mutable [IdSlot],
     live_flags: @mutable [bool8],
     index: u64
@@ -381,15 +381,15 @@ machine build_sorted_id_index(
         true -> true,
         false -> {
             let body: SerialBodySlice = bodies[index];
-            let bounds_ok: bool8 = body.id != 0u64 && body.calls_start <= calls_pool_len && body.calls_len <= calls_pool_len - body.calls_start
-                && body.rows_start <= rows_pool_len && body.rows_len <= rows_pool_len - body.rows_start;
+            let bounds_ok: bool8 = body.id != 0u64 && body.calls_start <= calls_pool_length && body.calls_len <= calls_pool_length - body.calls_start
+                && body.rows_start <= rows_pool_length && body.rows_len <= rows_pool_length - body.rows_start;
             match !bounds_ok {
                 true -> false,
                 false -> {
                     live_flags[index] = false;
                     match insert_id_slot(id_slots, index, IdSlot { id: body.id, slot: index }) {
                         false -> false,
-                        true -> build_sorted_id_index(bodies, calls_pool_len, rows_pool_len, id_slots, live_flags, index + 1u64)
+                        true -> build_sorted_id_index(bodies, calls_pool_length, rows_pool_length, id_slots, live_flags, index + 1u64)
                     }
                 }
             }
@@ -493,8 +493,8 @@ machine traverse_live(
     let outcome: u64 = match sp == 0u64 || visited_count == bodies.length {
         true -> visited_count,
         false -> {
-            let pop_idx: u64 = sp - 1u64;
-            let slot: u64 = worklist[pop_idx];
+            let pop_index: u64 = sp - 1u64;
+            let slot: u64 = worklist[pop_index];
             match slot >= bodies.length {
                 true -> visited_count,
                 false -> {
@@ -507,8 +507,8 @@ machine traverse_live(
                                 true -> {
                                     let should_expand: bool8 = !expanded_catalog && body_has_catalog_call(rows_pool, body.rows_start, body.rows_len, 0u64);
                                     let after_catalog_sp: u64 = match should_expand {
-                                        true -> push_targets(catalog, 0u64, catalog.length, 0u64, sorted_ids, bodies.length, live_flags, worklist, pop_idx),
-                                        false -> pop_idx
+                                        true -> push_targets(catalog, 0u64, catalog.length, 0u64, sorted_ids, bodies.length, live_flags, worklist, pop_index),
+                                        false -> pop_index
                                     };
                                     let after_calls_sp: u64 = push_targets(
                                         calls_pool,

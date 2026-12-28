@@ -100,8 +100,8 @@ machine probe(
                     match entry_index < entry_count && order_pair_eq(entries[entry_index], pair) {
                         true -> slot_position,
                         false -> {
-                            let next_pos: u64 = next_slot_wrap(slot_position, slots.length);
-                            probe(entries, entry_count, slots, pair, next_pos, remaining_probes - 1u64)
+                            let next_position: u64 = next_slot_wrap(slot_position, slots.length);
+                            probe(entries, entry_count, slots, pair, next_position, remaining_probes - 1u64)
                         }
                     }
                 }

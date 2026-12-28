@@ -124,15 +124,15 @@ impl MachineScalarValueTypes {
         }
         let mut entries: Vec<(ValueId, Option<semantic_vocabulary::ScalarType>)> =
             Vec::with_capacity(raw.len());
-        for (id, ty) in raw {
+        for (id, value_type) in raw {
             if let Some((last_id, last_ty)) = entries.last_mut()
                 && *last_id == id
             {
-                if *last_ty != Some(ty) {
+                if *last_ty != Some(value_type) {
                     *last_ty = None;
                 }
             } else {
-                entries.push((id, Some(ty)));
+                entries.push((id, Some(value_type)));
             }
         }
         Self { entries }

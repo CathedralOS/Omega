@@ -1,7 +1,7 @@
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
-use unary_prefixes_and_constants.omg as upc;
+use unary_prefixes_and_constants.omg;
 
 public data Trap {}
 
@@ -39,11 +39,11 @@ machine prefix(
     start: u64,
     end: u64,
     type_context: bool8
-) -> |upc|::UnaryPrefixResult
+) -> |unary_prefixes_and_constants|::UnaryPrefixResult
     crashes? Trap
 {
     transition stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
-        true -> |upc|::classify_unary_prefix(source, stream, start, end, type_context),
+        true -> |unary_prefixes_and_constants|::classify_unary_prefix(source, stream, start, end, type_context),
         false -> {
             crash Trap;
         }
@@ -58,10 +58,10 @@ machine starts_named_target(
 ) -> bool8
     crashes? Trap
 {
-    let result: |upc|::UnaryPrefixResult = prefix(source, stream, start, end, false);
+    let result: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, stream, start, end, false);
     let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, end);
-    transition result.status == |upc|::PREFIX_OK && result.next_index <= kinds.length && end <= |tokens|::COMPACT_MAX_TOKENS {
-        true -> |upc|::starts_named_transition_target(kinds, result),
+    transition result.status == |unary_prefixes_and_constants|::PREFIX_OK && result.next_index <= kinds.length && end <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> |unary_prefixes_and_constants|::starts_named_transition_target(kinds, result),
         false -> {
             crash Trap;
         }
@@ -97,16 +97,18 @@ public machine test_unary_prefixes()
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 21u32);
             push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON, 25u32);
             |tokens|::stream_finish(@mutable stream);
-            let number: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 16u64, false);
-            let name: |upc|::UnaryPrefixResult = prefix(source, @stream, 1u64, 16u64, true);
-            assert_true(number.status == |upc|::PREFIX_OK && number.prefix_kind == |upc|::PREFIX_NONE && number.next_index == 0u64);
-            assert_true(name.status == |upc|::PREFIX_OK && name.prefix_kind == |upc|::PREFIX_NONE && name.next_index == 2u64);
-            assert_true(prefix(source, @stream, 4u64, 16u64, false).prefix_kind == |upc|::PREFIX_LOGICAL_NOT);
-            assert_true(prefix(source, @stream, 5u64, 16u64, false).prefix_kind == |upc|::PREFIX_BITWISE_NOT);
-            assert_true(prefix(source, @stream, 6u64, 16u64, false).prefix_kind == |upc|::PREFIX_DEREFERENCE);
-            assert_true(prefix(source, @stream, 7u64, 16u64, false).prefix_kind == |upc|::PREFIX_NEGATE);
-            assert_true(prefix(source, @stream, 9u64, 16u64, false).prefix_kind == |upc|::PREFIX_MOVE);
-            assert_true(prefix(source, @stream, 14u64, 16u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            let number: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 0u64, 16u64, false);
+            let name: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 1u64, 16u64, true);
+            assert_true(number.status == |unary_prefixes_and_constants|::PREFIX_OK && number.prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE
+                && number.next_index == 0u64);
+            assert_true(name.status == |unary_prefixes_and_constants|::PREFIX_OK && name.prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE
+                && name.next_index == 2u64);
+            assert_true(prefix(source, @stream, 4u64, 16u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_LOGICAL_NOT);
+            assert_true(prefix(source, @stream, 5u64, 16u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_BITWISE_NOT);
+            assert_true(prefix(source, @stream, 6u64, 16u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_DEREFERENCE);
+            assert_true(prefix(source, @stream, 7u64, 16u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_NEGATE);
+            assert_true(prefix(source, @stream, 9u64, 16u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_MOVE);
+            assert_true(prefix(source, @stream, 14u64, 16u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -144,15 +146,15 @@ public machine test_borrow_access()
             push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT, 35u32);
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 36u32);
             |tokens|::stream_finish(@mutable stream);
-            assert_true(prefix(source, @stream, 0u64, 19u64, true).prefix_kind == |upc|::PREFIX_NONE);
-            let shared: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 19u64, false);
-            let writable: |upc|::UnaryPrefixResult = prefix(source, @stream, 4u64, 19u64, false);
-            let output: |upc|::UnaryPrefixResult = prefix(source, @stream, 9u64, 19u64, false);
-            assert_true(shared.prefix_kind == |upc|::PREFIX_BORROW_SHARED && shared.next_index == 1u64);
-            assert_true(writable.prefix_kind == |upc|::PREFIX_BORROW_MUTABLE && writable.next_index == 7u64);
-            assert_true(output.prefix_kind == |upc|::PREFIX_BORROW_WRITE_ONLY && output.next_index == 15u64);
-            assert_true(prefix(source, @stream, 9u64, 13u64, false).prefix_kind == |upc|::PREFIX_BORROW_SHARED);
-            assert_true(prefix(source, @stream, 17u64, 19u64, false).prefix_kind == |upc|::PREFIX_BORROW_SHARED);
+            assert_true(prefix(source, @stream, 0u64, 19u64, true).prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE);
+            let shared: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 0u64, 19u64, false);
+            let writable: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 4u64, 19u64, false);
+            let output: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 9u64, 19u64, false);
+            assert_true(shared.prefix_kind == |unary_prefixes_and_constants|::PREFIX_BORROW_SHARED && shared.next_index == 1u64);
+            assert_true(writable.prefix_kind == |unary_prefixes_and_constants|::PREFIX_BORROW_MUTABLE && writable.next_index == 7u64);
+            assert_true(output.prefix_kind == |unary_prefixes_and_constants|::PREFIX_BORROW_WRITE_ONLY && output.next_index == 15u64);
+            assert_true(prefix(source, @stream, 9u64, 13u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_BORROW_SHARED);
+            assert_true(prefix(source, @stream, 17u64, 19u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_BORROW_SHARED);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -213,21 +215,23 @@ public machine test_acknowledgement_order_and_modalities()
             push(@mutable stream, |tokens|::KIND_WHITESPACE, 129u32);
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 130u32);
             |tokens|::stream_finish(@mutable stream);
-            let combined: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 6u64, false);
-            assert_true(combined.status == |upc|::PREFIX_OK && combined.prefix_kind == |upc|::PREFIX_ACKNOWLEDGE && combined.suspend_modality == |upc|::MODALITY_MAY
-                && combined.block_modality == |upc|::MODALITY_MUST && combined.next_index == 5u64);
-            let reversed: |upc|::UnaryPrefixResult = prefix(source, @stream, 7u64, 13u64, false);
-            let repeat_suspend: |upc|::UnaryPrefixResult = prefix(source, @stream, 14u64, 20u64, false);
-            let repeat_block: |upc|::UnaryPrefixResult = prefix(source, @stream, 21u64, 27u64, false);
-            assert_true(reversed.status == |upc|::PREFIX_ERR_REVERSED_ACK_ORDER && reversed.next_index == 10u64);
-            assert_true(repeat_suspend.status == |upc|::PREFIX_ERR_DUPLICATE_SUSPENDS && repeat_suspend.next_index == 16u64);
-            assert_true(repeat_block.status == |upc|::PREFIX_ERR_DUPLICATE_BLOCKS && repeat_block.next_index == 23u64);
-            let mixed: |upc|::UnaryPrefixResult = prefix(source, @stream, 28u64, 34u64, false);
-            assert_true(mixed.suspend_modality == |upc|::MODALITY_MUST && mixed.block_modality == |upc|::MODALITY_MAY);
-            let only_blocks: |upc|::UnaryPrefixResult = prefix(source, @stream, 30u64, 34u64, false);
-            assert_true(only_blocks.suspend_modality == |upc|::MODALITY_NEVER && only_blocks.block_modality == |upc|::MODALITY_MAY && only_blocks.next_index == 33u64);
-            assert_true(prefix(source, @stream, 35u64, 38u64, false).status == |upc|::PREFIX_ERR_RETIRED_ACK);
-            assert_true(prefix(source, @stream, 39u64, 42u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            let combined: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 0u64, 6u64, false);
+            assert_true(combined.status == |unary_prefixes_and_constants|::PREFIX_OK && combined.prefix_kind == |unary_prefixes_and_constants|::PREFIX_ACKNOWLEDGE
+                && combined.suspend_modality == |unary_prefixes_and_constants|::MODALITY_MAY && combined.block_modality == |unary_prefixes_and_constants|::MODALITY_MUST
+                && combined.next_index == 5u64);
+            let reversed: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 7u64, 13u64, false);
+            let repeat_suspend: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 14u64, 20u64, false);
+            let repeat_block: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 21u64, 27u64, false);
+            assert_true(reversed.status == |unary_prefixes_and_constants|::PREFIX_ERR_REVERSED_ACK_ORDER && reversed.next_index == 10u64);
+            assert_true(repeat_suspend.status == |unary_prefixes_and_constants|::PREFIX_ERR_DUPLICATE_SUSPENDS && repeat_suspend.next_index == 16u64);
+            assert_true(repeat_block.status == |unary_prefixes_and_constants|::PREFIX_ERR_DUPLICATE_BLOCKS && repeat_block.next_index == 23u64);
+            let mixed: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 28u64, 34u64, false);
+            assert_true(mixed.suspend_modality == |unary_prefixes_and_constants|::MODALITY_MUST && mixed.block_modality == |unary_prefixes_and_constants|::MODALITY_MAY);
+            let only_blocks: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 30u64, 34u64, false);
+            assert_true(only_blocks.suspend_modality == |unary_prefixes_and_constants|::MODALITY_NEVER && only_blocks.block_modality == |unary_prefixes_and_constants|::MODALITY_MAY
+                && only_blocks.next_index == 33u64);
+            assert_true(prefix(source, @stream, 35u64, 38u64, false).status == |unary_prefixes_and_constants|::PREFIX_ERR_RETIRED_ACK);
+            assert_true(prefix(source, @stream, 39u64, 42u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -253,8 +257,8 @@ public machine test_transition_acknowledgements()
             push(@mutable stream, |tokens|::KIND_WHITESPACE, 17u32);
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 18u32);
             |tokens|::stream_finish(@mutable stream);
-            let combined: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 7u64, false);
-            assert_true(combined.next_index == 6u64 && combined.suspend_modality == |upc|::MODALITY_MAY && combined.block_modality == |upc|::MODALITY_MAY);
+            let combined: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 0u64, 7u64, false);
+            assert_true(combined.next_index == 6u64 && combined.suspend_modality == |unary_prefixes_and_constants|::MODALITY_MAY && combined.block_modality == |unary_prefixes_and_constants|::MODALITY_MAY);
             assert_true(starts_named_target(source, @stream, 0u64, 7u64));
             assert_true(starts_named_target(source, @stream, 3u64, 7u64));
             assert_true(starts_named_target(source, @stream, 6u64, 7u64));
@@ -292,8 +296,8 @@ public machine test_parenthesized_call_with_trivia()
             assert_true(!starts_named_target(source, @stream, 0u64, 8u64));
             assert_true(!starts_named_target(source, @stream, 0u64, 10u64));
             assert_true(!starts_named_target(source, @stream, 1u64, 10u64));
-            let call: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 10u64, false);
-            assert_true(call.prefix_kind == |upc|::PREFIX_ACKNOWLEDGE && call.next_index == 1u64);
+            let call: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 0u64, 10u64, false);
+            assert_true(call.prefix_kind == |unary_prefixes_and_constants|::PREFIX_ACKNOWLEDGE && call.next_index == 1u64);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -325,7 +329,7 @@ public machine test_nested_parenthesized_call()
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 19u32);
             push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 20u32);
             |tokens|::stream_finish(@mutable stream);
-            assert_true(prefix(source, @stream, 0u64, 13u64, false).prefix_kind == |upc|::PREFIX_ACKNOWLEDGE);
+            assert_true(prefix(source, @stream, 0u64, 13u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_ACKNOWLEDGE);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -352,7 +356,7 @@ public machine test_unmatched_closer_ends_call_lookahead()
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 14u32);
             push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 18u32);
             |tokens|::stream_finish(@mutable stream);
-            assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -379,7 +383,7 @@ public machine test_unclosed_bracket()
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32);
             push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 12u32);
             |tokens|::stream_finish(@mutable stream);
-            assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -406,7 +410,7 @@ public machine test_unclosed_brace()
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32);
             push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 12u32);
             |tokens|::stream_finish(@mutable stream);
-            assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -470,13 +474,16 @@ public machine test_invoke_prefix_and_static_invoke_call()
             push(@mutable stream, |tokens|::KIND_IDENTIFIER, 38u32);
             push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 39u32);
             |tokens|::stream_finish(@mutable stream);
-            let direct: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 6u64, false);
-            assert_true(direct.status == |upc|::PREFIX_OK && direct.prefix_kind == |upc|::PREFIX_INVOKE && direct.next_index == 2u64);
+            let direct: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 0u64, 6u64, false);
+            assert_true(direct.status == |unary_prefixes_and_constants|::PREFIX_OK && direct.prefix_kind == |unary_prefixes_and_constants|::PREFIX_INVOKE
+                && direct.next_index == 2u64);
             assert_true(!starts_named_target(source, @stream, 0u64, 6u64));
-            let static_call: |upc|::UnaryPrefixResult = prefix(source, @stream, 7u64, 11u64, false);
-            assert_true(static_call.status == |upc|::PREFIX_OK && static_call.prefix_kind == |upc|::PREFIX_NONE && static_call.next_index == 7u64);
-            let grouped: |upc|::UnaryPrefixResult = prefix(source, @stream, 12u64, 22u64, false);
-            assert_true(grouped.status == |upc|::PREFIX_OK && grouped.prefix_kind == |upc|::PREFIX_INVOKE && grouped.next_index == 14u64);
+            let static_call: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 7u64, 11u64, false);
+            assert_true(static_call.status == |unary_prefixes_and_constants|::PREFIX_OK && static_call.prefix_kind == |unary_prefixes_and_constants|::PREFIX_NONE
+                && static_call.next_index == 7u64);
+            let grouped: |unary_prefixes_and_constants|::UnaryPrefixResult = prefix(source, @stream, 12u64, 22u64, false);
+            assert_true(grouped.status == |unary_prefixes_and_constants|::PREFIX_OK && grouped.prefix_kind == |unary_prefixes_and_constants|::PREFIX_INVOKE
+                && grouped.next_index == 14u64);
             |tokens|::compact_token_stream_release(move stream);
         }
     };

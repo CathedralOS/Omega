@@ -1,8 +1,8 @@
 // Deterministic fallthrough-chain block ordering for ordinary functions.
 // Mirrors `encoding-and-layout/src/ordinary.rs::derive_order`.
 
-use {wire}/codec_bytes.omg as cb;
-use branches/jump_threading.omg as jt;
+use {wire}/codec_bytes.omg;
+use branches/jump_threading.omg;
 
 public const POS_NONE: u64 = 18446744073709551615u64;
 
@@ -23,7 +23,7 @@ public machine derive_block_order(
     count: u64,
     entry_block_id: u64,
     single_entry_policy: bool8,
-    positions: @mutable [|jt|::BlockIndexEntry],
+    positions: @mutable [|jump_threading|::BlockIndexEntry],
     following: @mutable [u64],
     preceding: @mutable [u64],
     in_degree: @mutable [u64],
@@ -63,7 +63,7 @@ public machine derive_block_order(
         count: u64,
         entry_block_id: u64,
         single_entry_policy: bool8,
-        positions: @mutable [|jt|::BlockIndexEntry],
+        positions: @mutable [|jump_threading|::BlockIndexEntry],
         following: @mutable [u64],
         preceding: @mutable [u64],
         in_degree: @mutable [u64],
@@ -71,10 +71,10 @@ public machine derive_block_order(
         chain_head: @mutable [u64],
         chain_tail: @mutable [u64],
         visited: @mutable [bool8],
-        out_order: @mutable [u64]
+        output_order: @mutable [u64]
     ) -> bool8
         requires count > 0u64 && count <=
-        blocks.length && count <= out_order.length
+        blocks.length && count <= output_order.length
         requires count <= positions.length && count <= following.length && count <= preceding.length
         requires count <= in_degree.length && count <= jump_target.length && count <= chain_head.length
         requires count <= chain_tail.length && count <= visited.length
@@ -83,7 +83,7 @@ public machine derive_block_order(
         let outcome: bool8 = match !unique_ok {
             true -> false,
             false -> {
-                let entry_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, entry_block_id);
+                let entry_opt: |codec_bytes|::OptU64 = |jump_threading|::lookup_block_index(positions, count, entry_block_id);
                 match !entry_opt.some || entry_opt.value >= count {
                     true -> false,
                     false -> {
@@ -104,7 +104,7 @@ public machine derive_block_order(
                                     chain_head,
                                     chain_tail,
                                     visited,
-                                    out_order
+                                    output_order
                                 )
                         }
                     }
@@ -117,7 +117,7 @@ public machine derive_block_order(
     machine build_positions(
         blocks: @[OrderBlock],
         count: u64,
-        positions: @mutable [|jt|::BlockIndexEntry]
+        positions: @mutable [|jump_threading|::BlockIndexEntry]
     ) -> bool8
         requires count <= positions.length && count <=
         blocks.length
@@ -126,7 +126,7 @@ public machine derive_block_order(
             true -> true,
             false -> {
                 let first_id: u64 = blocks[0u64].block_id;
-                positions[0u64] = |jt|::BlockIndexEntry { block_id: first_id, index: 0u64 };
+                positions[0u64] = |jump_threading|::BlockIndexEntry { block_id: first_id, index: 0u64 };
                 copy_strictly_increasing(blocks, positions, 1u64, count, first_id)
             }
         };
@@ -135,10 +135,10 @@ public machine derive_block_order(
 
     machine copy_strictly_increasing(
         blocks: @[OrderBlock],
-        positions: @mutable [|jt|::BlockIndexEntry],
+        positions: @mutable [|jump_threading|::BlockIndexEntry],
         entry_index: u64,
         count: u64,
-        prev_id: u64
+        previous_id: u64
     ) -> bool8
         requires count <= positions.length && count <=
         blocks.length && entry_index >= 1u64 && entry_index <= count
@@ -146,11 +146,11 @@ public machine derive_block_order(
     {
         let outcome: bool8 = match entry_index < count {
             true -> {
-                let cur_id: u64 = blocks[entry_index].block_id;
-                match cur_id > prev_id {
+                let current_id: u64 = blocks[entry_index].block_id;
+                match current_id > previous_id {
                     true -> {
-                        positions[entry_index] = |jt|::BlockIndexEntry { block_id: cur_id, index: entry_index };
-                        copy_strictly_increasing(blocks, positions, entry_index + 1u64, count, cur_id)
+                        positions[entry_index] = |jump_threading|::BlockIndexEntry { block_id: current_id, index: entry_index };
+                        copy_strictly_increasing(blocks, positions, entry_index + 1u64, count, current_id)
                     },
                     false -> {
                         copy_sort(blocks, positions, entry_index, count);
@@ -165,7 +165,7 @@ public machine derive_block_order(
 
     machine copy_sort(
         blocks: @[OrderBlock],
-        positions: @mutable [|jt|::BlockIndexEntry],
+        positions: @mutable [|jump_threading|::BlockIndexEntry],
         entry_index: u64,
         count: u64
     )
@@ -175,7 +175,7 @@ public machine derive_block_order(
     {
         match entry_index < count {
             true -> {
-                let entry: |jt|::BlockIndexEntry = |jt|::BlockIndexEntry { block_id: blocks[entry_index].block_id, index: entry_index };
+                let entry: |jump_threading|::BlockIndexEntry = |jump_threading|::BlockIndexEntry { block_id: blocks[entry_index].block_id, index: entry_index };
                 insert_pos(positions, entry_index, entry);
                 copy_sort(blocks, positions, entry_index + 1u64, count)
             },
@@ -184,19 +184,19 @@ public machine derive_block_order(
     }
 
     machine insert_pos(
-        positions: @mutable [|jt|::BlockIndexEntry],
+        positions: @mutable [|jump_threading|::BlockIndexEntry],
         position: u64,
-        entry: |jt|::BlockIndexEntry
+        entry: |jump_threading|::BlockIndexEntry
     )
         requires position < positions.length
         terminates by position
     {
         match position > 0u64 {
             true -> {
-                let prev: |jt|::BlockIndexEntry = positions[position - 1u64];
-                match prev.block_id > entry.block_id {
+                let previous: |jump_threading|::BlockIndexEntry = positions[position - 1u64];
+                match previous.block_id > entry.block_id {
                     true -> {
-                        positions[position] = prev;
+                        positions[position] = previous;
                         insert_pos(positions, position - 1u64, entry)
                     },
                     false -> {
@@ -211,7 +211,7 @@ public machine derive_block_order(
     }
 
     machine check_unique(
-        positions: @[|jt|::BlockIndexEntry],
+        positions: @[|jump_threading|::BlockIndexEntry],
         index: u64,
         count: u64
     ) -> bool8
@@ -250,7 +250,7 @@ public machine derive_block_order(
         blocks: @[OrderBlock],
         count: u64,
         entry: u64,
-        positions: @[|jt|::BlockIndexEntry],
+        positions: @[|jump_threading|::BlockIndexEntry],
         following: @mutable [u64],
         preceding: @mutable [u64],
         in_degree: @mutable [u64],
@@ -258,10 +258,10 @@ public machine derive_block_order(
         chain_head: @mutable [u64],
         chain_tail: @mutable [u64],
         visited: @mutable [bool8],
-        out_order: @mutable [u64]
+        output_order: @mutable [u64]
     ) -> bool8
         requires count > 0u64 && count <=
-        blocks.length && count <= out_order.length && entry < count
+        blocks.length && count <= output_order.length && entry < count
         requires count <= positions.length && count <= following.length && count <= preceding.length
         requires count <= in_degree.length && count <= jump_target.length && count <= chain_head.length
         requires count <= chain_tail.length && count <= visited.length
@@ -281,11 +281,21 @@ public machine derive_block_order(
                         link_jumps_pass(1u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
                         link_jumps_pass(2u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
                         clear_bool_prefix(visited, 0u64, count);
-                        let w1: |cb|::OptU64 = emit_chain(blocks, count, following, visited, entry, out_order, 0u64, count);
+                        let w1: |codec_bytes|::OptU64 = emit_chain(blocks, count, following, visited, entry, output_order, 0u64, count);
                         match !w1.some {
                             true -> false,
                             false -> {
-                                let w2: |cb|::OptU64 = emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, 0u64, w1.value);
+                                let w2: |codec_bytes|::OptU64 = emit_remaining_roots(
+                                    blocks,
+                                    count,
+                                    entry,
+                                    following,
+                                    preceding,
+                                    visited,
+                                    output_order,
+                                    0u64,
+                                    w1.value
+                                );
                                 w2.some && w2.value == count
                             }
                         }
@@ -327,7 +337,7 @@ public machine derive_block_order(
     machine link_fallthroughs(
         blocks: @[OrderBlock],
         count: u64,
-        positions: @[|jt|::BlockIndexEntry],
+        positions: @[|jump_threading|::BlockIndexEntry],
         following: @mutable [u64],
         preceding: @mutable [u64],
         source: u64
@@ -344,11 +354,11 @@ public machine derive_block_order(
                     false ->
                         match block.term_kind == TERM_COND {
                             true -> {
-                                let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, block.fallthrough_target);
-                                match !dst_opt.some || dst_opt.value >= count {
+                                let destination_opt: |codec_bytes|::OptU64 = |jump_threading|::lookup_block_index(positions, count, block.fallthrough_target);
+                                match !destination_opt.some || destination_opt.value >= count {
                                     true -> false,
                                     false -> {
-                                        let destination: u64 = dst_opt.value;
+                                        let destination: u64 = destination_opt.value;
                                         match destination == source || preceding[destination] != POS_NONE {
                                             true -> false,
                                             false -> {
@@ -372,7 +382,7 @@ public machine derive_block_order(
     machine count_edges(
         blocks: @[OrderBlock],
         count: u64,
-        positions: @[|jt|::BlockIndexEntry],
+        positions: @[|jump_threading|::BlockIndexEntry],
         in_degree: @mutable [u64],
         jump_target: @mutable [u64],
         source: u64
@@ -386,17 +396,17 @@ public machine derive_block_order(
                 let block: OrderBlock = blocks[source];
                 match block.term_kind == TERM_JUMP {
                     true -> {
-                        let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, block.taken_or_jump_target);
-                        match dst_opt.some && dst_opt.value < count {
+                        let destination_opt: |codec_bytes|::OptU64 = |jump_threading|::lookup_block_index(positions, count, block.taken_or_jump_target);
+                        match destination_opt.some && destination_opt.value < count {
                             true -> {
-                                let d0: u64 = in_degree[dst_opt.value];
+                                let d0: u64 = in_degree[destination_opt.value];
                                 match d0 < 18446744073709551615u64 {
                                     true -> {
-                                        in_degree[dst_opt.value] = d0 + 1u64;
+                                        in_degree[destination_opt.value] = d0 + 1u64;
                                     },
                                     false -> {}
                                 };
-                                jump_target[source] = dst_opt.value;
+                                jump_target[source] = destination_opt.value;
                             },
                             false -> {}
                         };
@@ -404,7 +414,7 @@ public machine derive_block_order(
                     false ->
                         match block.term_kind == TERM_COND {
                             true -> {
-                                let t_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, block.taken_or_jump_target);
+                                let t_opt: |codec_bytes|::OptU64 = |jump_threading|::lookup_block_index(positions, count, block.taken_or_jump_target);
                                 match t_opt.some && t_opt.value < count {
                                     true -> {
                                         let d1: u64 = in_degree[t_opt.value];
@@ -417,7 +427,7 @@ public machine derive_block_order(
                                     },
                                     false -> {}
                                 };
-                                let f_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, block.fallthrough_target);
+                                let f_opt: |codec_bytes|::OptU64 = |jump_threading|::lookup_block_index(positions, count, block.fallthrough_target);
                                 match f_opt.some && f_opt.value < count {
                                     true -> {
                                         let d2: u64 = in_degree[f_opt.value];
@@ -446,26 +456,26 @@ public machine derive_block_order(
         init_visited: @mutable [bool8],
         current: u64,
         remaining: u64
-    ) -> |cb|::OptU64
+    ) -> |codec_bytes|::OptU64
         requires count <= following.length && count <= init_visited.length && current < count
         terminates by remaining
     {
-        let outcome: |cb|::OptU64 = match remaining > 0u64 {
+        let outcome: |codec_bytes|::OptU64 = match remaining > 0u64 {
             true -> {
                 let nxt: u64 = following[current];
                 match nxt < count && nxt < init_visited.length {
                     true ->
                         match init_visited[nxt] {
-                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                             false -> {
                                 init_visited[nxt] = true;
                                 walk_fallthrough_chain(count, following, init_visited, nxt, remaining - 1u64)
                             }
                         },
-                    false -> |cb|::OptU64 { some: true, value: current }
+                    false -> |codec_bytes|::OptU64 { some: true, value: current }
                 }
             },
-            false -> |cb|::OptU64 { some: false, value: 0u64 }
+            false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
         };
         outcome
     }
@@ -488,7 +498,7 @@ public machine derive_block_order(
                 match preceding[root] == POS_NONE {
                     true -> {
                         init_visited[root] = true;
-                        let tail_opt: |cb|::OptU64 = walk_fallthrough_chain(count, following, init_visited, root, count);
+                        let tail_opt: |codec_bytes|::OptU64 = walk_fallthrough_chain(count, following, init_visited, root, count);
                         match !tail_opt.some || tail_opt.value >= count {
                             true -> false,
                             false -> {
@@ -588,30 +598,30 @@ public machine derive_block_order(
         following: @[u64],
         visited: @mutable [bool8],
         current: u64,
-        out_order: @mutable [u64],
+        output_order: @mutable [u64],
         written: u64,
         remaining: u64
-    ) -> |cb|::OptU64
+    ) -> |codec_bytes|::OptU64
         requires count <=
-        blocks.length && count <= following.length && count <= visited.length && count <= out_order.length && current < count
+        blocks.length && count <= following.length && count <= visited.length && count <= output_order.length && current < count
         terminates by remaining
     {
-        let outcome: |cb|::OptU64 = match remaining > 0u64 {
+        let outcome: |codec_bytes|::OptU64 = match remaining > 0u64 {
             true ->
                 match visited[current] || written >= count {
-                    true -> |cb|::OptU64 { some: false, value: written },
+                    true -> |codec_bytes|::OptU64 { some: false, value: written },
                     false -> {
                         visited[current] = true;
-                        out_order[written] = blocks[current].block_id;
+                        output_order[written] = blocks[current].block_id;
                         let next_w: u64 = written + 1u64;
                         let nxt: u64 = following[current];
                         match nxt < count {
-                            true -> emit_chain(blocks, count, following, visited, nxt, out_order, next_w, remaining - 1u64),
-                            false -> |cb|::OptU64 { some: true, value: next_w }
+                            true -> emit_chain(blocks, count, following, visited, nxt, output_order, next_w, remaining - 1u64),
+                            false -> |codec_bytes|::OptU64 { some: true, value: next_w }
                         }
                     }
                 },
-            false -> |cb|::OptU64 { some: false, value: written }
+            false -> |codec_bytes|::OptU64 { some: false, value: written }
         };
         outcome
     }
@@ -623,28 +633,28 @@ public machine derive_block_order(
         following: @[u64],
         preceding: @[u64],
         visited: @mutable [bool8],
-        out_order: @mutable [u64],
+        output_order: @mutable [u64],
         index: u64,
         written: u64
-    ) -> |cb|::OptU64
+    ) -> |codec_bytes|::OptU64
         requires count <=
         blocks.length && count <= following.length && count <= preceding.length
-        requires count <= visited.length && count <= out_order.length && index <= count
+        requires count <= visited.length && count <= output_order.length && index <= count
         terminates by count - index
     {
-        let outcome: |cb|::OptU64 = match index < count {
+        let outcome: |codec_bytes|::OptU64 = match index < count {
             true ->
                 match index != entry && preceding[index] == POS_NONE {
                     true -> {
-                        let width: |cb|::OptU64 = emit_chain(blocks, count, following, visited, index, out_order, written, count);
+                        let width: |codec_bytes|::OptU64 = emit_chain(blocks, count, following, visited, index, output_order, written, count);
                         match !width.some {
                             true -> width,
-                            false -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, index + 1u64, width.value)
+                            false -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, output_order, index + 1u64, width.value)
                         }
                     },
-                    false -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, index + 1u64, written)
+                    false -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, output_order, index + 1u64, written)
                 },
-            false -> |cb|::OptU64 { some: true, value: written }
+            false -> |codec_bytes|::OptU64 { some: true, value: written }
         };
         outcome
     }

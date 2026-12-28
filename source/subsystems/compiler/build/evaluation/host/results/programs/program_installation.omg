@@ -5,7 +5,7 @@
 // - `source-rust/subsystems/compiler/build/evaluation/host/programs/programs.rs`
 // - `source-rust/subsystems/compiler/build/evaluation/host/programs/files.rs`
 
-use programs/program_result.omg as pr;
+use programs/program_result.omg;
 
 // `TerminalBuildRequestOperation` tags relevant to `ProgramInstallation::admit`.
 public const CALL_ACTION_OTHER: u8 = 0u8;
@@ -169,7 +169,7 @@ machine scan_admission_calls(
                                             match !call.result_is_structural {
                                                 true -> empty_admission(ADMIT_ERR_INVALID_RESULT),
                                                 false ->
-                                                    match call.shape_status != |pr|::RESULT_SHAPE_OK {
+                                                    match call.shape_status != |program_result|::RESULT_SHAPE_OK {
                                                         true -> empty_admission(ADMIT_ERR_INVALID_RESULT_SHAPE),
                                                         false ->
                                                             match accumulator.has_result_shape && !shapes_equal(accumulator, call) {
@@ -482,18 +482,18 @@ machine req_has_remapped_path(
 public machine delegate_program_grants(
     parent_grants: @[ProgramGrantSummary],
     requests: @[DelegatePathRequest],
-    out: @mutable [DelegatedGrantRow]
+    output: @mutable [DelegatedGrantRow]
 ) -> DelegateGrantsOutcome {
     let outcome: DelegateGrantsOutcome = match requests.length == 0u64 {
         true -> DelegateGrantsOutcome { status: DELEGATE_OK, count: 0u64 },
         false ->
-            match requests.length > out.length {
+            match requests.length > output.length {
                 true -> DelegateGrantsOutcome { status: DELEGATE_ERR_CAPACITY, count: 0u64 },
                 false -> {
                     let valid_st: u8 = validate_reqs(parent_grants, requests, 0u64);
                     match valid_st != DELEGATE_OK {
                         true -> DelegateGrantsOutcome { status: valid_st, count: 0u64 },
-                        false -> walk(parent_grants, requests, out, 0u64)
+                        false -> walk(parent_grants, requests, output, 0u64)
                     }
                 }
             }
@@ -627,10 +627,10 @@ public machine validate_program_run_dispatch(
                             match !has_result_shape {
                                 true -> RUN_DISPATCH_ERR_NO_RESULT_SHAPE,
                                 false ->
-                                    match byte_views_status == |pr|::BYTE_VIEWS_OVER_LIMIT {
+                                    match byte_views_status == |program_result|::BYTE_VIEWS_OVER_LIMIT {
                                         true -> RUN_DISPATCH_START_FAILED,
                                         false ->
-                                            match byte_views_status != |pr|::BYTE_VIEWS_OK {
+                                            match byte_views_status != |program_result|::BYTE_VIEWS_OK {
                                                 true -> RUN_DISPATCH_ERR_INVALID_ARGS,
                                                 false ->
                                                     match has_outputs {

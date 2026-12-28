@@ -2,7 +2,7 @@
 // Keeps prohibited behaviors distinct from gaps in retained evidence.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/closure.rs` 1:1.
 
-use exclusions.omg as ex;
+use exclusions.omg;
 
 // BehaviorExclusionVerdict tags.
 public const VERDICT_SATISFIED: u8 = 0u8;
@@ -247,7 +247,7 @@ machine service_reaches_excluded_into(
     let outcome: ServiceReachResult = match excluded_services.length == 0u64 {
         true -> ServiceReachResult { reached: false, overflowed: false },
         false -> {
-            match |ex|::excludes_service_slice(excluded_services, excluded_services.length, root_service) {
+            match |exclusions|::excludes_service_slice(excluded_services, excluded_services.length, root_service) {
                 true -> ServiceReachResult { reached: true, overflowed: false },
                 false -> {
                     match visited.length == 0u64 || stack.length == 0u64 {
@@ -338,7 +338,7 @@ machine service_reaches_excluded_into(
                         match in_arr(@visited[..], v_count, current, 0u64) {
                             true -> dfs(services, parent_edges, excluded_services, visited, v_count, stack, next_top, remaining - 1u64),
                             false -> {
-                                match |ex|::excludes_service_slice(excluded_services, excluded_services.length, current) {
+                                match |exclusions|::excludes_service_slice(excluded_services, excluded_services.length, current) {
                                     true -> ServiceReachResult { reached: true, overflowed: false },
                                     false -> {
                                         match v_count < visited.length {
@@ -453,7 +453,7 @@ machine any_service_span_excluded_into(
 }
 
 machine counts_has_semantic(
-    counts: |ex|::ExclusionCounts
+    counts: |exclusions|::ExclusionCounts
 ) -> bool8 {
     counts.crash_mask != 0u8 || counts.service_count != 0u64 || counts.absent_service_count != 0u64
 }
@@ -470,7 +470,7 @@ public machine establish_behavior_exclusions_into(
     service_pool: @[u64],
     realization_pool: @[u64],
     entries: @[u64],
-    exclusion_counts: |ex|::ExclusionCounts,
+    exclusion_counts: |exclusions|::ExclusionCounts,
     excluded_services: @[u64],
     visited: @mutable [u64],
     queue: @mutable [u64],
@@ -497,7 +497,7 @@ public machine establish_behavior_exclusions_into(
                     report
                 },
                 false -> {
-                    match exclusion_counts.service_count > excluded_services.length || !|ex|::u64_slice_strictly_sorted(
+                    match exclusion_counts.service_count > excluded_services.length || !|exclusions|::u64_slice_strictly_sorted(
                             excluded_services,
                             exclusion_counts.service_count
                         ) {
@@ -899,7 +899,7 @@ public machine establish_behavior_exclusions_into(
                             false -> {
                                 match operation.kind == BOP_CRASH && operation.target_id <= 255u64 {
                                     true -> {
-                                        let bit: u8 = |ex|::crash_cause_bit(operation.target_id as u8);
+                                        let bit: u8 = |exclusions|::crash_cause_bit(operation.target_id as u8);
                                         match bit == 0u8 {
                                             true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, operation.target_id),
                                             false -> {
@@ -1284,7 +1284,7 @@ public machine validate_semantic_scope_into(
     entry: u64,
     has_selected_scope: bool8,
     selected_machines: @[u64],
-    exclusion_counts: |ex|::ExclusionCounts,
+    exclusion_counts: |exclusions|::ExclusionCounts,
     excluded_services: @[u64],
     visited: @mutable [u64],
     queue: @mutable [u64],
@@ -1409,24 +1409,24 @@ public machine validate_semantic_scope_into(
         machines: @[MachineBehaviorNode],
         entry: u64,
         index: u64,
-        out: @mutable [u64],
+        output: @mutable [u64],
         used: u64
     ) -> RemainingResult
         requires index <= machines.length
-        requires used <= out.length
-        ensures result.count <= out.length
+        requires used <= output.length
+        ensures result.count <= output.length
         terminates by machines.length - index
     {
         let outcome: RemainingResult = match index < machines.length {
             true -> {
                 let mid: u64 = machines[index].machine_id;
                 match mid == entry {
-                    true -> collect_remaining(machines, entry, index + 1u64, out, used),
+                    true -> collect_remaining(machines, entry, index + 1u64, output, used),
                     false -> {
-                        match used < out.length {
+                        match used < output.length {
                             true -> {
-                                out[used] = mid;
-                                collect_remaining(machines, entry, index + 1u64, out, used + 1u64)
+                                output[used] = mid;
+                                collect_remaining(machines, entry, index + 1u64, output, used + 1u64)
                             },
                             false -> RemainingResult { count: used, overflowed: true }
                         }
@@ -1471,33 +1471,41 @@ machine walk_reverse_children_loop(
     child_next: @[u32],
     reached: @mutable [bool8],
     worklist: @mutable [u64],
-    work_len: u64,
+    work_length: u64,
     remaining_edges: u64
 ) -> u64
-    requires work_len <= worklist.length
+    requires work_length <= worklist.length
     ensures result <= worklist.length
     terminates by remaining_edges
 {
     let outcome: u64 = match remaining_edges == 0u64 || cursor == 0u32 {
-        true -> work_len,
+        true -> work_length,
         false -> {
             let edge_slot: u64 = (cursor - 1u32) as u64;
             match edge_slot < child_node.length && edge_slot < child_next.length {
-                false -> work_len,
+                false -> work_length,
                 true -> {
                     let next_child: u64 = child_node[edge_slot] as u64;
                     let next_cursor: u32 = child_next[edge_slot];
                     match next_child < reached.length {
                         true ->
-                            match !reached[next_child] && work_len < worklist.length {
+                            match !reached[next_child] && work_length < worklist.length {
                                 true -> {
                                     reached[next_child] = true;
-                                    worklist[work_len] = next_child;
-                                    walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_len + 1u64, remaining_edges - 1u64)
+                                    worklist[work_length] = next_child;
+                                    walk_reverse_children_loop(
+                                        next_cursor,
+                                        child_node,
+                                        child_next,
+                                        reached,
+                                        worklist,
+                                        work_length + 1u64,
+                                        remaining_edges - 1u64
+                                    )
                                 },
-                                false -> walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_len, remaining_edges - 1u64)
+                                false -> walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_length, remaining_edges - 1u64)
                             },
-                        false -> walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_len, remaining_edges - 1u64)
+                        false -> walk_reverse_children_loop(next_cursor, child_node, child_next, reached, worklist, work_length, remaining_edges - 1u64)
                     }
                 }
             }
@@ -1513,22 +1521,22 @@ machine propagate_service_reach_loop(
     edge_count: u64,
     reached: @mutable [bool8],
     worklist: @mutable [u64],
-    work_len: u64,
+    work_length: u64,
     remaining_pops: u64
 )
-    requires work_len <= worklist.length
+    requires work_length <= worklist.length
     terminates by remaining_pops
 {
-    match remaining_pops == 0u64 || work_len == 0u64 {
+    match remaining_pops == 0u64 || work_length == 0u64 {
         true -> {},
         false -> {
-            let popped_len: u64 = work_len - 1u64;
-            let parent_idx: u64 = worklist[popped_len];
-            let next_len: u64 = match parent_idx < child_head.length {
-                true -> walk_reverse_children_loop(child_head[parent_idx], child_node, child_next, reached, worklist, popped_len, edge_count),
-                false -> popped_len
+            let popped_length: u64 = work_length - 1u64;
+            let parent_index: u64 = worklist[popped_length];
+            let next_length: u64 = match parent_index < child_head.length {
+                true -> walk_reverse_children_loop(child_head[parent_index], child_node, child_next, reached, worklist, popped_length, edge_count),
+                false -> popped_length
             };
-            propagate_service_reach_loop(child_head, child_node, child_next, edge_count, reached, worklist, next_len, remaining_pops - 1u64)
+            propagate_service_reach_loop(child_head, child_node, child_next, edge_count, reached, worklist, next_length, remaining_pops - 1u64)
         }
     };
 }

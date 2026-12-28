@@ -29,18 +29,23 @@ machine configure<const Tag: u64>(builder: @mutable BuildPlan) {{
 }}
 "
     );
-    let main = format!(
+    let main_source = format!(
         "use {{reading}}/main.omg as provider;
 machine main() reaches |provider|::Reading<{tag}u64> {{
     let result: u64 = |provider|::Reading::<{tag}u64>::total();
 }}
 "
     );
-    check_package(name, &build, &[("main.omg", package)], &main)
+    check_package(name, &build, &[("main.omg", package)], &main_source)
 }
 
-fn check_package(name: &str, build: &str, files: &[(&str, &str)], main: &str) -> (bool, String) {
-    let root = staged_package(name, build, files, main);
+fn check_package(
+    name: &str,
+    build: &str,
+    files: &[(&str, &str)],
+    main_source: &str,
+) -> (bool, String) {
+    let root = staged_package(name, build, files, main_source);
     project::status(&project::omega(
         &root.path().join("program"),
         &["build", "--target", "linux_x86_64", "build.omg"],
@@ -51,13 +56,13 @@ fn staged_package(
     name: &str,
     build: &str,
     files: &[(&str, &str)],
-    main: &str,
+    main_source: &str,
 ) -> platform_custody::temporary_directory::TemporaryDirectory {
     let root = project::stage(
         name,
         &[
             ("reading/build.omg", build),
-            ("program/main.omg", main),
+            ("program/main.omg", main_source),
             (
                 "program/build.omg",
                 "use main.omg as app;

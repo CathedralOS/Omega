@@ -133,9 +133,9 @@ public machine check_mask_operation(
     reg_op: u8
 ) -> u32 {
     let invalid_preemption: bool8 = preemption > PREEMPTION_UNMASKED;
-    let invalid_op: bool8 = reg_op > REG_OP_PRIVILEGE_EXIT;
+    let invalid_operation: bool8 = reg_op > REG_OP_PRIVILEGE_EXIT;
     let unmasks: bool8 = reg_op == REG_OP_INTERRUPT_ENABLE || reg_op == REG_OP_WRITE_RFLAGS || reg_op == REG_OP_PRIVILEGE_EXIT;
-    transition (invalid_preemption || invalid_op || (preemption == PREEMPTION_MASKED && unmasks)) {
+    transition (invalid_preemption || invalid_operation || (preemption == PREEMPTION_MASKED && unmasks)) {
         true -> CPU_ERR_MASKED_UNMASK,
         false -> CPU_OK
     }
@@ -188,8 +188,8 @@ machine finish_footprint_iter(
     unit_written: @[bool8],
     unit_read: @[bool8],
     index: u64,
-    read_regs: u64,
-    written_regs: u64,
+    read_registers: u64,
+    written_registers: u64,
     used_states: u32,
     clobbered_states: u32,
     floating_control: bool8
@@ -203,8 +203,8 @@ machine finish_footprint_iter(
                 status: CPU_OK,
                 body_effects: BodyCpuEffects {
                     effects: StateEffectsSummary {
-                        read_regs_mask: read_regs,
-                        written_regs_mask: written_regs,
+                        read_regs_mask: read_registers,
+                        written_regs_mask: written_registers,
                         used_states: used_states,
                         clobbered_states: clobbered_states
                     },
@@ -223,15 +223,15 @@ machine finish_footprint_iter(
                         unit_written,
                         unit_read,
                         index + 1u64,
-                        read_regs,
-                        written_regs,
+                        read_registers,
+                        written_registers,
                         used_states,
                         clobbered_states,
                         floating_control
                     ),
                 false -> {
-                    let desc: UnitDescriptor = model[index];
-                    match (!desc.valid || desc.kind > UNIT_KIND_ZERO) {
+                    let descriptor: UnitDescriptor = model[index];
+                    match (!descriptor.valid || descriptor.kind > UNIT_KIND_ZERO) {
                         true ->
                             FinishFootprintOutcome {
                                 status: CPU_ERR_UNKNOWN_UNIT,
@@ -243,22 +243,22 @@ machine finish_footprint_iter(
                                 }
                             },
                         false -> {
-                            let next_fc: bool8 = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
-                            match (desc.kind == UNIT_KIND_ZERO) {
+                            let next_fc: bool8 = floating_control || descriptor.kind == UNIT_KIND_FLOATING_CONTROL;
+                            match (descriptor.kind == UNIT_KIND_ZERO) {
                                 true ->
                                     finish_footprint_iter(
                                         model,
                                         unit_written,
                                         unit_read,
                                         index + 1u64,
-                                        read_regs,
-                                        written_regs,
+                                        read_registers,
+                                        written_registers,
                                         used_states,
                                         clobbered_states,
                                         next_fc
                                     ),
                                 false -> {
-                                    let st_bit: u32 = unit_kind_state_bit(desc.kind);
+                                    let st_bit: u32 = unit_kind_state_bit(descriptor.kind);
                                     let next_used: u32 = used_states | st_bit;
                                     let next_clob: u32 = match in_w {
                                         true -> {
@@ -266,15 +266,15 @@ machine finish_footprint_iter(
                                         },
                                         false -> clobbered_states
                                     };
-                                    let next_reads: u64 = match (in_r && desc.has_calling_plan_register) {
+                                    let next_reads: u64 = match (in_r && descriptor.has_calling_plan_register) {
                                         true -> {
-                                            read_regs | desc.register_bit
+                                            read_registers | descriptor.register_bit
                                         },
-                                        false -> read_regs
+                                        false -> read_registers
                                     };
-                                    let tracks_write: bool8 = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE
-                                        || desc.kind == UNIT_KIND_STACK_POINTER);
-                                    let missing_id: bool8 = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
+                                    let tracks_write: bool8 = in_w && (descriptor.kind == UNIT_KIND_INTEGER_LANE || descriptor.kind == UNIT_KIND_VECTOR_LANE
+                                        || descriptor.kind == UNIT_KIND_STACK_POINTER);
+                                    let missing_id: bool8 = tracks_write && !descriptor.has_calling_plan_register && descriptor.kind != UNIT_KIND_STACK_POINTER;
                                     match (missing_id) {
                                         true ->
                                             FinishFootprintOutcome {
@@ -287,11 +287,11 @@ machine finish_footprint_iter(
                                                 }
                                             },
                                         false -> {
-                                            let next_writes: u64 = match (tracks_write && desc.has_calling_plan_register) {
+                                            let next_writes: u64 = match (tracks_write && descriptor.has_calling_plan_register) {
                                                 true -> {
-                                                    written_regs | desc.register_bit
+                                                    written_registers | descriptor.register_bit
                                                 },
-                                                false -> written_regs
+                                                false -> written_registers
                                             };
                                             finish_footprint_iter(
                                                 model,
@@ -338,8 +338,8 @@ machine finish_sorted_footprint_step(
     unit: u64,
     in_w: bool8,
     in_r: bool8,
-    read_regs: u64,
-    written_regs: u64,
+    read_registers: u64,
+    written_registers: u64,
     used_states: u32,
     clobbered_states: u32,
     floating_control: bool8,
@@ -360,8 +360,8 @@ machine finish_sorted_footprint_step(
                 }
             },
         true -> {
-            let desc: UnitDescriptor = model[unit];
-            match desc.valid && desc.kind <= UNIT_KIND_ZERO {
+            let descriptor: UnitDescriptor = model[unit];
+            match descriptor.valid && descriptor.kind <= UNIT_KIND_ZERO {
                 false ->
                     FinishFootprintOutcome {
                         status: CPU_ERR_UNKNOWN_UNIT,
@@ -373,8 +373,8 @@ machine finish_sorted_footprint_step(
                         }
                     },
                 true -> {
-                    let next_fc: bool8 = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
-                    match desc.kind == UNIT_KIND_ZERO {
+                    let next_fc: bool8 = floating_control || descriptor.kind == UNIT_KIND_FLOATING_CONTROL;
+                    match descriptor.kind == UNIT_KIND_ZERO {
                         true ->
                             match remaining > 0u64 {
                                 true ->
@@ -384,8 +384,8 @@ machine finish_sorted_footprint_step(
                                         read_units,
                                         ui,
                                         ri,
-                                        read_regs,
-                                        written_regs,
+                                        read_registers,
+                                        written_registers,
                                         used_states,
                                         clobbered_states,
                                         next_fc,
@@ -408,8 +408,8 @@ machine finish_sorted_footprint_step(
                                                 status: CPU_OK,
                                                 body_effects: BodyCpuEffects {
                                                     effects: StateEffectsSummary {
-                                                        read_regs_mask: read_regs,
-                                                        written_regs_mask: written_regs,
+                                                        read_regs_mask: read_registers,
+                                                        written_regs_mask: written_registers,
                                                         used_states: used_states,
                                                         clobbered_states: clobbered_states
                                                     },
@@ -421,18 +421,19 @@ machine finish_sorted_footprint_step(
                                     }
                             },
                         false -> {
-                            let st_bit: u32 = unit_kind_state_bit(desc.kind);
+                            let st_bit: u32 = unit_kind_state_bit(descriptor.kind);
                             let next_used: u32 = used_states | st_bit;
                             let next_clob: u32 = match in_w {
                                 true -> clobbered_states | st_bit,
                                 false -> clobbered_states
                             };
-                            let next_reads: u64 = match in_r && desc.has_calling_plan_register {
-                                true -> read_regs | desc.register_bit,
-                                false -> read_regs
+                            let next_reads: u64 = match in_r && descriptor.has_calling_plan_register {
+                                true -> read_registers | descriptor.register_bit,
+                                false -> read_registers
                             };
-                            let tracks_write: bool8 = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE || desc.kind == UNIT_KIND_STACK_POINTER);
-                            let missing_id: bool8 = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
+                            let tracks_write: bool8 = in_w && (descriptor.kind == UNIT_KIND_INTEGER_LANE || descriptor.kind == UNIT_KIND_VECTOR_LANE
+                                || descriptor.kind == UNIT_KIND_STACK_POINTER);
+                            let missing_id: bool8 = tracks_write && !descriptor.has_calling_plan_register && descriptor.kind != UNIT_KIND_STACK_POINTER;
                             match missing_id {
                                 true ->
                                     FinishFootprintOutcome {
@@ -445,9 +446,9 @@ machine finish_sorted_footprint_step(
                                         }
                                     },
                                 false -> {
-                                    let next_writes: u64 = match tracks_write && desc.has_calling_plan_register {
-                                        true -> written_regs | desc.register_bit,
-                                        false -> written_regs
+                                    let next_writes: u64 = match tracks_write && descriptor.has_calling_plan_register {
+                                        true -> written_registers | descriptor.register_bit,
+                                        false -> written_registers
                                     };
                                     match remaining > 0u64 {
                                         true ->
@@ -510,8 +511,8 @@ machine finish_sorted_footprint_loop(
     read_units: @[u64],
     ui: u64,
     ri: u64,
-    read_regs: u64,
-    written_regs: u64,
+    read_registers: u64,
+    written_registers: u64,
     used_states: u32,
     clobbered_states: u32,
     floating_control: bool8,
@@ -526,8 +527,8 @@ machine finish_sorted_footprint_loop(
                 status: CPU_OK,
                 body_effects: BodyCpuEffects {
                     effects: StateEffectsSummary {
-                        read_regs_mask: read_regs,
-                        written_regs_mask: written_regs,
+                        read_regs_mask: read_registers,
+                        written_regs_mask: written_registers,
                         used_states: used_states,
                         clobbered_states: clobbered_states
                     },
@@ -564,8 +565,8 @@ machine finish_sorted_footprint_loop(
                                         unit_value,
                                         true,
                                         false,
-                                        read_regs,
-                                        written_regs,
+                                        read_registers,
+                                        written_registers,
                                         used_states,
                                         clobbered_states,
                                         floating_control,
@@ -583,8 +584,8 @@ machine finish_sorted_footprint_loop(
                                                 range_value,
                                                 false,
                                                 true,
-                                                read_regs,
-                                                written_regs,
+                                                read_registers,
+                                                written_registers,
                                                 used_states,
                                                 clobbered_states,
                                                 floating_control,
@@ -600,8 +601,8 @@ machine finish_sorted_footprint_loop(
                                                 unit_value,
                                                 true,
                                                 true,
-                                                read_regs,
-                                                written_regs,
+                                                read_registers,
+                                                written_registers,
                                                 used_states,
                                                 clobbered_states,
                                                 floating_control,
@@ -622,8 +623,8 @@ machine finish_sorted_footprint_loop(
                                         written_units[ui],
                                         true,
                                         false,
-                                        read_regs,
-                                        written_regs,
+                                        read_registers,
+                                        written_registers,
                                         used_states,
                                         clobbered_states,
                                         floating_control,
@@ -639,8 +640,8 @@ machine finish_sorted_footprint_loop(
                                         read_units[ri],
                                         false,
                                         true,
-                                        read_regs,
-                                        written_regs,
+                                        read_registers,
+                                        written_registers,
                                         used_states,
                                         clobbered_states,
                                         floating_control,

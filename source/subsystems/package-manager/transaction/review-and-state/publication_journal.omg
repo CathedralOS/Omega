@@ -642,18 +642,18 @@ machine consume_journal_budget(
 
 machine measure_payload_row_budget(
     remaining: u64,
-    prefix_len: u64,
-    payload_len: u64
+    prefix_length: u64,
+    payload_length: u64
 ) -> JournalBudget {
-    let digits: u64 = decimal_digit_count(payload_len);
-    let s1: JournalBudget = consume_journal_budget(remaining, prefix_len);
-    let outcome: JournalBudget = match s1.fits {
-        false -> s1,
+    let digits: u64 = decimal_digit_count(payload_length);
+    let journal_budget: JournalBudget = consume_journal_budget(remaining, prefix_length);
+    let outcome: JournalBudget = match journal_budget.fits {
+        false -> journal_budget,
         true -> {
-            let s2: JournalBudget = consume_journal_budget(s1.remaining, digits + 2u64);
-            match s2.fits {
-                false -> s2,
-                true -> consume_journal_budget(s2.remaining, payload_len)
+            let journal_budget_2: JournalBudget = consume_journal_budget(journal_budget.remaining, digits + 2u64);
+            match journal_budget_2.fits {
+                false -> journal_budget_2,
+                true -> consume_journal_budget(journal_budget_2.remaining, payload_length)
             }
         }
     };
@@ -663,39 +663,39 @@ machine measure_payload_row_budget(
 machine measure_journal_within_limit(
     effective_limit: u64,
     command_length: u64,
-    before_build_len: u64,
-    after_build_len: u64,
+    before_build_length: u64,
+    after_build_length: u64,
     has_before_lock: bool8,
-    before_lock_len: u64,
-    after_lock_len: u64
+    before_lock_length: u64,
+    after_lock_length: u64
 ) -> JournalBudget
     requires command_length <= 8u64
     ensures result.remaining <= effective_limit
 {
     // 28-byte header + command prefix (7 or 8) + 64-byte hex digest + 1-byte newline
-    let s0: JournalBudget = consume_journal_budget(effective_limit, 93u64 + command_length);
-    let outcome: JournalBudget = match s0.fits && s0.remaining <= effective_limit {
+    let journal_budget: JournalBudget = consume_journal_budget(effective_limit, 93u64 + command_length);
+    let outcome: JournalBudget = match journal_budget.fits && journal_budget.remaining <= effective_limit {
         false -> JournalBudget { fits: false, remaining: 0u64 },
         true -> {
-            let s1: JournalBudget = measure_payload_row_budget(s0.remaining, 13u64, before_build_len);
-            match s1.fits && s1.remaining <= effective_limit {
+            let journal_budget_2: JournalBudget = measure_payload_row_budget(journal_budget.remaining, 13u64, before_build_length);
+            match journal_budget_2.fits && journal_budget_2.remaining <= effective_limit {
                 false -> JournalBudget { fits: false, remaining: 0u64 },
                 true -> {
-                    let s2: JournalBudget = measure_payload_row_budget(s1.remaining, 12u64, after_build_len);
-                    match s2.fits && s2.remaining <= effective_limit {
+                    let journal_budget_3: JournalBudget = measure_payload_row_budget(journal_budget_2.remaining, 12u64, after_build_length);
+                    match journal_budget_3.fits && journal_budget_3.remaining <= effective_limit {
                         false -> JournalBudget { fits: false, remaining: 0u64 },
                         true -> {
-                            let s3: JournalBudget = match has_before_lock {
-                                true -> measure_payload_row_budget(s2.remaining, 12u64, before_lock_len),
-                                false -> consume_journal_budget(s2.remaining, 19u64)
+                            let journal_budget_4: JournalBudget = match has_before_lock {
+                                true -> measure_payload_row_budget(journal_budget_3.remaining, 12u64, before_lock_length),
+                                false -> consume_journal_budget(journal_budget_3.remaining, 19u64)
                             };
-                            match s3.fits && s3.remaining <= effective_limit {
+                            match journal_budget_4.fits && journal_budget_4.remaining <= effective_limit {
                                 false -> JournalBudget { fits: false, remaining: 0u64 },
                                 true -> {
-                                    let s4: JournalBudget = measure_payload_row_budget(s3.remaining, 11u64, after_lock_len);
-                                    match s4.fits && s4.remaining <= effective_limit {
+                                    let journal_budget_5: JournalBudget = measure_payload_row_budget(journal_budget_4.remaining, 11u64, after_lock_length);
+                                    match journal_budget_5.fits && journal_budget_5.remaining <= effective_limit {
                                         false -> JournalBudget { fits: false, remaining: 0u64 },
-                                        true -> s4
+                                        true -> journal_budget_5
                                     }
                                 }
                             }

@@ -14,8 +14,8 @@ package_wasm_and_dynamic_elf.omg:
 Zero `terminates?`: every loop carries a proved `terminates by` bound.
 */
 
-use {wire}/hashes/digest_encoder.omg as de;
-use publication/publication_and_identities.omg as pi;
+use {wire}/hashes/digest_encoder.omg;
+use publication/publication_and_identities.omg;
 
 // ---------------------------------------------------------------------------
 // 1. WebAssembly native artifact validation & identity (`native_artifact/wasm.rs`)
@@ -69,17 +69,17 @@ public machine validate_wasm_artifact_contents(
 }
 
 public machine wasm_native_artifact_identity(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     target_name: @[u8],
     file_name: @[u8],
     wasm_bytes: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 37] = "omega.wasm-native-artifact.blake3.v1\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_bytes(encoder, target_name);
-    |de|::dde_bytes(encoder, file_name);
-    |de|::dde_bytes(encoder, wasm_bytes);
-    |de|::dde_finish(encoder)
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_bytes(encoder, target_name);
+    |digest_encoder|::dde_bytes(encoder, file_name);
+    |digest_encoder|::dde_bytes(encoder, wasm_bytes);
+    |digest_encoder|::dde_finish(encoder)
 }
 
 // ---------------------------------------------------------------------------
@@ -135,13 +135,13 @@ public machine validate_dynamic_elf_custody(
 }
 
 public machine dynamic_elf_native_artifact_identity(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     base_native_identity: [u8; 32]
 ) -> [u8; 32] {
     let domain: [u8; 44] = "omega.dynamic-elf-native-artifact.blake3.v1\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_raw(encoder, @base_native_identity[..]);
-    |de|::dde_finish(encoder)
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_raw(encoder, @base_native_identity[..]);
+    |digest_encoder|::dde_finish(encoder)
 }
 
 // ---------------------------------------------------------------------------
@@ -195,11 +195,11 @@ public machine is_valid_application_name(
 }
 
 public machine package_component_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     component_bytes: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 44] = "omega.published-package-component.blake3.v1\0";
-    |de|::dde_content(encoder, @domain[..], component_bytes)
+    |digest_encoder|::dde_content(encoder, @domain[..], component_bytes)
 }
 
 public data EvidenceDigestResult [copy] {
@@ -208,7 +208,7 @@ public data EvidenceDigestResult [copy] {
 }
 
 machine all_component_paths_valid(
-    pool_len: u64,
+    pool_length: u64,
     entries: @[PackageComponentEntry],
     entry_index: u64
 ) -> bool8
@@ -219,8 +219,8 @@ machine all_component_paths_valid(
         false -> true,
         true -> {
             let entry: PackageComponentEntry = entries[entry_index];
-            match entry.path_start <= pool_len && entry.path_length <= pool_len - entry.path_start {
-                true -> all_component_paths_valid(pool_len, entries, entry_index + 1u64),
+            match entry.path_start <= pool_length && entry.path_length <= pool_length - entry.path_start {
+                true -> all_component_paths_valid(pool_length, entries, entry_index + 1u64),
                 false -> false
             }
         }
@@ -229,7 +229,7 @@ machine all_component_paths_valid(
 }
 
 public machine native_package_evidence_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     package_root: @[u8],
     application_name: @[u8],
     application_identifier: @[u8],
@@ -244,32 +244,32 @@ public machine native_package_evidence_digest(
         },
         true -> {
             let domain: [u8; 40] = "omega.native-package-evidence.blake3.v1\0";
-            |de|::dde_init(encoder, @domain[..]);
-            |de|::dde_bytes(encoder, package_root);
-            |de|::dde_bytes(encoder, application_name);
-            |de|::dde_bytes(encoder, application_identifier);
-            |de|::dde_raw(encoder, @executable_container_digest[..]);
-            |de|::dde_u64(encoder, components.length);
+            |digest_encoder|::dde_init(encoder, @domain[..]);
+            |digest_encoder|::dde_bytes(encoder, package_root);
+            |digest_encoder|::dde_bytes(encoder, application_name);
+            |digest_encoder|::dde_bytes(encoder, application_identifier);
+            |digest_encoder|::dde_raw(encoder, @executable_container_digest[..]);
+            |digest_encoder|::dde_u64(encoder, components.length);
             feed_components(encoder, path_pool, components, 0u64);
-            EvidenceDigestResult { ok: true, digest: |de|::dde_finish(encoder) }
+            EvidenceDigestResult { ok: true, digest: |digest_encoder|::dde_finish(encoder) }
         }
     };
     outcome
 
     machine feed_path(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         path_start: u64,
         path_length: u64
     ) {
         transition path_start <= pool.length && path_length <= pool.length - path_start {
-            true -> |de|::dde_bytes(enc, @pool[path_start..path_start + path_length]),
-            false -> |de|::dde_u64(enc, 0u64)
+            true -> |digest_encoder|::dde_bytes(digest_encoder, @pool[path_start..path_start + path_length]),
+            false -> |digest_encoder|::dde_u64(digest_encoder, 0u64)
         }
     }
 
     machine feed_components(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         entries: @[PackageComponentEntry],
         entry_index: u64
@@ -281,10 +281,10 @@ public machine native_package_evidence_digest(
             false -> {},
             true -> {
                 let entry: PackageComponentEntry = entries[entry_index];
-                feed_path(enc, pool, entry.path_start, entry.path_length);
-                |de|::dde_u64(enc, entry.byte_count);
-                |de|::dde_raw(enc, @entry.digest[..]);
-                feed_components(enc, pool, entries, entry_index + 1u64)
+                feed_path(digest_encoder, pool, entry.path_start, entry.path_length);
+                |digest_encoder|::dde_u64(digest_encoder, entry.byte_count);
+                |digest_encoder|::dde_raw(digest_encoder, @entry.digest[..]);
+                feed_components(digest_encoder, pool, entries, entry_index + 1u64)
             }
         };
     }
@@ -341,18 +341,18 @@ public machine extract_plist_bundle_identifier(
 ) -> PlistIdentifierSpan {
     let open_tag: [u8; 39] = "<key>CFBundleIdentifier</key>\n\t<string>";
     let close_tag: [u8; 9] = "</string>";
-    let open_pos: u64 = find_subslice(plist_bytes, @open_tag[..], 0u64);
-    let outcome: PlistIdentifierSpan = match open_pos < plist_bytes.length && 39u64 <= plist_bytes.length - open_pos {
+    let open_position: u64 = find_subslice(plist_bytes, @open_tag[..], 0u64);
+    let outcome: PlistIdentifierSpan = match open_position < plist_bytes.length && 39u64 <= plist_bytes.length - open_position {
         false -> PlistIdentifierSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
         true -> {
-            let value_start: u64 = open_pos + 39u64;
-            let close_pos: u64 = find_subslice(plist_bytes, @close_tag[..], value_start);
-            match close_pos < plist_bytes.length && close_pos >= value_start {
+            let value_start: u64 = open_position + 39u64;
+            let close_position: u64 = find_subslice(plist_bytes, @close_tag[..], value_start);
+            match close_position < plist_bytes.length && close_position >= value_start {
                 false -> PlistIdentifierSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
                 true -> PlistIdentifierSpan {
                         found: true,
                         start_offset: value_start,
-                        byte_length: close_pos - value_start
+                        byte_length: close_position - value_start
                     }
             }
         }
@@ -383,18 +383,18 @@ public machine root_basename_matches_app_bundle(
 
 machine write_decimal_u64(
     value: u64,
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     write_offset: u64
-) -> |pi|::EncodeResult
-    requires write_offset <= out_bytes.length
+) -> |publication_and_identities|::EncodeResult
+    requires write_offset <= output_bytes.length
 {
     mutable digits: [u8; 20];
     let digit_count: u64 = extract_digits(value, @mutable digits[..], 0u64);
-    let outcome: |pi|::EncodeResult = match digit_count <= 20u64 && digit_count <= out_bytes.length - write_offset {
-        false -> |pi|::EncodeResult { ok: false, len: write_offset },
+    let outcome: |publication_and_identities|::EncodeResult = match digit_count <= 20u64 && digit_count <= output_bytes.length - write_offset {
+        false -> |publication_and_identities|::EncodeResult { ok: false, len: write_offset },
         true -> {
-            copy_reversed(@digits[..], digit_count, out_bytes, write_offset, 0u64);
-            |pi|::EncodeResult { ok: true, len: write_offset + digit_count }
+            copy_reversed(@digits[..], digit_count, output_bytes, write_offset, 0u64);
+            |publication_and_identities|::EncodeResult { ok: true, len: write_offset + digit_count }
         }
     };
     outcome
@@ -426,20 +426,20 @@ machine write_decimal_u64(
         source: @[u8],
         count: u64,
         destination: @mutable [u8],
-        dst_off: u64,
+        destination_offset: u64,
         digit_index: u64
     )
         requires count <= source.length
-        requires dst_off <= destination.length && count <= destination.length - dst_off
+        requires destination_offset <= destination.length && count <= destination.length - destination_offset
         requires digit_index <= count
         terminates by count - digit_index
     {
         match digit_index < count {
             false -> {},
             true -> {
-                let src_idx: u64 = (count - 1u64) - digit_index;
-                destination[dst_off + digit_index] = source[src_idx];
-                copy_reversed(source, count, destination, dst_off, digit_index + 1u64)
+                let source_index: u64 = (count - 1u64) - digit_index;
+                destination[destination_offset + digit_index] = source[source_index];
+                copy_reversed(source, count, destination, destination_offset, digit_index + 1u64)
             }
         };
     }
@@ -447,16 +447,16 @@ machine write_decimal_u64(
 
 machine append_literal(
     literal: @[u8],
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     write_offset: u64
-) -> |pi|::EncodeResult
-    requires write_offset <= out_bytes.length
+) -> |publication_and_identities|::EncodeResult
+    requires write_offset <= output_bytes.length
 {
-    let outcome: |pi|::EncodeResult = match literal.length <= out_bytes.length - write_offset {
-        false -> |pi|::EncodeResult { ok: false, len: write_offset },
+    let outcome: |publication_and_identities|::EncodeResult = match literal.length <= output_bytes.length - write_offset {
+        false -> |publication_and_identities|::EncodeResult { ok: false, len: write_offset },
         true -> {
-            copy_lit(literal, out_bytes, write_offset, 0u64);
-            |pi|::EncodeResult { ok: true, len: write_offset + literal.length }
+            copy_lit(literal, output_bytes, write_offset, 0u64);
+            |publication_and_identities|::EncodeResult { ok: true, len: write_offset + literal.length }
         }
     };
     outcome
@@ -464,18 +464,18 @@ machine append_literal(
     machine copy_lit(
         source: @[u8],
         destination: @mutable [u8],
-        dst_off: u64,
+        destination_offset: u64,
         byte_index: u64
     )
-        requires dst_off <= destination.length && source.length <= destination.length - dst_off
+        requires destination_offset <= destination.length && source.length <= destination.length - destination_offset
         requires byte_index <= source.length
         terminates by source.length - byte_index
     {
         match byte_index < source.length {
             false -> {},
             true -> {
-                destination[dst_off + byte_index] = source[byte_index];
-                copy_lit(source, destination, dst_off, byte_index + 1u64)
+                destination[destination_offset + byte_index] = source[byte_index];
+                copy_lit(source, destination, destination_offset, byte_index + 1u64)
             }
         };
     }
@@ -487,41 +487,65 @@ public machine format_stack_provision_identity(
     stack_alignment: u32,
     hosted_foreign_frames: u64,
     out_bytes: @mutable [u8]
-) -> |pi|::EncodeResult {
+) -> |publication_and_identities|::EncodeResult {
     let prefix: [u8; 16] = "stack-provision:";
     let colon: [u8; 1] = ":";
     let hosted_tag: [u8; 8] = ":hosted-";
-    let first_value: |pi|::EncodeResult = append_literal(@prefix[..], out_bytes, 0u64);
-    let outcome: |pi|::EncodeResult = match first_value.ok && first_value.len <= out_bytes.length {
-        false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+    let after_writing_literal: |publication_and_identities|::EncodeResult = append_literal(@prefix[..], out_bytes, 0u64);
+    let outcome: |publication_and_identities|::EncodeResult = match after_writing_literal.ok && after_writing_literal.len <= out_bytes.length {
+        false -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
         true -> {
-            let second_value: |pi|::EncodeResult = write_decimal_u64(entry_machine_id, out_bytes, first_value.len);
-            match second_value.ok && second_value.len <= out_bytes.length {
-                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+            let after_writing_decimal_u64: |publication_and_identities|::EncodeResult = write_decimal_u64(
+                entry_machine_id,
+                out_bytes,
+                after_writing_literal.len
+            );
+            match after_writing_decimal_u64.ok && after_writing_decimal_u64.len <= out_bytes.length {
+                false -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
                 true -> {
-                    let r2: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, second_value.len);
-                    match r2.ok && r2.len <= out_bytes.length {
-                        false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                    let after_writing_literal_2: |publication_and_identities|::EncodeResult = append_literal(
+                        @colon[..],
+                        out_bytes,
+                        after_writing_decimal_u64.len
+                    );
+                    match after_writing_literal_2.ok && after_writing_literal_2.len <= out_bytes.length {
+                        false -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
                         true -> {
-                            let r3: |pi|::EncodeResult = write_decimal_u64(ceiling_bytes, out_bytes, r2.len);
-                            match r3.ok && r3.len <= out_bytes.length {
-                                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                            let after_writing_decimal_u64_2: |publication_and_identities|::EncodeResult = write_decimal_u64(
+                                ceiling_bytes,
+                                out_bytes,
+                                after_writing_literal_2.len
+                            );
+                            match after_writing_decimal_u64_2.ok && after_writing_decimal_u64_2.len <= out_bytes.length {
+                                false -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
                                 true -> {
-                                    let r4: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, r3.len);
-                                    match r4.ok && r4.len <= out_bytes.length {
-                                        false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                                    let after_writing_literal_3: |publication_and_identities|::EncodeResult = append_literal(
+                                        @colon[..],
+                                        out_bytes,
+                                        after_writing_decimal_u64_2.len
+                                    );
+                                    match after_writing_literal_3.ok && after_writing_literal_3.len <= out_bytes.length {
+                                        false -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
                                         true -> {
-                                            let r5: |pi|::EncodeResult = write_decimal_u64(stack_alignment as u64, out_bytes, r4.len);
-                                            match r5.ok && r5.len <= out_bytes.length {
-                                                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
+                                            let after_writing_decimal_u64_3: |publication_and_identities|::EncodeResult = write_decimal_u64(
+                                                stack_alignment as u64,
+                                                out_bytes,
+                                                after_writing_literal_3.len
+                                            );
+                                            match after_writing_decimal_u64_3.ok && after_writing_decimal_u64_3.len <= out_bytes.length {
+                                                false -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
                                                 true ->
                                                     match hosted_foreign_frames == 0u64 {
-                                                        true -> r5,
+                                                        true -> after_writing_decimal_u64_3,
                                                         false -> {
-                                                            let r6: |pi|::EncodeResult = append_literal(@hosted_tag[..], out_bytes, r5.len);
-                                                            match r6.ok && r6.len <= out_bytes.length {
-                                                                false -> |pi|::EncodeResult { ok: false, len: 0u64 },
-                                                                true -> write_decimal_u64(hosted_foreign_frames, out_bytes, r6.len)
+                                                            let after_writing_literal_4: |publication_and_identities|::EncodeResult = append_literal(
+                                                                @hosted_tag[..],
+                                                                out_bytes,
+                                                                after_writing_decimal_u64_3.len
+                                                            );
+                                                            match after_writing_literal_4.ok && after_writing_literal_4.len <= out_bytes.length {
+                                                                false -> |publication_and_identities|::EncodeResult { ok: false, len: 0u64 },
+                                                                true -> write_decimal_u64(hosted_foreign_frames, out_bytes, after_writing_literal_4.len)
                                                             }
                                                         }
                                                     }

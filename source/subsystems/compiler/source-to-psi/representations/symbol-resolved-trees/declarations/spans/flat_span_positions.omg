@@ -4,8 +4,8 @@ Representations/symbol-resolved-trees/declarations/flat_span_positions.omg:
 `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/source_selections.rs`.
 */
 
-use {omega_source_text}/source_text.omg as st;
-use spans/span_index.omg as si;
+use {omega_source_text}/source_text.omg;
+use spans/span_index.omg;
 
 public const FSP_INLINE_LIMIT: u64 = 8u64;
 public const FSP_BUCKET_EMPTY: u32 = 4294967295u32;
@@ -15,8 +15,8 @@ public const FSP_INS_ERR_DUPLICATE: u8 = 1u8;
 public const FSP_INS_ERR_FULL: u8 = 2u8;
 
 machine fsp_span_eq(
-    left: |st|::SourceSpan,
-    right: |st|::SourceSpan
+    left: |source_text|::SourceSpan,
+    right: |source_text|::SourceSpan
 ) -> bool8
     reaches none
 {
@@ -33,7 +33,7 @@ machine fsp_valid_bucket_count_for(
 }
 
 public machine fsp_hash_span(
-    span: |st|::SourceSpan
+    span: |source_text|::SourceSpan
 ) -> u64
     reaches none
 {
@@ -94,7 +94,7 @@ machine fsp_place_bucket_slice(
 }
 
 machine fsp_reinsert_entries_slice(
-    entries: @[|si|::SpanEntry],
+    entries: @[|span_index|::SpanEntry],
     buckets: @mutable [u32],
     index: u64,
     byte_length: u64,
@@ -118,7 +118,7 @@ machine fsp_reinsert_entries_slice(
 }
 
 machine fsp_rebuild_buckets_slice(
-    entries: @[|si|::SpanEntry],
+    entries: @[|span_index|::SpanEntry],
     byte_length: u64,
     buckets: @mutable [u32],
     new_bucket_count: u64
@@ -131,8 +131,8 @@ machine fsp_rebuild_buckets_slice(
 }
 
 machine fsp_linear_find_slice(
-    entries: @[|si|::SpanEntry],
-    span: |st|::SourceSpan,
+    entries: @[|span_index|::SpanEntry],
+    span: |source_text|::SourceSpan,
     index: u64,
     byte_length: u64
 ) -> u64
@@ -155,9 +155,9 @@ machine fsp_linear_find_slice(
 
 // Probe open-addressed buckets; returns `len` if absent, otherwise `0..len`.
 machine fsp_probe_find_slice(
-    entries: @[|si|::SpanEntry],
+    entries: @[|span_index|::SpanEntry],
     buckets: @[u32],
-    span: |st|::SourceSpan,
+    span: |source_text|::SourceSpan,
     byte_length: u64,
     slot: u64,
     bucket_count: u64,
@@ -170,15 +170,15 @@ machine fsp_probe_find_slice(
 {
     let outcome: u64 = match remaining > 0u64 {
         true -> {
-            let bucket_val: u32 = buckets[slot];
-            match bucket_val == FSP_BUCKET_EMPTY {
+            let bucket_value: u32 = buckets[slot];
+            match bucket_value == FSP_BUCKET_EMPTY {
                 true -> byte_length,
                 _ -> {
-                    let entry_idx: u64 = bucket_val as u64;
-                    match entry_idx < byte_length {
+                    let entry_index: u64 = bucket_value as u64;
+                    match entry_index < byte_length {
                         true -> {
-                            match fsp_span_eq(entries[entry_idx].span, span) {
-                                true -> entry_idx,
+                            match fsp_span_eq(entries[entry_index].span, span) {
+                                true -> entry_index,
                                 _ -> {
                                     let next_slot: u64 = match slot + 1u64 < bucket_count {
                                         true -> slot + 1u64,
@@ -199,11 +199,11 @@ machine fsp_probe_find_slice(
 }
 
 machine fsp_find_entry_slice(
-    entries: @[|si|::SpanEntry],
+    entries: @[|span_index|::SpanEntry],
     byte_length: u64,
     buckets: @[u32],
     bucket_count: u64,
-    span: |st|::SourceSpan
+    span: |source_text|::SourceSpan
 ) -> u64
     requires byte_length <= entries.length
     ensures result <= byte_length
@@ -225,8 +225,8 @@ machine fsp_find_entry_slice(
 }
 
 machine fsp_append_overflow_slice(
-    entries: @mutable [|si|::SpanEntry],
-    overflow: @mutable [|si|::SpanOverflowEdge],
+    entries: @mutable [|span_index|::SpanEntry],
+    overflow: @mutable [|span_index|::SpanOverflowEdge],
     overflow_len: @mutable u64,
     entry_idx: u64,
     position: u32
@@ -238,7 +238,7 @@ machine fsp_append_overflow_slice(
     let ec: u32 = entries[entry_idx].extra_count;
     let outcome: bool8 = match olen < overflow.length && ec < 4294967295u32 {
         true -> {
-            overflow[olen] = |si|::SpanOverflowEdge { span_slot: entry_idx as u32, position: position };
+            overflow[olen] = |span_index|::SpanOverflowEdge { span_slot: entry_idx as u32, position: position };
             $overflow_len = olen + 1u64;
             entries[entry_idx].extra_count = ec + 1u32;
             true
@@ -249,29 +249,29 @@ machine fsp_append_overflow_slice(
 }
 
 machine fsp_insert_new_entry_slice(
-    entries: @mutable [|si|::SpanEntry],
+    entries: @mutable [|span_index|::SpanEntry],
     len_out: @mutable u64,
     buckets: @mutable [u32],
     bucket_count_out: @mutable u64,
-    span: |st|::SourceSpan,
+    span: |source_text|::SourceSpan,
     position: u32,
     byte_length: u64
 ) -> bool8
     requires byte_length < entries.length && byte_length < 4294967295u64
     reaches none
 {
-    let next_len: u64 = byte_length + 1u64;
+    let next_length: u64 = byte_length + 1u64;
     let bc: u64 = $bucket_count_out;
     let outcome: bool8 = match bc == 0u64 {
         true -> {
-            match next_len > FSP_INLINE_LIMIT {
+            match next_length > FSP_INLINE_LIMIT {
                 true -> {
                     match 16u64 <= buckets.length {
                         true -> {
-                            entries[byte_length] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
-                            match fsp_rebuild_buckets_slice(@entries[..], next_len, buckets, 16u64) {
+                            entries[byte_length] = |span_index|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                            match fsp_rebuild_buckets_slice(@entries[..], next_length, buckets, 16u64) {
                                 true -> {
-                                    $len_out = next_len;
+                                    $len_out = next_length;
                                     $bucket_count_out = 16u64;
                                     true
                                 },
@@ -282,8 +282,8 @@ machine fsp_insert_new_entry_slice(
                     }
                 },
                 _ -> {
-                    entries[byte_length] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
-                    $len_out = next_len;
+                    entries[byte_length] = |span_index|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                    $len_out = next_length;
                     true
                 }
             }
@@ -292,17 +292,17 @@ machine fsp_insert_new_entry_slice(
             match bc > 0u64 && bc <= buckets.length && fsp_valid_bucket_count_for(bc, buckets.length) {
                 true -> {
                     // Grow at > 70% load factor (next_len * 10 > bc * 7) while doubling fits in `buckets`.
-                    let should_grow: bool8 = next_len <= 1844674407370955161u64 && bc <= 1844674407370955161u64 && next_len * 10u64 > bc * 7u64
+                    let should_grow: bool8 = next_length <= 1844674407370955161u64 && bc <= 1844674407370955161u64 && next_length * 10u64 > bc * 7u64
                         && bc <= buckets.length / 2u64;
                     match should_grow && bc <= buckets.length / 2u64 {
                         true -> {
                             let grown: u64 = bc * 2u64;
                             match grown > 0u64 && grown <= buckets.length {
                                 true -> {
-                                    entries[byte_length] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
-                                    match fsp_rebuild_buckets_slice(@entries[..], next_len, buckets, grown) {
+                                    entries[byte_length] = |span_index|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                                    match fsp_rebuild_buckets_slice(@entries[..], next_length, buckets, grown) {
                                         true -> {
-                                            $len_out = next_len;
+                                            $len_out = next_length;
                                             $bucket_count_out = grown;
                                             true
                                         },
@@ -316,8 +316,8 @@ machine fsp_insert_new_entry_slice(
                             let slot: u64 = fsp_hash_span(span) % bc;
                             match fsp_place_bucket_slice(buckets, byte_length as u32, slot, bc, bc) {
                                 true -> {
-                                    entries[byte_length] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
-                                    $len_out = next_len;
+                                    entries[byte_length] = |span_index|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                                    $len_out = next_length;
                                     true
                                 },
                                 false -> false
@@ -335,13 +335,13 @@ machine fsp_insert_new_entry_slice(
 // Unbounded slice-backed `SpanPositions::push_position`: linear scan <= 8,
 // open-addressed power-of-two buckets > 8 growing dynamically up to `buckets.length`.
 public machine fsp_push_position_slices(
-    entries: @mutable [|si|::SpanEntry],
+    entries: @mutable [|span_index|::SpanEntry],
     byte_length: @mutable u64,
-    overflow: @mutable [|si|::SpanOverflowEdge],
+    overflow: @mutable [|span_index|::SpanOverflowEdge],
     overflow_len: @mutable u64,
     buckets: @mutable [u32],
     bucket_count: @mutable u64,
-    span: |st|::SourceSpan,
+    span: |source_text|::SourceSpan,
     position: u32
 ) -> bool8
     reaches none
@@ -368,11 +368,11 @@ public machine fsp_push_position_slices(
 
 // Unbounded slice-backed `SpanPositions::insert_unique` (rejects duplicate keys on wire decode).
 public machine fsp_insert_unique_slices(
-    entries: @mutable [|si|::SpanEntry],
+    entries: @mutable [|span_index|::SpanEntry],
     byte_length: @mutable u64,
     buckets: @mutable [u32],
     bucket_count: @mutable u64,
-    span: |st|::SourceSpan,
+    span: |source_text|::SourceSpan,
     first_pos: u32
 ) -> u8
     reaches none
@@ -402,7 +402,7 @@ public machine fsp_insert_unique_slices(
 }
 
 machine fsp_find_first_overflow_slice(
-    overflow: @[|si|::SpanOverflowEdge],
+    overflow: @[|span_index|::SpanOverflowEdge],
     slot: u32,
     index: u64,
     count: u64
@@ -424,36 +424,36 @@ machine fsp_find_first_overflow_slice(
 }
 
 public machine fsp_lookup_slices(
-    entries: @[|si|::SpanEntry],
+    entries: @[|span_index|::SpanEntry],
     byte_length: u64,
-    overflow: @[|si|::SpanOverflowEdge],
+    overflow: @[|span_index|::SpanOverflowEdge],
     overflow_len: u64,
     buckets: @[u32],
     bucket_count: u64,
-    span: |st|::SourceSpan
-) -> |si|::SpanPositionHit
+    span: |source_text|::SourceSpan
+) -> |span_index|::SpanPositionHit
     reaches none
 {
-    let outcome: |si|::SpanPositionHit = match byte_length > 0u64 && byte_length <= entries.length && byte_length <= 4294967295u64 && overflow_len <= overflow.length {
+    let outcome: |span_index|::SpanPositionHit = match byte_length > 0u64 && byte_length <= entries.length && byte_length <= 4294967295u64 && overflow_len <= overflow.length {
         true -> {
             let found: u64 = fsp_find_entry_slice(entries, byte_length, buckets, bucket_count, span);
             match found < byte_length {
                 true -> {
-                    let entry: |si|::SpanEntry = entries[found];
+                    let entry: |span_index|::SpanEntry = entries[found];
                     let second: u32 = match entry.extra_count > 0u32 {
                         true -> fsp_find_first_overflow_slice(overflow, found as u32, 0u64, overflow_len),
                         _ -> 0u32
                     };
-                    |si|::SpanPositionHit {
+                    |span_index|::SpanPositionHit {
                         count: 1u64 + (entry.extra_count as u64),
                         first: entry.first_pos,
                         second: second
                     }
                 },
-                _ -> |si|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+                _ -> |span_index|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
             }
         },
-        _ -> |si|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+        _ -> |span_index|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
     };
     outcome
 }

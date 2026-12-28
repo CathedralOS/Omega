@@ -14,11 +14,11 @@ public machine run_primitive_local_and_case_edge_transfers_test<const Test: Prim
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -41,8 +41,11 @@ public machine test_primitive_local_inputs()
     let bdv: |plce|::LengthOffsetResult = |plce|::byte_sequence_length_offset(|plce|::ByteSeqCarrierKind::BoundedView);
     assert_true(!bdv.valid);
 
-    let acc_ref: |plce|::ResultAccessKind = |plce|::expected_field_read_access(|plce|::ResultShapeFamily::Reference, |plce|::ResultAccessKind::MutableBorrow);
-    match acc_ref {
+    let acc_reference: |plce|::ResultAccessKind = |plce|::expected_field_read_access(
+        |plce|::ResultShapeFamily::Reference,
+        |plce|::ResultAccessKind::MutableBorrow
+    );
+    match acc_reference {
         |plce|::ResultAccessKind::MutableBorrow -> {},
         _ -> {
             crash Trap;
@@ -96,14 +99,14 @@ public machine test_case_payload_and_scalar_ref_edge_snapshots()
     assert_true(!|plce|::validate_wide_case_payload(8u64, 32u64, 128u64, false));
     assert_true(!|plce|::validate_wide_case_payload(16u64, 32u64, 128u64, true));
 
-    let sr_desc: |plce|::ScalarRefEdgePlan = |plce|::plan_scalar_ref_edge_snapshot(
+    let sr_descriptor: |plce|::ScalarRefEdgePlan = |plce|::plan_scalar_ref_edge_snapshot(
         |plce|::ScalarRefEdgeBaseKind::Register,
         0u64,
         |plce|::ScalarRefEdgeSourceKind::Descriptor,
         0u64
     );
-    assert_true(sr_desc.source_extent == 16u64 && sr_desc.uses_copy_i64 && !sr_desc.uses_address_offset && sr_desc.load_count == 2u64 && sr_desc.materialize_count == 0u64
-        && sr_desc.store_count == 2u64);
+    assert_true(sr_descriptor.source_extent == 16u64 && sr_descriptor.uses_copy_i64 && !sr_descriptor.uses_address_offset && sr_descriptor.load_count == 2u64
+        && sr_descriptor.materialize_count == 0u64 && sr_descriptor.store_count == 2u64);
 
     let sr_canon: |plce|::ScalarRefEdgePlan = |plce|::plan_scalar_ref_edge_snapshot(
         |plce|::ScalarRefEdgeBaseKind::Register,

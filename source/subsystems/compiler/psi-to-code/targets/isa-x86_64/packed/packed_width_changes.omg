@@ -8,26 +8,26 @@ Emits exact VEX machine-code bytes using `packed_simd.omg::append_vex_spec`.
 Zero `terminates?`.
 */
 
-use packed/packed_simd.omg as ps;
-use encoding/selected_form_encoding.omg as sfe;
+use packed/packed_simd.omg;
+use encoding/selected_form_encoding.omg;
 
 machine append_vex_sequence(
     output: @mutable [u8],
     position: u64,
-    specs: @[|ps|::VexSpec],
+    specs: @[|packed_simd|::VexSpec],
     spec_index: u64,
     spec_count: u64
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires position <= output.length
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
     terminates by spec_count - spec_index
 {
-    let outcome: |sfe|::AppendResult = match spec_index < spec_count {
-        false -> |sfe|::AppendResult { ok: true, next_len: position },
+    let outcome: |selected_form_encoding|::AppendResult = match spec_index < spec_count {
+        false -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
         true -> {
-            let step: |sfe|::AppendResult = |ps|::append_vex_spec(output, position, specs[spec_index]);
+            let step: |selected_form_encoding|::AppendResult = |packed_simd|::append_vex_spec(output, position, specs[spec_index]);
             match step.ok {
                 false -> step,
                 true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
@@ -41,25 +41,25 @@ machine append_vex_sequence(
 public machine encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match destination_xmm < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match destination_xmm < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 6] = [
+            let specs: [|packed_simd|::VexSpec; 6] = [
                 // 0: vcvttps2dq xmm1, xmm0
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, false, 91u8, 1u8, 0u8, 0u8),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, false, 91u8, 1u8, 0u8, 0u8),
                 // 1: vcmpps xmm2, xmm0, xmm0, 0 (EQ_OQ: non-NaN mask)
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 2u8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_reg_bin_imm(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_NONE, false, 194u8, 2u8, 0u8, 0u8, 0u8),
                 // 2: vpand xmm1, xmm1, xmm2
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 1u8, 1u8, 2u8),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 219u8, 1u8, 1u8, 2u8),
                 // 3: vpandn xmm2, xmm0, xmm1 (positive overflow: nonnegative input, negative INT_MIN result)
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 2u8, 0u8, 1u8),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 223u8, 2u8, 0u8, 1u8),
                 // 4: vpsrad xmm2, xmm2, 31 (broadcast positive-overflow sign bit to all 32 bits)
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, 2u8, 2u8, 31u8),
+                |packed_simd|::vex_reg_bin_imm(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 114u8, 4u8, 2u8, 2u8, 31u8),
                 // 5: vpxor dst, xmm1, xmm2 (flip INT_MIN -> INT_MAX on positive overflow only)
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_xmm, 1u8, 2u8)
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 239u8, destination_xmm, 1u8, 2u8)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
         }
@@ -83,62 +83,125 @@ public machine encode_width_change_unary_reg(
     destination_xmm: u8,
     shift_count: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match kind {
                 WidthChangeUnaryKind::Widen -> {
-                    let spec: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 35u8, destination_xmm, 0u8, source_xmm);
-                    |ps|::append_vex_spec(output, 0u64, spec)
+                    let spec: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin(
+                        false,
+                        |packed_simd|::VEX_MAP_0F38,
+                        |packed_simd|::VEX_PP_66,
+                        false,
+                        35u8,
+                        destination_xmm,
+                        0u8,
+                        source_xmm
+                    );
+                    |packed_simd|::append_vex_spec(output, 0u64, spec)
                 },
                 WidthChangeUnaryKind::WidenHigh -> {
-                    let specs: [|ps|::VexSpec; 2] = [
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 109u8, destination_xmm, source_xmm, source_xmm),
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 35u8, destination_xmm, 0u8, destination_xmm)
+                    let specs: [|packed_simd|::VexSpec; 2] = [
+                        |packed_simd|::vex_reg_bin(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            109u8,
+                            destination_xmm,
+                            source_xmm,
+                            source_xmm
+                        ),
+                        |packed_simd|::vex_reg_bin(
+                            false,
+                            |packed_simd|::VEX_MAP_0F38,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            35u8,
+                            destination_xmm,
+                            0u8,
+                            destination_xmm
+                        )
                     ];
                     append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
                 },
                 WidthChangeUnaryKind::DuplicateBytes -> {
-                    let specs: [|ps|::VexSpec; 2] = [
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 48u8, destination_xmm, 0u8, source_xmm),
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 97u8, destination_xmm, destination_xmm, destination_xmm)
+                    let specs: [|packed_simd|::VexSpec; 2] = [
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 48u8, destination_xmm, 0u8, source_xmm),
+                        |packed_simd|::vex_reg_bin(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            97u8,
+                            destination_xmm,
+                            destination_xmm,
+                            destination_xmm
+                        )
                     ];
                     append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
                 },
                 WidthChangeUnaryKind::NarrowZeroExtendReg ->
                     match source_xmm == destination_xmm {
-                        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                        true -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
                         false -> {
-                            let specs: [|ps|::VexSpec; 2] = [
-                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_xmm, source_xmm, source_xmm),
-                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_xmm, source_xmm, destination_xmm)
+                            let specs: [|packed_simd|::VexSpec; 2] = [
+                                |packed_simd|::vex_reg_bin(
+                                    false,
+                                    |packed_simd|::VEX_MAP_0F,
+                                    |packed_simd|::VEX_PP_66,
+                                    false,
+                                    239u8,
+                                    destination_xmm,
+                                    source_xmm,
+                                    source_xmm
+                                ),
+                                |packed_simd|::vex_reg_bin(
+                                    false,
+                                    |packed_simd|::VEX_MAP_0F,
+                                    |packed_simd|::VEX_PP_66,
+                                    false,
+                                    107u8,
+                                    destination_xmm,
+                                    source_xmm,
+                                    destination_xmm
+                                )
                             ];
                             append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
                         }
                     },
                 WidthChangeUnaryKind::RoundingShiftRightI32x4 -> {
                     match shift_count <= 31u8 {
-                        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
                         true -> {
                             match shift_count == 0u8 {
                                 true ->
-                                    |ps|::append_vex_spec(
+                                    |packed_simd|::append_vex_spec(
                                         output,
                                         0u64,
-                                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, destination_xmm, 0u8, source_xmm)
+                                        |packed_simd|::vex_reg_bin(
+                                            false,
+                                            |packed_simd|::VEX_MAP_0F,
+                                            |packed_simd|::VEX_PP_NONE,
+                                            false,
+                                            40u8,
+                                            destination_xmm,
+                                            0u8,
+                                            source_xmm
+                                        )
                                     ),
                                 false -> {
                                     let scratch_xmm: u8 = match destination_xmm == 0u8 {
                                         true -> 1u8,
                                         false -> 0u8
                                     };
-                                    let quotient: |ps|::VexSpec = |ps|::vex_reg_bin_imm(
+                                    let quotient: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin_imm(
                                         false,
-                                        |ps|::VEX_MAP_0F,
-                                        |ps|::VEX_PP_66,
+                                        |packed_simd|::VEX_MAP_0F,
+                                        |packed_simd|::VEX_PP_66,
                                         false,
                                         114u8,
                                         4u8,
@@ -146,10 +209,10 @@ public machine encode_width_change_unary_reg(
                                         source_xmm,
                                         shift_count
                                     );
-                                    let extract: |ps|::VexSpec = |ps|::vex_reg_bin_imm(
+                                    let extract: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin_imm(
                                         false,
-                                        |ps|::VEX_MAP_0F,
-                                        |ps|::VEX_PP_66,
+                                        |packed_simd|::VEX_MAP_0F,
+                                        |packed_simd|::VEX_PP_66,
                                         false,
                                         114u8,
                                         6u8,
@@ -157,10 +220,10 @@ public machine encode_width_change_unary_reg(
                                         source_xmm,
                                         32u8 - shift_count
                                     );
-                                    let bit: |ps|::VexSpec = |ps|::vex_reg_bin_imm(
+                                    let bit: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin_imm(
                                         false,
-                                        |ps|::VEX_MAP_0F,
-                                        |ps|::VEX_PP_66,
+                                        |packed_simd|::VEX_MAP_0F,
+                                        |packed_simd|::VEX_PP_66,
                                         false,
                                         114u8,
                                         2u8,
@@ -168,10 +231,10 @@ public machine encode_width_change_unary_reg(
                                         scratch_xmm,
                                         31u8
                                     );
-                                    let sum: |ps|::VexSpec = |ps|::vex_reg_bin(
+                                    let sum: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin(
                                         false,
-                                        |ps|::VEX_MAP_0F,
-                                        |ps|::VEX_PP_66,
+                                        |packed_simd|::VEX_MAP_0F,
+                                        |packed_simd|::VEX_PP_66,
                                         false,
                                         254u8,
                                         destination_xmm,
@@ -180,11 +243,11 @@ public machine encode_width_change_unary_reg(
                                     );
                                     match destination_xmm == source_xmm {
                                         true -> {
-                                            let specs: [|ps|::VexSpec; 4] = [extract, bit, quotient, sum];
+                                            let specs: [|packed_simd|::VexSpec; 4] = [extract, bit, quotient, sum];
                                             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
                                         },
                                         false -> {
-                                            let specs: [|ps|::VexSpec; 4] = [quotient, extract, bit, sum];
+                                            let specs: [|packed_simd|::VexSpec; 4] = [quotient, extract, bit, sum];
                                             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
                                         }
                                     }
@@ -205,32 +268,42 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
     destination_xmm: u8,
     shift_count: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 && shift_count >= 18u8 && shift_count <= 31u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 && shift_count >= 18u8
+            && shift_count <= 31u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let scratch_xmm: u8 = match destination_xmm == 0u8 {
                 true -> 1u8,
                 false -> 0u8
             };
             let first_shift: u8 = shift_count - 1u8;
-            let tail_pcmpeqw: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 117u8, scratch_xmm, scratch_xmm, scratch_xmm);
-            let tail_psubw: |ps|::VexSpec = |ps|::vex_reg_bin(
+            let tail_pcmpeqw: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin(
                 false,
-                |ps|::VEX_MAP_0F,
-                |ps|::VEX_PP_66,
+                |packed_simd|::VEX_MAP_0F,
+                |packed_simd|::VEX_PP_66,
+                false,
+                117u8,
+                scratch_xmm,
+                scratch_xmm,
+                scratch_xmm
+            );
+            let tail_psubw: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin(
+                false,
+                |packed_simd|::VEX_MAP_0F,
+                |packed_simd|::VEX_PP_66,
                 false,
                 249u8,
                 destination_xmm,
                 destination_xmm,
                 scratch_xmm
             );
-            let tail_psraw: |ps|::VexSpec = |ps|::vex_reg_bin_imm(
+            let tail_psraw: |packed_simd|::VexSpec = |packed_simd|::vex_reg_bin_imm(
                 false,
-                |ps|::VEX_MAP_0F,
-                |ps|::VEX_PP_66,
+                |packed_simd|::VEX_MAP_0F,
+                |packed_simd|::VEX_PP_66,
                 false,
                 113u8,
                 4u8,
@@ -240,9 +313,28 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
             );
             match left_xmm == right_xmm {
                 true -> {
-                    let specs: [|ps|::VexSpec; 5] = [
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, scratch_xmm, left_xmm, first_shift),
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_xmm, scratch_xmm, scratch_xmm),
+                    let specs: [|packed_simd|::VexSpec; 5] = [
+                        |packed_simd|::vex_reg_bin_imm(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            114u8,
+                            4u8,
+                            scratch_xmm,
+                            left_xmm,
+                            first_shift
+                        ),
+                        |packed_simd|::vex_reg_bin(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            107u8,
+                            destination_xmm,
+                            scratch_xmm,
+                            scratch_xmm
+                        ),
                         tail_pcmpeqw,
                         tail_psubw,
                         tail_psraw
@@ -250,11 +342,11 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
                     append_vex_sequence(output, 0u64, @specs[..], 0u64, 5u64)
                 },
                 false -> {
-                    let first_src: u8 = match scratch_xmm == left_xmm {
+                    let first_source: u8 = match scratch_xmm == left_xmm {
                         true -> left_xmm,
                         false -> right_xmm
                     };
-                    let second_src: u8 = match scratch_xmm == left_xmm {
+                    let second_source: u8 = match scratch_xmm == left_xmm {
                         true -> right_xmm,
                         false -> left_xmm
                     };
@@ -266,10 +358,39 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
                         true -> destination_xmm,
                         false -> scratch_xmm
                     };
-                    let specs: [|ps|::VexSpec; 6] = [
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, scratch_xmm, first_src, first_shift),
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, destination_xmm, second_src, first_shift),
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_xmm, packed_left, packed_right),
+                    let specs: [|packed_simd|::VexSpec; 6] = [
+                        |packed_simd|::vex_reg_bin_imm(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            114u8,
+                            4u8,
+                            scratch_xmm,
+                            first_source,
+                            first_shift
+                        ),
+                        |packed_simd|::vex_reg_bin_imm(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            114u8,
+                            4u8,
+                            destination_xmm,
+                            second_source,
+                            first_shift
+                        ),
+                        |packed_simd|::vex_reg_bin(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            107u8,
+                            destination_xmm,
+                            packed_left,
+                            packed_right
+                        ),
                         tail_pcmpeqw,
                         tail_psubw,
                         tail_psraw
@@ -313,60 +434,70 @@ public machine encode_unary_reg_simd(
     destination_xmm: u8,
     immediate: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match kind {
                 UnaryRegSimdKind::AbsI16x8 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 29u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 29u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::AbsI8x16 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 28u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 28u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::AbsI32x4 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 30u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 30u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::SqrtF32x4 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 81u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_NONE, false, 81u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::SqrtF64x2 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 81u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 81u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::ConvertI32x4ToF32x4 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 91u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_NONE, false, 91u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::ConvertF16x4ToF32x4 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 19u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 19u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::ConvertF32x4ToF16x4 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F3A, |ps|::VEX_PP_66, false, 29u8, source_xmm, 0u8, destination_xmm, 0u8)
+                        |packed_simd|::vex_reg_bin_imm(
+                            false,
+                            |packed_simd|::VEX_MAP_0F3A,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            29u8,
+                            source_xmm,
+                            0u8,
+                            destination_xmm,
+                            0u8
+                        )
                     ),
                 UnaryRegSimdKind::ShiftRightArithmeticI16x8 -> encode_bounded_shift(16u8, 113u8, 4u8, destination_xmm, source_xmm, immediate, output),
                 UnaryRegSimdKind::ShiftLeftI16x8 -> encode_bounded_shift(16u8, 113u8, 6u8, destination_xmm, source_xmm, immediate, output),
@@ -379,22 +510,41 @@ public machine encode_unary_reg_simd(
                 UnaryRegSimdKind::ShiftLeftU64x2 -> encode_bounded_shift(64u8, 115u8, 6u8, destination_xmm, source_xmm, immediate, output),
                 UnaryRegSimdKind::ShiftRightLogicalU64x2 -> encode_bounded_shift(64u8, 115u8, 2u8, destination_xmm, source_xmm, immediate, output),
                 UnaryRegSimdKind::ShuffleU32x4 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 112u8, destination_xmm, 0u8, source_xmm, immediate)
+                        |packed_simd|::vex_reg_bin_imm(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            112u8,
+                            destination_xmm,
+                            0u8,
+                            source_xmm,
+                            immediate
+                        )
                     ),
                 UnaryRegSimdKind::WidenU8x8ToI16x8 ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 48u8, destination_xmm, 0u8, source_xmm)
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 48u8, destination_xmm, 0u8, source_xmm)
                     ),
                 UnaryRegSimdKind::NarrowI16x8ToU8x8Saturating ->
-                    |ps|::append_vex_spec(
+                    |packed_simd|::append_vex_spec(
                         output,
                         0u64,
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_xmm, source_xmm, source_xmm)
+                        |packed_simd|::vex_reg_bin(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            103u8,
+                            destination_xmm,
+                            source_xmm,
+                            source_xmm
+                        )
                     )
             }
     };
@@ -403,21 +553,31 @@ public machine encode_unary_reg_simd(
     machine encode_bounded_shift(
         limit: u8,
         opcode: u8,
-        reg_extension: u8,
+        register_extension: u8,
         destination_xmm: u8,
         source_xmm: u8,
         immediate: u8,
         output: @mutable [u8]
-    ) -> |sfe|::AppendResult
+    ) -> |selected_form_encoding|::AppendResult
         ensures result.next_len <= output.length
     {
-        let outcome: |sfe|::AppendResult = match immediate < limit {
-            false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        let outcome: |selected_form_encoding|::AppendResult = match immediate < limit {
+            false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
             true ->
-                |ps|::append_vex_spec(
+                |packed_simd|::append_vex_spec(
                     output,
                     0u64,
-                    |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, opcode, reg_extension, destination_xmm, source_xmm, immediate)
+                    |packed_simd|::vex_reg_bin_imm(
+                        false,
+                        |packed_simd|::VEX_MAP_0F,
+                        |packed_simd|::VEX_PP_66,
+                        false,
+                        opcode,
+                        register_extension,
+                        destination_xmm,
+                        source_xmm,
+                        immediate
+                    )
                 )
         };
         outcome
@@ -430,13 +590,17 @@ public machine encode_packed_pack_i32x4_pair_to_i16x8_sat_reg(
     right_xmm: u8,
     destination_xmm: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true ->
-            |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_xmm, left_xmm, right_xmm))
+            |packed_simd|::append_vex_spec(
+                output,
+                0u64,
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 107u8, destination_xmm, left_xmm, right_xmm)
+            )
     };
     outcome
 }
@@ -447,13 +611,17 @@ public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_reg(
     right_xmm: u8,
     destination_xmm: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true ->
-            |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_xmm, left_xmm, right_xmm))
+            |packed_simd|::append_vex_spec(
+                output,
+                0u64,
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 103u8, destination_xmm, left_xmm, right_xmm)
+            )
     };
     outcome
 }
@@ -463,25 +631,26 @@ public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_reg(
 // ---------------------------------------------------------------------------
 
 machine encode_packed_sse_shift_dword_reg(
-    reg_extension: u8,
+    register_extension: u8,
     source_xmm: u8,
     destination_xmm: u8,
     shift_count: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
-    requires reg_extension < 8u8
+) -> |selected_form_encoding|::AppendResult
+    requires register_extension < 8u8
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 && shift_count < 32u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 && shift_count < 32u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let prefix: |sfe|::AppendResult = match source_xmm != destination_xmm {
-                true -> |ps|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x6fu8, destination_xmm, source_xmm, false, 0u8),
-                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            let prefix: |selected_form_encoding|::AppendResult = match source_xmm != destination_xmm {
+                true -> |packed_simd|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x6fu8, destination_xmm, source_xmm, false, 0u8),
+                false -> |selected_form_encoding|::AppendResult { ok: true, next_len: 0u64 }
             };
             match prefix.ok {
                 false -> prefix,
-                true -> |ps|::append_legacy_sse_reg(output, prefix.next_len, 0x66u8, false, 0x72u8, reg_extension, destination_xmm, true, shift_count)
+                true ->
+                    |packed_simd|::append_legacy_sse_reg(output, prefix.next_len, 0x66u8, false, 0x72u8, register_extension, destination_xmm, true, shift_count)
             }
         }
     };
@@ -494,7 +663,7 @@ public machine encode_packed_sse_shift_left_u32x4_reg(
     destination_xmm: u8,
     shift_count: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
     encode_packed_sse_shift_dword_reg(6u8, source_xmm, destination_xmm, shift_count, output)
@@ -506,7 +675,7 @@ public machine encode_packed_sse_shift_right_arith_i32x4_reg(
     destination_xmm: u8,
     shift_count: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
     encode_packed_sse_shift_dword_reg(4u8, source_xmm, destination_xmm, shift_count, output)
@@ -521,16 +690,16 @@ public machine encode_packed_widen_i16x4_to_i32x4_mem(
     source_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 3] = [
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7eu8, 0u8, source_pointer, 0i32),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+            let specs: [|packed_simd|::VexSpec; 3] = [
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7eu8, 0u8, source_pointer, 0i32),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
@@ -543,16 +712,16 @@ public machine encode_packed_widen_low_i16x8_to_i32x4_mem(
     source_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 3] = [
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+            let specs: [|packed_simd|::VexSpec; 3] = [
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
@@ -566,17 +735,17 @@ public machine encode_packed_widen_high_i16x8_to_i32x4_mem(
     source_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 4] = [
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x6du8, 0u8, 0u8, 0u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+            let specs: [|packed_simd|::VexSpec; 4] = [
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x6du8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
@@ -590,17 +759,17 @@ public machine encode_packed_widen_dup_u8x4_to_i16x8_mem(
     source_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 4] = [
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 0x6eu8, 0u8, source_pointer, 0i32),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 0x30u8, 0u8, 0u8, 0u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x61u8, 0u8, 0u8, 0u8),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+            let specs: [|packed_simd|::VexSpec; 4] = [
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, 0x6eu8, 0u8, source_pointer, 0i32),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 0x30u8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x61u8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
@@ -614,16 +783,16 @@ public machine encode_packed_narrow_i32x4_to_i16x4_sat_mem(
     source_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 3] = [
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x6bu8, 0u8, 0u8, 0u8),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 0xd6u8, 0u8, destination_pointer, 0i32)
+            let specs: [|packed_simd|::VexSpec; 3] = [
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x6bu8, 0u8, 0u8, 0u8),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, 0xd6u8, 0u8, destination_pointer, 0i32)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
@@ -638,17 +807,17 @@ public machine encode_packed_pack_i32x4_pair_to_i16x8_sat_mem(
     right_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 4] = [
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 0u8, left_pointer, 0i32),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 1u8, right_pointer, 0i32),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x6bu8, 0u8, 0u8, 1u8),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+            let specs: [|packed_simd|::VexSpec; 4] = [
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 0u8, left_pointer, 0i32),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 1u8, right_pointer, 0i32),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x6bu8, 0u8, 0u8, 1u8),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
@@ -663,17 +832,17 @@ public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_mem(
     right_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 4] = [
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 0u8, left_pointer, 0i32),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 1u8, right_pointer, 0i32),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x67u8, 0u8, 0u8, 1u8),
-                |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+            let specs: [|packed_simd|::VexSpec; 4] = [
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 0u8, left_pointer, 0i32),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 1u8, right_pointer, 0i32),
+                |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x67u8, 0u8, 0u8, 1u8),
+                |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
@@ -687,29 +856,39 @@ public machine encode_packed_rounding_shr_arith_i32x4_mem(
     destination_pointer: u8,
     shift_count: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= output.length
 {
-    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 && shift_count <= 31u8 {
-        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 && shift_count <= 31u8 {
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match shift_count == 0u8 {
                 true -> {
-                    let specs: [|ps|::VexSpec; 3] = [
-                        |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 0x28u8, 0u8, 0u8, 0u8),
-                        |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+                    let specs: [|packed_simd|::VexSpec; 3] = [
+                        |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_NONE, false, 0x28u8, 0u8, 0u8, 0u8),
+                        |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
                     ];
                     append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
                 },
                 false -> {
-                    let specs: [|ps|::VexSpec; 6] = [
-                        |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x72u8, 6u8, 1u8, 0u8, 32u8 - shift_count),
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x72u8, 2u8, 1u8, 1u8, 31u8),
-                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0x72u8, 4u8, 0u8, 0u8, shift_count),
-                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0xfeu8, 0u8, 0u8, 1u8),
-                        |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
+                    let specs: [|packed_simd|::VexSpec; 6] = [
+                        |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x6fu8, 0u8, source_pointer, 0i32),
+                        |packed_simd|::vex_reg_bin_imm(
+                            false,
+                            |packed_simd|::VEX_MAP_0F,
+                            |packed_simd|::VEX_PP_66,
+                            false,
+                            0x72u8,
+                            6u8,
+                            1u8,
+                            0u8,
+                            32u8 - shift_count
+                        ),
+                        |packed_simd|::vex_reg_bin_imm(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x72u8, 2u8, 1u8, 1u8, 31u8),
+                        |packed_simd|::vex_reg_bin_imm(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x72u8, 4u8, 0u8, 0u8, shift_count),
+                        |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0xfeu8, 0u8, 0u8, 1u8),
+                        |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
                     ];
                     append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
                 }

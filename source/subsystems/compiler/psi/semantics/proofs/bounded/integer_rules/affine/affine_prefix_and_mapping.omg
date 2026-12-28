@@ -142,8 +142,8 @@ public machine check_relative_translation(
     {
         let outcome: RelativeTranslationResult = match index < steps.length {
             true -> {
-                let st: EndpointStep = steps[index];
-                match disp < -1000000000000i64 || disp > 1000000000000i64 || st.value < -2147483647i64 || st.value > 2147483647i64 {
+                let endpoint_step: EndpointStep = steps[index];
+                match disp < -1000000000000i64 || disp > 1000000000000i64 || endpoint_step.value < -2147483647i64 || endpoint_step.value > 2147483647i64 {
                     true ->
                         RelativeTranslationResult {
                             status: AFF_ERR_OVERFLOW,
@@ -152,22 +152,22 @@ public machine check_relative_translation(
                             target_less_than_root: false
                         },
                     _ ->
-                        match st.kind {
-                            0u8 -> walk(steps, index + 1u64, disp + st.value, ev),
-                            1u8 -> walk(steps, index + 1u64, disp - st.value, ev),
+                        match endpoint_step.kind {
+                            0u8 -> walk(steps, index + 1u64, disp + endpoint_step.value, ev),
+                            1u8 -> walk(steps, index + 1u64, disp - endpoint_step.value, ev),
                             8u8 -> {
                                 let next_ev: u32 = match ev < 4294967295u32 {
                                     true -> ev + 1u32,
                                     _ -> ev
                                 };
-                                walk(steps, index + 1u64, disp + st.value, next_ev)
+                                walk(steps, index + 1u64, disp + endpoint_step.value, next_ev)
                             },
                             9u8 -> {
                                 let next_ev: u32 = match ev < 4294967295u32 {
                                     true -> ev + 1u32,
                                     _ -> ev
                                 };
-                                walk(steps, index + 1u64, disp - st.value, next_ev)
+                                walk(steps, index + 1u64, disp - endpoint_step.value, next_ev)
                             },
                             _ ->
                                 RelativeTranslationResult {
@@ -261,9 +261,9 @@ public machine walk_affine_endpoint_steps(
     {
         let outcome: ChainMapResult = match index < steps.length {
             true -> {
-                let st: EndpointStep = steps[index];
-                let cur_lower: bool8 = root_is_lower != rev;
-                match strict && !step_preserves_strict(st.kind) {
+                let endpoint_step: EndpointStep = steps[index];
+                let current_lower: bool8 = root_is_lower != rev;
+                match strict && !step_preserves_strict(endpoint_step.kind) {
                     true -> ChainMapResult {
                             status: AFF_ERR_STRICT_NOT_TRANSLATION,
                             mapped: 0i64,
@@ -271,7 +271,7 @@ public machine walk_affine_endpoint_steps(
                             wrapping_evidence_count: ev
                         },
                     _ ->
-                        match mapped < -1000000000000i64 || mapped > 1000000000000i64 || st.value < -2147483647i64 || st.value > 2147483647i64 {
+                        match mapped < -1000000000000i64 || mapped > 1000000000000i64 || endpoint_step.value < -2147483647i64 || endpoint_step.value > 2147483647i64 {
                             true -> ChainMapResult {
                                     status: AFF_ERR_OVERFLOW,
                                     mapped: 0i64,
@@ -279,9 +279,9 @@ public machine walk_affine_endpoint_steps(
                                     wrapping_evidence_count: ev
                                 },
                             _ ->
-                                match st.kind {
-                                    0u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped + st.value, rev, ev),
-                                    1u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped - st.value, rev, ev),
+                                match endpoint_step.kind {
+                                    0u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped + endpoint_step.value, rev, ev),
+                                    1u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped - endpoint_step.value, rev, ev),
                                     2u8 ->
                                         match mapped < -2147483648i64 || mapped > 4294967295i64 {
                                             true -> ChainMapResult {
@@ -299,13 +299,13 @@ public machine walk_affine_endpoint_steps(
                                                     root_is_lower,
                                                     steps,
                                                     index + 1u64,
-                                                    mapped * st.value,
-                                                    rev != (st.value < 0i64),
+                                                    mapped * endpoint_step.value,
+                                                    rev != (endpoint_step.value < 0i64),
                                                     ev
                                                 )
                                         },
                                     3u8 ->
-                                        match st.value == 0i64 {
+                                        match endpoint_step.value == 0i64 {
                                             true -> ChainMapResult {
                                                     status: AFF_ERR_OVERFLOW,
                                                     mapped: 0i64,
@@ -321,13 +321,13 @@ public machine walk_affine_endpoint_steps(
                                                     root_is_lower,
                                                     steps,
                                                     index + 1u64,
-                                                    mapped / st.value,
-                                                    rev != (st.value < 0i64),
+                                                    mapped / endpoint_step.value,
+                                                    rev != (endpoint_step.value < 0i64),
                                                     ev
                                                 )
                                         },
                                     4u8 ->
-                                        match st.value == 0i64 {
+                                        match endpoint_step.value == 0i64 {
                                             true -> ChainMapResult {
                                                     status: AFF_ERR_OVERFLOW,
                                                     mapped: 0i64,
@@ -335,11 +335,11 @@ public machine walk_affine_endpoint_steps(
                                                     wrapping_evidence_count: ev
                                                 },
                                             _ -> {
-                                                let max_mag: i64 = match st.value < 0i64 {
-                                                    true -> (0i64 - st.value) - 1i64,
-                                                    _ -> st.value - 1i64
+                                                let max_mag: i64 = match endpoint_step.value < 0i64 {
+                                                    true -> (0i64 - endpoint_step.value) - 1i64,
+                                                    _ -> endpoint_step.value - 1i64
                                                 };
-                                                let next_m: i64 = match cur_lower {
+                                                let next_m: i64 = match current_lower {
                                                     true ->
                                                         match signed && mapped < 0i64 {
                                                             true -> 0i64 - max_mag,
@@ -363,7 +363,7 @@ public machine walk_affine_endpoint_steps(
                                             }
                                         },
                                     5u8 ->
-                                        match st.value < 0i64 || st.value > 16i64 || mapped < -2147483648i64 || mapped > 4294967295i64 {
+                                        match endpoint_step.value < 0i64 || endpoint_step.value > 16i64 || mapped < -2147483648i64 || mapped > 4294967295i64 {
                                             true -> ChainMapResult {
                                                     status: AFF_ERR_OVERFLOW,
                                                     mapped: 0i64,
@@ -371,12 +371,12 @@ public machine walk_affine_endpoint_steps(
                                                     wrapping_evidence_count: ev
                                                 },
                                             _ -> {
-                                                let scale: i64 = (1u64 << (st.value as u32)) as i64;
+                                                let scale: i64 = (1u64 << (endpoint_step.value as u32)) as i64;
                                                 walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped * scale, rev, ev)
                                             }
                                         },
                                     6u8 ->
-                                        match st.value < 0i64 || st.value >= 32i64 {
+                                        match endpoint_step.value < 0i64 || endpoint_step.value >= 32i64 {
                                             true -> ChainMapResult {
                                                     status: AFF_ERR_OVERFLOW,
                                                     mapped: 0i64,
@@ -384,7 +384,7 @@ public machine walk_affine_endpoint_steps(
                                                     wrapping_evidence_count: ev
                                                 },
                                             _ -> {
-                                                let div: i64 = (1u64 << (st.value as u32)) as i64;
+                                                let div: i64 = (1u64 << (endpoint_step.value as u32)) as i64;
                                                 let next_m: i64 = match mapped < 0i64 && (mapped % div) != 0i64 {
                                                     true -> (mapped / div) - 1i64,
                                                     _ -> mapped / div
@@ -393,35 +393,46 @@ public machine walk_affine_endpoint_steps(
                                             }
                                         },
                                     7u8 ->
-                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, clamp_i64(mapped + st.value, cmin, cmax), rev, ev),
+                                        walk(
+                                            signed,
+                                            cmin,
+                                            cmax,
+                                            strict,
+                                            root_is_lower,
+                                            steps,
+                                            index + 1u64,
+                                            clamp_i64(mapped + endpoint_step.value, cmin, cmax),
+                                            rev,
+                                            ev
+                                        ),
                                     8u8 -> {
                                         let next_ev: u32 = match ev < 4294967295u32 {
                                             true -> ev + 1u32,
                                             _ -> ev
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped + st.value, rev, next_ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped + endpoint_step.value, rev, next_ev)
                                     },
                                     9u8 -> {
                                         let next_ev: u32 = match ev < 4294967295u32 {
                                             true -> ev + 1u32,
                                             _ -> ev
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped - st.value, rev, next_ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped - endpoint_step.value, rev, next_ev)
                                     },
                                     10u8 -> {
-                                        let next_m: i64 = match cur_lower {
+                                        let next_m: i64 = match current_lower {
                                             true -> 0i64,
-                                            _ -> st.value
+                                            _ -> endpoint_step.value
                                         };
                                         walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, next_m, rev, ev)
                                     },
                                     11u8 -> {
-                                        let next_m: i64 = match cur_lower {
+                                        let next_m: i64 = match current_lower {
                                             true -> mapped,
                                             _ ->
-                                                match mapped < 0i64 || st.value < 0i64 {
+                                                match mapped < 0i64 || endpoint_step.value < 0i64 {
                                                     true -> cmax,
-                                                    _ -> mapped + st.value
+                                                    _ -> mapped + endpoint_step.value
                                                 }
                                         };
                                         walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, next_m, rev, ev)
@@ -471,11 +482,11 @@ public machine check_correlated_remainder_premises(
                 true -> dividend_lower >= -1i64,
                 _ -> dividend_lower >= 0i64
             };
-            let pos_ok: bool8 = match divisor_strict {
+            let divisor_is_positive: bool8 = match divisor_strict {
                 true -> divisor_lower >= 0i64,
                 _ -> divisor_lower >= 1i64
             };
-            nonneg_ok && pos_ok
+            nonneg_ok && divisor_is_positive
         },
         _ ->
             match divisor_strict {

@@ -29,7 +29,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let mk_vreg = |id: u32, entry: bool| {
-        plain_vreg(
+        plain_virtual_register(
             VirtualRegisterId(id),
             gpr_class,
             u64_ty,
@@ -54,7 +54,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
          regs: &[VirtualRegisterId],
          provenance: SelectedInstructionProvenance| SelectedInstruction {
             provenance,
-            ..row_inst(
+            ..instruction_from_constraint_row(
                 SelectedInstructionId(id),
                 kind,
                 key,
@@ -68,11 +68,11 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
             (0..num_vregs).map(|id| mk_vreg(id, id < 2)).collect(),
         )),
         entry_block: SelectedBlockId(0),
-        blocks: SelectedBlocks::from(vec![blk(
+        blocks: SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             instructions,
-            ret_unit(99, keys.return_unit, 1),
+            return_unit_terminator(99, keys.return_unit, 1),
         )]),
     };
 
@@ -140,7 +140,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
             mat_prov,
         )];
         if with_fence {
-            insts.push(inst0(
+            insts.push(instruction_without_operands(
                 SelectedInstructionId(2),
                 SelectedInstructionKind::AtomicFence,
                 keys.jump,
@@ -205,7 +205,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     );
 
     let mut mid_inlined_obl = build_work_test(false);
-    let mut barrier_inst = mk_inst(
+    let mut barrier_instruction = mk_inst(
         2,
         keys.add_i64,
         add_row,
@@ -217,13 +217,13 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
         ],
         SelectedInstructionProvenance::default(),
     );
-    barrier_inst.provenance.push_inlined_obligation(
+    barrier_instruction.provenance.push_inlined_obligation(
         MachineId::new(9).unwrap(),
         semantic_vocabulary::ObligationId::new(1).unwrap(),
     );
     mid_inlined_obl.blocks[0]
         .instructions
-        .insert(1, barrier_inst);
+        .insert(1, barrier_instruction);
     fold_scalar_immediates(&mut mid_inlined_obl, &env, &keys, |_| false);
     assert_eq!(
         mid_inlined_obl.blocks[0].instructions[0]
@@ -241,7 +241,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     );
 
     let mut mid_trap = build_work_test(false);
-    let trap_inst = mk_inst(
+    let trap_instruction = mk_inst(
         2,
         keys.add_i64,
         add_row,
@@ -256,7 +256,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
         ],
         SelectedInstructionProvenance::default(),
     );
-    mid_trap.blocks[0].instructions.insert(1, trap_inst);
+    mid_trap.blocks[0].instructions.insert(1, trap_instruction);
     fold_scalar_immediates(&mut mid_trap, &env, &keys, |_| false);
     assert_eq!(
         mid_trap.blocks[0].instructions[0].provenance.work.len(),
@@ -322,22 +322,33 @@ fn self_identity_ops_fold_while_trapping_ops_fail_closed() {
         let sub_row = env.constraint(keys.subtract_i64).unwrap();
         let ret_row = env.constraint(keys.return_i64).unwrap();
         let gpr = sub_row.operands[0].class;
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
         let run_case = |kind: SelectedInstructionKind| {
             let mut function = SelectedFunction {
                 contracts: std::sync::Arc::new(empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(VirtualRegisterId(0), gpr, ty, entry_origin(0, 1)),
-                        plain_vreg(VirtualRegisterId(1), gpr, ty, result_origin(0, 2)),
+                        plain_virtual_register(
+                            VirtualRegisterId(0),
+                            gpr,
+                            integer_type,
+                            entry_origin(0, 1),
+                        ),
+                        plain_virtual_register(
+                            VirtualRegisterId(1),
+                            gpr,
+                            integer_type,
+                            result_origin(0, 2),
+                        ),
                     ],
                 )),
                 entry_block: SelectedBlockId(0),
-                blocks: SelectedBlocks::from(vec![blk(
+                blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                     0,
                     1,
-                    vec![row_inst(
+                    vec![instruction_from_constraint_row(
                         SelectedInstructionId(0),
                         kind,
                         keys.subtract_i64,
@@ -352,8 +363,8 @@ fn self_identity_ops_fold_while_trapping_ops_fail_closed() {
                         .into(),
                         sub_row,
                     )],
-                    ret_term(
-                        row_inst(
+                    return_terminator(
+                        instruction_from_constraint_row(
                             SelectedInstructionId(1),
                             SelectedInstructionKind::ReturnScalar,
                             keys.return_i64,
@@ -435,7 +446,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
                 work: Vec::new(),
             };
         let mk_branch_inst = |id: u32, kind: Op| {
-            row_inst(
+            instruction_from_constraint_row(
                 SelectedInstructionId(id),
                 kind,
                 keys.conditional_branch,
@@ -448,7 +459,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
             origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(block_idx) + 1).unwrap()),
             instructions: Vec::new(),
             terminator: Term::Return {
-                instruction: row_inst(
+                instruction: instruction_from_constraint_row(
                     SelectedInstructionId(inst_id),
                     SelectedInstructionKind::ReturnUnit,
                     keys.return_unit,
@@ -462,7 +473,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
         let run_case =
             |const_val: u64, extra_after_cmp: Option<SelectedInstruction>, terminator: Term| {
                 let mut instructions = vec![
-                    row_inst(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(0),
                         Op::MaterializeI64 {
                             value: IntegerValue::Unsigned(u128::from(const_val)),
@@ -471,7 +482,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
                         (super::cleanup::make_operands(mat_row, &[VirtualRegisterId(1)])).into(),
                         mat_row,
                     ),
-                    row_inst(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(1),
                         Op::CompareI64,
                         keys.compare_i64,
@@ -490,8 +501,13 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
                     contracts: Arc::new(empty_contracts(
                         MachineId::new(1).unwrap(),
                         vec![
-                            plain_vreg(VirtualRegisterId(0), gpr_class, u64_ty, entry_origin(0, 1)),
-                            plain_vreg(
+                            plain_virtual_register(
+                                VirtualRegisterId(0),
+                                gpr_class,
+                                u64_ty,
+                                entry_origin(0, 1),
+                            ),
+                            plain_virtual_register(
                                 VirtualRegisterId(1),
                                 gpr_class,
                                 u64_ty,
@@ -501,7 +517,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
                     )),
                     entry_block: SelectedBlockId(0),
                     blocks: SelectedBlocks::from(vec![
-                        blk(0, 1, instructions, terminator),
+                        block_from_raw_ids(0, 1, instructions, terminator),
                         mk_ret_block(1, 20, 10),
                         mk_ret_block(2, 21, 11),
                     ]),
@@ -649,7 +665,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
         assert!(matches!(term, Term::ConditionalBranchI64LessThan { .. }));
 
         // Negative 2: intervening flag-touching instruction must fail closed.
-        let clobber = row_inst(
+        let clobber = instruction_from_constraint_row(
             SelectedInstructionId(3),
             Op::CompareI64Zero,
             keys.compare_i64_zero,

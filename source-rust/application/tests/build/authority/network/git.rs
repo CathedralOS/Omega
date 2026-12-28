@@ -9,9 +9,9 @@ fn a_downloaded_build_names_its_registration_and_waits_for_consent() {
     let peer = fixture.peer_address();
     fixture.package("repository", &sender(&peer, "board"));
     let repository = fixture.packages.path().join("repository");
-    let git = |args: &[&str]| {
+    let git = |arguments: &[&str]| {
         let output = Command::new("git")
-            .args(args)
+            .args(arguments)
             .current_dir(&repository)
             .output()
             .unwrap();

@@ -159,14 +159,17 @@ public machine no_additional_obligations(
 // Cheap structural/enum/bool guard run before canonical identity string building
 // in `verify_fixed_image_member`.
 public machine fixed_image_cheap_header_ok(
-    hdr: FixedImageHeaderFlags,
+    fixed_image_header_flags: FixedImageHeaderFlags,
     obs: ObligationFlags
 ) -> bool8 {
-    hdr.binding_is_compiler_intrinsic && !hdr.has_numeric_intrinsic && !hdr.has_requirement_schema && !hdr.has_owner_package && !hdr.has_realization_package
-        && !hdr.has_requirement_package && hdr.declared_machine_eq_req && hdr.boundary_owner_eq_req && hdr.declared_callable_eq_boundary && hdr.execution_is_provider
-        && hdr.method_arguments_empty && !hdr.declared_has_specialization && !hdr.declared_may_suspend && !hdr.declared_may_block && no_additional_obligations(obs)
-        && hdr.boundary_is_trait && hdr.boundary_is_callable && hdr.boundary_is_normal_return && hdr.scalar_parameters_empty && hdr.leaf_params_eq_declared
-        && hdr.leaf_result_eq_declared && !hdr.leaf_has_specialization && !hdr.leaf_may_suspend && !hdr.leaf_may_block
+    fixed_image_header_flags.binding_is_compiler_intrinsic && !fixed_image_header_flags.has_numeric_intrinsic && !fixed_image_header_flags.has_requirement_schema
+        && !fixed_image_header_flags.has_owner_package && !fixed_image_header_flags.has_realization_package && !fixed_image_header_flags.has_requirement_package
+        && fixed_image_header_flags.declared_machine_eq_req && fixed_image_header_flags.boundary_owner_eq_req && fixed_image_header_flags.declared_callable_eq_boundary
+        && fixed_image_header_flags.execution_is_provider && fixed_image_header_flags.method_arguments_empty && !fixed_image_header_flags.declared_has_specialization
+        && !fixed_image_header_flags.declared_may_suspend && !fixed_image_header_flags.declared_may_block && no_additional_obligations(obs) && fixed_image_header_flags.boundary_is_trait
+        && fixed_image_header_flags.boundary_is_callable && fixed_image_header_flags.boundary_is_normal_return && fixed_image_header_flags.scalar_parameters_empty
+        && fixed_image_header_flags.leaf_params_eq_declared && fixed_image_header_flags.leaf_result_eq_declared && !fixed_image_header_flags.leaf_has_specialization
+        && !fixed_image_header_flags.leaf_may_suspend && !fixed_image_header_flags.leaf_may_block
 }
 
 // 1:1 with `verify_fixed_image_member` operation-specific shape check.
@@ -213,11 +216,11 @@ public machine primitive_signature_matches(
 
 machine package_matches(
     a_has: bool8,
-    a_val: u64,
+    a_value: u64,
     b_has: bool8,
-    b_val: u64
+    b_value: u64
 ) -> bool8 {
-    a_has == b_has && (!a_has || a_val == b_val)
+    a_has == b_has && (!a_has || a_value == b_value)
 }
 
 machine row_matches_choice(

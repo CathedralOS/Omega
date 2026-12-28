@@ -72,14 +72,14 @@ fn eliminator_context(arena: &mut TermArena) -> Context {
             vec_at(arena, n)
         };
         // Under [e, n, t]: t = 0, n = 1, e = 2, m_nil = 3, Q = 4.
-        let ih_ty = {
+        let induction_hypothesis_type = {
             let q = variable(arena, 4);
             let n = variable(arena, 1);
             let t = variable(arena, 0);
             apps(arena, q, &[n, t])
         };
         // Under [e, n, t, ih]: ih = 0, t = 1, n = 2, e = 3, m_nil = 4, Q = 5.
-        let ret_ty = {
+        let return_type = {
             let q = variable(arena, 5);
             let e = variable(arena, 3);
             let n = variable(arena, 2);
@@ -88,7 +88,7 @@ fn eliminator_context(arena: &mut TermArena) -> Context {
             let c = vec_cons(arena, e, n, t);
             apps(arena, q, &[succ_n, c])
         };
-        let over_ih = pi(arena, ih_ty, ret_ty);
+        let over_ih = pi(arena, induction_hypothesis_type, return_type);
         let over_t = pi(arena, t_ty, over_ih);
         let over_n = pi(arena, n_ty, over_t);
         pi(arena, e_ty, over_n)
@@ -128,8 +128,8 @@ fn vectors_compute_and_reject_wrong_indices_and_malformed_declarations() {
     let m_cons = variable(&mut arena, 3);
     let rec = constant(&mut arena, VEC_REC, vec![Level::Constant(0)]);
     let elim = apps(&mut arena, rec, &[q, m_nil, m_cons, succ_n, cons]);
-    let expected_ty = apps(&mut arena, q, &[succ_n, cons]);
-    check_type(&mut arena, &context, elim, expected_ty, &mut budget).unwrap();
+    let expected_type = apps(&mut arena, q, &[succ_n, cons]);
+    check_type(&mut arena, &context, elim, expected_type, &mut budget).unwrap();
 
     let rec_tail = apps(&mut arena, rec, &[q, m_nil, m_cons, n, tail]);
     let expected_red = apps(&mut arena, m_cons, &[e, n, tail, rec_tail]);
@@ -139,7 +139,7 @@ fn vectors_compute_and_reject_wrong_indices_and_malformed_declarations() {
             &context,
             elim,
             expected_red,
-            expected_ty,
+            expected_type,
             &mut budget
         )
         .unwrap()
@@ -164,22 +164,22 @@ fn vectors_compute_and_reject_wrong_indices_and_malformed_declarations() {
     // The eliminator cannot run at a mismatched index either:
     // `Vec.rec Q m_nil m_cons zeroN (cons …)` needs `cons : Vec zeroN`.
     let bad_elim = apps(&mut arena, rec, &[q, m_nil, m_cons, zero, cons]);
-    let bad_ty = apps(&mut arena, q, &[zero, cons]);
-    assert_check_type_mismatch(&mut arena, &context, bad_elim, bad_ty, &mut budget);
+    let bad_type = apps(&mut arena, q, &[zero, cons]);
+    assert_check_type_mismatch(&mut arena, &context, bad_elim, bad_type, &mut budget);
 
     // The eliminator is universe-polymorphic over the motive level `w`:
     // claiming `w = 1` while `Q` lands at `Type 0` is a bad universe.
     let rec_high = constant(&mut arena, VEC_REC, vec![Level::Constant(1)]);
     let bad_univ = apps(&mut arena, rec_high, &[q, m_nil, m_cons, succ_n, cons]);
-    assert_check_type_mismatch(&mut arena, &context, bad_univ, expected_ty, &mut budget);
+    assert_check_type_mismatch(&mut arena, &context, bad_univ, expected_type, &mut budget);
 
     // A malformed inductive declaration whose constructor supplies an `Elem`
     // where a `Nat` index is required is rejected by `check_signature`.
     let mut bad_decls = nat_succ_declarations(&mut arena);
     bad_decls.push(Declaration::assumption(0, type_sort(&mut arena, 0))); // 3: Elem
-    let nat_ty = nat(&mut arena);
+    let natural_number_type = nat(&mut arena);
     let type0 = type_sort(&mut arena, 0);
-    let vec_ty = pi(&mut arena, nat_ty, type0);
+    let vec_type = pi(&mut arena, natural_number_type, type0);
     let bad_ctor = {
         let e_ty = elem(&mut arena);
         let e_var = variable(&mut arena, 0);
@@ -192,7 +192,7 @@ fn vectors_compute_and_reject_wrong_indices_and_malformed_declarations() {
         VEC,
         0,
         0,
-        vec_ty,
+        vec_type,
         &[bad_ctor],
     ));
     let err = check_signature(&mut arena, &bad_decls, &mut budget).unwrap_err();

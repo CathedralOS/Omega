@@ -270,11 +270,11 @@ pub trait ParallelIterator: Sized {
         if items.len() <= 1 || crate::current_workers() == 1 {
             return items.into_iter().find_map(find_match);
         }
-        let len = items.len();
+        let item_count = items.len();
         let slots = SlotVec::from_vec(items);
         let mut first = None;
         dispatch(
-            len,
+            item_count,
             1,
             usize::MAX,
             |mut range| {
@@ -703,9 +703,9 @@ impl<'a, T: Send> IndexedParallelIterator for ParSliceMut<'a, T> {
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, &'a mut T) + Sync,
     {
-        let len = self.slice.len();
+        let element_count = self.slice.len();
         let shared = MutSliceRef::new(self.slice);
-        execute_indexed(len, step, |range| {
+        execute_indexed(element_count, step, |range| {
             let mut state = init();
             for item_index in range {
                 // SAFETY: `item_index` is uniquely claimed.
@@ -755,8 +755,8 @@ impl IndexedParallelIterator for ParRange {
         F: Fn(&mut S, usize, usize) + Sync,
     {
         let start_val = self.range.start;
-        let len = self.len();
-        execute_indexed(len, step, |range| {
+        let element_count = self.len();
+        execute_indexed(element_count, step, |range| {
             let mut state = init();
             for item_index in range {
                 consumer(&mut state, item_index, start_val + item_index);
@@ -797,8 +797,8 @@ impl<'a, T: Sync> IndexedParallelIterator for ParChunks<'a, T> {
     {
         let slice = self.slice;
         let chunk_size = self.chunk_size;
-        let len = self.len();
-        execute_indexed(len, step, |range| {
+        let element_count = self.len();
+        execute_indexed(element_count, step, |range| {
             let mut state = init();
             for chunk_index in range {
                 let first_element_index = chunk_index * chunk_size;

@@ -65,9 +65,9 @@ public machine affinity_weight_for_block(
 machine lookup_domain(
     domain_of: @[u32],
     domain_count: u64,
-    vreg: u32
+    virtual_register: u32
 ) -> u32 {
-    let id64: u64 = vreg as u64;
+    let id64: u64 = virtual_register as u64;
     let outcome: u32 = match id64 < domain_of.length {
         false -> DOMAIN_NONE,
         true -> {
@@ -151,14 +151,14 @@ machine count_affinities_loop(
 machine maybe_add_prefix(
     offsets: @mutable [u32],
     slot: u64,
-    prev: u32
+    previous: u32
 )
     requires slot < offsets.length
 {
     let current: u32 = offsets[slot];
-    match current <= 4294967295u32 - prev {
+    match current <= 4294967295u32 - previous {
         true -> {
-            offsets[slot] = current + prev;
+            offsets[slot] = current + previous;
         },
         false -> {}
     };
@@ -174,8 +174,8 @@ machine prefix_sum_loop(
 {
     match index < domain_count {
         true -> {
-            let prev: u32 = offsets[index];
-            maybe_add_prefix(offsets, index + 1u64, prev);
+            let previous: u32 = offsets[index];
+            maybe_add_prefix(offsets, index + 1u64, previous);
             prefix_sum_loop(offsets, domain_count, index + 1u64)
         },
         false -> {}
@@ -435,30 +435,30 @@ public machine propagate_entry_arg_views_csr(
         conflict_offsets: @[u32],
         conflict_neighbors: @[u32],
         candidates_masks: @[u64],
-        entry_masks_out: @mutable [u64],
+        entry_masks_output: @mutable [u64],
         pending_scratch: @mutable [u32],
         current_domain: u64,
         bit: u64,
         edge_cursor: u64,
         edge_end: u64,
-        stack_len: u64,
+        stack_length: u64,
         marks_added: u64
     ) -> ExpandSeedOutcome
         requires domain_count <= 4294967295u64
         requires domain_count <= candidates_masks.length
-        requires domain_count <= entry_masks_out.length
+        requires domain_count <= entry_masks_output.length
         requires domain_count <= pending_scratch.length
         requires edge_cursor <= edge_end && edge_end <= affinity_entries.length
-        requires stack_len <= pending_scratch.length
+        requires stack_length <= pending_scratch.length
         ensures result.stack_len <= pending_scratch.length
         terminates by edge_end - edge_cursor
     {
         let outcome: ExpandSeedOutcome = match edge_cursor < edge_end {
-            false -> ExpandSeedOutcome { stack_len: stack_len, marks_added: marks_added },
+            false -> ExpandSeedOutcome { stack_len: stack_length, marks_added: marks_added },
             true -> {
                 let edge: DomainAffinity = affinity_entries[edge_cursor];
                 let next_dom: u64 = edge.partner_domain as u64;
-                let can_flow: bool8 = edge.forward && edge.partner_domain != DOMAIN_NONE && next_dom < domain_count && (entry_masks_out[next_dom] & bit) == 0u64
+                let can_flow: bool8 = edge.forward && edge.partner_domain != DOMAIN_NONE && next_dom < domain_count && (entry_masks_output[next_dom] & bit) == 0u64
                     && (candidates_masks[next_dom] & bit) != 0u64 && !domains_conflict_csr(
                     conflict_offsets,
                     conflict_neighbors,
@@ -473,27 +473,27 @@ public machine propagate_entry_arg_views_csr(
                             conflict_offsets,
                             conflict_neighbors,
                             candidates_masks,
-                            entry_masks_out,
+                            entry_masks_output,
                             pending_scratch,
                             current_domain,
                             bit,
                             edge_cursor + 1u64,
                             edge_end,
-                            stack_len,
+                            stack_length,
                             marks_added
                         ),
                     true -> {
-                        entry_masks_out[next_dom] = entry_masks_out[next_dom] | bit;
+                        entry_masks_output[next_dom] = entry_masks_output[next_dom] | bit;
                         let next_marks: u64 = match marks_added < 18446744073709551615u64 {
                             true -> marks_added + 1u64,
                             false -> marks_added
                         };
-                        let next_stack: u64 = match stack_len < pending_scratch.length {
+                        let next_stack: u64 = match stack_length < pending_scratch.length {
                             true -> {
-                                pending_scratch[stack_len] = edge.partner_domain;
-                                stack_len + 1u64
+                                pending_scratch[stack_length] = edge.partner_domain;
+                                stack_length + 1u64
                             },
-                            false -> stack_len
+                            false -> stack_length
                         };
                         expand_forward_edges(
                             domain_count,
@@ -501,7 +501,7 @@ public machine propagate_entry_arg_views_csr(
                             conflict_offsets,
                             conflict_neighbors,
                             candidates_masks,
-                            entry_masks_out,
+                            entry_masks_output,
                             pending_scratch,
                             current_domain,
                             bit,
@@ -524,26 +524,26 @@ public machine propagate_entry_arg_views_csr(
         conflict_offsets: @[u32],
         conflict_neighbors: @[u32],
         candidates_masks: @[u64],
-        entry_masks_out: @mutable [u64],
+        entry_masks_output: @mutable [u64],
         pending_scratch: @mutable [u32],
         bit: u64,
-        stack_len: u64,
+        stack_length: u64,
         marks_added: u64,
         remaining_pops: u64
     ) -> u64
         requires domain_count <= 4294967295u64
         requires domain_count < affinity_offsets.length
         requires domain_count <= candidates_masks.length
-        requires domain_count <= entry_masks_out.length
+        requires domain_count <= entry_masks_output.length
         requires domain_count <= pending_scratch.length
-        requires stack_len <= pending_scratch.length
+        requires stack_length <= pending_scratch.length
         terminates by remaining_pops
     {
-        let outcome: u64 = match remaining_pops == 0u64 || stack_len == 0u64 {
+        let outcome: u64 = match remaining_pops == 0u64 || stack_length == 0u64 {
             true -> marks_added,
             false -> {
-                let top_idx: u64 = stack_len - 1u64;
-                let current: u64 = pending_scratch[top_idx] as u64;
+                let top_index: u64 = stack_length - 1u64;
+                let current: u64 = pending_scratch[top_index] as u64;
                 match current < domain_count {
                     false ->
                         dfs_seed_loop(
@@ -553,10 +553,10 @@ public machine propagate_entry_arg_views_csr(
                             conflict_offsets,
                             conflict_neighbors,
                             candidates_masks,
-                            entry_masks_out,
+                            entry_masks_output,
                             pending_scratch,
                             bit,
-                            top_idx,
+                            top_index,
                             marks_added,
                             remaining_pops - 1u64
                         ),
@@ -572,27 +572,27 @@ public machine propagate_entry_arg_views_csr(
                                     conflict_offsets,
                                     conflict_neighbors,
                                     candidates_masks,
-                                    entry_masks_out,
+                                    entry_masks_output,
                                     pending_scratch,
                                     bit,
-                                    top_idx,
+                                    top_index,
                                     marks_added,
                                     remaining_pops - 1u64
                                 ),
                             true -> {
-                                let out: ExpandSeedOutcome = expand_forward_edges(
+                                let output: ExpandSeedOutcome = expand_forward_edges(
                                     domain_count,
                                     affinity_entries,
                                     conflict_offsets,
                                     conflict_neighbors,
                                     candidates_masks,
-                                    entry_masks_out,
+                                    entry_masks_output,
                                     pending_scratch,
                                     current,
                                     bit,
                                     start,
                                     end,
-                                    top_idx,
+                                    top_index,
                                     marks_added
                                 );
                                 dfs_seed_loop(
@@ -602,11 +602,11 @@ public machine propagate_entry_arg_views_csr(
                                     conflict_offsets,
                                     conflict_neighbors,
                                     candidates_masks,
-                                    entry_masks_out,
+                                    entry_masks_output,
                                     pending_scratch,
                                     bit,
-                                    out.stack_len,
-                                    out.marks_added,
+                                    output.stack_len,
+                                    output.marks_added,
                                     remaining_pops - 1u64
                                 )
                             }
@@ -626,23 +626,23 @@ public machine propagate_entry_arg_views_csr(
         conflict_neighbors: @[u32],
         candidates_masks: @[u64],
         seeds: @[EntryArgSeed],
-        entry_masks_out: @mutable [u64],
+        entry_masks_output: @mutable [u64],
         pending_scratch: @mutable [u32],
-        seed_idx: u64,
+        seed_index: u64,
         total_marks: u64
     ) -> u64
         requires domain_count <= 4294967295u64
         requires domain_count < affinity_offsets.length
         requires domain_count <= candidates_masks.length
-        requires domain_count <= entry_masks_out.length
+        requires domain_count <= entry_masks_output.length
         requires domain_count <= pending_scratch.length
-        requires seed_idx <= seeds.length
-        terminates by seeds.length - seed_idx
+        requires seed_index <= seeds.length
+        terminates by seeds.length - seed_index
     {
-        let outcome: u64 = match seed_idx < seeds.length {
+        let outcome: u64 = match seed_index < seeds.length {
             false -> total_marks,
             true -> {
-                let seed: EntryArgSeed = seeds[seed_idx];
+                let seed: EntryArgSeed = seeds[seed_index];
                 let source: u64 = seed.source_domain as u64;
                 let view64: u64 = seed.view_id as u64;
                 match source < domain_count && view64 < 64u64 {
@@ -655,14 +655,14 @@ public machine propagate_entry_arg_views_csr(
                             conflict_neighbors,
                             candidates_masks,
                             seeds,
-                            entry_masks_out,
+                            entry_masks_output,
                             pending_scratch,
-                            seed_idx + 1u64,
+                            seed_index + 1u64,
                             total_marks
                         ),
                     true -> {
                         let bit: u64 = 1u64 <<% view64;
-                        match (candidates_masks[source] & bit) == 0u64 || (entry_masks_out[source] & bit) != 0u64 {
+                        match (candidates_masks[source] & bit) == 0u64 || (entry_masks_output[source] & bit) != 0u64 {
                             true ->
                                 run_seeds_loop(
                                     domain_count,
@@ -672,13 +672,13 @@ public machine propagate_entry_arg_views_csr(
                                     conflict_neighbors,
                                     candidates_masks,
                                     seeds,
-                                    entry_masks_out,
+                                    entry_masks_output,
                                     pending_scratch,
-                                    seed_idx + 1u64,
+                                    seed_index + 1u64,
                                     total_marks
                                 ),
                             false -> {
-                                entry_masks_out[source] = entry_masks_out[source] | bit;
+                                entry_masks_output[source] = entry_masks_output[source] | bit;
                                 let after_seed: u64 = match total_marks < 18446744073709551615u64 {
                                     true -> total_marks + 1u64,
                                     false -> total_marks
@@ -694,7 +694,7 @@ public machine propagate_entry_arg_views_csr(
                                             conflict_offsets,
                                             conflict_neighbors,
                                             candidates_masks,
-                                            entry_masks_out,
+                                            entry_masks_output,
                                             pending_scratch,
                                             bit,
                                             1u64,
@@ -711,9 +711,9 @@ public machine propagate_entry_arg_views_csr(
                                     conflict_neighbors,
                                     candidates_masks,
                                     seeds,
-                                    entry_masks_out,
+                                    entry_masks_output,
                                     pending_scratch,
-                                    seed_idx + 1u64,
+                                    seed_index + 1u64,
                                     next_total
                                 )
                             }
@@ -728,17 +728,17 @@ public machine propagate_entry_arg_views_csr(
 
 machine trailing_zeros_single_bit_u64(
     mask: u64,
-    bit_idx: u64
+    bit_index: u64
 ) -> u16
-    requires bit_idx <= 64u64
-    terminates by 64u64 - bit_idx
+    requires bit_index <= 64u64
+    terminates by 64u64 - bit_index
 {
-    let outcome: u16 = match bit_idx < 64u64 {
+    let outcome: u16 = match bit_index < 64u64 {
         false -> ENTRY_VIEW_NONE,
         true ->
-            match (mask & (1u64 <<% bit_idx)) != 0u64 {
-                true -> bit_idx as u16,
-                false -> trailing_zeros_single_bit_u64(mask, bit_idx + 1u64)
+            match (mask & (1u64 <<% bit_index)) != 0u64 {
+                true -> bit_index as u16,
+                false -> trailing_zeros_single_bit_u64(mask, bit_index + 1u64)
             }
     };
     outcome

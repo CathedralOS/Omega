@@ -11,9 +11,9 @@
 // execution scope, and evidence seals.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/src/lib.rs` 1:1.
 
-use borrowed_storage.omg as bs;
+use borrowed_storage.omg;
 use private_entries.omg as pe;
-use emission_admission.omg as ea;
+use emission_admission.omg;
 
 public const EVIDENCE_NO_SEALS: u8 = 0u8;
 public const EVIDENCE_RETAINED: u8 = 1u8;
@@ -78,7 +78,7 @@ public data VerifiedOptInputState [copy] {
     plan_psi_digest: u64;
     plan_entry_id: u64;
     artifact_digest: u64;
-    borrowed_storage: |bs|::AdmittedBorrowedStorageSummary;
+    borrowed_storage: |borrowed_storage|::AdmittedBorrowedStorageSummary;
     has_target_context: bool8;
     target_context_psi_digest: u64;
     target_context_target_id: u64;
@@ -166,24 +166,24 @@ machine cleanup_action_in_slice_loop(
 }
 
 machine all_cleanups_present_loop(
-    lhs: @[CleanupActionSpec],
+    left_operand: @[CleanupActionSpec],
     l_start: u64,
     l_len: u64,
-    rhs: @[CleanupActionSpec],
+    right_operand: @[CleanupActionSpec],
     r_start: u64,
     r_len: u64,
     index: u64
 ) -> bool8
-    requires l_start <= lhs.length && l_len <= lhs.length - l_start && index <= l_len
-    requires r_start <= rhs.length && r_len <= rhs.length - r_start
+    requires l_start <= left_operand.length && l_len <= left_operand.length - l_start && index <= l_len
+    requires r_start <= right_operand.length && r_len <= right_operand.length - r_start
     terminates by l_len - index
 {
     let outcome: bool8 = match index < l_len {
         true -> {
-            let found: bool8 = cleanup_action_in_slice_loop(lhs[l_start + index], rhs, r_start, r_len, 0u64);
+            let found: bool8 = cleanup_action_in_slice_loop(left_operand[l_start + index], right_operand, r_start, r_len, 0u64);
             match !found {
                 true -> false,
-                false -> all_cleanups_present_loop(lhs, l_start, l_len, rhs, r_start, r_len, index + 1u64)
+                false -> all_cleanups_present_loop(left_operand, l_start, l_len, right_operand, r_start, r_len, index + 1u64)
             }
         },
         false -> true
@@ -214,22 +214,22 @@ machine fn_dup_machine_before_loop(
 machine find_source_cleanup_machine_lower_bound(
     machines: @[SourceCleanupMachineSpec],
     machine_id: u64,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> u64
-    requires lo <= hi && hi <= machines.length
+    requires lower_bound <= upper_bound && upper_bound <= machines.length
     ensures result <= machines.length
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match machines[mid].machine_id < machine_id {
-                true -> find_source_cleanup_machine_lower_bound(machines, machine_id, mid + 1u64, hi),
-                false -> find_source_cleanup_machine_lower_bound(machines, machine_id, lo, mid)
+            let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            match machines[midpoint].machine_id < machine_id {
+                true -> find_source_cleanup_machine_lower_bound(machines, machine_id, midpoint + 1u64, upper_bound),
+                false -> find_source_cleanup_machine_lower_bound(machines, machine_id, lower_bound, midpoint)
             }
         },
-        false -> lo
+        false -> lower_bound
     };
     outcome
 }
@@ -275,22 +275,22 @@ machine find_source_cleanup_machine(
 }
 
 machine validate_cleanup_source_loop(
-    plan_fns: @[PlanCleanupFunctionSpec],
+    plan_functions: @[PlanCleanupFunctionSpec],
     source_machines: @[SourceCleanupMachineSpec],
     source_cleanups: @[CleanupActionSpec],
     lowered_cleanups: @[CleanupActionSpec],
     fi: u64
 ) -> u8
-    requires fi <= plan_fns.length
-    terminates by plan_fns.length - fi
+    requires fi <= plan_functions.length
+    terminates by plan_functions.length - fi
 {
-    let outcome: u8 = match fi < plan_fns.length {
+    let outcome: u8 = match fi < plan_functions.length {
         true -> {
-            let dup_m: bool8 = fn_dup_machine_before_loop(plan_fns, fi, 0u64);
+            let dup_m: bool8 = fn_dup_machine_before_loop(plan_functions, fi, 0u64);
             match dup_m {
                 true -> VOI_ERR_DUP_MACHINE,
                 false -> {
-                    let function: PlanCleanupFunctionSpec = plan_fns[fi];
+                    let function: PlanCleanupFunctionSpec = plan_functions[fi];
                     let sidx: u64 = find_source_cleanup_machine(source_machines, function.machine_id);
                     match sidx >= source_machines.length {
                         true -> VOI_ERR_ABSENT_MACHINE,
@@ -306,8 +306,8 @@ machine validate_cleanup_source_loop(
                                     match sl > source_cleanups.length - ss || ll > lowered_cleanups.length - ls {
                                         true -> VOI_ERR_CAPACITY,
                                         false -> {
-                                            let src_ok: bool8 = check_no_dup_cleanups_loop(source_cleanups, ss, sl, 0u64);
-                                            match !src_ok {
+                                            let source_ok: bool8 = check_no_dup_cleanups_loop(source_cleanups, ss, sl, 0u64);
+                                            match !source_ok {
                                                 true -> VOI_ERR_DUP_SOURCE_CLEANUP,
                                                 false -> {
                                                     let low_ok: bool8 = check_no_dup_cleanups_loop(lowered_cleanups, ls, ll, 0u64);
@@ -330,7 +330,7 @@ machine validate_cleanup_source_loop(
                                                                         true -> VOI_ERR_CLEANUP_DIFFERS,
                                                                         false ->
                                                                             validate_cleanup_source_loop(
-                                                                                plan_fns,
+                                                                                plan_functions,
                                                                                 source_machines,
                                                                                 source_cleanups,
                                                                                 lowered_cleanups,
@@ -417,8 +417,8 @@ machine voi_err(
         plan_psi_digest: 0u64,
         plan_entry_id: 0u64,
         artifact_digest: 0u64,
-        borrowed_storage: |bs|::AdmittedBorrowedStorageSummary {
-            status: |bs|::BS_OK,
+        borrowed_storage: |borrowed_storage|::AdmittedBorrowedStorageSummary {
+            status: |borrowed_storage|::BS_OK,
             root_count: 0u64,
             sealed_layout_count: 0u64,
             sealed_digest: 0u64
@@ -462,10 +462,10 @@ public machine lowered_verified_input(
     source_machines: @[SourceCleanupMachineSpec],
     source_cleanups: @[CleanupActionSpec],
     lowered_cleanups: @[CleanupActionSpec],
-    types: @[|bs|::StructuralTypeEntry],
-    boundaries: @[|bs|::PlanBoundaryEntry],
-    boundary_params: @[|bs|::BoundaryStructuralParam],
-    storage_fns: @[|bs|::PlanFunctionStorageEntry],
+    types: @[|borrowed_storage|::StructuralTypeEntry],
+    boundaries: @[|borrowed_storage|::PlanBoundaryEntry],
+    boundary_params: @[|borrowed_storage|::BoundaryStructuralParam],
+    storage_fns: @[|borrowed_storage|::PlanFunctionStorageEntry],
     owned_param_types: @[u64],
     mat_result_types: @[u64],
     selection: NativeLoweringSelectionSpec,
@@ -479,7 +479,7 @@ public machine lowered_verified_input(
             match cl_st != VOI_OK {
                 true -> voi_err(cl_st),
                 false -> {
-                    let bsum: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan_slice(
+                    let bsum: |borrowed_storage|::AdmittedBorrowedStorageSummary = |borrowed_storage|::admit_borrowed_storage_from_plan_slice(
                         types,
                         boundaries,
                         boundary_params,
@@ -489,7 +489,7 @@ public machine lowered_verified_input(
                         result_types_buf,
                         roots_buf
                     );
-                    match bsum.status != |bs|::BS_OK {
+                    match bsum.status != |borrowed_storage|::BS_OK {
                         true -> voi_err(VOI_ERR_BORROWED_STORAGE),
                         false -> {
                             match !selection.has_selection {
@@ -590,14 +590,14 @@ public machine validate_behavior_exclusions_scope(
     providers_digest: u64,
     profile_target_id: u64
 ) -> u8 {
-    let outcome: u8 = match !has_semantic_exclusions || !state.has_scope {
-        true -> VOI_OK,
-        false ->
-            match state.scope_provider_closure_digest == providers_digest && state.scope_target_id == profile_target_id {
-                true -> VOI_OK,
-                false -> VOI_ERR_EXCLUSION_SCOPE_MISMATCH
-            }
-    };
+    let outcome: u8 = match !has_semantic_exclusions || !
+    state.has_scope {
+        true -> VOI_OK, false -> match
+        state.scope_provider_closure_digest == providers_digest && state.scope_target_id == profile_target_id {
+            true -> VOI_OK, false -> VOI_ERR_EXCLUSION_SCOPE_MISMATCH
+        }
+    }
+    ;
     outcome
 }
 
@@ -605,18 +605,18 @@ public machine require_target(
     state: VerifiedOptInputState,
     target_id: u64
 ) -> u8 {
-    let outcome: u8 = match state.has_target_context {
-        true ->
-            match state.target_context_psi_digest == state.plan_psi_digest && state.target_context_target_id == target_id {
-                true -> VOI_OK,
-                false -> VOI_ERR_TARGET_DRIFT
-            },
-        false ->
-            match state.has_scope {
-                true -> VOI_ERR_NO_TARGET_CUSTODY,
-                false -> VOI_OK
-            }
-    };
+    let outcome: u8 = match
+    state.has_target_context {
+        true -> match
+        state.target_context_psi_digest == state.plan_psi_digest && state.target_context_target_id == target_id {
+            true -> VOI_OK, false -> VOI_ERR_TARGET_DRIFT
+        }
+        , false -> match
+        state.has_scope {
+            true -> VOI_ERR_NO_TARGET_CUSTODY, false -> VOI_OK
+        }
+    }
+    ;
     outcome
 }
 
@@ -640,9 +640,9 @@ public machine native_execution_scope_for(
     entry_id: u64,
     provider_closure_digest: u64
 ) -> u8 {
-    let outcome: u8 = match !state.has_scope {
-        true -> VOI_OK,
-        false -> {
+    let outcome: u8 = match !
+    state.has_scope {
+        true -> VOI_OK, false -> {
             match !state.has_target_context {
                 true -> VOI_ERR_NO_TARGET_CUSTODY,
                 false -> {
@@ -656,7 +656,8 @@ public machine native_execution_scope_for(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -681,9 +682,9 @@ public machine check_emission_ownership(
     target_entry_ok: bool8,
     callbacks_digest: u64,
     interrupts_digest: u64,
-    carried: |ea|::EmissionAdmissionFacts
+    carried: |emission_admission|::EmissionAdmissionFacts
 ) -> bool8 {
-    let owner: |ea|::EmissionOwnerInput = |ea|::EmissionOwnerInput {
+    let owner: |emission_admission|::EmissionOwnerInput = |emission_admission|::EmissionOwnerInput {
         terminal_digest: state.plan_psi_digest,
         entry_machine_id: state.plan_entry_id,
         original_entry_id: original_entry_id,
@@ -702,7 +703,7 @@ public machine check_emission_ownership(
         native_callbacks_digest: callbacks_digest,
         installed_interrupts_digest: interrupts_digest
     };
-    |ea|::owns_emission_admission(owner, carried)
+    |emission_admission|::owns_emission_admission(owner, carried)
 }
 
 public machine private_entry_roots_wrapper(

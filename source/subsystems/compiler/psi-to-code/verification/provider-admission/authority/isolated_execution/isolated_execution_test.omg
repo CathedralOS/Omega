@@ -1,4 +1,4 @@
-use isolated_execution.omg as ie;
+use isolated_execution.omg;
 
 public trait IsolatedExecutionTests {
     machine run()
@@ -16,12 +16,12 @@ public machine run_isolated_execution_test<const Test: IsolatedExecutionTestFn>(
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> pass(),
         _ -> fail()
     }
@@ -44,57 +44,57 @@ public machine test_captured_process_grant_and_linux_syscalls()
     crashes? Trap
     reaches none
 {
-    let base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 0, 0);
-    require_true(base.classes_mask == |ie|::CLASS_CAPTURED_BASE);
+    let base: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(|isolated_execution|::TARGET_LINUX_X64, 0, 0);
+    require_true(base.classes_mask == |isolated_execution|::CLASS_CAPTURED_BASE);
 
-    let with_in: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 1, 0);
-    require_true(with_in.classes_mask == |ie|::CLASS_CAPTURED_INPUT);
+    let with_in: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(|isolated_execution|::TARGET_LINUX_X64, 1, 0);
+    require_true(with_in.classes_mask == |isolated_execution|::CLASS_CAPTURED_INPUT);
 
-    let with_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 0, 1);
-    require_true(with_fs.classes_mask == |ie|::CLASS_CAPTURED_PRIVATE_FS);
+    let with_fs: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(|isolated_execution|::TARGET_LINUX_X64, 0, 1);
+    require_true(with_fs.classes_mask == |isolated_execution|::CLASS_CAPTURED_PRIVATE_FS);
 
-    mutable empty_imports: [|ie|::ScopedImportEntry; 16];
-    mutable leaves: [|ie|::ClosureLeaf; 16];
+    mutable empty_imports: [|isolated_execution|::ScopedImportEntry; 16];
+    mutable leaves: [|isolated_execution|::ClosureLeaf; 16];
 
     // Write syscall admitted under base grant; read syscall requires finite_input or private_fs.
-    leaves[0] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_SYSCALL,
-        target: |ie|::TARGET_LINUX_X64,
+    leaves[0] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_SYSCALL,
+        target: |isolated_execution|::TARGET_LINUX_X64,
         contract_nonzero: 1,
-        syscall_number: |ie|::SYS_X64_WRITE,
+        syscall_number: |isolated_execution|::SYS_X64_WRITE,
         locator_digest: 0,
         has_exercised: 0,
         exercised_mask: 0
     };
-    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves[..], 1, @empty_imports[..], 0) == |ie|::IE_OK);
+    require_true(|isolated_execution|::check_isolated_execution_grant(base, 0, @leaves[..], 1, @empty_imports[..], 0) == |isolated_execution|::IE_OK);
 
-    leaves[1] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_SYSCALL,
-        target: |ie|::TARGET_LINUX_X64,
+    leaves[1] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_SYSCALL,
+        target: |isolated_execution|::TARGET_LINUX_X64,
         contract_nonzero: 1,
-        syscall_number: |ie|::SYS_X64_READ,
+        syscall_number: |isolated_execution|::SYS_X64_READ,
         locator_digest: 0,
         has_exercised: 0,
         exercised_mask: 0
     };
-    require_true(|ie|::check_isolated_execution_grant(base, 0, @leaves[..], 2, @empty_imports[..], 0) == |ie|::ERR_MISSING_GRANT);
-    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves[..], 2, @empty_imports[..], 0) == |ie|::IE_OK);
+    require_true(|isolated_execution|::check_isolated_execution_grant(base, 0, @leaves[..], 2, @empty_imports[..], 0) == |isolated_execution|::ERR_MISSING_GRANT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(with_in, 0, @leaves[..], 2, @empty_imports[..], 0) == |isolated_execution|::IE_OK);
 
     // openat requires private_filesystem.
-    leaves[2] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_SYSCALL,
-        target: |ie|::TARGET_LINUX_X64,
+    leaves[2] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_SYSCALL,
+        target: |isolated_execution|::TARGET_LINUX_X64,
         contract_nonzero: 1,
-        syscall_number: |ie|::SYS_X64_OPENAT,
+        syscall_number: |isolated_execution|::SYS_X64_OPENAT,
         locator_digest: 0,
         has_exercised: 0,
         exercised_mask: 0
     };
-    require_true(|ie|::check_isolated_execution_grant(with_in, 0, @leaves[..], 3, @empty_imports[..], 0) == |ie|::ERR_UNCLASSIFIED_PHYSICAL);
-    require_true(|ie|::check_isolated_execution_grant(with_fs, 0, @leaves[..], 3, @empty_imports[..], 0) == |ie|::IE_OK);
+    require_true(|isolated_execution|::check_isolated_execution_grant(with_in, 0, @leaves[..], 3, @empty_imports[..], 0) == |isolated_execution|::ERR_UNCLASSIFIED_PHYSICAL);
+    require_true(|isolated_execution|::check_isolated_execution_grant(with_fs, 0, @leaves[..], 3, @empty_imports[..], 0) == |isolated_execution|::IE_OK);
 
     // Installed interrupt scopes are always rejected.
-    require_true(|ie|::check_isolated_execution_grant(with_fs, 1, @leaves[..], 1, @empty_imports[..], 0) == |ie|::ERR_INTERRUPT_INSTALLATION_UNGRANTED);
+    require_true(|isolated_execution|::check_isolated_execution_grant(with_fs, 1, @leaves[..], 1, @empty_imports[..], 0) == |isolated_execution|::ERR_INTERRUPT_INSTALLATION_UNGRANTED);
 }
 
 public machine test_scoped_foreign_imports_and_refusals()
@@ -103,120 +103,120 @@ public machine test_scoped_foreign_imports_and_refusals()
     reaches none
 {
     // Sorted by (locator_digest, target): (100, WASM32_WASI), (200, WASM32_WASI), (300, WINDOWS_X64).
-    mutable table: [|ie|::ScopedImportEntry; 16];
-    table[0] = |ie|::ScopedImportEntry {
-        target: |ie|::TARGET_WASM32_WASI,
+    mutable table: [|isolated_execution|::ScopedImportEntry; 16];
+    table[0] = |isolated_execution|::ScopedImportEntry {
+        target: |isolated_execution|::TARGET_WASM32_WASI,
         locator_digest: 100,
         requires_private_fs: 0,
-        disposition_mask: |ie|::CLASS_PROCESS_OUTPUT
+        disposition_mask: |isolated_execution|::CLASS_PROCESS_OUTPUT
     };
-    table[1] = |ie|::ScopedImportEntry {
-        target: |ie|::TARGET_WASM32_WASI,
+    table[1] = |isolated_execution|::ScopedImportEntry {
+        target: |isolated_execution|::TARGET_WASM32_WASI,
         locator_digest: 200,
         requires_private_fs: 1,
-        disposition_mask: |ie|::CLASS_FS_CONTENT_READ
+        disposition_mask: |isolated_execution|::CLASS_FS_CONTENT_READ
     };
-    table[2] = |ie|::ScopedImportEntry {
-        target: |ie|::TARGET_WINDOWS_X64,
+    table[2] = |isolated_execution|::ScopedImportEntry {
+        target: |isolated_execution|::TARGET_WINDOWS_X64,
         locator_digest: 300,
         requires_private_fs: 1,
-        disposition_mask: |ie|::CLASS_FS_METADATA_QUERY
+        disposition_mask: |isolated_execution|::CLASS_FS_METADATA_QUERY
     };
 
-    let wasm_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0, 0);
-    let wasm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0, 1);
+    let wasm_base: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(|isolated_execution|::TARGET_WASM32_WASI, 0, 0);
+    let wasm_fs: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(|isolated_execution|::TARGET_WASM32_WASI, 0, 1);
 
-    mutable leaves: [|ie|::ClosureLeaf; 16];
+    mutable leaves: [|isolated_execution|::ClosureLeaf; 16];
     // fd_write (locator 100) allowed on wasm_base.
-    leaves[0] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
-        target: |ie|::TARGET_WASM32_WASI,
+    leaves[0] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_NORMALIZED_FOREIGN,
+        target: |isolated_execution|::TARGET_WASM32_WASI,
         contract_nonzero: 1,
         syscall_number: 0,
         locator_digest: 100,
         has_exercised: 1,
-        exercised_mask: |ie|::CLASS_PROCESS_OUTPUT
+        exercised_mask: |isolated_execution|::CLASS_PROCESS_OUTPUT
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 1, @table[..], 3) == |ie|::IE_OK);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 1, @table[..], 3) == |isolated_execution|::IE_OK);
 
     // fd_pread (locator 200) requires private_fs; rejected on wasm_base, admitted on wasm_fs.
-    leaves[1] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
-        target: |ie|::TARGET_WASM32_WASI,
+    leaves[1] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_NORMALIZED_FOREIGN,
+        target: |isolated_execution|::TARGET_WASM32_WASI,
         contract_nonzero: 1,
         syscall_number: 0,
         locator_digest: 200,
         has_exercised: 1,
-        exercised_mask: |ie|::CLASS_FS_CONTENT_READ
+        exercised_mask: |isolated_execution|::CLASS_FS_CONTENT_READ
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 2, @table[..], 3) == |ie|::ERR_MISSING_GRANT);
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 2, @table[..], 3) == |ie|::IE_OK);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 2, @table[..], 3) == |isolated_execution|::ERR_MISSING_GRANT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 2, @table[..], 3) == |isolated_execution|::IE_OK);
 
     // Unscoped foreign import with exercised=NONE still rejected due to missing scoped host adapter.
-    leaves[0] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
-        target: |ie|::TARGET_WASM32_WASI,
+    leaves[0] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_NORMALIZED_FOREIGN,
+        target: |isolated_execution|::TARGET_WASM32_WASI,
         contract_nonzero: 1,
         syscall_number: 0,
         locator_digest: 999,
         has_exercised: 1,
-        exercised_mask: |ie|::CLASS_NONE
+        exercised_mask: |isolated_execution|::CLASS_NONE
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_NO_SCOPED_ADAPTER);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |isolated_execution|::ERR_NO_SCOPED_ADAPTER);
 
     // Compiler intrinsic with MachineControl rejected due to missing grant.
-    leaves[0] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_COMPILER_INTRINSIC,
-        target: |ie|::TARGET_WASM32_WASI,
+    leaves[0] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_COMPILER_INTRINSIC,
+        target: |isolated_execution|::TARGET_WASM32_WASI,
         contract_nonzero: 0,
         syscall_number: 0,
         locator_digest: 0,
         has_exercised: 1,
-        exercised_mask: |ie|::CLASS_MACHINE_CONTROL
+        exercised_mask: |isolated_execution|::CLASS_MACHINE_CONTROL
     };
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_MISSING_GRANT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |isolated_execution|::ERR_MISSING_GRANT);
 
     // Non-0/1 has_exercised must not bypass unclassified-physical or missing-grant checks.
     leaves[0].has_exercised = 2;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |isolated_execution|::ERR_INVALID_INPUT);
 
     // Unknown mechanism kind and non-0/1 contract_nonzero must fail closed.
     leaves[0].has_exercised = 1;
-    leaves[0].exercised_mask = |ie|::CLASS_PROCESS_OUTPUT;
+    leaves[0].exercised_mask = |isolated_execution|::CLASS_PROCESS_OUTPUT;
     leaves[0].mech_kind = 99;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |isolated_execution|::ERR_INVALID_INPUT);
 
-    leaves[0].mech_kind = |ie|::MECH_COMPILER_INTRINSIC;
+    leaves[0].mech_kind = |isolated_execution|::MECH_COMPILER_INTRINSIC;
     leaves[0].contract_nonzero = 2;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 3) == |isolated_execution|::ERR_INVALID_INPUT);
 
     // Non-0/1 grant flags must fail closed (both via captured_process_grant and direct struct).
-    let bad_grant: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0, 2);
-    require_true(bad_grant.classes_mask == |ie|::CLASS_NONE);
+    let bad_grant: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(|isolated_execution|::TARGET_WASM32_WASI, 0, 2);
+    require_true(bad_grant.classes_mask == |isolated_execution|::CLASS_NONE);
     leaves[0].contract_nonzero = 0;
-    require_true(|ie|::check_isolated_execution_grant(bad_grant, 0, @leaves[..], 1, @table[..], 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(bad_grant, 0, @leaves[..], 1, @table[..], 3) == |isolated_execution|::ERR_INVALID_INPUT);
 
     // Over-capacity leaf_count or import_count must fail closed instead of silently truncating.
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 17, @table[..], 3) == |ie|::ERR_CAPACITY);
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 17) == |ie|::ERR_CAPACITY);
-    require_true(|ie|::lookup_scoped_foreign(@table[..], 17, |ie|::TARGET_WASM32_WASI, 100, 1).found == 0);
-    require_true(|ie|::lookup_scoped_foreign(@table[..], 3, |ie|::TARGET_WASM32_WASI, 100, 2).found == 0);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 17, @table[..], 3) == |isolated_execution|::ERR_CAPACITY);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @table[..], 17) == |isolated_execution|::ERR_CAPACITY);
+    require_true(|isolated_execution|::lookup_scoped_foreign(@table[..], 17, |isolated_execution|::TARGET_WASM32_WASI, 100, 1).found == 0);
+    require_true(|isolated_execution|::lookup_scoped_foreign(@table[..], 3, |isolated_execution|::TARGET_WASM32_WASI, 100, 2).found == 0);
 
     // Non-0/1 requires_private_fs and unsorted/duplicate import tables must fail closed.
-    mutable bad_table: [|ie|::ScopedImportEntry; 16] = table;
+    mutable bad_table: [|isolated_execution|::ScopedImportEntry; 16] = table;
     bad_table[1].requires_private_fs = 2;
-    require_true(|ie|::lookup_scoped_foreign(@bad_table[..], 3, |ie|::TARGET_WASM32_WASI, 200, 0).found == 0);
-    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 1, @bad_table[..], 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::lookup_scoped_foreign(@bad_table[..], 3, |isolated_execution|::TARGET_WASM32_WASI, 200, 0).found == 0);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_base, 0, @leaves[..], 1, @bad_table[..], 3) == |isolated_execution|::ERR_INVALID_INPUT);
 
-    mutable unsorted_table: [|ie|::ScopedImportEntry; 16] = table;
+    mutable unsorted_table: [|isolated_execution|::ScopedImportEntry; 16] = table;
     unsorted_table[0] = table[1];
     unsorted_table[1] = table[0];
-    require_true(|ie|::lookup_scoped_foreign(@unsorted_table[..], 3, |ie|::TARGET_WASM32_WASI, 100, 1).found == 0);
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @unsorted_table[..], 3) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::lookup_scoped_foreign(@unsorted_table[..], 3, |isolated_execution|::TARGET_WASM32_WASI, 100, 1).found == 0);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @unsorted_table[..], 3) == |isolated_execution|::ERR_INVALID_INPUT);
 }
 
 machine fill_unbounded_imports(
-    table: @mutable [|ie|::ScopedImportEntry],
+    table: @mutable [|isolated_execution|::ScopedImportEntry],
     index: u64
 )
     requires index <= 32 && table.length >= 32
@@ -229,11 +229,11 @@ machine fill_unbounded_imports(
                 _ -> 0u64
             };
             let mask: u64 = match index == 31u64 {
-                true -> |ie|::CLASS_FS_CONTENT_READ,
-                _ -> |ie|::CLASS_PROCESS_OUTPUT
+                true -> |isolated_execution|::CLASS_FS_CONTENT_READ,
+                _ -> |isolated_execution|::CLASS_PROCESS_OUTPUT
             };
-            table[index] = |ie|::ScopedImportEntry {
-                target: |ie|::TARGET_WASM32_WASI,
+            table[index] = |isolated_execution|::ScopedImportEntry {
+                target: |isolated_execution|::TARGET_WASM32_WASI,
                 locator_digest: 1000u64 + index * 10u64,
                 requires_private_fs: needs_fs,
                 disposition_mask: mask
@@ -245,7 +245,7 @@ machine fill_unbounded_imports(
 }
 
 machine fill_unbounded_leaves(
-    leaves: @mutable [|ie|::ClosureLeaf],
+    leaves: @mutable [|isolated_execution|::ClosureLeaf],
     index: u64
 )
     requires index <= 32 && leaves.length >= 32
@@ -254,12 +254,12 @@ machine fill_unbounded_leaves(
     match index < 32 {
         true -> {
             let mask: u64 = match index == 31u64 {
-                true -> |ie|::CLASS_FS_CONTENT_READ,
-                _ -> |ie|::CLASS_PROCESS_OUTPUT
+                true -> |isolated_execution|::CLASS_FS_CONTENT_READ,
+                _ -> |isolated_execution|::CLASS_PROCESS_OUTPUT
             };
-            leaves[index] = |ie|::ClosureLeaf {
-                mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
-                target: |ie|::TARGET_WASM32_WASI,
+            leaves[index] = |isolated_execution|::ClosureLeaf {
+                mech_kind: |isolated_execution|::MECH_NORMALIZED_FOREIGN,
+                target: |isolated_execution|::TARGET_WASM32_WASI,
                 contract_nonzero: 1u64,
                 syscall_number: 0u64,
                 locator_digest: 1000u64 + index * 10u64,
@@ -277,37 +277,51 @@ public machine test_unbounded_isolated_execution_slices()
     crashes? Trap
     reaches none
 {
-    mutable table: [|ie|::ScopedImportEntry; 32];
-    mutable leaves: [|ie|::ClosureLeaf; 32];
+    mutable table: [|isolated_execution|::ScopedImportEntry; 32];
+    mutable leaves: [|isolated_execution|::ClosureLeaf; 32];
     fill_unbounded_imports(@mutable table[..], 0u64);
     fill_unbounded_leaves(@mutable leaves[..], 0u64);
 
-    let wasm_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0u64, 0u64);
-    let wasm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0u64, 1u64);
+    let wasm_base: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_WASM32_WASI,
+        0u64,
+        0u64
+    );
+    let wasm_fs: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_WASM32_WASI,
+        0u64,
+        1u64
+    );
 
     // 1. Lookup and batch grant checking scale to 32 imports (> 16) and 32 leaves (> 16).
-    let found_hi: |ie|::ScopedAuthority = |ie|::lookup_scoped_foreign(@table[..], 32u64, |ie|::TARGET_WASM32_WASI, 1310u64, 1u64);
-    require_true(found_hi.found == 1u64 && found_hi.classes_mask == |ie|::CLASS_FS_CONTENT_READ);
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::IE_OK);
+    let found_hi: |isolated_execution|::ScopedAuthority = |isolated_execution|::lookup_scoped_foreign(
+        @table[..],
+        32u64,
+        |isolated_execution|::TARGET_WASM32_WASI,
+        1310u64,
+        1u64
+    );
+    require_true(found_hi.found == 1u64 && found_hi.classes_mask == |isolated_execution|::CLASS_FS_CONTENT_READ);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |isolated_execution|::IE_OK);
 
     // 2. Fail-closed negative twins beyond legacy 16-entry boundary:
     // Leaf 31 requires private_filesystem -> rejected on wasm_base.
-    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::ERR_MISSING_GRANT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_base, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |isolated_execution|::ERR_MISSING_GRANT);
 
     // Leaf 31 referencing unknown locator with exercised=NONE -> ERR_NO_SCOPED_ADAPTER.
     leaves[31].locator_digest = 99999u64;
-    leaves[31].exercised_mask = |ie|::CLASS_NONE;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::ERR_NO_SCOPED_ADAPTER);
+    leaves[31].exercised_mask = |isolated_execution|::CLASS_NONE;
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |isolated_execution|::ERR_NO_SCOPED_ADAPTER);
     leaves[31].locator_digest = 1310u64;
-    leaves[31].exercised_mask = |ie|::CLASS_FS_CONTENT_READ;
+    leaves[31].exercised_mask = |isolated_execution|::CLASS_FS_CONTENT_READ;
 
     // Unsorted entry at index 31 (> 16) -> ERR_INVALID_INPUT.
     table[31].locator_digest = 1300u64;
-    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |isolated_execution|::ERR_INVALID_INPUT);
 }
 
 machine fill_reverse_imports_48(
-    source: @mutable [|ie|::ScopedImportEntry],
+    source: @mutable [|isolated_execution|::ScopedImportEntry],
     index: u64
 )
     requires index <= 48 && source.length >= 48
@@ -318,19 +332,19 @@ machine fill_reverse_imports_48(
             // Mix targets (WASM32_WASI, WINDOWS_X64, WINDOWS_ARM64) in reverse locator order.
             let remaining: u64 = index % 3u64;
             let tgt: u64 = match remaining == 0u64 {
-                true -> |ie|::TARGET_WASM32_WASI,
+                true -> |isolated_execution|::TARGET_WASM32_WASI,
                 _ ->
                     match remaining == 1u64 {
-                        true -> |ie|::TARGET_WINDOWS_X64,
-                        _ -> |ie|::TARGET_WINDOWS_ARM64
+                        true -> |isolated_execution|::TARGET_WINDOWS_X64,
+                        _ -> |isolated_execution|::TARGET_WINDOWS_ARM64
                     }
             };
             let loc: u64 = 5000u64 - (index / 3u64) * 10u64;
-            source[index] = |ie|::ScopedImportEntry {
+            source[index] = |isolated_execution|::ScopedImportEntry {
                 target: tgt,
                 locator_digest: loc,
                 requires_private_fs: 1u64,
-                disposition_mask: |ie|::CLASS_FS_METADATA_QUERY
+                disposition_mask: |isolated_execution|::CLASS_FS_METADATA_QUERY
             };
             fill_reverse_imports_48(source, index + 1u64)
         },
@@ -344,170 +358,248 @@ public machine test_full_linux_private_syscalls_and_unsorted_import_prep()
     reaches none
 {
     // 1. Verify all Linux private filesystem syscall classes on x86_64 and arm64.
-    let q_dup_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_DUP);
-    require_true(q_dup_x64.found == 1u64 && q_dup_x64.classes_mask == |ie|::CLASS_NONE);
-    let q_lseek_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_LSEEK);
-    require_true(q_lseek_arm.found == 1u64 && q_lseek_arm.classes_mask == |ie|::CLASS_NONE);
-    let q_fsync_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_FSYNC);
-    require_true(q_fsync_x64.found == 1u64 && q_fsync_x64.classes_mask == |ie|::CLASS_NONE);
-    let q_flock_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_FLOCK);
-    require_true(q_flock_arm.found == 1u64 && q_flock_arm.classes_mask == |ie|::CLASS_NONE);
+    let q_dup_x64: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_X64,
+        |isolated_execution|::SYS_X64_DUP
+    );
+    require_true(q_dup_x64.found == 1u64 && q_dup_x64.classes_mask == |isolated_execution|::CLASS_NONE);
+    let q_lseek_arm: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        |isolated_execution|::SYS_ARM64_LSEEK
+    );
+    require_true(q_lseek_arm.found == 1u64 && q_lseek_arm.classes_mask == |isolated_execution|::CLASS_NONE);
+    let q_fsync_x64: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_X64,
+        |isolated_execution|::SYS_X64_FSYNC
+    );
+    require_true(q_fsync_x64.found == 1u64 && q_fsync_x64.classes_mask == |isolated_execution|::CLASS_NONE);
+    let q_flock_arm: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        |isolated_execution|::SYS_ARM64_FLOCK
+    );
+    require_true(q_flock_arm.found == 1u64 && q_flock_arm.classes_mask == |isolated_execution|::CLASS_NONE);
 
-    let q_newfstatat_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_NEWFSTATAT);
-    require_true(q_newfstatat_x64.found == 1u64 && q_newfstatat_x64.classes_mask == |ie|::CLASS_FS_METADATA_QUERY);
-    let q_readlinkat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_READLINKAT);
-    require_true(q_readlinkat_arm.found == 1u64 && q_readlinkat_arm.classes_mask == |ie|::CLASS_FS_METADATA_QUERY);
+    let q_newfstatat_x64: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_X64,
+        |isolated_execution|::SYS_X64_NEWFSTATAT
+    );
+    require_true(q_newfstatat_x64.found == 1u64 && q_newfstatat_x64.classes_mask == |isolated_execution|::CLASS_FS_METADATA_QUERY);
+    let q_readlinkat_arm: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        |isolated_execution|::SYS_ARM64_READLINKAT
+    );
+    require_true(q_readlinkat_arm.found == 1u64 && q_readlinkat_arm.classes_mask == |isolated_execution|::CLASS_FS_METADATA_QUERY);
 
-    let q_unlinkat_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_UNLINKAT);
-    require_true(q_unlinkat_x64.found == 1u64 && q_unlinkat_x64.classes_mask == |ie|::CLASS_FS_NAMESPACE_MUT);
-    let q_renameat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_RENAMEAT);
-    require_true(q_renameat_arm.found == 1u64 && q_renameat_arm.classes_mask == |ie|::CLASS_FS_NAMESPACE_MUT);
-    let q_symlinkat_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_SYMLINKAT);
-    require_true(q_symlinkat_x64.found == 1u64 && q_symlinkat_x64.classes_mask == |ie|::CLASS_FS_NAMESPACE_MUT);
+    let q_unlinkat_x64: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_X64,
+        |isolated_execution|::SYS_X64_UNLINKAT
+    );
+    require_true(q_unlinkat_x64.found == 1u64 && q_unlinkat_x64.classes_mask == |isolated_execution|::CLASS_FS_NAMESPACE_MUT);
+    let q_renameat_arm: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        |isolated_execution|::SYS_ARM64_RENAMEAT
+    );
+    require_true(q_renameat_arm.found == 1u64 && q_renameat_arm.classes_mask == |isolated_execution|::CLASS_FS_NAMESPACE_MUT);
+    let q_symlinkat_x64: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_X64,
+        |isolated_execution|::SYS_X64_SYMLINKAT
+    );
+    require_true(q_symlinkat_x64.found == 1u64 && q_symlinkat_x64.classes_mask == |isolated_execution|::CLASS_FS_NAMESPACE_MUT);
 
-    let q_fchmodat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_FCHMODAT);
-    require_true(q_fchmodat_arm.found == 1u64 && q_fchmodat_arm.classes_mask == |ie|::CLASS_FS_METADATA_MUT);
-    let q_fchown_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_FCHOWN);
-    require_true(q_fchown_x64.found == 1u64 && q_fchown_x64.classes_mask == |ie|::CLASS_FS_METADATA_MUT);
-    let q_utimensat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_UTIMENSAT);
-    require_true(q_utimensat_arm.found == 1u64 && q_utimensat_arm.classes_mask == |ie|::CLASS_FS_METADATA_MUT);
+    let q_fchmodat_arm: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        |isolated_execution|::SYS_ARM64_FCHMODAT
+    );
+    require_true(q_fchmodat_arm.found == 1u64 && q_fchmodat_arm.classes_mask == |isolated_execution|::CLASS_FS_METADATA_MUT);
+    let q_fchown_x64: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_X64,
+        |isolated_execution|::SYS_X64_FCHOWN
+    );
+    require_true(q_fchown_x64.found == 1u64 && q_fchown_x64.classes_mask == |isolated_execution|::CLASS_FS_METADATA_MUT);
+    let q_utimensat_arm: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        |isolated_execution|::SYS_ARM64_UTIMENSAT
+    );
+    require_true(q_utimensat_arm.found == 1u64 && q_utimensat_arm.classes_mask == |isolated_execution|::CLASS_FS_METADATA_MUT);
 
-    let q_ftruncate_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_FTRUNCATE);
-    require_true(q_ftruncate_x64.found == 1u64 && q_ftruncate_x64.classes_mask == |ie|::CLASS_FS_CONTENT_WRITE);
-    let q_ftruncate_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_FTRUNCATE);
-    require_true(q_ftruncate_arm.found == 1u64 && q_ftruncate_arm.classes_mask == |ie|::CLASS_FS_CONTENT_WRITE);
+    let q_ftruncate_x64: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_X64,
+        |isolated_execution|::SYS_X64_FTRUNCATE
+    );
+    require_true(q_ftruncate_x64.found == 1u64 && q_ftruncate_x64.classes_mask == |isolated_execution|::CLASS_FS_CONTENT_WRITE);
+    let q_ftruncate_arm: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        |isolated_execution|::SYS_ARM64_FTRUNCATE
+    );
+    require_true(q_ftruncate_arm.found == 1u64 && q_ftruncate_arm.classes_mask == |isolated_execution|::CLASS_FS_CONTENT_WRITE);
 
     // Unknown syscall fails closed.
-    require_true(|ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, 9999u64).found == 0u64);
+    require_true(|isolated_execution|::private_linux_syscall_authority_query(|isolated_execution|::TARGET_LINUX_X64, 9999u64).found == 0u64);
 
     // End-to-end check_isolated_execution_grant admits ftruncate + unlinkat on private_fs and rejects without it.
-    let arm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_ARM64, 0u64, 1u64);
-    let arm_in: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_ARM64, 1u64, 0u64);
-    mutable sys_leaves: [|ie|::ClosureLeaf; 2];
-    mutable empty_table: [|ie|::ScopedImportEntry; 1];
-    sys_leaves[0] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_SYSCALL,
-        target: |ie|::TARGET_LINUX_ARM64,
+    let arm_fs: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        0u64,
+        1u64
+    );
+    let arm_in: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        1u64,
+        0u64
+    );
+    mutable sys_leaves: [|isolated_execution|::ClosureLeaf; 2];
+    mutable empty_table: [|isolated_execution|::ScopedImportEntry; 1];
+    sys_leaves[0] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_SYSCALL,
+        target: |isolated_execution|::TARGET_LINUX_ARM64,
         contract_nonzero: 1u64,
-        syscall_number: |ie|::SYS_ARM64_FTRUNCATE,
+        syscall_number: |isolated_execution|::SYS_ARM64_FTRUNCATE,
         locator_digest: 0u64,
         has_exercised: 0u64,
         exercised_mask: 0u64
     };
-    sys_leaves[1] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_SYSCALL,
-        target: |ie|::TARGET_LINUX_ARM64,
+    sys_leaves[1] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_SYSCALL,
+        target: |isolated_execution|::TARGET_LINUX_ARM64,
         contract_nonzero: 1u64,
-        syscall_number: |ie|::SYS_ARM64_UNLINKAT,
+        syscall_number: |isolated_execution|::SYS_ARM64_UNLINKAT,
         locator_digest: 0u64,
         has_exercised: 0u64,
         exercised_mask: 0u64
     };
-    require_true(|ie|::check_isolated_execution_grant(arm_fs, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::IE_OK);
-    require_true(|ie|::check_isolated_execution_grant(arm_in, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::ERR_UNCLASSIFIED_PHYSICAL);
+    require_true(|isolated_execution|::check_isolated_execution_grant(arm_fs, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |isolated_execution|::IE_OK);
+    require_true(|isolated_execution|::check_isolated_execution_grant(arm_in, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |isolated_execution|::ERR_UNCLASSIFIED_PHYSICAL);
 
     // Linux RISC-V 64 uses generic Linux descriptor read/write (63/64) matching runtime_abi.
-    let q_rv_read: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_RISCV64, |ie|::SYS_ARM64_READ);
-    require_true(q_rv_read.found == 1u64 && q_rv_read.classes_mask == (|ie|::CLASS_FS_CONTENT_READ | |ie|::CLASS_PROCESS_INPUT));
-    let q_rv_write: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_RISCV64, |ie|::SYS_ARM64_WRITE);
-    require_true(q_rv_write.found == 1u64 && q_rv_write.classes_mask == (|ie|::CLASS_FS_CONTENT_WRITE | |ie|::CLASS_PROCESS_OUTPUT));
-    let rv_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_RISCV64, 0u64, 1u64);
-    sys_leaves[0].target = |ie|::TARGET_LINUX_RISCV64;
-    sys_leaves[0].syscall_number = |ie|::SYS_ARM64_READ;
-    sys_leaves[1].target = |ie|::TARGET_LINUX_RISCV64;
-    sys_leaves[1].syscall_number = |ie|::SYS_ARM64_WRITE;
-    require_true(|ie|::check_isolated_execution_grant(rv_fs, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::IE_OK);
+    let q_rv_read: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_RISCV64,
+        |isolated_execution|::SYS_ARM64_READ
+    );
+    require_true(q_rv_read.found == 1u64 && q_rv_read.classes_mask == (|isolated_execution|::CLASS_FS_CONTENT_READ | |isolated_execution|::CLASS_PROCESS_INPUT));
+    let q_rv_write: |isolated_execution|::ScopedAuthority = |isolated_execution|::private_linux_syscall_authority_query(
+        |isolated_execution|::TARGET_LINUX_RISCV64,
+        |isolated_execution|::SYS_ARM64_WRITE
+    );
+    require_true(q_rv_write.found == 1u64 && q_rv_write.classes_mask == (|isolated_execution|::CLASS_FS_CONTENT_WRITE | |isolated_execution|::CLASS_PROCESS_OUTPUT));
+    let rv_fs: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_LINUX_RISCV64,
+        0u64,
+        1u64
+    );
+    sys_leaves[0].target = |isolated_execution|::TARGET_LINUX_RISCV64;
+    sys_leaves[0].syscall_number = |isolated_execution|::SYS_ARM64_READ;
+    sys_leaves[1].target = |isolated_execution|::TARGET_LINUX_RISCV64;
+    sys_leaves[1].syscall_number = |isolated_execution|::SYS_ARM64_WRITE;
+    require_true(|isolated_execution|::check_isolated_execution_grant(rv_fs, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |isolated_execution|::IE_OK);
 
     // 2. Prepare 48 reverse-ordered multi-target scoped imports via O(M log M) heapsort.
-    mutable raw_imports: [|ie|::ScopedImportEntry; 48];
-    mutable sorted_imports: [|ie|::ScopedImportEntry; 48];
-    mutable small_dst: [|ie|::ScopedImportEntry; 16];
+    mutable raw_imports: [|isolated_execution|::ScopedImportEntry; 48];
+    mutable sorted_imports: [|isolated_execution|::ScopedImportEntry; 48];
+    mutable small_destination: [|isolated_execution|::ScopedImportEntry; 16];
     fill_reverse_imports_48(@mutable raw_imports[..], 0u64);
 
-    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::IE_OK);
-    let win_arm_hit: |ie|::ScopedAuthority = |ie|::lookup_scoped_foreign(@sorted_imports[..], 48u64, |ie|::TARGET_WINDOWS_ARM64, 4850u64, 1u64);
-    require_true(win_arm_hit.found == 1u64 && win_arm_hit.classes_mask == |ie|::CLASS_FS_METADATA_QUERY);
+    require_true(|isolated_execution|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |isolated_execution|::IE_OK);
+    let win_arm_hit: |isolated_execution|::ScopedAuthority = |isolated_execution|::lookup_scoped_foreign(
+        @sorted_imports[..],
+        48u64,
+        |isolated_execution|::TARGET_WINDOWS_ARM64,
+        4850u64,
+        1u64
+    );
+    require_true(win_arm_hit.found == 1u64 && win_arm_hit.classes_mask == |isolated_execution|::CLASS_FS_METADATA_QUERY);
 
     // End-to-end check on TARGET_WINDOWS_ARM64 leaf using the prepared 48-entry table.
-    let win_arm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WINDOWS_ARM64, 0u64, 1u64);
-    mutable win_leaf: [|ie|::ClosureLeaf; 1];
-    win_leaf[0] = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
-        target: |ie|::TARGET_WINDOWS_ARM64,
+    let win_arm_fs: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_WINDOWS_ARM64,
+        0u64,
+        1u64
+    );
+    mutable win_leaf: [|isolated_execution|::ClosureLeaf; 1];
+    win_leaf[0] = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_NORMALIZED_FOREIGN,
+        target: |isolated_execution|::TARGET_WINDOWS_ARM64,
         contract_nonzero: 1u64,
         syscall_number: 0u64,
         locator_digest: 4850u64,
         has_exercised: 1u64,
-        exercised_mask: |ie|::CLASS_FS_METADATA_QUERY
+        exercised_mask: |isolated_execution|::CLASS_FS_METADATA_QUERY
     };
-    require_true(|ie|::check_isolated_execution_grant(win_arm_fs, 0u64, @win_leaf[..], 1u64, @sorted_imports[..], 48u64) == |ie|::IE_OK);
+    require_true(|isolated_execution|::check_isolated_execution_grant(win_arm_fs, 0u64, @win_leaf[..], 1u64, @sorted_imports[..], 48u64) == |isolated_execution|::IE_OK);
 
     // Fail-closed twins: undersized dst, duplicate key, and invalid requires_private_fs.
-    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable small_dst[..]) == |ie|::ERR_CAPACITY);
+    require_true(|isolated_execution|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable small_destination[..]) == |isolated_execution|::ERR_CAPACITY);
 
     raw_imports[47] = raw_imports[0];
-    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |isolated_execution|::ERR_INVALID_INPUT);
 
     raw_imports[47].locator_digest = 9999u64;
     raw_imports[47].requires_private_fs = 2u64;
-    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |isolated_execution|::ERR_INVALID_INPUT);
 
     // Unknown target in captured_process_grant, grant, leaf, and import table fails closed.
-    let bad_target_grant: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(999u64, 0u64, 0u64);
-    require_true(bad_target_grant.classes_mask == |ie|::CLASS_NONE && bad_target_grant.private_filesystem > 1u64);
-    require_true(|ie|::check_isolated_execution_grant(bad_target_grant, 0u64, @win_leaf[..], 1u64, @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+    let bad_target_grant: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(999u64, 0u64, 0u64);
+    require_true(bad_target_grant.classes_mask == |isolated_execution|::CLASS_NONE && bad_target_grant.private_filesystem > 1u64);
+    require_true(|isolated_execution|::check_isolated_execution_grant(bad_target_grant, 0u64, @win_leaf[..], 1u64, @sorted_imports[..], 0u64) == |isolated_execution|::ERR_INVALID_INPUT);
 
-    let forged_target_grant: |ie|::IsolatedExecutionGrant = |ie|::IsolatedExecutionGrant {
-        classes_mask: |ie|::CLASS_CAPTURED_BASE,
+    let forged_target_grant: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::IsolatedExecutionGrant {
+        classes_mask: |isolated_execution|::CLASS_CAPTURED_BASE,
         target: 999u64,
         private_filesystem: 0u64
     };
-    require_true(|ie|::check_closure_leaf(forged_target_grant, win_leaf[0], @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_closure_leaf(forged_target_grant, win_leaf[0], @sorted_imports[..], 0u64) == |isolated_execution|::ERR_INVALID_INPUT);
 
     // Unknown class bits in grant, leaf, and import table fail closed.
-    let forged_mask_grant: |ie|::IsolatedExecutionGrant = |ie|::IsolatedExecutionGrant {
-        classes_mask: |ie|::CLASS_CAPTURED_BASE | 2048u64,
-        target: |ie|::TARGET_WINDOWS_ARM64,
+    let forged_mask_grant: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::IsolatedExecutionGrant {
+        classes_mask: |isolated_execution|::CLASS_CAPTURED_BASE | 2048u64,
+        target: |isolated_execution|::TARGET_WINDOWS_ARM64,
         private_filesystem: 0u64
     };
-    require_true(|ie|::check_closure_leaf(forged_mask_grant, win_leaf[0], @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_closure_leaf(forged_mask_grant, win_leaf[0], @sorted_imports[..], 0u64) == |isolated_execution|::ERR_INVALID_INPUT);
 
-    mutable bad_leaf: |ie|::ClosureLeaf = win_leaf[0];
+    mutable bad_leaf: |isolated_execution|::ClosureLeaf = win_leaf[0];
     bad_leaf.target = 999u64;
-    require_true(|ie|::check_closure_leaf(win_arm_fs, bad_leaf, @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
-    bad_leaf.target = |ie|::TARGET_WINDOWS_ARM64;
+    require_true(|isolated_execution|::check_closure_leaf(win_arm_fs, bad_leaf, @sorted_imports[..], 0u64) == |isolated_execution|::ERR_INVALID_INPUT);
+    bad_leaf.target = |isolated_execution|::TARGET_WINDOWS_ARM64;
     bad_leaf.exercised_mask = 2048u64;
-    require_true(|ie|::check_closure_leaf(win_arm_fs, bad_leaf, @sorted_imports[..], 0u64) == |ie|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::check_closure_leaf(win_arm_fs, bad_leaf, @sorted_imports[..], 0u64) == |isolated_execution|::ERR_INVALID_INPUT);
 
     raw_imports[47].requires_private_fs = 1u64;
     raw_imports[47].target = 999u64;
-    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
-    raw_imports[47].target = |ie|::TARGET_WINDOWS_ARM64;
+    require_true(|isolated_execution|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |isolated_execution|::ERR_INVALID_INPUT);
+    raw_imports[47].target = |isolated_execution|::TARGET_WINDOWS_ARM64;
     raw_imports[47].disposition_mask = 2048u64;
-    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
-    require_true(|ie|::lookup_scoped_foreign(@sorted_imports[..], 48u64, 999u64, 4850u64, 1u64).found == 0u64);
+    require_true(|isolated_execution|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |isolated_execution|::ERR_INVALID_INPUT);
+    require_true(|isolated_execution|::lookup_scoped_foreign(@sorted_imports[..], 48u64, 999u64, 4850u64, 1u64).found == 0u64);
 
     // Linux virtual-memory syscalls (mmap/munmap) are scoped with zero authority on x86_64 and arm64.
-    let x64_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 0u64, 0u64);
-    let arm_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_ARM64, 0u64, 0u64);
-    let x64_mmap: |ie|::ClosureLeaf = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_SYSCALL,
-        target: |ie|::TARGET_LINUX_X64,
+    let x64_base: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_LINUX_X64,
+        0u64,
+        0u64
+    );
+    let arm_base: |isolated_execution|::IsolatedExecutionGrant = |isolated_execution|::captured_process_grant(
+        |isolated_execution|::TARGET_LINUX_ARM64,
+        0u64,
+        0u64
+    );
+    let x64_mmap: |isolated_execution|::ClosureLeaf = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_SYSCALL,
+        target: |isolated_execution|::TARGET_LINUX_X64,
         contract_nonzero: 1u64,
-        syscall_number: |ie|::SYS_X64_MMAP,
+        syscall_number: |isolated_execution|::SYS_X64_MMAP,
         locator_digest: 0u64,
         has_exercised: 0u64,
         exercised_mask: 0u64
     };
-    let arm_munmap: |ie|::ClosureLeaf = |ie|::ClosureLeaf {
-        mech_kind: |ie|::MECH_SYSCALL,
-        target: |ie|::TARGET_LINUX_ARM64,
+    let arm_munmap: |isolated_execution|::ClosureLeaf = |isolated_execution|::ClosureLeaf {
+        mech_kind: |isolated_execution|::MECH_SYSCALL,
+        target: |isolated_execution|::TARGET_LINUX_ARM64,
         contract_nonzero: 1u64,
-        syscall_number: |ie|::SYS_ARM64_MUNMAP,
+        syscall_number: |isolated_execution|::SYS_ARM64_MUNMAP,
         locator_digest: 0u64,
         has_exercised: 0u64,
         exercised_mask: 0u64
     };
-    require_true(|ie|::check_closure_leaf(x64_base, x64_mmap, @empty_table[..], 0u64) == |ie|::IE_OK);
-    require_true(|ie|::check_closure_leaf(arm_base, arm_munmap, @empty_table[..], 0u64) == |ie|::IE_OK);
+    require_true(|isolated_execution|::check_closure_leaf(x64_base, x64_mmap, @empty_table[..], 0u64) == |isolated_execution|::IE_OK);
+    require_true(|isolated_execution|::check_closure_leaf(arm_base, arm_munmap, @empty_table[..], 0u64) == |isolated_execution|::IE_OK);
 }

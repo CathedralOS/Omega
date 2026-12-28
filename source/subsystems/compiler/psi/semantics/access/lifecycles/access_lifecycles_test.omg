@@ -32,11 +32,11 @@ public machine lifecycle_ordering_signatures_and_target_storage_test()
     ];
     assert_true(|access_lifecycles|::validate_plan_ordering(@ordered[..]));
 
-    let dup: [|access_lifecycles|::PlanOrderKey; 2] = [
+    let duplicate: [|access_lifecycles|::PlanOrderKey; 2] = [
         |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: true, target_rank: 2u32 },
         |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: true, target_rank: 2u32 }
     ];
-    assert_true(!|access_lifecycles|::validate_plan_ordering(@dup[..]));
+    assert_true(!|access_lifecycles|::validate_plan_ordering(@duplicate[..]));
 
     // View signature succeeds; retired legacy ops (1=Initialize, 2=MoveOut, 3=Relocate) fail closed.
     assert_true(|access_lifecycles|::validate_operation_signature(

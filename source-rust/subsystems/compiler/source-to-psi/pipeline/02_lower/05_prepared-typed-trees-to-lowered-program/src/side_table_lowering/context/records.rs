@@ -3,10 +3,10 @@
 use super::*;
 
 impl<'a> SideTableContext<'a> {
-    fn format_canonical_generic_arg(&self, arg: &CanonicalGenericArg) -> String {
+    fn format_canonical_generic_arg(&self, argument: &CanonicalGenericArg) -> String {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{Label, TypeForm};
-        match arg {
+        match argument {
             CanonicalGenericArg::Witness(record) => self
                 .records
                 .get(*record)
@@ -42,7 +42,7 @@ impl<'a> SideTableContext<'a> {
                         }
                         return compound(TypeForm::Named, [atom(Label::Name, &rec.identity)]);
                     }
-                    if let Some(name) = self.nominal_index_label(arg) {
+                    if let Some(name) = self.nominal_index_label(argument) {
                         return compound(
                             TypeForm::Named,
                             [atom(Label::Name, &format!("{name}@{}", row.data_first))],
@@ -100,13 +100,13 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         owner_symbol: u32,
         definition: &DataDefinition,
-        type_args: &[u32],
-        spec_type_args: &[u32],
+        type_arguments: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<StructuralTypeId> {
         let name = definition.name.as_str(self.syntax);
         // Closed applications cross compilation units. A symbol index is
         // only meaningful within the current resolution table.
-        let base_name = if self.sources.is_some() && !type_args.is_empty() {
+        let base_name = if self.sources.is_some() && !type_arguments.is_empty() {
             let span = definition.name.source_span();
             let owner = self.nominal_source(span.source_id, name, machine_id)?;
             format!("{name}@{}#{}", owner.identity(None), span.span.start)
@@ -118,10 +118,15 @@ impl<'a> SideTableContext<'a> {
             .layout_storage_symbols
             .iter()
             .any(|symbol| symbol.raw() == owner_symbol);
-        let record_name = if type_args.is_empty() {
+        let record_name = if type_arguments.is_empty() {
             base_name.clone()
         } else {
-            self.format_data_record_name(&base_name, definition, type_args, spec_type_args)
+            self.format_data_record_name(
+                &base_name,
+                definition,
+                type_arguments,
+                spec_type_arguments,
+            )
         };
         if is_layout_storage
             && let Some(record_id) = self.try_declare_layout_storage_record(
@@ -129,26 +134,26 @@ impl<'a> SideTableContext<'a> {
                 owner_symbol,
                 &base_name,
                 &record_name,
-                type_args,
-                spec_type_args,
+                type_arguments,
+                spec_type_arguments,
             )?
         {
             return Ok(record_id);
         }
         let multiplicity = if is_layout_storage {
-            self.layout_storage_multiplicity(machine_id, type_args, spec_type_args)?
+            self.layout_storage_multiplicity(machine_id, type_arguments, spec_type_arguments)?
         } else {
             source_multiplicity(definition.properties.multiplicity)
         };
         // Existential `some` parameters materialize as linear opaque witness records
         // scoped to this declaration and drained into `package_schemas` once the shape is lowered.
         let prev_witnesses_len = self.active_some_witnesses.len();
-        let type_params: Vec<syntax_trees::item::TypeParameter> = self
+        let type_parameters: Vec<syntax_trees::item::TypeParameter> = self
             .syntax
             .items
             .type_parameters(definition.type_parameters)
             .to_vec();
-        for (param_index, param) in type_params.iter().enumerate() {
+        for (parameter_index, param) in type_parameters.iter().enumerate() {
             if matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType) {
                 use application_identity::type_identity::encoding::{atom, compound};
                 use application_identity::type_identity::vocabulary::{Label, TypeForm};
@@ -169,9 +174,10 @@ impl<'a> SideTableContext<'a> {
                     erased: std::sync::Arc::from([]),
                 });
                 self.record_metadata.push(LoweredRecordMetadata::default());
-                self.active_some_witnesses.push((param_index, witness_id));
+                self.active_some_witnesses
+                    .push((parameter_index, witness_id));
                 self.some_witnesses_by_owner
-                    .push((owner_symbol, param_index, witness_id));
+                    .push((owner_symbol, parameter_index, witness_id));
             }
         }
         let prev_active_tparams = self.active_type_parameters;
@@ -218,7 +224,7 @@ impl<'a> SideTableContext<'a> {
             self.lower_opaque_data_shape(
                 machine_id,
                 owner_symbol,
-                type_args,
+                type_arguments,
                 &mut erased,
                 &mut selected_opaque_carrier,
             )
@@ -226,7 +232,7 @@ impl<'a> SideTableContext<'a> {
             self.lower_data_shape(
                 machine_id,
                 definition,
-                type_args,
+                type_arguments,
                 &mut erased,
                 &mut erased_structural,
             )
@@ -279,7 +285,7 @@ impl<'a> SideTableContext<'a> {
             }
         }
         if let StorageShape::Record(fields) = &shape {
-            for (ordinal, parameter) in type_params.iter().enumerate() {
+            for (ordinal, parameter) in type_parameters.iter().enumerate() {
                 let syntax_trees::item::TypeParameterKind::Value { type_reference } =
                     parameter.kind
                 else {
@@ -290,7 +296,7 @@ impl<'a> SideTableContext<'a> {
                     machine_id,
                     format!("value_index::{name}"),
                     type_reference,
-                    type_args,
+                    type_arguments,
                     None,
                     fields.len() + erased.len(),
                 )?;
@@ -314,14 +320,14 @@ impl<'a> SideTableContext<'a> {
                 || match element_arg_index {
                     Some(index) => self.element_arg_retains_borrowed_storage(
                         machine_id,
-                        type_args,
-                        spec_type_args,
+                        type_arguments,
+                        spec_type_arguments,
                         index,
                     )?,
                     None => false,
                 });
         let record_id = self.records.push(RecordType {
-            declaration_identity: if type_args.is_empty() {
+            declaration_identity: if type_arguments.is_empty() {
                 crate::body::RecordIdentity::Structural
             } else {
                 crate::body::RecordIdentity::Generic(std::sync::Arc::from(base_name.as_str()))
@@ -367,20 +373,20 @@ impl<'a> SideTableContext<'a> {
         &self,
         base_name: &str,
         definition: &DataDefinition,
-        type_args: &[u32],
-        spec_type_args: &[u32],
+        type_arguments: &[u32],
+        spec_type_arguments: &[u32],
     ) -> String {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{Label, TypeForm};
-        let definition_type_params = self
+        let definition_type_parameters = self
             .syntax
             .items
             .type_parameters(definition.type_parameters);
-        let formatted_args: Vec<String> = type_args
+        let formatted_arguments: Vec<String> = type_arguments
             .iter()
             .enumerate()
             .map(|(arg_index, &raw_arg)| {
-                if definition_type_params
+                if definition_type_parameters
                     .get(arg_index)
                     .is_some_and(|parameter| {
                         matches!(
@@ -458,7 +464,7 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
                 let (canonical, substituted) =
-                    self.canonicalize_generic_arg(raw_arg, spec_type_args, 0);
+                    self.canonicalize_generic_arg(raw_arg, spec_type_arguments, 0);
                 if substituted || !matches!(canonical, CanonicalGenericArg::Raw(_)) {
                     return self.format_canonical_generic_arg(&canonical);
                 }
@@ -467,7 +473,7 @@ impl<'a> SideTableContext<'a> {
             .collect();
         compound(
             TypeForm::Generic,
-            std::iter::once(atom(Label::Name, base_name)).chain(formatted_args),
+            std::iter::once(atom(Label::Name, base_name)).chain(formatted_arguments),
         )
     }
 
@@ -481,19 +487,19 @@ impl<'a> SideTableContext<'a> {
         owner_symbol: u32,
         base_name: &str,
         record_name: &str,
-        type_args: &[u32],
-        spec_type_args: &[u32],
+        type_arguments: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<StructuralTypeId>> {
         let multiplicity =
-            self.layout_storage_multiplicity(machine_id, type_args, spec_type_args)?;
-        let &[value_raw, policy_raw] = type_args else {
+            self.layout_storage_multiplicity(machine_id, type_arguments, spec_type_arguments)?;
+        let &[value_raw, policy_raw] = type_arguments else {
             return Ok(None);
         };
         let Some(value_ty) = TypeId::new(value_raw) else {
             return Ok(None);
         };
         let Some(ValueType::Record(schema_record_id, _, _)) =
-            self.lower_type(machine_id, value_ty, spec_type_args)?
+            self.lower_type(machine_id, value_ty, spec_type_arguments)?
         else {
             return Ok(None);
         };
@@ -558,40 +564,41 @@ impl<'a> SideTableContext<'a> {
             .type_pool
             .row(value_ty)
             .map_or(0, |row| row.data_first);
-        let (policy_symbol_id, policy_const_args) =
-            if let Some(sym) = prepared_source::side_table::decode_spec_symbol(policy_raw) {
-                (sym, Vec::new())
-            } else {
-                TypeId::new(policy_raw)
-                    .and_then(|pt| self.typed.type_pool.row(pt))
-                    .map(|prow| {
-                        let consts = if prow.kind == TypeKind::GenericInstance {
-                            self.typed
-                                .type_pool
-                                .arguments_slice(prow.data_second, prow.data_third)
-                                .iter()
-                                .filter_map(|&raw| {
-                                    self.resolve_raw_const_arg_u64(raw).or_else(|| {
-                                        let arg_ty = TypeId::new(raw)?;
-                                        let arg_row = self.typed.type_pool.row(arg_ty)?;
-                                        if arg_row.kind == TypeKind::GenericParam {
-                                            let slot = arg_row.data_second as usize;
-                                            spec_type_args.get(slot).and_then(|&spec_arg| {
-                                                self.resolve_raw_const_arg_u64(spec_arg)
-                                            })
-                                        } else {
-                                            None
-                                        }
-                                    })
+        let (policy_symbol_id, policy_const_args) = if let Some(sym) =
+            prepared_source::side_table::decode_spec_symbol(policy_raw)
+        {
+            (sym, Vec::new())
+        } else {
+            TypeId::new(policy_raw)
+                .and_then(|pt| self.typed.type_pool.row(pt))
+                .map(|prow| {
+                    let consts = if prow.kind == TypeKind::GenericInstance {
+                        self.typed
+                            .type_pool
+                            .arguments_slice(prow.data_second, prow.data_third)
+                            .iter()
+                            .filter_map(|&raw| {
+                                self.resolve_raw_const_arg_u64(raw).or_else(|| {
+                                    let argument_type = TypeId::new(raw)?;
+                                    let argument_row = self.typed.type_pool.row(argument_type)?;
+                                    if argument_row.kind == TypeKind::GenericParam {
+                                        let slot = argument_row.data_second as usize;
+                                        spec_type_arguments.get(slot).and_then(|&spec_arg| {
+                                            self.resolve_raw_const_arg_u64(spec_arg)
+                                        })
+                                    } else {
+                                        None
+                                    }
                                 })
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
-                        (prow.data_first, consts)
-                    })
-                    .unwrap_or((0, Vec::new()))
-            };
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (prow.data_first, consts)
+                })
+                .unwrap_or((0, Vec::new()))
+        };
         let mut layouts = self.prepared.fixed_layouts.iter().filter(|entry| {
             entry.value_symbol_id == value_symbol_id
                 && entry.policy_symbol_id == policy_symbol_id
@@ -599,7 +606,7 @@ impl<'a> SideTableContext<'a> {
         });
         let is_overlay = layouts.any(|entry| entry.is_overlay);
         let record_id = self.records.push(RecordType {
-            declaration_identity: if type_args.is_empty() {
+            declaration_identity: if type_arguments.is_empty() {
                 crate::body::RecordIdentity::Structural
             } else {
                 crate::body::RecordIdentity::Generic(std::sync::Arc::from(base_name))
@@ -703,7 +710,7 @@ impl<'a> SideTableContext<'a> {
         for (row_index, row) in plan.consumers.into_iter().enumerate() {
             current_row.clear();
             for expr in row {
-                let (sym, _) =
+                let (symbol, _) =
                     super::super::access::callable_symbol(self, expr).ok_or_else(|| {
                         crate::reject(
                             machine_id,
@@ -711,14 +718,14 @@ impl<'a> SideTableContext<'a> {
                             "allow_consumers entry must resolve to a machine declaration",
                         )
                     })?;
-                if !current_row.contains(&sym) {
-                    current_row.push(sym);
+                if !current_row.contains(&symbol) {
+                    current_row.push(symbol);
                 }
             }
             if row_index == 0 {
                 consumer_symbols.extend_from_slice(&current_row);
             } else {
-                consumer_symbols.retain(|sym| current_row.contains(sym));
+                consumer_symbols.retain(|symbol| current_row.contains(symbol));
             }
         }
         if let Some((cleanup_symbol, cleanup_span)) = auto_cleanup
@@ -858,7 +865,7 @@ impl<'a> SideTableContext<'a> {
         owner_symbol: u32,
         definition: &DataDefinition,
         type_args: &[u32],
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
         // A layout policy can arrive as a static symbol or as the corresponding
@@ -887,7 +894,8 @@ impl<'a> SideTableContext<'a> {
         } else {
             type_args
         };
-        let (mut canonical_args, _) = self.canonicalize_generic_args(type_args, spec_type_args);
+        let (mut canonical_args, _) =
+            self.canonicalize_generic_args(type_args, spec_type_arguments);
         // Two applications of the same plan can implement the same trait for
         // the same schema while assigning different physical tags. Key storage
         // by the policy declaration and its full argument list.
@@ -900,7 +908,7 @@ impl<'a> SideTableContext<'a> {
                 .typed
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third);
-            let (args, _) = self.canonicalize_generic_args(arguments, spec_type_args);
+            let (args, _) = self.canonicalize_generic_args(arguments, spec_type_arguments);
             canonical_args[1] = CanonicalGenericArg::GenericInstance {
                 owner_symbol: row.data_first,
                 args: std::sync::Arc::from(args),
@@ -941,12 +949,13 @@ impl<'a> SideTableContext<'a> {
             return Err(Unserved::Type(reason).at_machine(machine_id));
         }
         self.active_layouts.push(owner_symbol, canonical_args);
-        let frame_params = if self.outer_spec_type_args.spans.is_empty() {
+        let frame_parameters = if self.outer_spec_type_args.spans.is_empty() {
             self.active_machine_type_parameters
         } else {
             self.active_type_parameters
         };
-        self.outer_spec_type_args.push(spec_type_args, frame_params);
+        self.outer_spec_type_args
+            .push(spec_type_arguments, frame_parameters);
         let result: Checked<_> = (|| {
             if let Some(quotient) = &definition.quotient {
                 let carrier = self.type_reference_type(quotient.carrier).ok_or_else(|| {
@@ -973,7 +982,7 @@ impl<'a> SideTableContext<'a> {
                 owner_symbol,
                 definition,
                 type_args,
-                spec_type_args,
+                spec_type_arguments,
             )?;
             if let Some(type_id) = cache_type_id {
                 self.bind_type_record(type_id, record_id);
@@ -1034,16 +1043,16 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         owner_symbol: u32,
         trait_def: &syntax_trees::item::TraitDefinition,
-        type_args: &[u32],
+        type_arguments: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
         let owner = SymbolId::new(owner_symbol)
             .ok_or_else(|| Unserved::Type("missing trait record owner").at_machine(machine_id))?;
         let base_name = trait_def.name.as_str(self.syntax).to_owned();
-        let trait_name = if type_args.is_empty() {
+        let trait_name = if type_arguments.is_empty() {
             base_name
         } else {
-            let formatted_args: Vec<String> = type_args
+            let formatted_args: Vec<String> = type_arguments
                 .iter()
                 .map(|&raw_arg| {
                     let (canonical, _) = self.canonicalize_generic_arg(raw_arg, &[], 0);
@@ -1084,12 +1093,12 @@ impl<'a> SideTableContext<'a> {
         let mut collected_refinements: Vec<syntax_trees::item::TraitRefinementClause> = Vec::new();
         let mut visited_traits: Vec<(u32, Vec<u32>)> = Vec::new();
         let mut worklist: Vec<(syntax_trees::item::TraitDefinition, Vec<u32>)> =
-            vec![(trait_def.clone(), type_args.to_vec())];
+            vec![(trait_def.clone(), type_arguments.to_vec())];
         while let Some((current_trait, current_args)) = worklist.pop() {
             let current_trait_name = current_trait.name.as_str(self.syntax).to_owned();
             for &sig_handle in self.syntax.items.state_signatures(current_trait.machines) {
-                let state_sig = self.syntax.items.state_signature(sig_handle);
-                let sig_name = state_sig.name.as_str(self.syntax);
+                let state_signature = self.syntax.items.state_signature(sig_handle);
+                let signature_name = state_signature.name.as_str(self.syntax);
                 if let Some((_, _, _, blocks_override, suspends_override)) = collected_signatures
                     .iter_mut()
                     .find(|(existing_origin, existing, _, _, _)| {
@@ -1098,24 +1107,25 @@ impl<'a> SideTableContext<'a> {
                             .state_signature(*existing)
                             .name
                             .as_str(self.syntax)
-                            == sig_name
+                            == signature_name
                             && (existing_origin == &current_trait_name
                                 || existing_origin == &trait_name)
                     })
                 {
-                    if blocks_override.is_none() && state_sig.blocks {
+                    if blocks_override.is_none() && state_signature.blocks {
                         *blocks_override = Some(true);
                     }
-                    if suspends_override.is_none() && state_sig.suspends {
+                    if suspends_override.is_none() && state_signature.suspends {
                         *suspends_override = Some(true);
                     }
                 } else {
-                    let blocks_explicit = (!state_sig.blocks_keyword_source_spans.is_empty()
-                        || state_sig.blocks)
-                        .then_some(state_sig.blocks);
-                    let suspends_explicit = (!state_sig.suspends_keyword_source_spans.is_empty()
-                        || state_sig.suspends)
-                        .then_some(state_sig.suspends);
+                    let blocks_explicit = (!state_signature.blocks_keyword_source_spans.is_empty()
+                        || state_signature.blocks)
+                        .then_some(state_signature.blocks);
+                    let suspends_explicit =
+                        (!state_signature.suspends_keyword_source_spans.is_empty()
+                            || state_signature.suspends)
+                            .then_some(state_signature.suspends);
                     collected_signatures.push((
                         current_trait_name.clone(),
                         sig_handle,
@@ -1155,14 +1165,14 @@ impl<'a> SideTableContext<'a> {
                 let Some(parent_row) = self.typed.type_pool.row(parent_ty) else {
                     continue;
                 };
-                let (parent_symbol, parent_args) = match parent_row.kind {
+                let (parent_symbol, parent_arguments) = match parent_row.kind {
                     TypeKind::Data => (parent_row.data_first, Vec::new()),
                     TypeKind::GenericInstance => {
-                        let raw_args = self
+                        let raw_arguments = self
                             .typed
                             .type_pool
                             .arguments_slice(parent_row.data_second, parent_row.data_third);
-                        let substituted_args: Vec<u32> = raw_args
+                        let substituted_arguments: Vec<u32> = raw_arguments
                             .iter()
                             .map(|&raw_arg| {
                                 if let Some(arg_ty) = TypeId::new(raw_arg)
@@ -1177,21 +1187,21 @@ impl<'a> SideTableContext<'a> {
                                 }
                             })
                             .collect();
-                        (parent_row.data_first, substituted_args)
+                        (parent_row.data_first, substituted_arguments)
                     }
                     _ => continue,
                 };
                 if visited_traits
                     .iter()
-                    .any(|(sym, args)| *sym == parent_symbol && args == &parent_args)
+                    .any(|(sym, args)| *sym == parent_symbol && args == &parent_arguments)
                 {
                     continue;
                 }
-                visited_traits.push((parent_symbol, parent_args.clone()));
+                visited_traits.push((parent_symbol, parent_arguments.clone()));
                 if let Some(parent_item) = self.item_for_symbol(parent_symbol)
                     && let Item::Trait(parent_def) = self.syntax.items.item(parent_item).clone()
                 {
-                    worklist.push((parent_def, parent_args));
+                    worklist.push((parent_def, parent_arguments));
                 }
             }
         }
@@ -1216,8 +1226,8 @@ impl<'a> SideTableContext<'a> {
         for (origin_trait_name, sig_handle, sig_type_args, blocks_effective, suspends_effective) in
             collected_signatures
         {
-            let state_sig = self.syntax.items.state_signature(sig_handle);
-            let method_name = state_sig.name.as_str(self.syntax).to_owned();
+            let state_signature = self.syntax.items.state_signature(sig_handle);
+            let method_name = state_signature.name.as_str(self.syntax).to_owned();
             let ambiguous_short_name = short_name_counts
                 .iter()
                 .filter(|name| name.as_str() == method_name.as_str())
@@ -1228,31 +1238,31 @@ impl<'a> SideTableContext<'a> {
             } else {
                 method_name.clone()
             };
-            if !state_sig.type_parameters.is_empty() {
+            if !state_signature.type_parameters.is_empty() {
                 return Err(Unserved::Type(
                     "generic trait machine field cannot be lowered to RecordType",
                 )
                 .at_machine(machine_id));
             }
-            let param_handles: Vec<syntax_trees::item::StateParameterHandle> = self
+            let parameter_handles: Vec<syntax_trees::item::StateParameterHandle> = self
                 .syntax
                 .items
-                .state_parameters(state_sig.parameters)
+                .state_parameters(state_signature.parameters)
                 .to_vec();
-            let mut parameters = Vec::with_capacity(param_handles.len());
+            let mut parameters = Vec::with_capacity(parameter_handles.len());
             let mut borrowed = Vec::new();
-            for param_handle in param_handles {
-                let param = self.syntax.items.state_parameter(param_handle);
+            for parameter_handle in parameter_handles {
+                let param = self.syntax.items.state_parameter(parameter_handle);
                 if param.relevance == language_core::BindingRelevance::Erased {
                     continue;
                 }
-                let param_type_id =
+                let parameter_type_id =
                     self.type_reference_type(param.type_reference)
                         .ok_or_else(|| {
                             Unserved::Type("trait machine parameter missing TypeId")
                                 .at_machine(machine_id)
                         })?;
-                let carrier_type_id = self.parameter_carrier_type(param_type_id);
+                let carrier_type_id = self.parameter_carrier_type(parameter_type_id);
                 if let Some(value_type) = self.lower_type_for_reference(
                     machine_id,
                     param.type_reference,
@@ -1260,7 +1270,9 @@ impl<'a> SideTableContext<'a> {
                     &sig_type_args,
                 )? {
                     let position = parameters.len();
-                    if let Some((access, referent)) = self.borrowed_parameter_info(param_type_id) {
+                    if let Some((access, referent)) =
+                        self.borrowed_parameter_info(parameter_type_id)
+                    {
                         let home = if referent == BorrowedReferent::Slice {
                             None
                         } else {
@@ -1286,16 +1298,16 @@ impl<'a> SideTableContext<'a> {
                     parameters.push(value_type);
                 }
             }
-            let result = if state_sig.return_type.is_valid() {
-                let ret_type_id =
-                    self.type_reference_type(state_sig.return_type)
-                        .ok_or_else(|| {
-                            Unserved::Type("trait machine return type missing TypeId")
-                                .at_machine(machine_id)
-                        })?;
+            let result = if state_signature.return_type.is_valid() {
+                let ret_type_id = self
+                    .type_reference_type(state_signature.return_type)
+                    .ok_or_else(|| {
+                        Unserved::Type("trait machine return type missing TypeId")
+                            .at_machine(machine_id)
+                    })?;
                 self.lower_type_for_reference(
                     machine_id,
-                    state_sig.return_type,
+                    state_signature.return_type,
                     ret_type_id,
                     &sig_type_args,
                 )?
@@ -1307,8 +1319,8 @@ impl<'a> SideTableContext<'a> {
                 .items
                 .state_signature(sig_handle)
                 .service_reaches;
-            let mut effective_blocks = blocks_effective.unwrap_or(state_sig.blocks);
-            let mut effective_suspends = suspends_effective.unwrap_or(state_sig.suspends);
+            let mut effective_blocks = blocks_effective.unwrap_or(state_signature.blocks);
+            let mut effective_suspends = suspends_effective.unwrap_or(state_signature.suspends);
             let mut effective_reaches_span = reaches_span;
             for clause in collected_refinements.iter().rev() {
                 let matches_method = clause
@@ -1358,7 +1370,7 @@ impl<'a> SideTableContext<'a> {
                 crashes: CrashCeiling::Authored(Vec::new()),
                 reaches,
                 invokes: Ceiling::Authored(Vec::new()),
-                termination: if state_sig.terminates_guarantee {
+                termination: if state_signature.terminates_guarantee {
                     Termination::Promised
                 } else {
                     Termination::Silent
@@ -1393,7 +1405,7 @@ impl<'a> SideTableContext<'a> {
             field_names.push(field_key);
         }
 
-        for (field, field_args) in collected_data_fields {
+        for (field, field_arguments) in collected_data_fields {
             let field_name = field.name.as_str(self.syntax).to_owned();
             if field.relevance == language_core::BindingRelevance::Erased {
                 let field_position = fields.len() + erased_fields.len();
@@ -1408,7 +1420,7 @@ impl<'a> SideTableContext<'a> {
                         machine_id,
                         field_name,
                         field.type_reference,
-                        &field_args,
+                        &field_arguments,
                         None,
                         field_position,
                     )?);
@@ -1424,7 +1436,7 @@ impl<'a> SideTableContext<'a> {
                 machine_id,
                 field.type_reference,
                 field_type_id,
-                &field_args,
+                &field_arguments,
             )?
             else {
                 continue;
@@ -1559,21 +1571,21 @@ impl<'a> SideTableContext<'a> {
     fn element_arg_retains_borrowed_storage(
         &mut self,
         machine_id: MachineId,
-        type_args: &[u32],
-        spec_type_args: &[u32],
+        type_arguments: &[u32],
+        spec_type_arguments: &[u32],
         element_index: usize,
     ) -> Checked<bool> {
         let missing = || {
             Unserved::Type("custody carrier has no resolved element type").at_machine(machine_id)
         };
-        let Some(&element) = type_args.get(element_index) else {
+        let Some(&element) = type_arguments.get(element_index) else {
             return Err(missing());
         };
         let element = self
             .lower_type(
                 machine_id,
                 TypeId::new(element).ok_or_else(missing)?,
-                spec_type_args,
+                spec_type_arguments,
             )?
             .ok_or_else(missing)?;
         let mut pending = vec![element];
@@ -1691,7 +1703,7 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         identity: String,
         reference: TypeReferenceHandle,
-        type_args: &[u32],
+        type_arguments: &[u32],
         case: Option<usize>,
         position: usize,
     ) -> Checked<crate::body::ErasedField> {
@@ -1702,7 +1714,7 @@ impl<'a> SideTableContext<'a> {
             .type_reference_type(reference)
             .ok_or_else(unsupported)?;
         let value_type = self
-            .lower_type_for_reference(machine_id, reference, type_id, type_args)?
+            .lower_type_for_reference(machine_id, reference, type_id, type_arguments)?
             .ok_or_else(unsupported)?;
         if !matches!(
             value_type,
@@ -1730,14 +1742,14 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         owner_symbol: u32,
-        type_args: &[u32],
+        type_arguments: &[u32],
         _erased: &mut Vec<crate::body::ErasedField>,
         selected_carrier: &mut Option<(
             StructuralTypeId,
             application_identity::opaque_representations::SelectedOpaqueApplication,
         )>,
     ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
-        let Some(selection) = type_args
+        let Some(selection) = type_arguments
             .is_empty()
             .then(|| {
                 self.target
@@ -1805,7 +1817,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         definition: &DataDefinition,
-        type_args: &[u32],
+        type_arguments: &[u32],
         erased: &mut Vec<crate::body::ErasedField>,
         erased_structural: &mut Vec<semantic_vocabulary::StructuralFieldId>,
     ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
@@ -1814,12 +1826,18 @@ impl<'a> SideTableContext<'a> {
             .iter()
             .any(|member| matches!(member, DataMember::Variant(_)));
         if has_variants {
-            self.lower_sum_data_shape(machine_id, definition, type_args, erased, erased_structural)
+            self.lower_sum_data_shape(
+                machine_id,
+                definition,
+                type_arguments,
+                erased,
+                erased_structural,
+            )
         } else {
             self.lower_record_data_shape(
                 machine_id,
                 definition,
-                type_args,
+                type_arguments,
                 erased,
                 erased_structural,
             )
@@ -1831,7 +1849,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         definition: &DataDefinition,
-        type_args: &[u32],
+        type_arguments: &[u32],
         erased: &mut Vec<crate::body::ErasedField>,
         erased_structural: &mut Vec<semantic_vocabulary::StructuralFieldId>,
     ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
@@ -1861,13 +1879,13 @@ impl<'a> SideTableContext<'a> {
                             machine_id,
                             field.type_reference,
                             field_type_id,
-                            type_args,
+                            type_arguments,
                         )?
                         && let ValueType::Record(inner_record, ..) = lowered_value
                         && self.is_erased_structural_record(inner_record)
                     {
                         let effective_field_type =
-                            self.substitute_generic_field_type(field_type_id, type_args);
+                            self.substitute_generic_field_type(field_type_id, type_arguments);
                         let value_type = self.stored_field_type(
                             machine_id,
                             field.type_reference,
@@ -1890,7 +1908,7 @@ impl<'a> SideTableContext<'a> {
                         machine_id,
                         field.name.as_str(self.syntax).to_owned(),
                         field.type_reference,
-                        type_args,
+                        type_arguments,
                         Some(cases.len()),
                         position,
                     )?);
@@ -1907,13 +1925,13 @@ impl<'a> SideTableContext<'a> {
                         machine_id,
                         field.type_reference,
                         field_type_id,
-                        type_args,
+                        type_arguments,
                     )?
                     .ok_or_else(|| {
                         Unserved::Type("unit payload field in sum variant").at_machine(machine_id)
                     })?;
                 let effective_field_type =
-                    self.substitute_generic_field_type(field_type_id, type_args);
+                    self.substitute_generic_field_type(field_type_id, type_arguments);
                 let value_type = self.stored_field_type(
                     machine_id,
                     field.type_reference,
@@ -1953,7 +1971,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         definition: &DataDefinition,
-        type_args: &[u32],
+        type_arguments: &[u32],
         erased: &mut Vec<crate::body::ErasedField>,
         erased_structural: &mut Vec<semantic_vocabulary::StructuralFieldId>,
     ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
@@ -1977,13 +1995,13 @@ impl<'a> SideTableContext<'a> {
                         machine_id,
                         field.type_reference,
                         field_type_id,
-                        type_args,
+                        type_arguments,
                     )?
                     && let ValueType::Record(inner_record, ..) = lowered_value
                     && self.is_erased_structural_record(inner_record)
                 {
                     let effective_field_type =
-                        self.substitute_generic_field_type(field_type_id, type_args);
+                        self.substitute_generic_field_type(field_type_id, type_arguments);
                     let value_type = self.stored_field_type(
                         machine_id,
                         field.type_reference,
@@ -2005,7 +2023,7 @@ impl<'a> SideTableContext<'a> {
                     machine_id,
                     field_name,
                     field.type_reference,
-                    type_args,
+                    type_arguments,
                     None,
                     field_position,
                 )?);
@@ -2022,12 +2040,13 @@ impl<'a> SideTableContext<'a> {
                     machine_id,
                     field.type_reference,
                     field_type_id,
-                    type_args,
+                    type_arguments,
                 )?
                 .ok_or_else(|| {
                     Unserved::Type("unit field in data record").at_machine(machine_id)
                 })?;
-            let effective_field_type = self.substitute_generic_field_type(field_type_id, type_args);
+            let effective_field_type =
+                self.substitute_generic_field_type(field_type_id, type_arguments);
             let value_type = self.stored_field_type(
                 machine_id,
                 field.type_reference,
@@ -2056,9 +2075,9 @@ impl<'a> SideTableContext<'a> {
     pub(super) fn substitute_generic_field_type(
         &self,
         field_type_id: TypeId,
-        type_args: &[u32],
+        type_arguments: &[u32],
     ) -> TypeId {
-        let spec_type_args = self
+        let spec_type_arguments = self
             .outer_spec_type_args
             .spans
             .last()
@@ -2067,7 +2086,7 @@ impl<'a> SideTableContext<'a> {
         let mut current = field_type_id;
         if let Some(row) = self.typed.type_pool.row(current)
             && row.kind == TypeKind::GenericParam
-            && let Some(substituted) = type_args
+            && let Some(substituted) = type_arguments
                 .get(row.data_second as usize)
                 .copied()
                 .and_then(TypeId::new)
@@ -2076,7 +2095,7 @@ impl<'a> SideTableContext<'a> {
         }
         if let Some(row) = self.typed.type_pool.row(current)
             && row.kind == TypeKind::GenericParam
-            && let Some(substituted) = spec_type_args
+            && let Some(substituted) = spec_type_arguments
                 .get(row.data_second as usize)
                 .copied()
                 .and_then(TypeId::new)
@@ -2136,7 +2155,7 @@ impl<'a> SideTableContext<'a> {
             && (0..constraints.len()).all(|ordinal| {
                 self.constraint_definition(reference, ordinal)
                     .is_some_and(|definition| {
-                        let has_concrete_const_args = definition.type_parameters.is_empty()
+                        let has_concrete_const_arguments = definition.type_parameters.is_empty()
                             || (self
                                 .syntax
                                 .items
@@ -2157,7 +2176,7 @@ impl<'a> SideTableContext<'a> {
                                         self.literal_arguments(constraint.arguments).is_some()
                                     }));
                         !definition.facts.is_empty()
-                            && has_concrete_const_args
+                            && has_concrete_const_arguments
                             && definition.access_policy.is_none()
                             && definition.alias.is_none()
                     })

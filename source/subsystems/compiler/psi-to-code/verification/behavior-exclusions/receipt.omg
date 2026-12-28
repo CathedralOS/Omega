@@ -2,9 +2,9 @@
 // saved-publication verification, and replacement-envelope checks.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/semantic-records/source/authority.omg as auth;
-use exclusions.omg as ex;
+use exclusions.omg;
 
 public const BEHAVIOR_EXCLUSION_SCHEMA_V1: u32 = 1u32;
 
@@ -377,7 +377,7 @@ machine count_bits_u16(
 // Fail-closed receipt digest computation over unbounded caller slices,
 // bit-identical to Rust `compute_receipt_digest`.
 public machine compute_receipt_digest_checked_slice(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     header: ReceiptHeader,
     selected_machines: @[u64],
     service_spans: @[ByteSpan],
@@ -389,31 +389,31 @@ public machine compute_receipt_digest_checked_slice(
     let outcome: ReceiptDigestResult = match (cm & 252u8) != 0u8 || !span_in_bounds(text_pool, header.target_span) {
         true -> ReceiptDigestResult { ok: false, digest: zero_digest32() },
         false -> {
-            match !|ex|::u64_slice_strictly_sorted(selected_machines, mn) || !services_in_canonical_order(service_spans, text_pool) {
+            match !|exclusions|::u64_slice_strictly_sorted(selected_machines, mn) || !services_in_canonical_order(service_spans, text_pool) {
                 true -> ReceiptDigestResult { ok: false, digest: zero_digest32() },
                 false -> {
                     let domain: [u8; 35] = "omega.behavior-exclusion-receipt.v1";
-                    |dde|::dde_init(enc, @domain[..]);
-                    |dde|::dde_u32(enc, header.schema);
-                    |dde|::dde_raw(enc, @header.artifact_identity[..]);
-                    |dde|::dde_u32(enc, header.vocabulary_marker);
-                    |dde|::dde_raw(enc, @header.program_fingerprint[..]);
+                    |digest_encoder|::dde_init(enc, @domain[..]);
+                    |digest_encoder|::dde_u32(enc, header.schema);
+                    |digest_encoder|::dde_raw(enc, @header.artifact_identity[..]);
+                    |digest_encoder|::dde_u32(enc, header.vocabulary_marker);
+                    |digest_encoder|::dde_raw(enc, @header.program_fingerprint[..]);
                     feed_span(enc, text_pool, header.target_span);
-                    |dde|::dde_u64(enc, header.entry);
-                    |dde|::dde_u64(enc, mn);
+                    |digest_encoder|::dde_u64(enc, header.entry);
+                    |digest_encoder|::dde_u64(enc, mn);
                     feed_machines(enc, selected_machines, mn, 0u64);
-                    |dde|::dde_raw(enc, @header.selected_provider_closure[..]);
-                    |dde|::dde_raw(enc, @header.terminal_authority_closure_review[..]);
+                    |digest_encoder|::dde_raw(enc, @header.selected_provider_closure[..]);
+                    |digest_encoder|::dde_raw(enc, @header.terminal_authority_closure_review[..]);
                     feed_opt_realization(enc, header.has_realization_identity, header.realization_identity);
-                    |dde|::dde_u64(enc, count_bits_u8(cm));
-                    feed_crash_bit(enc, cm, |ex|::CRASH_BIT_TRAP, 1u8);
-                    feed_crash_bit(enc, cm, |ex|::CRASH_BIT_ABORT, 2u8);
-                    |dde|::dde_u64(enc, sn);
+                    |digest_encoder|::dde_u64(enc, count_bits_u8(cm));
+                    feed_crash_bit(enc, cm, |exclusions|::CRASH_BIT_TRAP, 1u8);
+                    feed_crash_bit(enc, cm, |exclusions|::CRASH_BIT_ABORT, 2u8);
+                    |digest_encoder|::dde_u64(enc, sn);
                     feed_services(enc, service_spans, sn, text_pool, 0u64);
                     let pm: u16 = header.exclusion_masks.physical_mask;
-                    |dde|::dde_u64(enc, count_bits_u16(pm, 0u8, 0u64));
+                    |digest_encoder|::dde_u64(enc, count_bits_u16(pm, 0u8, 0u64));
                     feed_physical(enc, pm, 0u8);
-                    ReceiptDigestResult { ok: true, digest: |dde|::dde_finish(enc) }
+                    ReceiptDigestResult { ok: true, digest: |digest_encoder|::dde_finish(enc) }
                 }
             }
         }
@@ -421,46 +421,46 @@ public machine compute_receipt_digest_checked_slice(
     outcome
 
     machine feed_span(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         sp: ByteSpan
     ) {
         let state: u64 = sp.start;
         let left_bound: u64 = sp.len;
         transition state <= pool.length && left_bound <= pool.length - state {
-            true -> |dde|::dde_bytes(enc, @pool[state..state + left_bound]),
+            true -> |digest_encoder|::dde_bytes(digest_encoder, @pool[state..state + left_bound]),
             false -> {}
         }
     }
 
     machine feed_opt_realization(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         present: bool8,
         id: [u8; 32]
     ) {
         match present {
             true -> {
-                |dde|::dde_byte(enc, 1u8);
-                |dde|::dde_raw(enc, @id[..])
+                |digest_encoder|::dde_byte(digest_encoder, 1u8);
+                |digest_encoder|::dde_raw(digest_encoder, @id[..])
             },
-            false -> |dde|::dde_byte(enc, 0u8)
+            false -> |digest_encoder|::dde_byte(digest_encoder, 0u8)
         };
     }
 
     machine feed_crash_bit(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         mask: u8,
         bit: u8,
         tag: u8
     ) {
         transition (mask & bit) != 0u8 {
-            true -> |dde|::dde_byte(enc, tag),
+            true -> |digest_encoder|::dde_byte(digest_encoder, tag),
             false -> {}
         }
     }
 
     machine feed_machines(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         machines: @[u64],
         count: u64,
         index: u64
@@ -471,15 +471,15 @@ public machine compute_receipt_digest_checked_slice(
     {
         match index < count {
             true -> {
-                |dde|::dde_u64(enc, machines[index]);
-                feed_machines(enc, machines, count, index + 1u64)
+                |digest_encoder|::dde_u64(digest_encoder, machines[index]);
+                feed_machines(digest_encoder, machines, count, index + 1u64)
             },
             false -> {}
         };
     }
 
     machine feed_services(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         spans: @[ByteSpan],
         count: u64,
         pool: @[u8],
@@ -491,26 +491,26 @@ public machine compute_receipt_digest_checked_slice(
     {
         match index < count {
             true -> {
-                feed_span(enc, pool, spans[index]);
-                feed_services(enc, spans, count, pool, index + 1u64)
+                feed_span(digest_encoder, pool, spans[index]);
+                feed_services(digest_encoder, spans, count, pool, index + 1u64)
             },
             false -> {}
         };
     }
 
     machine feed_phys_tag(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         mask: u16,
         tag: u8
     ) {
         match (mask & |auth|::authority_class_bit(tag)) != 0u16 {
-            true -> |dde|::dde_byte(enc, tag),
+            true -> |digest_encoder|::dde_byte(digest_encoder, tag),
             false -> {}
         };
     }
 
     machine feed_physical(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         mask: u16,
         tag: u8
     )
@@ -519,8 +519,8 @@ public machine compute_receipt_digest_checked_slice(
     {
         match tag < 16u8 {
             true -> {
-                feed_phys_tag(enc, mask, tag);
-                feed_physical(enc, mask, tag + 1u8)
+                feed_phys_tag(digest_encoder, mask, tag);
+                feed_physical(digest_encoder, mask, tag + 1u8)
             },
             false -> {}
         };
@@ -528,7 +528,7 @@ public machine compute_receipt_digest_checked_slice(
 }
 
 public machine receipt_seal_slice(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     header: ReceiptHeader,
     selected_machines: @[u64],
     service_spans: @[ByteSpan],
@@ -569,7 +569,7 @@ public machine receipt_seal_slice(
 }
 
 public machine receipt_verify_integrity_slice(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     header: ReceiptHeader,
     selected_machines: @[u64],
     service_spans: @[ByteSpan],
@@ -633,7 +633,7 @@ machine u64_slices_eq(
 // Mirrors `verify_saved_publication_exclusions` pre-check over unbounded caller
 // slices (integrity, freshness, and policy coverage) prior to fresh closure re-verification.
 public machine verify_saved_publication_claim_slice(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     inputs: SavedPublicationCheckHeader,
     expected_scope: @[u64],
     claimed: ReceiptHeader,

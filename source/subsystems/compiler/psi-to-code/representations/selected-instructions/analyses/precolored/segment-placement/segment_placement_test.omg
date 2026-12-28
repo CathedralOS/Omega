@@ -1,4 +1,4 @@
-use segment_placement.omg as sp;
+use segment_placement.omg;
 
 public trait SegmentPlacementTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_segment_placement_test<const Test: SegmentPlacementTestFn>()
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -33,14 +33,14 @@ public machine test_propagate_forced_detects_stranding_chain()
     satisfies SegmentPlacementTests::run
     crashes? Trap
 {
-    let conflicts: [|sp|::ConflictEntry; 2] = [
-        |sp|::ConflictEntry {
+    let conflicts: [|segment_placement|::ConflictEntry; 2] = [
+        |segment_placement|::ConflictEntry {
             left_domain: 0u32,
             left_view: 0u16,
             right_domain: 1u32,
             right_view: 0u16
         },
-        |sp|::ConflictEntry {
+        |segment_placement|::ConflictEntry {
             left_domain: 1u32,
             left_view: 1u16,
             right_domain: 2u32,
@@ -52,7 +52,7 @@ public machine test_propagate_forced_detects_stranding_chain()
     mutable queued1: [bool8; 3] = [true, false, false];
     mutable fd1: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable fv1: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
-    let stranded1: bool8 = |sp|::propagate_forced(
+    let stranded1: bool8 = |segment_placement|::propagate_forced(
         @conflicts[..],
         2u64,
         3u64,
@@ -68,7 +68,7 @@ public machine test_propagate_forced_detects_stranding_chain()
     mutable queued2: [bool8; 3] = [true, false, false];
     mutable fd2: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable fv2: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
-    let stranded2: bool8 = |sp|::propagate_forced(
+    let stranded2: bool8 = |segment_placement|::propagate_forced(
         @conflicts[..],
         2u64,
         3u64,
@@ -94,8 +94,8 @@ public machine test_clique_hall_bound_detection()
     let tight_retained: [u64; 3] = [3u64, 3u64, 3u64];
     let ok_retained: [u64; 3] = [3u64, 3u64, 7u64];
     mutable scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let violated: bool8 = |sp|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
-    let fits: bool8 = |sp|::clique_bound_violated(@ok_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
+    let violated: bool8 = |segment_placement|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
+    let fits: bool8 = |segment_placement|::clique_bound_violated(@ok_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
     require_ok(violated && !fits);
 }
 
@@ -107,12 +107,12 @@ public machine test_coalescing_stolen_view_tiebreak()
     satisfies SegmentPlacementTests::run
     crashes? Trap
 {
-    let edges: [|sp|::AffinityEdge; 1] = [|sp|::AffinityEdge { lower: 1u32, upper: 2u32 }];
+    let edges: [|segment_placement|::AffinityEdge; 1] = [|segment_placement|::AffinityEdge { lower: 1u32, upper: 2u32 }];
     let conflict_masks: [u64; 3] = [2u64, 1u64, 0u64];
     let viable_masks: [u64; 3] = [3u64, 3u64, 0u64];
     let assigned_flags: [bool8; 3] = [false, false, true];
     let assigned_views: [u16; 3] = [0u16, 0u16, 0u16];
-    let picked: |sp|::ViewScore = |sp|::pick_preferred_view(
+    let picked: |segment_placement|::ViewScore = |segment_placement|::pick_preferred_view(
         3u64,
         0u32,
         @edges[..],
@@ -129,33 +129,33 @@ public machine test_sorted_view_counts_and_partner_outlooks()
     satisfies SegmentPlacementTests::run
     crashes? Trap
 {
-    mutable view_counts: [|sp|::ViewCountEntry; 4] = [
-        |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
-        |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
-        |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
-        |sp|::ViewCountEntry { view: 0u16, count: 0u64 }
+    mutable view_counts: [|segment_placement|::ViewCountEntry; 4] = [
+        |segment_placement|::ViewCountEntry { view: 0u16, count: 0u64 },
+        |segment_placement|::ViewCountEntry { view: 0u16, count: 0u64 },
+        |segment_placement|::ViewCountEntry { view: 0u16, count: 0u64 },
+        |segment_placement|::ViewCountEntry { view: 0u16, count: 0u64 }
     ];
-    let c1: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], 0u64, 7u16);
-    let c2: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c1, 2u16);
-    let c3: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c2, 7u16);
-    let c4: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c3, 5u16);
-    let c5: u64 = |sp|::view_count_increment_sorted(@mutable view_counts[..], c4, 5u16);
+    let c1: u64 = |segment_placement|::view_count_increment_sorted(@mutable view_counts[..], 0u64, 7u16);
+    let c2: u64 = |segment_placement|::view_count_increment_sorted(@mutable view_counts[..], c1, 2u16);
+    let c3: u64 = |segment_placement|::view_count_increment_sorted(@mutable view_counts[..], c2, 7u16);
+    let c4: u64 = |segment_placement|::view_count_increment_sorted(@mutable view_counts[..], c3, 5u16);
+    let c5: u64 = |segment_placement|::view_count_increment_sorted(@mutable view_counts[..], c4, 5u16);
     require_ok(c5 == 3u64);
-    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 2u16) == 1u64);
-    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 5u16) == 2u64);
-    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 7u16) == 2u64);
-    require_ok(|sp|::view_count_get_sorted(@view_counts[..], c5, 9u16) == 0u64);
+    require_ok(|segment_placement|::view_count_get_sorted(@view_counts[..], c5, 2u16) == 1u64);
+    require_ok(|segment_placement|::view_count_get_sorted(@view_counts[..], c5, 5u16) == 2u64);
+    require_ok(|segment_placement|::view_count_get_sorted(@view_counts[..], c5, 7u16) == 2u64);
+    require_ok(|segment_placement|::view_count_get_sorted(@view_counts[..], c5, 9u16) == 0u64);
 
-    mutable outlooks: [|sp|::PartnerOutlookEntry; 4] = [
-        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
-        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
-        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
-        |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 }
+    mutable outlooks: [|segment_placement|::PartnerOutlookEntry; 4] = [
+        |segment_placement|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
+        |segment_placement|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
+        |segment_placement|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
+        |segment_placement|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 }
     ];
-    let second_param: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], 0u64, 9u32);
-    let p2: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], second_param, 3u32);
-    let p3: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p2, 9u32);
-    let p4: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p3, 6u32);
+    let second_param: u64 = |segment_placement|::partner_outlook_increment_sorted(@mutable outlooks[..], 0u64, 9u32);
+    let p2: u64 = |segment_placement|::partner_outlook_increment_sorted(@mutable outlooks[..], second_param, 3u32);
+    let p3: u64 = |segment_placement|::partner_outlook_increment_sorted(@mutable outlooks[..], p2, 9u32);
+    let p4: u64 = |segment_placement|::partner_outlook_increment_sorted(@mutable outlooks[..], p3, 6u32);
     require_ok(p4 == 3u64);
     require_ok(outlooks[0u64].partner == 3u32 && outlooks[0u64].pending == 1u64);
     require_ok(outlooks[1u64].partner == 6u32 && outlooks[1u64].pending == 1u64);
@@ -163,7 +163,7 @@ public machine test_sorted_view_counts_and_partner_outlooks()
 }
 
 machine fill_block_closings_loop(
-    table: @mutable |sp|::BlockClosingTable,
+    table: @mutable |segment_placement|::BlockClosingTable,
     step: u64,
     limit: u64
 )
@@ -175,15 +175,15 @@ machine fill_block_closings_loop(
         true -> {},
         false -> {
             let block_id: u32 = ((48u64 - step) * 7u64) as u32;
-            require_ok(|sp|::block_closing_table_insert(table, block_id, step));
-            require_ok(|sp|::block_closing_table_insert(table, block_id, step + 100u64));
+            require_ok(|segment_placement|::block_closing_table_insert(table, block_id, step));
+            require_ok(|segment_placement|::block_closing_table_insert(table, block_id, step + 100u64));
             fill_block_closings_loop(table, step + 1u64, limit)
         }
     };
 }
 
 machine verify_block_closings_loop(
-    table: @|sp|::BlockClosingTable,
+    table: @|segment_placement|::BlockClosingTable,
     step: u64,
     limit: u64
 )
@@ -195,7 +195,7 @@ machine verify_block_closings_loop(
         true -> {},
         false -> {
             let block_id: u32 = ((48u64 - step) * 7u64) as u32;
-            let hit: |sp|::BlockClosingLookup = |sp|::block_closing_table_get(table, block_id);
+            let hit: |segment_placement|::BlockClosingLookup = |segment_placement|::block_closing_table_get(table, block_id);
             require_ok(hit.found && hit.domain_index == step + 100u64);
             verify_block_closings_loop(table, step + 1u64, limit)
         }
@@ -206,42 +206,42 @@ public machine test_block_closing_table_rehash_and_clear()
     satisfies SegmentPlacementTests::run
     crashes? Trap
 {
-    mutable closings: |sp|::BlockClosingTable = |sp|::block_closing_table_empty();
+    mutable closings: |segment_placement|::BlockClosingTable = |segment_placement|::block_closing_table_empty();
     fill_block_closings_loop(@mutable closings, 0u64, 30u64);
     require_ok(closings.use_slots && closings.entry_count == 30u64);
     verify_block_closings_loop(@closings, 0u64, 30u64);
-    require_ok(!|sp|::block_closing_table_get(@closings, 9999u32).found);
-    |sp|::block_closing_table_clear(@mutable closings);
-    require_ok(closings.entry_count == 0u64 && !|sp|::block_closing_table_get(@closings, 7u32).found);
-    require_ok(|sp|::block_closing_table_insert(@mutable closings, 7u32, 42u64));
-    let reused: |sp|::BlockClosingLookup = |sp|::block_closing_table_get(@closings, 7u32);
+    require_ok(!|segment_placement|::block_closing_table_get(@closings, 9999u32).found);
+    |segment_placement|::block_closing_table_clear(@mutable closings);
+    require_ok(closings.entry_count == 0u64 && !|segment_placement|::block_closing_table_get(@closings, 7u32).found);
+    require_ok(|segment_placement|::block_closing_table_insert(@mutable closings, 7u32, 42u64));
+    let reused: |segment_placement|::BlockClosingLookup = |segment_placement|::block_closing_table_get(@closings, 7u32);
     require_ok(reused.found && reused.domain_index == 42u64);
 
     // Forced-queue exhaustion fails closed (returns true/stranded instead of dropping forced domain).
-    let conflicts: [|sp|::ConflictEntry; 2] = [
-        |sp|::ConflictEntry {
+    let conflicts: [|segment_placement|::ConflictEntry; 2] = [
+        |segment_placement|::ConflictEntry {
             left_domain: 0u32,
             left_view: 0u16,
             right_domain: 1u32,
             right_view: 0u16
         },
-        |sp|::ConflictEntry {
+        |segment_placement|::ConflictEntry {
             left_domain: 1u32,
             left_view: 1u16,
             right_domain: 2u32,
             right_view: 1u16
         }
     ];
-    mutable retained_cap: [u64; 3] = [0u64, 3u64, 6u64];
-    mutable queued_cap: [bool8; 3] = [true, false, false];
+    mutable retained_capacity: [u64; 3] = [0u64, 3u64, 6u64];
+    mutable queued_capacity: [bool8; 3] = [true, false, false];
     mutable fd_small: [u32; 1] = [0u32];
     mutable fv_small: [u16; 1] = [0u16];
-    require_ok(|sp|::propagate_forced(
+    require_ok(|segment_placement|::propagate_forced(
         @conflicts[..],
         2u64,
         3u64,
-        @mutable retained_cap[..],
-        @mutable queued_cap[..],
+        @mutable retained_capacity[..],
+        @mutable queued_capacity[..],
         @mutable fd_small[..],
         @mutable fv_small[..],
         1u64
@@ -251,18 +251,18 @@ public machine test_block_closing_table_rehash_and_clear()
     let conflict_masks: [u64; 3] = [6u64, 5u64, 3u64];
     let tight_retained: [u64; 3] = [3u64, 3u64, 3u64];
     mutable tiny_scratch: [u32; 2] = [0u32, 0u32];
-    require_ok(|sp|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable tiny_scratch[..]));
+    require_ok(|segment_placement|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable tiny_scratch[..]));
 
     // BlockClosingTable ignores stale slot entries >= entry_count and cleans dirty slots on promotion.
-    mutable stale_tbl: |sp|::BlockClosingTable = |sp|::block_closing_table_empty();
-    stale_tbl.entries[0u64] = |sp|::BlockClosingEntry { block_id: 77u32, domain_index: 9u64 };
+    mutable stale_tbl: |segment_placement|::BlockClosingTable = |segment_placement|::block_closing_table_empty();
+    stale_tbl.entries[0u64] = |segment_placement|::BlockClosingEntry { block_id: 77u32, domain_index: 9u64 };
     stale_tbl.entry_count = 0u64;
     stale_tbl.use_slots = true;
     stale_tbl.slots[0u64] = 1u16;
-    require_ok(!|sp|::block_closing_table_get(@stale_tbl, 77u32).found);
+    require_ok(!|segment_placement|::block_closing_table_get(@stale_tbl, 77u32).found);
 
     // Promotion clears pre-existing dirty slots before rehashing.
-    mutable dirty_tbl: |sp|::BlockClosingTable = |sp|::block_closing_table_empty();
+    mutable dirty_tbl: |segment_placement|::BlockClosingTable = |segment_placement|::block_closing_table_empty();
     dirty_tbl.slots[0u64] = 99u16;
     dirty_tbl.slots[1u64] = 99u16;
     fill_block_closings_loop(@mutable dirty_tbl, 0u64, 20u64);
@@ -281,11 +281,11 @@ machine verify_sp_bitops_loop(
         false -> {},
         true -> {
             let single: u64 = 1u64 << bit;
-            require_ok(|sp|::popcount_u64(single) == 1u64);
-            require_ok(|sp|::lowest_view(single) == (bit as u16));
+            require_ok(|segment_placement|::popcount_u64(single) == 1u64);
+            require_ok(|segment_placement|::lowest_view(single) == (bit as u16));
             let suffix: u64 = 18446744073709551615u64 <<% bit;
-            require_ok(|sp|::popcount_u64(suffix) == 64u64 - bit);
-            require_ok(|sp|::lowest_view(suffix) == (bit as u16));
+            require_ok(|segment_placement|::popcount_u64(suffix) == 64u64 - bit);
+            require_ok(|segment_placement|::lowest_view(suffix) == (bit as u16));
             verify_sp_bitops_loop(bit + 1u64)
         }
     };
@@ -295,10 +295,10 @@ public machine test_segment_placement_swar_popcount_and_binary_search_lowest_vie
     satisfies SegmentPlacementTests::run
     crashes? Trap
 {
-    require_ok(|sp|::popcount_u64(0u64) == 0u64);
-    require_ok(|sp|::lowest_view(0u64) == 64u16);
-    require_ok(|sp|::popcount_u64(18446744073709551615u64) == 64u64);
-    require_ok(|sp|::lowest_view(18446744073709551615u64) == 0u16);
-    require_ok(|sp|::popcount_u64(0x5555555555555555u64) == 32u64);
+    require_ok(|segment_placement|::popcount_u64(0u64) == 0u64);
+    require_ok(|segment_placement|::lowest_view(0u64) == 64u16);
+    require_ok(|segment_placement|::popcount_u64(18446744073709551615u64) == 64u64);
+    require_ok(|segment_placement|::lowest_view(18446744073709551615u64) == 0u16);
+    require_ok(|segment_placement|::popcount_u64(0x5555555555555555u64) == 32u64);
     verify_sp_bitops_loop(0u64);
 }

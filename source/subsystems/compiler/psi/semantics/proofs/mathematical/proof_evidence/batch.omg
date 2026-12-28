@@ -1,6 +1,6 @@
 // Share validated proof terms by syntax. Each original handle maps to the
 // destination representative assigned after processing all of its children.
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 use {psi_mathematical_term_arena}/core/syntax.omg;
 use proof_evidence/postorder.omg;
 
@@ -12,20 +12,20 @@ public data Result [copy] {
 }
 
 machine rebuild(
-    node: |tw|::TermNode,
+    node: |term_reduction|::TermNode,
     mapping: @[u32],
     count: u64
-) -> |tw|::TermNode
+) -> |term_reduction|::TermNode
     terminates by count
 {
-    let outcome: |tw|::TermNode = match count > 0 {
+    let outcome: |term_reduction|::TermNode = match count > 0 {
         false -> node,
         true -> {
             let index: u64 = count - 1;
-            let child: u64 = |tw|::term_child_at(node, index) as u64;
+            let child: u64 = |term_reduction|::term_child_at(node, index) as u64;
             match child < mapping.length {
-                false -> |tw|::TermNode { .. },
-                true -> rebuild(|tw|::term_with_child(node, index, mapping[child]), mapping, index)
+                false -> |term_reduction|::TermNode { .. },
+                true -> rebuild(|term_reduction|::term_with_child(node, index, mapping[child]), mapping, index)
             }
         }
     };
@@ -33,7 +33,7 @@ machine rebuild(
 }
 
 machine publish(
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
     root: u32,
     mapping: @mutable [u32],
@@ -50,30 +50,30 @@ machine publish(
     let outcome: Result = match {
         position == order.length && (root as u64) < mapping.length ->
             Result {
-                status: |tw|::KERNEL_OK,
+                status: |term_reduction|::KERNEL_OK,
                 handle: mapping[root as u64],
                 next_len: byte_length,
                 reused_nodes: reused
             },
         position >= order.length -> Result {
-                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                status: |term_reduction|::KERNEL_ERR_INVALID_HANDLE,
                 next_len: byte_length,
                 ..
             },
         _ -> {
             let entry: |postorder|::Ordered = order[position];
             let slot: u64 = entry.term as u64;
-            let node: |tw|::TermNode = rebuild(entry.node, @mapping[..], |tw|::term_child_count(entry.node.tag));
+            let node: |term_reduction|::TermNode = rebuild(entry.node, @mapping[..], |term_reduction|::term_child_count(entry.node.tag));
             let original: u32 = match in_place {
                 true -> entry.term,
                 false -> byte_length
             };
             let before: u64 = $used;
-            let result: |tw|::TermOpResult = |syntax|::canonicalize(index, used, nodes, byte_length, node, original);
+            let result: |term_reduction|::TermOpResult = |syntax|::canonicalize(index, used, nodes, byte_length, node, original);
             match {
-                result.status != |tw|::KERNEL_OK -> Result { status: result.status, next_len: byte_length, .. },
+                result.status != |term_reduction|::KERNEL_OK -> Result { status: result.status, next_len: byte_length, .. },
                 slot >= mapping.length -> Result {
-                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        status: |term_reduction|::KERNEL_ERR_INVALID_HANDLE,
                         next_len: byte_length,
                         ..
                     },
@@ -92,7 +92,7 @@ machine publish(
 }
 
 public machine share_term_in_place(
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
     root: u32,
     mapping: @mutable [u32],
@@ -104,9 +104,9 @@ public machine share_term_in_place(
 ) -> Result {
     let plan: |postorder|::Schedule = prepare(@nodes[..], byte_length, root, mapping.length, marks, pending, order, steps);
     let outcome: Result = match {
-        plan.status != |tw|::KERNEL_OK -> Result { status: plan.status, next_len: byte_length, .. },
+        plan.status != |term_reduction|::KERNEL_OK -> Result { status: plan.status, next_len: byte_length, .. },
         plan.count > order.length || plan.count > index.length -> Result {
-                status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
+                status: |term_reduction|::KERNEL_ERR_STACK_OVERFLOW,
                 next_len: byte_length,
                 ..
             },
@@ -119,10 +119,10 @@ public machine share_term_in_place(
 }
 
 public machine import_term(
-    source: @[|tw|::TermNode],
+    source: @[|term_reduction|::TermNode],
     source_len: u32,
     root: u32,
-    nodes: @mutable [|tw|::TermNode],
+    nodes: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
     mapping: @mutable [u32],
     marks: @mutable [|postorder|::Mark],
@@ -133,22 +133,22 @@ public machine import_term(
 ) -> Result {
     let plan: |postorder|::Schedule = prepare(source, source_len, root, mapping.length, marks, pending, order, steps);
     let outcome: Result = match {
-        plan.status != |tw|::KERNEL_OK -> Result { status: plan.status, next_len: byte_length, .. },
+        plan.status != |term_reduction|::KERNEL_OK -> Result { status: plan.status, next_len: byte_length, .. },
         (byte_length as u64) > nodes.length -> Result {
-                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                status: |term_reduction|::KERNEL_ERR_INVALID_HANDLE,
                 next_len: byte_length,
                 ..
             },
         plan.count > order.length || (byte_length as u64) > index.length || plan.count > index.length - (byte_length as u64) ->
             Result {
-                status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
+                status: |term_reduction|::KERNEL_ERR_STACK_OVERFLOW,
                 next_len: byte_length,
                 ..
             },
         _ -> {
             mutable used: u64 = 0;
             let status: u8 = seed(nodes, byte_length, index, @mutable used, 0);
-            match status == |tw|::KERNEL_OK {
+            match status == |term_reduction|::KERNEL_OK {
                 false -> Result { status: status, next_len: byte_length, .. },
                 true -> publish(nodes, byte_length, root, mapping, @order[..plan.count], index, @mutable used, false, 0, 0)
             }
@@ -157,7 +157,7 @@ public machine import_term(
     outcome
 
     machine seed(
-        nodes: @mutable [|tw|::TermNode],
+        nodes: @mutable [|term_reduction|::TermNode],
         byte_length: u32,
         index: @mutable [|syntax|::Slot],
         used: @mutable u64,
@@ -167,11 +167,11 @@ public machine import_term(
         terminates by byte_length - handle
     {
         let outcome: u8 = match handle < byte_length && (handle as u64) < nodes.length {
-            false -> |tw|::KERNEL_OK,
+            false -> |term_reduction|::KERNEL_OK,
             true -> {
-                let node: |tw|::TermNode = nodes[handle as u64];
-                let result: |tw|::TermOpResult = |syntax|::canonicalize(index, used, nodes, byte_length, node, handle);
-                match result.status == |tw|::KERNEL_OK {
+                let node: |term_reduction|::TermNode = nodes[handle as u64];
+                let result: |term_reduction|::TermOpResult = |syntax|::canonicalize(index, used, nodes, byte_length, node, handle);
+                match result.status == |term_reduction|::KERNEL_OK {
                     true -> seed(nodes, byte_length, index, used, handle + 1),
                     false -> result.status
                 }
@@ -182,7 +182,7 @@ public machine import_term(
 }
 
 machine prepare(
-    nodes: @[|tw|::TermNode],
+    nodes: @[|term_reduction|::TermNode],
     byte_length: u32,
     root: u32,
     capacity: u64,
@@ -193,7 +193,7 @@ machine prepare(
 ) -> |postorder|::Schedule {
     let count: u64 = byte_length as u64;
     let outcome: |postorder|::Schedule = match {
-        count > capacity || count > marks.length -> |postorder|::Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+        count > capacity || count > marks.length -> |postorder|::Schedule { status: |term_reduction|::KERNEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
             |postorder|::clear(marks, count);
             |postorder|::visit(nodes, byte_length, root, marks, pending, order, steps)

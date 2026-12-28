@@ -15,28 +15,38 @@ fn identity_evidence_does_not_reflect_into_conversion() {
     let y_type = variable(&mut arena, 1);
     let p_type = {
         let carrier = variable(&mut arena, 2);
-        let x = variable(&mut arena, 1);
-        let y = variable(&mut arena, 0);
-        id(&mut arena, carrier, x, y)
+        let first_endpoint = variable(&mut arena, 1);
+        let second_endpoint = variable(&mut arena, 0);
+        id(&mut arena, carrier, first_endpoint, second_endpoint)
     };
     let context = Context::empty()
         .extend(type_zero)
         .extend(x_type)
         .extend(y_type)
         .extend(p_type);
-    let (carrier, x, y, p) = (
+    let (carrier, first_endpoint, second_endpoint, identity_proof) = (
         variable(&mut arena, 3),
         variable(&mut arena, 2),
         variable(&mut arena, 1),
         variable(&mut arena, 0),
     );
-    let x_to_y = id(&mut arena, carrier, x, y);
-    check_type(&mut arena, &context, p, x_to_y, &mut budget).unwrap();
-    let x_to_x = id(&mut arena, carrier, x, x);
-    let reflexive = refl(&mut arena, carrier, x);
+    let x_to_y = id(&mut arena, carrier, first_endpoint, second_endpoint);
+    check_type(&mut arena, &context, identity_proof, x_to_y, &mut budget).unwrap();
+    let x_to_x = id(&mut arena, carrier, first_endpoint, first_endpoint);
+    let reflexive = refl(&mut arena, carrier, first_endpoint);
     check_type(&mut arena, &context, reflexive, x_to_x, &mut budget).unwrap();
 
-    assert!(!convertible(&mut arena, &context, x, y, carrier, &mut budget).unwrap());
+    assert!(
+        !convertible(
+            &mut arena,
+            &context,
+            first_endpoint,
+            second_endpoint,
+            carrier,
+            &mut budget
+        )
+        .unwrap()
+    );
     let error = check_type(&mut arena, &context, reflexive, x_to_y, &mut budget).unwrap_err();
     assert!(
         matches!(error, CoreError::TypeMismatch { .. }),
@@ -55,31 +65,51 @@ fn a_loop_is_neither_convertible_nor_provably_equal_to_refl() {
     let x_type = variable(&mut arena, 0);
     let p_type = {
         let carrier = variable(&mut arena, 1);
-        let x = variable(&mut arena, 0);
-        id(&mut arena, carrier, x, x)
+        let endpoint = variable(&mut arena, 0);
+        id(&mut arena, carrier, endpoint, endpoint)
     };
     let context = Context::empty()
         .extend(type_zero)
         .extend(x_type)
         .extend(p_type);
-    let (carrier, x, p) = (
+    let (carrier, endpoint, identity_proof) = (
         variable(&mut arena, 2),
         variable(&mut arena, 1),
         variable(&mut arena, 0),
     );
-    let loop_type = id(&mut arena, carrier, x, x);
-    let base = refl(&mut arena, carrier, x);
-    check_type(&mut arena, &context, p, loop_type, &mut budget).unwrap();
+    let loop_type = id(&mut arena, carrier, endpoint, endpoint);
+    let base = refl(&mut arena, carrier, endpoint);
+    check_type(&mut arena, &context, identity_proof, loop_type, &mut budget).unwrap();
 
-    assert!(!convertible(&mut arena, &context, p, base, loop_type, &mut budget).unwrap());
-    assert!(!convertible(&mut arena, &context, base, p, loop_type, &mut budget).unwrap());
+    assert!(
+        !convertible(
+            &mut arena,
+            &context,
+            identity_proof,
+            base,
+            loop_type,
+            &mut budget
+        )
+        .unwrap()
+    );
+    assert!(
+        !convertible(
+            &mut arena,
+            &context,
+            base,
+            identity_proof,
+            loop_type,
+            &mut budget
+        )
+        .unwrap()
+    );
 
     let base_is_base = id(&mut arena, loop_type, base, base);
     let base_refl = refl(&mut arena, loop_type, base);
     check_type(&mut arena, &context, base_refl, base_is_base, &mut budget).unwrap();
 
-    let p_is_base = id(&mut arena, loop_type, p, base);
-    for witness in [refl(&mut arena, loop_type, p), base_refl] {
+    let p_is_base = id(&mut arena, loop_type, identity_proof, base);
+    for witness in [refl(&mut arena, loop_type, identity_proof), base_refl] {
         let error = check_type(&mut arena, &context, witness, p_is_base, &mut budget).unwrap_err();
         assert!(
             matches!(error, CoreError::TypeMismatch { .. }),
@@ -100,27 +130,27 @@ fn pointwise_evidence_does_not_identify_functions() {
     let a_type = type_sort(&mut arena, 0);
     let b_type = type_sort(&mut arena, 0);
     let f_type = {
-        let a = variable(&mut arena, 1);
-        let b = variable(&mut arena, 1);
-        pi(&mut arena, a, b)
+        let domain = variable(&mut arena, 1);
+        let codomain = variable(&mut arena, 1);
+        pi(&mut arena, domain, codomain)
     };
     let g_type = {
-        let a = variable(&mut arena, 2);
-        let b = variable(&mut arena, 2);
-        pi(&mut arena, a, b)
+        let domain = variable(&mut arena, 2);
+        let codomain = variable(&mut arena, 2);
+        pi(&mut arena, domain, codomain)
     };
     let h_type = {
-        let a = variable(&mut arena, 3);
-        let b = variable(&mut arena, 3);
-        let (f, g, x) = (
+        let domain = variable(&mut arena, 3);
+        let codomain = variable(&mut arena, 3);
+        let (first_function, second_function, argument) = (
             variable(&mut arena, 2),
             variable(&mut arena, 1),
             variable(&mut arena, 0),
         );
-        let fx = apply(&mut arena, f, x);
-        let gx = apply(&mut arena, g, x);
-        let pointwise = id(&mut arena, b, fx, gx);
-        pi(&mut arena, a, pointwise)
+        let fx = apply(&mut arena, first_function, argument);
+        let gx = apply(&mut arena, second_function, argument);
+        let pointwise = id(&mut arena, codomain, fx, gx);
+        pi(&mut arena, domain, pointwise)
     };
     let context = Context::empty()
         .extend(a_type)
@@ -129,36 +159,46 @@ fn pointwise_evidence_does_not_identify_functions() {
         .extend(g_type)
         .extend(h_type);
     let function_type = {
-        let a = variable(&mut arena, 4);
-        let b = variable(&mut arena, 4);
-        pi(&mut arena, a, b)
+        let domain = variable(&mut arena, 4);
+        let codomain = variable(&mut arena, 4);
+        pi(&mut arena, domain, codomain)
     };
-    let (f, g) = (variable(&mut arena, 2), variable(&mut arena, 1));
+    let (first_function, second_function) = (variable(&mut arena, 2), variable(&mut arena, 1));
 
     let expanded = {
-        let a = variable(&mut arena, 4);
-        let f = variable(&mut arena, 3);
-        let x = variable(&mut arena, 0);
-        let body = apply(&mut arena, f, x);
-        lambda(&mut arena, a, body)
+        let domain = variable(&mut arena, 4);
+        let first_function = variable(&mut arena, 3);
+        let argument = variable(&mut arena, 0);
+        let body = apply(&mut arena, first_function, argument);
+        lambda(&mut arena, domain, body)
     };
     assert!(
         convertible(
             &mut arena,
             &context,
             expanded,
-            f,
+            first_function,
             function_type,
             &mut budget
         )
         .unwrap()
     );
-    let eta_identity = id(&mut arena, function_type, expanded, f);
-    let f_refl = refl(&mut arena, function_type, f);
+    let eta_identity = id(&mut arena, function_type, expanded, first_function);
+    let f_refl = refl(&mut arena, function_type, first_function);
     check_type(&mut arena, &context, f_refl, eta_identity, &mut budget).unwrap();
 
-    assert!(!convertible(&mut arena, &context, f, g, function_type, &mut budget).unwrap());
-    let f_is_g = id(&mut arena, function_type, f, g);
+    assert!(
+        !convertible(
+            &mut arena,
+            &context,
+            first_function,
+            second_function,
+            function_type,
+            &mut budget
+        )
+        .unwrap()
+    );
+    let f_is_g = id(&mut arena, function_type, first_function, second_function);
     let error = check_type(&mut arena, &context, f_refl, f_is_g, &mut budget).unwrap_err();
     assert!(
         matches!(error, CoreError::TypeMismatch { .. }),

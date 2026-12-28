@@ -339,16 +339,16 @@ public machine realizations_new_slices(
 
     machine copy_in(
         input: @[BoundaryApplicationRealizationCompanion],
-        out_rows: @mutable [BoundaryApplicationRealizationCompanion],
+        output_rows: @mutable [BoundaryApplicationRealizationCompanion],
         index: u64
     )
-        requires index <= input.length && input.length <= out_rows.length
+        requires index <= input.length && input.length <= output_rows.length
         terminates by input.length - index
     {
         match index < input.length {
             true -> {
-                out_rows[index] = input[index];
-                copy_in(input, out_rows, index + 1u64)
+                output_rows[index] = input[index];
+                copy_in(input, output_rows, index + 1u64)
             },
             false -> {}
         };
@@ -376,19 +376,19 @@ public machine realizations_new_slices(
     machine sift_down_ops(
         rows: @mutable [BoundaryApplicationRealizationCompanion],
         root: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= rows.length && root < heap_len
-        terminates by heap_len - root
+        requires heap_length <= rows.length && root < heap_length
+        terminates by heap_length - root
     {
-        let tail_count: u64 = heap_len - root;
+        let tail_count: u64 = heap_length - root;
         match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
+                let left: u64 = heap_length - rem_after_left;
                 let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_length - (rem_after_left - 1u64);
                         match rows[left].terminal_operation < rows[right].terminal_operation {
                             true -> right,
                             false -> left
@@ -396,12 +396,12 @@ public machine realizations_new_slices(
                     },
                     false -> left
                 };
-                match best > root && heap_len - best < heap_len - root && rows[root].terminal_operation < rows[best].terminal_operation {
+                match best > root && heap_length - best < heap_length - root && rows[root].terminal_operation < rows[best].terminal_operation {
                     true -> {
                         let temporary: BoundaryApplicationRealizationCompanion = rows[root];
                         rows[root] = rows[best];
                         rows[best] = temporary;
-                        sift_down_ops(rows, best, heap_len)
+                        sift_down_ops(rows, best, heap_length)
                     },
                     false -> {}
                 }
@@ -430,14 +430,14 @@ public machine realizations_new_slices(
 
     machine heap_extract_ops(
         rows: @mutable [BoundaryApplicationRealizationCompanion],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= rows.length
-        terminates by heap_len
+        requires heap_length <= rows.length
+        terminates by heap_length
     {
-        match heap_len > 1u64 {
+        match heap_length > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
+                let last: u64 = heap_length - 1u64;
                 let max_row: BoundaryApplicationRealizationCompanion = rows[0u64];
                 rows[0u64] = rows[last];
                 rows[last] = max_row;
@@ -450,16 +450,16 @@ public machine realizations_new_slices(
 
     machine ops_align(
         rows: @[BoundaryApplicationRealizationCompanion],
-        demand_ops: @[u64],
+        demand_operations: @[u64],
         index: u64
     ) -> bool8
-        requires index <= demand_ops.length && demand_ops.length <= rows.length
-        terminates by demand_ops.length - index
+        requires index <= demand_operations.length && demand_operations.length <= rows.length
+        terminates by demand_operations.length - index
     {
-        let outcome: bool8 = match index < demand_ops.length {
+        let outcome: bool8 = match index < demand_operations.length {
             true ->
-                match rows[index].terminal_operation == demand_ops[index] {
-                    true -> ops_align(rows, demand_ops, index + 1u64),
+                match rows[index].terminal_operation == demand_operations[index] {
+                    true -> ops_align(rows, demand_operations, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -486,16 +486,16 @@ public machine realizations_validate_for_demands_slices(
 
     machine check_align(
         real_rows: @[BoundaryApplicationRealizationCompanion],
-        demand_ops: @[u64],
+        demand_operations: @[u64],
         index: u64
     ) -> bool8
-        requires index <= demand_ops.length && demand_ops.length <= real_rows.length
-        terminates by demand_ops.length - index
+        requires index <= demand_operations.length && demand_operations.length <= real_rows.length
+        terminates by demand_operations.length - index
     {
-        let outcome: bool8 = match index < demand_ops.length {
+        let outcome: bool8 = match index < demand_operations.length {
             true ->
-                match real_rows[index].terminal_operation == demand_ops[index] && companion_is_valid(@real_rows[index]) {
-                    true -> check_align(real_rows, demand_ops, index + 1u64),
+                match real_rows[index].terminal_operation == demand_operations[index] && companion_is_valid(@real_rows[index]) {
+                    true -> check_align(real_rows, demand_operations, index + 1u64),
                     false -> false
                 },
             false -> true

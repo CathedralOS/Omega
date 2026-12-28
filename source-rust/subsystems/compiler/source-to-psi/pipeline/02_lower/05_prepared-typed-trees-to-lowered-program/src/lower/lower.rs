@@ -563,9 +563,9 @@ impl Lowering<'_> {
             .enumerate()
             .filter(|(position, _)| signature.is_erased(*position))
         {
-            let ty = signature.parameters[position];
+            let value_type = signature.parameters[position];
             let reference = signature.borrowed(position);
-            if let ValueType::Record(record, _, _) = ty
+            if let ValueType::Record(record, _, _) = value_type
                 && reference.is_none()
             {
                 if block.is_some() {
@@ -594,8 +594,13 @@ impl Lowering<'_> {
             }
             let types = reference
                 .into_iter()
-                .flat_map(|reference| reference.proof_fields.iter().map(|(_, ty)| *ty))
-                .chain(ty.scalar().filter(|_| reference.is_none()));
+                .flat_map(|reference| {
+                    reference
+                        .proof_fields
+                        .iter()
+                        .map(|(_, value_type)| *value_type)
+                })
+                .chain(value_type.scalar().filter(|_| reference.is_none()));
             let mut first = None;
             for (scalar, checked_position) in types.zip(checked) {
                 let origin = match block {
@@ -621,8 +626,8 @@ impl Lowering<'_> {
             if block.is_none() && formal_values[position] != Some(value) {
                 return Err(self.internal("erased formals do not follow the result"));
             }
-            let bound = if ty.scalar().is_some() {
-                self.qualify(value, ty.qualification())?;
+            let bound = if value_type.scalar().is_some() {
+                self.qualify(value, value_type.qualification())?;
                 Bound::Erased(Witness::Value(value, scalar))
             } else {
                 Bound::ErasedRecord(value)
@@ -1643,15 +1648,15 @@ impl<'a> Lowering<'a> {
                     }
                 }
                 if let Some(input) = origin {
-                    let ty = self
+                    let value_type = self
                         .tables
                         .values
                         .get(input)
                         .expect("known machine input")
                         .scalar_type;
                     equalities.push(canonical::equal(
-                        ScalarTerm::value(parameter, ty),
-                        ScalarTerm::value(input, ty),
+                        ScalarTerm::value(parameter, value_type),
+                        ScalarTerm::value(input, value_type),
                         self.id,
                     )?);
                 }
@@ -1689,7 +1694,7 @@ impl<'a> Lowering<'a> {
             };
             let is_dispatch = matches!(terminator, terminal_psi::Terminator::StructuralCase { .. });
             for (edge, target) in terminator.successor_edges() {
-                let has_runtime_args = terminator
+                let has_runtime_arguments = terminator
                     .successors_with_runtime_arguments()
                     .any(|(arg_edge, _)| arg_edge == edge);
                 let has_invariant = !is_dispatch
@@ -1698,7 +1703,7 @@ impl<'a> Lowering<'a> {
                         .invariants
                         .iter()
                         .any(|invariant| invariant.header == target);
-                if !has_runtime_args && !has_invariant {
+                if !has_runtime_arguments && !has_invariant {
                     continue;
                 }
                 let source = *self

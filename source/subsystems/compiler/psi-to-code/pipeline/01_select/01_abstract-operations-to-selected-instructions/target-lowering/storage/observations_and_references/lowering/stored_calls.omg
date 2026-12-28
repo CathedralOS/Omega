@@ -6,7 +6,7 @@
 //   - `classify_stored_origin_effect`: stored-reference origin classification
 //   - `validate_staged_write_candidate`: staged stored-reference destination/source checks
 
-use model/observations_model.omg as oar;
+use model/observations_model.omg;
 
 public const EXTENT_PROJECTED: u8 = 0u8;
 public const EXTENT_WITHIN_REGION: u8 = 1u8;
@@ -69,20 +69,20 @@ public machine structural_access_covers(
     available_access: u8,
     requested_access: u8
 ) -> bool8 {
-    let outcome: bool8 = match requested_access <= |oar|::ACCESS_WRITE_ONLY_BORROW {
+    let outcome: bool8 = match requested_access <= |observations_model|::ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
-            match available_access == |oar|::ACCESS_OWNED {
+            match available_access == |observations_model|::ACCESS_OWNED {
                 true -> true,
                 false ->
-                    match available_access == |oar|::ACCESS_SHARED_BORROW {
-                        true -> requested_access == |oar|::ACCESS_SHARED_BORROW,
+                    match available_access == |observations_model|::ACCESS_SHARED_BORROW {
+                        true -> requested_access == |observations_model|::ACCESS_SHARED_BORROW,
                         false ->
-                            match available_access == |oar|::ACCESS_MUTABLE_BORROW {
-                                true -> requested_access != |oar|::ACCESS_OWNED,
+                            match available_access == |observations_model|::ACCESS_MUTABLE_BORROW {
+                                true -> requested_access != |observations_model|::ACCESS_OWNED,
                                 false ->
-                                    match available_access == |oar|::ACCESS_WRITE_ONLY_BORROW {
-                                        true -> requested_access == |oar|::ACCESS_WRITE_ONLY_BORROW,
+                                    match available_access == |observations_model|::ACCESS_WRITE_ONLY_BORROW {
+                                        true -> requested_access == |observations_model|::ACCESS_WRITE_ONLY_BORROW,
                                         false -> false
                                     }
                             }
@@ -388,7 +388,7 @@ public machine project_descriptor_call_origin(
                                 kind: TARGET_ORIGIN_ARGUMENT,
                                 machine_or_source_id: origin.machine_or_source_id,
                                 place_id: 0u64,
-                                access: |oar|::ACCESS_SHARED_BORROW,
+                                access: |observations_model|::ACCESS_SHARED_BORROW,
                                 exact: origin.projection_exact,
                                 indirect: origin.projection_indirect
                             },

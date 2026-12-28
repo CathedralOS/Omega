@@ -227,10 +227,10 @@ machine dedup_merge_range_loop(
     let outcome: u64 = match index < row.length {
         true -> {
             let current: u32 = row[index];
-            let prev: u32 = row[kept];
-            match neighbor_id(prev) == neighbor_id(current) {
+            let previous: u32 = row[kept];
+            match neighbor_id(previous) == neighbor_id(current) {
                 true -> {
-                    row[kept] = merge_neighbors(prev, current);
+                    row[kept] = merge_neighbors(previous, current);
                     dedup_merge_range_loop(row, index + 1u64, kept)
                 },
                 false -> {
@@ -351,14 +351,14 @@ machine count_edges_loop(
 machine maybe_add_prefix_u32(
     offsets: @mutable [u32],
     slot: u64,
-    prev: u32
+    previous: u32
 ) -> bool8
     requires slot < offsets.length
 {
     let current: u32 = offsets[slot];
-    let outcome: bool8 = match current <= 4294967295u32 - prev {
+    let outcome: bool8 = match current <= 4294967295u32 - previous {
         true -> {
-            offsets[slot] = current + prev;
+            offsets[slot] = current + previous;
             true
         },
         false -> false
@@ -376,8 +376,8 @@ machine prefix_sum_u32_loop(
 {
     let outcome: bool8 = match index < domain_count {
         true -> {
-            let prev: u32 = offsets[index];
-            match maybe_add_prefix_u32(offsets, index + 1u64, prev) {
+            let previous: u32 = offsets[index];
+            match maybe_add_prefix_u32(offsets, index + 1u64, previous) {
                 true -> prefix_sum_u32_loop(offsets, domain_count, index + 1u64),
                 false -> false
             }
@@ -565,29 +565,29 @@ public machine build_domain_conflict_csr(
 machine lookup_row_bsearch(
     entries: @[u32],
     target: u32,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> DomainPair
-    requires lo <= entries.length && span <= entries.length - lo
+    requires lower_bound <= entries.length && span <= entries.length - lower_bound
     terminates by span
 {
     let outcome: DomainPair = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            match half < span && half <= entries.length - lo {
+            match half < span && half <= entries.length - lower_bound {
                 true -> {
-                    let mid: u64 = lo + half;
+                    let midpoint: u64 = lower_bound + half;
                     let remaining: u64 = span - half;
                     match remaining >= 1u64 {
                         true -> {
                             let right_span: u64 = remaining - 1u64;
-                            let nid: u32 = neighbor_id(entries[mid]);
+                            let nid: u32 = neighbor_id(entries[midpoint]);
                             match nid == target {
-                                true -> neighbor_pair(entries[mid]),
+                                true -> neighbor_pair(entries[midpoint]),
                                 false ->
                                     match nid < target {
-                                        true -> lookup_row_bsearch(entries, target, mid + 1u64, right_span),
-                                        false -> lookup_row_bsearch(entries, target, lo, half)
+                                        true -> lookup_row_bsearch(entries, target, midpoint + 1u64, right_span),
+                                        false -> lookup_row_bsearch(entries, target, lower_bound, half)
                                     }
                             }
                         },
@@ -697,34 +697,34 @@ machine zero_u64_loop(
 machine fill_view_pair_inner(
     views: @[ViewUnitMasks],
     view_count: u64,
-    left_idx: u64,
-    right_idx: u64,
+    left_index: u64,
+    right_index: u64,
     left_u: u64,
     left_w: u64,
     left_all: u64,
     any_acc: u64,
     conflict_masks_flat: @mutable [u64]
 ) -> u64
-    requires left_idx < view_count
-        && right_idx <= view_count
+    requires left_index < view_count
+        && right_index <= view_count
         && view_count <= views.length
         && view_count <= 64u64
         && conflict_masks_flat.length >= view_count * 8u64
-    terminates by view_count - right_idx
+    terminates by view_count - right_index
 {
-    let outcome: u64 = match right_idx < view_count {
+    let outcome: u64 = match right_index < view_count {
         true -> {
-            let rv: ViewUnitMasks = views[right_idx];
+            let rv: ViewUnitMasks = views[right_index];
             let right_all: u64 = rv.read_units | rv.write_units;
             let interferes: bool8 = (left_all & right_all) != 0u64;
             let left_defines: bool8 = (left_w & rv.read_units) != 0u64;
             let right_defines: bool8 = (rv.write_units & left_u) != 0u64;
-            let left_bit: u64 = BIT64[left_idx];
-            let base: u64 = right_idx * 8u64;
+            let left_bit: u64 = BIT64[left_index];
+            let base: u64 = right_index * 8u64;
             let has_any: bool8 = interferes || left_defines || right_defines;
             let next_any: u64 = match has_any {
                 true -> {
-                    any_acc | BIT64[right_idx]
+                    any_acc | BIT64[right_index]
                 },
                 false -> any_acc
             };
@@ -753,7 +753,7 @@ machine fill_view_pair_inner(
                     slot[1u64] = m1;
                     slot[2u64] = m2;
                     slot[4u64] = m4;
-                    fill_view_pair_inner(views, view_count, left_idx, right_idx + 1u64, left_u, left_w, left_all, next_any, conflict_masks_flat)
+                    fill_view_pair_inner(views, view_count, left_index, right_index + 1u64, left_u, left_w, left_all, next_any, conflict_masks_flat)
                 },
                 false -> next_any
             }
@@ -766,24 +766,24 @@ machine fill_view_pair_inner(
 machine fill_view_pair_outer(
     views: @[ViewUnitMasks],
     view_count: u64,
-    left_idx: u64,
+    left_index: u64,
     any_conflict_mask: @mutable [u64],
     conflict_masks_flat: @mutable [u64]
 )
-    requires left_idx <= view_count
+    requires left_index <= view_count
         && view_count <= views.length
         && view_count <= any_conflict_mask.length
         && view_count <= 64u64
         && conflict_masks_flat.length >= view_count * 8u64
-    terminates by view_count - left_idx
+    terminates by view_count - left_index
 {
-    match left_idx < view_count {
+    match left_index < view_count {
         true -> {
-            let lv: ViewUnitMasks = views[left_idx];
+            let lv: ViewUnitMasks = views[left_index];
             let left_all: u64 = lv.read_units | lv.write_units;
-            let any_m: u64 = fill_view_pair_inner(views, view_count, left_idx, 0u64, lv.read_units, lv.write_units, left_all, 0u64, conflict_masks_flat);
-            any_conflict_mask[left_idx] = any_m;
-            fill_view_pair_outer(views, view_count, left_idx + 1u64, any_conflict_mask, conflict_masks_flat)
+            let any_m: u64 = fill_view_pair_inner(views, view_count, left_index, 0u64, lv.read_units, lv.write_units, left_all, 0u64, conflict_masks_flat);
+            any_conflict_mask[left_index] = any_m;
+            fill_view_pair_outer(views, view_count, left_index + 1u64, any_conflict_mask, conflict_masks_flat)
         },
         false -> {}
     };
@@ -842,9 +842,9 @@ machine summarize_counts_loop(
     has_first: bool8,
     first_c: u16,
     uniform: bool8,
-    out_counts: @mutable [u16]
+    output_counts: @mutable [u16]
 ) -> PhysicalConflictSummary
-    requires index <= view_count && view_count <= any_conflict_mask.length && view_count <= out_counts.length && view_count <= 64u64
+    requires index <= view_count && view_count <= any_conflict_mask.length && view_count <= output_counts.length && view_count <= 64u64
     terminates by view_count - index
 {
     let outcome: PhysicalConflictSummary = match index < view_count {
@@ -852,7 +852,7 @@ machine summarize_counts_loop(
             match (used_views_mask & BIT64[index]) != 0u64 {
                 true -> {
                     let count: u16 = popcount64(any_conflict_mask[index] & used_views_mask);
-                    out_counts[index] = count;
+                    output_counts[index] = count;
                     let next_max: u16 = match count > max_c {
                         true -> count,
                         false -> max_c
@@ -865,11 +865,11 @@ machine summarize_counts_loop(
                         true -> first_c,
                         false -> count
                     };
-                    summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, index + 1u64, next_max, true, next_first, next_uniform, out_counts)
+                    summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, index + 1u64, next_max, true, next_first, next_uniform, output_counts)
                 },
                 false -> {
-                    out_counts[index] = 0u16;
-                    summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, index + 1u64, max_c, has_first, first_c, uniform, out_counts)
+                    output_counts[index] = 0u16;
+                    summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, index + 1u64, max_c, has_first, first_c, uniform, output_counts)
                 }
             }
         },
@@ -1053,7 +1053,7 @@ public machine propagate_singleton_domains_csr_worklist(
         fixed_view: u64,
         nbrs: @[u32],
         position: u64,
-        end_pos: u64,
+        end_position: u64,
         cm_flat: @[u64],
         masks: @mutable [u64],
         wl: @mutable [u64],
@@ -1061,12 +1061,12 @@ public machine propagate_singleton_domains_csr_worklist(
         tail: u64
     ) -> SingletonRelaxResult
         requires fixed_view < 64u64
-        requires end_pos <= nbrs.length && position <= end_pos
+        requires end_position <= nbrs.length && position <= end_position
         requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires tail <= wl.length
-        terminates by end_pos - position
+        terminates by end_position - position
     {
-        let outcome: SingletonRelaxResult = match position < end_pos {
+        let outcome: SingletonRelaxResult = match position < end_position {
             false -> SingletonRelaxResult { satisfiable: true, queue_tail: tail },
             true -> {
                 let packed: u32 = nbrs[position];
@@ -1095,7 +1095,7 @@ public machine propagate_singleton_domains_csr_worklist(
                                                     fixed_view,
                                                     nbrs,
                                                     position + 1u64,
-                                                    end_pos,
+                                                    end_position,
                                                     cm_flat,
                                                     masks,
                                                     wl,
@@ -1104,7 +1104,8 @@ public machine propagate_singleton_domains_csr_worklist(
                                                 )
                                             }
                                         },
-                                    false -> relax_neighbors_for_singleton(d_count, fixed_view, nbrs, position + 1u64, end_pos, cm_flat, masks, wl, done, tail)
+                                    false ->
+                                        relax_neighbors_for_singleton(d_count, fixed_view, nbrs, position + 1u64, end_position, cm_flat, masks, wl, done, tail)
                                 }
                             }
                         }
@@ -1122,15 +1123,15 @@ public machine propagate_singleton_domains_csr_worklist(
         nbrs: @[u32],
         cm_flat: @[u64],
         masks: @mutable [u64],
-        wl: @mutable [u64],
+        worklist: @mutable [u64],
         done: @mutable [bool8],
         head: u64,
         tail: u64,
         budget: u64
     ) -> bool8
         requires offs.length > d_count && ends.length >= d_count
-        requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
-        requires head <= tail && tail <= wl.length
+        requires masks.length >= d_count && worklist.length >= d_count && done.length >= d_count
+        requires head <= tail && tail <= worklist.length
         terminates by budget
     {
         let outcome: bool8 = match head >= tail {
@@ -1139,7 +1140,7 @@ public machine propagate_singleton_domains_csr_worklist(
                 match budget == 0u64 {
                     true -> false,
                     false -> {
-                        let source_domain: u64 = wl[head];
+                        let source_domain: u64 = worklist[head];
                         match source_domain < d_count {
                             false -> false,
                             true -> {
@@ -1164,13 +1165,13 @@ public machine propagate_singleton_domains_csr_worklist(
                                                             edge_end,
                                                             cm_flat,
                                                             masks,
-                                                            wl,
+                                                            worklist,
                                                             done,
                                                             tail
                                                         ),
                                                     false -> SingletonRelaxResult { satisfiable: false, queue_tail: tail }
                                                 };
-                                                match step.satisfiable && head + 1u64 <= step.queue_tail && step.queue_tail <= wl.length {
+                                                match step.satisfiable && head + 1u64 <= step.queue_tail && step.queue_tail <= worklist.length {
                                                     true ->
                                                         drain_singleton_queue(
                                                             d_count,
@@ -1179,7 +1180,7 @@ public machine propagate_singleton_domains_csr_worklist(
                                                             nbrs,
                                                             cm_flat,
                                                             masks,
-                                                            wl,
+                                                            worklist,
                                                             done,
                                                             head + 1u64,
                                                             step.queue_tail,

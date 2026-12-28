@@ -94,8 +94,8 @@ impl TestBinding {
                         "registered test adapter has no machine declaration",
                     )]
                 })?;
-            let params = typed.ast.items.type_parameters(machine.type_parameters);
-            let callable = match params {
+            let parameters = typed.ast.items.type_parameters(machine.type_parameters);
+            let callable = match parameters {
                 [
                     TypeParameter {
                         kind: TypeParameterKind::Machine { .. },

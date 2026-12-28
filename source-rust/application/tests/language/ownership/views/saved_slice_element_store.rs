@@ -213,7 +213,7 @@ fn the_reader_reopens_a_saved_copy_whose_source_slice_borrows_the_destination() 
     let artifact = saved_artifact(scratch.path());
     let reopened = reopen_with(&artifact, |module| {
         let machine = apply_room(module);
-        let out_room = machine.contract.structural_parameters[1].place;
+        let output_room = machine.contract.structural_parameters[1].place;
         let room_exits = machine
             .blocks
             .iter_mut()
@@ -223,8 +223,8 @@ fn the_reader_reopens_a_saved_copy_whose_source_slice_borrows_the_destination() 
                 _ => None,
             })
             .expect("apply_room forms the shared source slice");
-        assert_ne!(room_exits.place, out_room);
-        room_exits.place = out_room;
+        assert_ne!(room_exits.place, output_room);
+        room_exits.place = output_room;
     });
     assert!(reopened.is_ok(), "{:?}", reopened.map(|_| ()));
 }

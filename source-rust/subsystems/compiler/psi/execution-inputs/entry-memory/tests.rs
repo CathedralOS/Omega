@@ -341,7 +341,7 @@ fn stored_boolean_carrier_cannot_masquerade_for_integer_field() {
     }
     let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
     let module = closed.module();
-    let err = initialize_record(
+    let error = initialize_record(
         module,
         closed.closed_types(),
         &module.types.structural_types,
@@ -350,7 +350,7 @@ fn stored_boolean_carrier_cannot_masquerade_for_integer_field() {
         &[1],
     )
     .expect_err("stored boolean carrier must not decode an integer logical field");
-    assert_eq!(err, "private entry RAM codec changes scalar class");
+    assert_eq!(error, "private entry RAM codec changes scalar class");
 }
 
 #[test]

@@ -1,33 +1,34 @@
-use fact_tables.omg as ft;
-use reach.omg as rch;
+use fact_tables.omg;
+use reach.omg;
 
 public machine search_mix_u64(
     accumulator: u64,
     value: u64
 ) -> u64 {
-    |ft|::mix_u64(accumulator, value)
+    |fact_tables|::mix_u64(accumulator, value)
 }
 
 public machine search_is_contiguous_low_bit_mask(
     mask: u64
 ) -> bool8 {
-    |rch|::is_contiguous_low_bit_mask(mask)
+    |reach|::is_contiguous_low_bit_mask(mask)
 }
 
 public machine search_arm_direct_bound_directions_with_scratch(
-    nodes: @[|ft|::PropNode],
+    nodes: @[|fact_tables|::PropNode],
     children: @[u64],
     arm_id: u64,
     target: u64,
     stack: @mutable [u64],
     visited: @mutable [bool8]
-) -> |ft|::DirectBound
-    requires stack.length >= 1u64 {
-    |ft|::arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, visited)
+) -> |fact_tables|::DirectBound
+    requires stack.length >= 1u64
+{
+    |fact_tables|::arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, visited)
 }
 
 public machine search_unanimous_disjunction_bound_values_with_scratch(
-    nodes: @[|ft|::PropNode],
+    nodes: @[|fact_tables|::PropNode],
     children: @[u64],
     arm_start: u64,
     arm_end: u64,
@@ -43,8 +44,9 @@ public machine search_unanimous_disjunction_bound_values_with_scratch(
     requires arm_end <= children.length
     requires arm_start <= arm_end
     requires stack.length >= 1u64
-    ensures result <= out.length {
-    |ft|::unanimous_disjunction_bound_values_with_scratch(
+    ensures result <= out.length
+{
+    |fact_tables|::unanimous_disjunction_bound_values_with_scratch(
         nodes,
         children,
         arm_start,
@@ -63,41 +65,43 @@ public machine search_unanimous_disjunction_bound_values_with_scratch(
 public machine search_build_bound_facts_csr(
     value_count: u64,
     pair_count: u64,
-    pairs: @[|ft|::ValueFactPair],
+    pairs: @[|fact_tables|::ValueFactPair],
     by_value_offsets: @mutable [u64],
     write_cursors: @mutable [u64],
     by_value_facts: @mutable [u64]
 ) -> u64
     requires pair_count <= pairs.length
     requires value_count < by_value_offsets.length
-    requires value_count <= write_cursors.length {
-    |ft|::build_bound_facts_csr(value_count, pair_count, pairs, by_value_offsets, write_cursors, by_value_facts)
+    requires value_count <= write_cursors.length
+{
+    |fact_tables|::build_bound_facts_csr(value_count, pair_count, pairs, by_value_offsets, write_cursors, by_value_facts)
 }
 
 public machine search_build_overflow_value_facts_csr(
-    pairs: @mutable [|ft|::ValueFactPair],
+    pairs: @mutable [|fact_tables|::ValueFactPair],
     pair_count: u64,
     overflow_keys: @mutable [u64],
     overflow_offsets: @mutable [u64],
     overflow_facts: @mutable [u64]
-) -> |ft|::OverflowCsrSummary
+) -> |fact_tables|::OverflowCsrSummary
     requires pair_count <= pairs.length
     requires overflow_offsets.length > 0u64
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
-    ensures result.fact_count <= overflow_facts.length {
-    |ft|::build_overflow_value_facts_csr(pairs, pair_count, overflow_keys, overflow_offsets, overflow_facts)
+    ensures result.fact_count <= overflow_facts.length
+{
+    |fact_tables|::build_overflow_value_facts_csr(pairs, pair_count, overflow_keys, overflow_offsets, overflow_facts)
 }
 
 public machine search_beyond_rules_with_scratch(
     goal_values: @[u64],
     goal_value_count: u64,
-    defs: @[|rch|::ValueDefinition],
+    defs: @[|reach|::ValueDefinition],
     def_count: u64,
-    terms: @[|rch|::TermDef],
+    terms: @[|reach|::TermDef],
     term_count: u64,
-    values: @[|rch|::ValueReachInfo],
-    fact_uses: @[|rch|::FactInputUse],
+    values: @[|reach|::ValueReachInfo],
+    fact_uses: @[|reach|::FactInputUse],
     use_count: u64,
     within_ok: @mutable [bool8],
     seen: @mutable [bool8],
@@ -112,8 +116,9 @@ public machine search_beyond_rules_with_scratch(
     requires terms.length <= within_ok.length
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
-    requires tstack.length >= 1u64 {
-    |rch|::beyond_rules_with_scratch(
+    requires tstack.length >= 1u64
+{
+    |reach|::beyond_rules_with_scratch(
         goal_values,
         goal_value_count,
         defs,
@@ -132,13 +137,13 @@ public machine search_beyond_rules_with_scratch(
 }
 
 public machine search_select_equal_strategy(
-    availability: |rch|::EqualSearchAvailability
+    availability: |reach|::EqualSearchAvailability
 ) -> u8 {
-    |rch|::select_equal_search_strategy(availability)
+    |reach|::select_equal_search_strategy(availability)
 }
 
 public machine search_select_integer_math_equal_strategy(
-    availability: |rch|::MathEqualSearchAvailability
+    availability: |reach|::MathEqualSearchAvailability
 ) -> u8 {
-    |rch|::select_integer_math_equal_search_strategy(availability)
+    |reach|::select_integer_math_equal_search_strategy(availability)
 }

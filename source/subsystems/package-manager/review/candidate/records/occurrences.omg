@@ -385,15 +385,15 @@ machine retained_reviews_lookup_slot(
     let outcome: ReviewSlotLookup = match byte_length == 0u64 {
         true -> ReviewSlotLookup { found: false, slot: 0u64 },
         false -> {
-            let last_idx: u64 = byte_length - 1u64;
-            let last_key: u64 = entries[last_idx].key_digest;
+            let last_index: u64 = byte_length - 1u64;
+            let last_key: u64 = entries[last_index].key_digest;
             match last_key < key_digest {
                 true -> ReviewSlotLookup { found: false, slot: byte_length },
                 false ->
                     match last_key == key_digest {
-                        true -> ReviewSlotLookup { found: true, slot: last_idx },
+                        true -> ReviewSlotLookup { found: true, slot: last_index },
                         false -> {
-                            match last_idx == 0u64 {
+                            match last_index == 0u64 {
                                 true -> ReviewSlotLookup { found: false, slot: 0u64 },
                                 false -> {
                                     let first_key: u64 = entries[0u64].key_digest;
@@ -403,9 +403,9 @@ machine retained_reviews_lookup_slot(
                                             match first_key == key_digest {
                                                 true -> ReviewSlotLookup { found: true, slot: 0u64 },
                                                 false -> {
-                                                    match last_idx == 1u64 {
+                                                    match last_index == 1u64 {
                                                         true -> ReviewSlotLookup { found: false, slot: 1u64 },
-                                                        false -> retained_review_bsearch_loop(entries, byte_length, key_digest, 1u64, last_idx - 1u64)
+                                                        false -> retained_review_bsearch_loop(entries, byte_length, key_digest, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }
@@ -427,9 +427,12 @@ public machine retained_reviews_get(
 ) -> RetainedReviewLookup
     requires byte_length <= entries.length
 {
-    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(entries, byte_length, key_digest);
-    transition lk.found {
-        true -> RetainedReviewLookup { found: true, value: entries[lk.slot].record_id },
+    let review_slot_lookup: ReviewSlotLookup = retained_reviews_lookup_slot(entries, byte_length, key_digest);
+    transition review_slot_lookup.found {
+        true -> RetainedReviewLookup {
+                found: true,
+                value: entries[review_slot_lookup.slot].record_id
+            },
         false -> RetainedReviewLookup { found: false, value: 0u64 }
     }
 }
@@ -460,18 +463,18 @@ public machine retained_reviews_upsert(
     requires byte_length <= entries.length
     ensures result.len <= entries.length
 {
-    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(@entries[..], byte_length, key_digest);
-    let outcome: RetainedReviewUpsert = match lk.found {
+    let review_slot_lookup: ReviewSlotLookup = retained_reviews_lookup_slot(@entries[..], byte_length, key_digest);
+    let outcome: RetainedReviewUpsert = match review_slot_lookup.found {
         true -> {
-            entries[lk.slot].record_id = record_id;
+            entries[review_slot_lookup.slot].record_id = record_id;
             RetainedReviewUpsert { ok: true, len: byte_length }
         },
         false -> {
             match byte_length < entries.length {
                 false -> RetainedReviewUpsert { ok: false, len: byte_length },
                 true -> {
-                    shift_retained_reviews_right_loop(entries, byte_length, lk.slot);
-                    entries[lk.slot] = RetainedReviewEntry { key_digest: key_digest, record_id: record_id };
+                    shift_retained_reviews_right_loop(entries, byte_length, review_slot_lookup.slot);
+                    entries[review_slot_lookup.slot] = RetainedReviewEntry { key_digest: key_digest, record_id: record_id };
                     RetainedReviewUpsert { ok: true, len: byte_length + 1u64 }
                 }
             }

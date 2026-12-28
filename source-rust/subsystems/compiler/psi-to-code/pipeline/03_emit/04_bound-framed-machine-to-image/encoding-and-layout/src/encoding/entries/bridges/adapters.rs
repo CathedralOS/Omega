@@ -80,18 +80,18 @@ fn template_bytes(template: X86AdapterTemplate) -> &'static [u8] {
     }
 }
 pub fn encode_instructions(instructions: &AdapterInstructions) -> Result<(Vec<u8>, usize), Error> {
-    let arch = NativeAdapterArch::from_architecture(instructions.architecture)?;
-    let model = arch.validated_register_model();
+    let architecture = NativeAdapterArch::from_architecture(instructions.architecture)?;
+    let model = architecture.validated_register_model();
     let mut bytes = Vec::with_capacity(instructions.operations.len() * 8);
     let mut call_field = None;
     for operation in &instructions.operations {
         if matches!(operation, AdapterOperation::Call) {
-            let field = bytes.len() + arch.call_relocation_offset_within_instruction();
+            let field = bytes.len() + architecture.call_relocation_offset_within_instruction();
             if call_field.replace(field).is_some() {
                 return Err(AdapterEncodingError);
             }
         }
-        encode_native_operation(arch, model, operation, &mut bytes)?;
+        encode_native_operation(architecture, model, operation, &mut bytes)?;
     }
     Ok((bytes, call_field.ok_or(AdapterEncodingError)?))
 }
@@ -271,12 +271,12 @@ pub(crate) fn encode_operation(
 }
 
 fn encode_native_operation(
-    arch: NativeAdapterArch,
+    architecture: NativeAdapterArch,
     model: &ValidatedPhysicalRegisterModel,
     operation: &AdapterOperation,
     bytes: &mut Vec<u8>,
 ) -> Result<(), Error> {
-    match arch {
+    match architecture {
         NativeAdapterArch::X86_64 => encode_x86_64_operation(model, operation, bytes),
         NativeAdapterArch::Aarch64 => encode_aarch64_operation(model, operation, bytes),
     }

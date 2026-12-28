@@ -2,7 +2,7 @@
 // Darwin (`svc #0x80`, x16, carry-flag error reporting).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-aarch64/src/hosted_sequences.rs` 1:1.
 
-use encoding/immediate_offset.omg as io;
+use encoding/immediate_offset.omg;
 
 public data WriteLineEncoded [copy] {
     ok: bool8;
@@ -12,24 +12,24 @@ public data WriteLineEncoded [copy] {
 }
 
 machine append_word_slice(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     words: @[u32],
     index: u64
-) -> |io|::AppendBytesResult
-    requires position <= out.length && index <= words.length
-    ensures result.next_len <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output_bytes.length && index <= words.length
+    ensures result.next_len <= output_bytes.length
     terminates by words.length - index
 {
-    let outcome: |io|::AppendBytesResult = match index < words.length {
+    let outcome: |immediate_offset|::AppendBytesResult = match index < words.length {
         true -> {
-            let range_value: |io|::AppendBytesResult = |io|::append_word(out, position, words[index]);
+            let range_value: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(output_bytes, position, words[index]);
             match range_value.ok {
-                true -> append_word_slice(out, range_value.next_len, words, index + 1u64),
+                true -> append_word_slice(output_bytes, range_value.next_len, words, index + 1u64),
                 _ -> range_value
             }
         },
-        _ -> |io|::AppendBytesResult { ok: true, next_len: position }
+        _ -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position }
     };
     outcome
 }
@@ -41,13 +41,13 @@ public machine encode_linux_write_line_literal(
     // payload_len = literal.length + 1 < 1 << 20 => literal.length <= 1048574.
     let outcome: WriteLineEncoded = match literal.length <= 1048574u64 {
         true -> {
-            let payload_len: u64 = literal.length + 1u64;
-            let wide_len: bool8 = payload_len > 65535u64;
-            let data_offset: u64 = match wide_len {
+            let payload_length: u64 = literal.length + 1u64;
+            let wide_length: bool8 = payload_length > 65535u64;
+            let data_offset: u64 = match wide_length {
                 true -> 52u64,
                 _ -> 48u64
             };
-            let data_end: u64 = data_offset + payload_len;
+            let data_end: u64 = data_offset + payload_length;
             let pad: u64 = match data_end & 3u64 {
                 0u64 -> 0u64,
                 1u64 -> 3u64,
@@ -59,17 +59,22 @@ public machine encode_linux_write_line_literal(
                 true -> {
                     let skip_offset: u64 = data_offset - 8u64;
                     let skip_words: u32 = ((after_data - skip_offset) / 4u64) as u32;
-                    let adr_imm: u32 = data_offset as u32;
-                    let adr: u32 = 268435456u32 | ((adr_imm & 3u32) << 29u32) | (((adr_imm >> 2u32) & 524287u32) << 5u32) | 1u32;
-                    let first_value: |io|::AppendBytesResult = |io|::append_word(out, 0u64, adr);
-                    let second_value: |io|::AppendBytesResult = |io|::append_word(
+                    let adr_immediate: u32 = data_offset as u32;
+                    let adr: u32 = 268435456u32 | ((adr_immediate & 3u32) << 29u32) | (((adr_immediate >> 2u32) & 524287u32) << 5u32) | 1u32;
+                    let after_word: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(out, 0u64, adr);
+                    let after_word_2: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(
                         out,
-                        first_value.next_len,
-                        |io|::word_movz(2u8, (payload_len & 65535u64) as u16, 0u8)
+                        after_word.next_len,
+                        |immediate_offset|::word_movz(2u8, (payload_length & 65535u64) as u16, 0u8)
                     );
-                    let r2: |io|::AppendBytesResult = match wide_len {
-                        true -> |io|::append_word(out, second_value.next_len, |io|::word_movk(2u8, ((payload_len >> 16u64) & 65535u64) as u16, 1u8)),
-                        _ -> second_value
+                    let byte_append_2: |immediate_offset|::AppendBytesResult = match wide_length {
+                        true ->
+                            |immediate_offset|::append_word(
+                                out,
+                                after_word_2.next_len,
+                                |immediate_offset|::word_movk(2u8, ((payload_length >> 16u64) & 65535u64) as u16, 1u8)
+                            ),
+                        _ -> after_word_2
                     };
                     let loop_words: [u32; 10] = [
                         3531606024u32, // movz x8, #64
@@ -83,8 +88,8 @@ public machine encode_linux_write_line_literal(
                         335544320u32 | (skip_words & 67108863u32), // b +skip_words
                         3558866944u32 // brk #0
                     ];
-                    let r3: |io|::AppendBytesResult = append_word_slice(out, r2.next_len, @loop_words[..], 0u64);
-                    match r3.ok && r3.next_len == data_offset {
+                    let after_word_slice: |immediate_offset|::AppendBytesResult = append_word_slice(out, byte_append_2.next_len, @loop_words[..], 0u64);
+                    match after_word_slice.ok && after_word_slice.next_len == data_offset {
                         true -> {
                             let _c: u64 = copy_lit(out, data_offset, literal, 0u64);
                             out[data_offset + literal.length] = 10u8;

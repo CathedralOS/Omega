@@ -724,13 +724,13 @@ impl ClosedCallEdges {
 fn default_method_matches_call_site(
     context: &SideTableContext<'_>,
     implementation: MachineSource,
-    call_expr: Option<syntax_trees::expression::ExpressionHandle>,
+    call_expression: Option<syntax_trees::expression::ExpressionHandle>,
 ) -> bool {
-    let Some(call_expr) = call_expr else {
+    let Some(call_expression) = call_expression else {
         return true;
     };
     let syntax_trees::expression::ExpressionNode::Call(call) =
-        context.syntax.expressions.expression(call_expr)
+        context.syntax.expressions.expression(call_expression)
     else {
         return true;
     };
@@ -742,22 +742,22 @@ fn default_method_matches_call_site(
         && !super::boundary_methods::type_contains_generic_param(context.typed, impl_ret)
         && let Some(call_ret) = context
             .dense_index
-            .expression_slot(call_expr)
+            .expression_slot(call_expression)
             .and_then(|slot| context.typed.expression_type(slot))
         && !super::boundary_methods::type_contains_generic_param(context.typed, call_ret)
         && impl_ret != call_ret
     {
         return false;
     }
-    let params = context.syntax.items.state_parameters(state.parameters);
-    let args = context
+    let parameters = context.syntax.items.state_parameters(state.parameters);
+    let arguments = context
         .syntax
         .expressions
         .expression_handles(call.arguments);
-    if params.len() == args.len() {
-        for (&param_handle, &arg_handle) in params.iter().zip(args.iter()) {
-            let param = context.syntax.items.state_parameter(param_handle);
-            if let Some(impl_param) = context.type_reference_type(param.type_reference)
+    if parameters.len() == arguments.len() {
+        for (&param_handle, &arg_handle) in parameters.iter().zip(arguments.iter()) {
+            let parameter = context.syntax.items.state_parameter(param_handle);
+            if let Some(impl_param) = context.type_reference_type(parameter.type_reference)
                 && !super::boundary_methods::type_contains_generic_param(context.typed, impl_param)
                 && let Some(call_arg) = context
                     .dense_index
@@ -897,8 +897,14 @@ fn collect_refs_in_stmt(
                 .statements
                 .authored_assembly(*authored_handle);
             let asm_source_id = authored.source_span.source_id;
-            for (_, reg_expr) in authored.registers.iter() {
-                collect_refs_in_expr(context, *reg_expr, symbols, call_sites.as_deref_mut(), None);
+            for (_, register_expression) in authored.registers.iter() {
+                collect_refs_in_expr(
+                    context,
+                    *register_expression,
+                    symbols,
+                    call_sites.as_deref_mut(),
+                    None,
+                );
             }
             for block in authored.blocks.iter() {
                 for instr in block.instructions.iter() {
@@ -984,21 +990,21 @@ fn collect_refs_in_pattern(
 
 pub(super) fn collect_machine_refs_in_expr(
     context: &SideTableContext<'_>,
-    expr_handle: syntax_trees::expression::ExpressionHandle,
+    expression_handle: syntax_trees::expression::ExpressionHandle,
     symbols: &mut Vec<u32>,
 ) {
-    collect_refs_in_expr(context, expr_handle, symbols, None, None);
+    collect_refs_in_expr(context, expression_handle, symbols, None, None);
 }
 
 fn collect_refs_in_expr(
     context: &SideTableContext<'_>,
-    expr_handle: syntax_trees::expression::ExpressionHandle,
+    expression_handle: syntax_trees::expression::ExpressionHandle,
     symbols: &mut Vec<u32>,
     mut call_sites: Option<&mut CallSites>,
     suppress_symbol: Option<u32>,
 ) {
     use syntax_trees::expression::ExpressionNode;
-    if !expr_handle.is_valid() {
+    if !expression_handle.is_valid() {
         return;
     }
     // These routes consume a declaration or feature case directly. There
@@ -1006,7 +1012,7 @@ fn collect_refs_in_expr(
     if matches!(
         context
             .resolved
-            .call_route_for_expression(context.dense_index, expr_handle)
+            .call_route_for_expression(context.dense_index, expression_handle)
             .map(|route| route.kind),
         Some(
             symbol_resolved_trees::side_table::CallRouteKind::InstalledBuild(_)
@@ -1016,53 +1022,54 @@ fn collect_refs_in_expr(
         return;
     }
     let mut call_target_for_callee_suppress = None;
-    if let Some(slot) = context.dense_index.expression_slot(expr_handle)
+    if let Some(slot) = context.dense_index.expression_slot(expression_handle)
         && let Some(default) = context.typed.trait_default_call(slot)
     {
-        let sym = prepared_source::side_table::encode_conformance_method_symbol(
+        let symbol = prepared_source::side_table::encode_conformance_method_symbol(
             default.conformance_symbol,
             default.member_index as usize,
         );
-        symbols.push(sym);
-        if Some(sym) != suppress_symbol
+        symbols.push(symbol);
+        if Some(symbol) != suppress_symbol
             && let Some(sites) = call_sites.as_deref_mut()
         {
-            sites.providers.push((sym, None));
+            sites.providers.push((symbol, None));
         }
-    } else if let Some(slot) = context.dense_index.expression_slot(expr_handle)
+    } else if let Some(slot) = context.dense_index.expression_slot(expression_handle)
         && let Some(call_sym) = context.typed.call_target_for_expression(slot)
     {
         symbols.push(call_sym);
         if matches!(
-            context.syntax.expressions.expression(expr_handle),
+            context.syntax.expressions.expression(expression_handle),
             ExpressionNode::Call(_)
         ) {
             call_target_for_callee_suppress = Some(call_sym);
             if let Some(sites) = call_sites.as_deref_mut() {
-                sites.providers.push((call_sym, Some(expr_handle)));
+                sites.providers.push((call_sym, Some(expression_handle)));
             }
         } else if Some(call_sym) != suppress_symbol
             && let Some(sites) = call_sites.as_deref_mut()
         {
             sites.providers.push((call_sym, None));
         }
-    } else if let Some(sym) = context.effective_expression_symbol(None, expr_handle) {
-        symbols.push(sym.raw());
-        if Some(sym.raw()) != suppress_symbol
+    } else if let Some(symbol) = context.effective_expression_symbol(None, expression_handle) {
+        symbols.push(symbol.raw());
+        if Some(symbol.raw()) != suppress_symbol
             && let Some(sites) = call_sites.as_deref_mut()
         {
-            sites.providers.push((sym.raw(), None));
+            sites.providers.push((symbol.raw(), None));
         }
     }
-    match context.syntax.expressions.expression(expr_handle) {
+    match context.syntax.expressions.expression(expression_handle) {
         ExpressionNode::Call(call) => {
             if let Some(sites) = call_sites.as_deref_mut()
                 && let Some(owner) = sites.owner
-                && let Some(target) = context.sibling_call_source(owner, expr_handle)
+                && let Some(target) = context.sibling_call_source(owner, expression_handle)
             {
                 sites.siblings.push(target);
             }
-            if let Some(operation) = super::super::build_ops::designated_call(context, expr_handle)
+            if let Some(operation) =
+                super::super::build_ops::designated_call(context, expression_handle)
             {
                 if let Some((_, encoder)) =
                     super::super::build_ops::exclusion_encoder(context, operation)
@@ -1180,7 +1187,7 @@ fn collect_refs_in_expr(
                 .effective_expression_type(None, cast.value)
                 .and_then(numeric)
                 && let Some(target) = context
-                    .effective_expression_type(None, expr_handle)
+                    .effective_expression_type(None, expression_handle)
                     .and_then(numeric)
                 && (source.is_float() || target.is_float())
                 && let Ok(path) = terminal_semantics::numeric_primitives::declaration_path(
@@ -1265,8 +1272,8 @@ fn collect_refs_in_expr(
             }
         }
         ExpressionNode::StructLiteral(lit_handle) => {
-            let lit = context.syntax.expressions.struct_literal(*lit_handle);
-            for field in context.syntax.expressions.struct_fields(lit.fields) {
+            let literal = context.syntax.expressions.struct_literal(*lit_handle);
+            for field in context.syntax.expressions.struct_fields(literal.fields) {
                 collect_refs_in_expr(
                     context,
                     field.value,
@@ -1366,14 +1373,14 @@ pub(super) fn restrict_conformance_member_crash_ceiling(
         ));
     };
     for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
-        let state_sig = context.syntax.items.state_signature(sig_handle);
-        if state_sig.name.as_str(context.syntax) != method_name {
+        let state_signature = context.syntax.items.state_signature(sig_handle);
+        if state_signature.name.as_str(context.syntax) != method_name {
             continue;
         }
         let req_allows_abort = context
             .syntax
             .items
-            .capability_contracts(state_sig.contracts)
+            .capability_contracts(state_signature.contracts)
             .iter()
             .any(|contract| {
                 matches!(
@@ -1541,14 +1548,18 @@ pub(super) fn type_id_references_any_symbol_depth(
 
 pub(super) fn machine_references_skipped_data(
     context: &SideTableContext<'_>,
-    machine_decl: &Machine,
+    machine_declaration: &Machine,
     skipped_data_symbols: &[u32],
 ) -> bool {
-    for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
+    for &state_handle in context
+        .syntax
+        .items
+        .state_handles(machine_declaration.states)
+    {
         let state = context.syntax.items.state(state_handle);
         for &param_handle in context.syntax.items.state_parameters(state.parameters) {
-            let param = context.syntax.items.state_parameter(param_handle);
-            if let Some(ty) = context.type_reference_type(param.type_reference)
+            let parameter = context.syntax.items.state_parameter(param_handle);
+            if let Some(ty) = context.type_reference_type(parameter.type_reference)
                 && type_id_references_any_symbol(context, ty, skipped_data_symbols)
             {
                 return true;
@@ -1567,15 +1578,15 @@ pub(super) fn machine_references_skipped_data(
 pub(super) fn type_id_has_uninstantiated_generic_param(
     context: &SideTableContext<'_>,
     type_id: TypeId,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> bool {
-    type_id_has_uninstantiated_generic_param_depth(context, type_id, spec_type_args, 0)
+    type_id_has_uninstantiated_generic_param_depth(context, type_id, spec_type_arguments, 0)
 }
 
 pub(super) fn type_id_has_uninstantiated_generic_param_depth(
     context: &SideTableContext<'_>,
     type_id: TypeId,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
     depth: usize,
 ) -> bool {
     if depth > 32 {
@@ -1585,7 +1596,7 @@ pub(super) fn type_id_has_uninstantiated_generic_param_depth(
         return false;
     };
     match row.kind {
-        typed_trees::side_table::TypeKind::GenericParam => spec_type_args
+        typed_trees::side_table::TypeKind::GenericParam => spec_type_arguments
             .get(row.data_second as usize)
             .copied()
             .and_then(TypeId::new)
@@ -1597,7 +1608,7 @@ pub(super) fn type_id_has_uninstantiated_generic_param_depth(
                 type_id_has_uninstantiated_generic_param_depth(
                     context,
                     inner,
-                    spec_type_args,
+                    spec_type_arguments,
                     depth + 1,
                 )
             })
@@ -1612,7 +1623,7 @@ pub(super) fn type_id_has_uninstantiated_generic_param_depth(
                 type_id_has_uninstantiated_generic_param_depth(
                     context,
                     inner,
-                    spec_type_args,
+                    spec_type_arguments,
                     depth + 1,
                 )
             }),
@@ -1626,7 +1637,7 @@ pub(super) fn type_id_has_uninstantiated_generic_param_depth(
                 type_id_has_uninstantiated_generic_param_depth(
                     context,
                     inner,
-                    spec_type_args,
+                    spec_type_arguments,
                     depth + 1,
                 )
             }),
@@ -1636,22 +1647,26 @@ pub(super) fn type_id_has_uninstantiated_generic_param_depth(
 
 pub(super) fn machine_has_uninstantiated_generic_param(
     context: &SideTableContext<'_>,
-    machine_decl: &Machine,
-    spec_type_args: &[u32],
+    machine_declaration: &Machine,
+    spec_type_arguments: &[u32],
 ) -> bool {
-    for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
+    for &state_handle in context
+        .syntax
+        .items
+        .state_handles(machine_declaration.states)
+    {
         let state = context.syntax.items.state(state_handle);
         for &param_handle in context.syntax.items.state_parameters(state.parameters) {
-            let param = context.syntax.items.state_parameter(param_handle);
-            if let Some(ty) = context.type_reference_type(param.type_reference)
-                && type_id_has_uninstantiated_generic_param(context, ty, spec_type_args)
+            let parameter = context.syntax.items.state_parameter(param_handle);
+            if let Some(ty) = context.type_reference_type(parameter.type_reference)
+                && type_id_has_uninstantiated_generic_param(context, ty, spec_type_arguments)
             {
                 return true;
             }
         }
         if state.return_type.is_valid()
             && let Some(ty) = context.type_reference_type(state.return_type)
-            && type_id_has_uninstantiated_generic_param(context, ty, spec_type_args)
+            && type_id_has_uninstantiated_generic_param(context, ty, spec_type_arguments)
         {
             return true;
         }

@@ -141,11 +141,11 @@ machine index_in_bounds(
 
 machine span_in_bounds(
     start: u64,
-    span_len: u64,
+    span_length: u64,
     limit: u64
 ) -> bool8 {
     transition start <= limit {
-        true -> span_len <= limit - start,
+        true -> span_length <= limit - start,
         _ -> false
     }
 }
@@ -506,22 +506,22 @@ machine output_order_is_sorted_loop(
 machine output_order_sift_down(
     outputs: @[FunctionObservationRecord],
     output_order: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     root: u64
 )
-    requires heap_len <= output_order.length
-    requires root < heap_len
-    terminates by heap_len - root
+    requires heap_length <= output_order.length
+    requires root < heap_length
+    terminates by heap_length - root
 {
-    let tail_count: u64 = heap_len - root;
+    let tail_count: u64 = heap_length - root;
     match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = heap_len - rem_after_left;
+            let left: u64 = heap_length - rem_after_left;
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let right: u64 = heap_length - (rem_after_left - 1u64);
                     match output_order_lt(outputs, output_order[left], output_order[right]) {
                         true -> right,
                         false -> left
@@ -529,12 +529,12 @@ machine output_order_sift_down(
                 },
                 false -> left
             };
-            match best > root && heap_len - best < heap_len - root && output_order_lt(outputs, output_order[root], output_order[best]) {
+            match best > root && heap_length - best < heap_length - root && output_order_lt(outputs, output_order[root], output_order[best]) {
                 true -> {
                     let saved: u64 = output_order[root];
                     output_order[root] = output_order[best];
                     output_order[best] = saved;
-                    output_order_sift_down(outputs, output_order, heap_len, best)
+                    output_order_sift_down(outputs, output_order, heap_length, best)
                 },
                 false -> {}
             }
@@ -545,19 +545,19 @@ machine output_order_sift_down(
 machine output_order_heapify_loop(
     outputs: @[FunctionObservationRecord],
     output_order: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
-    requires heap_len <= output_order.length
-    requires next_root <= heap_len
+    requires heap_length <= output_order.length
+    requires next_root <= heap_length
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            output_order_sift_down(outputs, output_order, heap_len, root);
-            output_order_heapify_loop(outputs, output_order, heap_len, root)
+            output_order_sift_down(outputs, output_order, heap_length, root);
+            output_order_heapify_loop(outputs, output_order, heap_length, root)
         }
     };
 }
@@ -565,15 +565,15 @@ machine output_order_heapify_loop(
 machine output_order_extract_loop(
     outputs: @[FunctionObservationRecord],
     output_order: @mutable [u64],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= output_order.length
-    terminates by heap_len
+    requires heap_length <= output_order.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u64 = output_order[0u64];
             output_order[0u64] = output_order[last];
             output_order[last] = top;
@@ -711,11 +711,11 @@ machine compare_observation_slots_loop(
 {
     match slot_index < slot_count && !totals.word_mismatch {
         true -> {
-            let before_pos: u64 = index_in_bounds(before_start, slot_index, visit_values.length);
-            let after_pos: u64 = index_in_bounds(after_start, slot_index, output_values.length);
-            match before_pos < visit_values.length && after_pos < output_values.length {
+            let before_position: u64 = index_in_bounds(before_start, slot_index, visit_values.length);
+            let after_position: u64 = index_in_bounds(after_start, slot_index, output_values.length);
+            match before_position < visit_values.length && after_position < output_values.length {
                 true -> {
-                    compare_scalar_observation(totals, visit_values[before_pos], output_values[after_pos]);
+                    compare_scalar_observation(totals, visit_values[before_position], output_values[after_position]);
                     compare_observation_slots_loop(visit_values, output_values, before_start, after_start, slot_count, slot_index + 1u64, totals)
                 },
                 false -> {}
@@ -745,11 +745,11 @@ machine check_stage_output_rows_loop(
     let outcome: u8 = match offset < stage.function_count {
         false -> AUDIT_STATUS_OK,
         true -> {
-            let order_pos: u64 = index_in_bounds(group_start, offset, output_order.length);
-            match order_pos < output_order.length {
+            let order_position: u64 = index_in_bounds(group_start, offset, output_order.length);
+            match order_position < output_order.length {
                 false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
                 true -> {
-                    let row_index: u64 = output_order[order_pos];
+                    let row_index: u64 = output_order[order_position];
                     match row_index < outputs.length {
                         false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
                         true -> {
@@ -774,14 +774,14 @@ machine check_stage_output_rows_loop(
                                                 true -> visits[prior_index].values_start,
                                                 false -> 0u64
                                             };
-                                            let before_len: u64 = match prior_index < visits.length {
+                                            let before_length: u64 = match prior_index < visits.length {
                                                 true -> visits[prior_index].values_len,
                                                 false -> 0u64
                                             };
-                                            match prior_index < visits.length && !span_in_bounds(before_start, before_len, visit_values.length) {
+                                            match prior_index < visits.length && !span_in_bounds(before_start, before_length, visit_values.length) {
                                                 true -> AUDIT_STATUS_INVALID_SPAN,
                                                 false ->
-                                                    match before_len != row.values_len {
+                                                    match before_length != row.values_len {
                                                         true -> AUDIT_STATUS_SCALAR_COUNT_MISMATCH,
                                                         false -> {
                                                             compare_observation_slots_loop(
@@ -1031,25 +1031,25 @@ machine cmp_u8(
 machine compare_hop_slices_loop(
     hops_a: @[InlineHop],
     start_a: u64,
-    len_a: u64,
+    length_a: u64,
     hops_b: @[InlineHop],
     start_b: u64,
-    len_b: u64,
+    length_b: u64,
     hop_offset: u64
 ) -> i8
-    requires hop_offset <= len_a
-    terminates by len_a - hop_offset
+    requires hop_offset <= length_a
+    terminates by length_a - hop_offset
 {
-    let outcome: i8 = match hop_offset < len_a && hop_offset < len_b {
-        false -> cmp_u64(len_a, len_b),
+    let outcome: i8 = match hop_offset < length_a && hop_offset < length_b {
+        false -> cmp_u64(length_a, length_b),
         true -> {
-            let pos_a: u64 = index_in_bounds(start_a, hop_offset, hops_a.length);
-            let pos_b: u64 = index_in_bounds(start_b, hop_offset, hops_b.length);
-            match pos_a < hops_a.length && pos_b < hops_b.length {
-                false -> cmp_u64(len_a, len_b),
+            let position_a: u64 = index_in_bounds(start_a, hop_offset, hops_a.length);
+            let position_b: u64 = index_in_bounds(start_b, hop_offset, hops_b.length);
+            match position_a < hops_a.length && position_b < hops_b.length {
+                false -> cmp_u64(length_a, length_b),
                 true -> {
-                    let ha: InlineHop = hops_a[pos_a];
-                    let hb: InlineHop = hops_b[pos_b];
+                    let ha: InlineHop = hops_a[position_a];
+                    let hb: InlineHop = hops_b[position_b];
                     let mc: i8 = cmp_u64(ha.callee_machine, hb.callee_machine);
                     match mc != 0i8 {
                         true -> mc,
@@ -1057,7 +1057,7 @@ machine compare_hop_slices_loop(
                             let oc: i8 = cmp_u64(ha.operation_id, hb.operation_id);
                             match oc != 0i8 {
                                 true -> oc,
-                                false -> compare_hop_slices_loop(hops_a, start_a, len_a, hops_b, start_b, len_b, hop_offset + 1u64)
+                                false -> compare_hop_slices_loop(hops_a, start_a, length_a, hops_b, start_b, length_b, hop_offset + 1u64)
                             }
                         }
                     }
@@ -1071,18 +1071,18 @@ machine compare_hop_slices_loop(
 machine hop_slice_is_prefix_loop(
     hops: @[InlineHop],
     prefix_start: u64,
-    prefix_len: u64,
+    prefix_length: u64,
     full_start: u64,
-    full_len: u64,
+    full_length: u64,
     hop_offset: u64
 ) -> bool8
-    requires hop_offset <= prefix_len
-    terminates by prefix_len - hop_offset
+    requires hop_offset <= prefix_length
+    terminates by prefix_length - hop_offset
 {
-    let outcome: bool8 = match prefix_len > full_len {
+    let outcome: bool8 = match prefix_length > full_length {
         true -> false,
         false ->
-            match hop_offset < prefix_len {
+            match hop_offset < prefix_length {
                 false -> true,
                 true -> {
                     let p_pos: u64 = index_in_bounds(prefix_start, hop_offset, hops.length);
@@ -1092,7 +1092,7 @@ machine hop_slice_is_prefix_loop(
                             let hp: InlineHop = hops[p_pos];
                             let hf: InlineHop = hops[f_pos];
                             match hp.callee_machine == hf.callee_machine && hp.operation_id == hf.operation_id {
-                                true -> hop_slice_is_prefix_loop(hops, prefix_start, prefix_len, full_start, full_len, hop_offset + 1u64),
+                                true -> hop_slice_is_prefix_loop(hops, prefix_start, prefix_length, full_start, full_length, hop_offset + 1u64),
                                 false -> false
                             }
                         },
@@ -1307,7 +1307,7 @@ machine sort_contract_order_loop(
 
 machine check_contract_spans_loop(
     contracts: @[ContractRecord],
-    hops_len: u64,
+    hops_length: u64,
     require_empty_path: bool8,
     contract_index: u64
 ) -> u8
@@ -1321,9 +1321,9 @@ machine check_contract_spans_loop(
             match require_empty_path && row.path_len != 0u64 {
                 true -> AUDIT_STATUS_PRE_INLINED_INPUT,
                 false ->
-                    match span_in_bounds(row.path_start, row.path_len, hops_len) {
+                    match span_in_bounds(row.path_start, row.path_len, hops_length) {
                         false -> AUDIT_STATUS_INVALID_SPAN,
-                        true -> check_contract_spans_loop(contracts, hops_len, require_empty_path, contract_index + 1u64)
+                        true -> check_contract_spans_loop(contracts, hops_length, require_empty_path, contract_index + 1u64)
                     }
             }
         }
@@ -1424,7 +1424,7 @@ machine find_input_contract_binary_loop(
                                 true -> {
                                     let row: ContractRecord = inputs[row_index];
                                     let c0: i8 = cmp_u64(row.serial, stage_serial);
-                                    let cmp_val: i8 = match c0 != 0i8 {
+                                    let cmp_value: i8 = match c0 != 0i8 {
                                         true -> c0,
                                         false -> {
                                             let c1: i8 = cmp_u64(row.machine_id, machine_id);
@@ -1446,10 +1446,10 @@ machine find_input_contract_binary_loop(
                                             }
                                         }
                                     };
-                                    match cmp_val == 0i8 {
+                                    match cmp_value == 0i8 {
                                         true -> row_index,
                                         false ->
-                                            match cmp_val < 0i8 {
+                                            match cmp_value < 0i8 {
                                                 true ->
                                                     find_input_contract_binary_loop(
                                                         inputs,
@@ -1493,31 +1493,31 @@ machine walk_inline_hops_loop(
     input_order: @[u64],
     visit_hops: @[InlineHop],
     path_start: u64,
-    path_len: u64,
+    path_length: u64,
     hop_offset: u64,
     current_source_index: u64,
     expected_lo: u64,
     expected_hi: u64
 ) -> u8
-    requires hop_offset <= path_len
-    terminates by path_len - hop_offset
+    requires hop_offset <= path_length
+    terminates by path_length - hop_offset
 {
     let outcome: u8 = match current_source_index < inputs.length {
         false -> AUDIT_STATUS_MISSING_SOURCE_CONTRACT,
         true -> {
             let source: ContractRecord = inputs[current_source_index];
-            match hop_offset < path_len {
+            match hop_offset < path_length {
                 false ->
                     match source.payload_hash_lo == expected_lo && source.payload_hash_hi == expected_hi {
                         true -> AUDIT_STATUS_OK,
                         false -> AUDIT_STATUS_PAYLOAD_MISMATCH
                     },
                 true -> {
-                    let hop_pos: u64 = index_in_bounds(path_start, hop_offset, visit_hops.length);
-                    match hop_pos < visit_hops.length {
+                    let hop_position: u64 = index_in_bounds(path_start, hop_offset, visit_hops.length);
+                    match hop_position < visit_hops.length {
                         false -> AUDIT_STATUS_INVALID_SPAN,
                         true -> {
-                            let hop: InlineHop = visit_hops[hop_pos];
+                            let hop: InlineHop = visit_hops[hop_position];
                             match source.target_kind == TARGET_KIND_MACHINE && source.target_id == hop.callee_machine {
                                 false -> AUDIT_STATUS_WRONG_INLINE_CALLEE,
                                 true -> {
@@ -1538,7 +1538,7 @@ machine walk_inline_hops_loop(
                                         input_order,
                                         visit_hops,
                                         path_start,
-                                        path_len,
+                                        path_length,
                                         hop_offset + 1u64,
                                         next_index,
                                         expected_lo,
@@ -1700,15 +1700,15 @@ machine check_visit_contracts_range_loop(
     visit_order: @[u64],
     visit_hops: @[InlineHop],
     cursor: u64,
-    end_pos: u64,
+    end_position: u64,
     visited_count: @mutable u64,
     nested_count: @mutable u64,
     hop_count: @mutable u64
 ) -> u8
-    requires cursor <= end_pos
-    terminates by end_pos - cursor
+    requires cursor <= end_position
+    terminates by end_position - cursor
 {
-    let outcome: u8 = match cursor < end_pos && cursor < visit_order.length {
+    let outcome: u8 = match cursor < end_position && cursor < visit_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
             let row_index: u64 = visit_order[cursor];
@@ -1754,7 +1754,7 @@ machine check_visit_contracts_range_loop(
                                 visit_order,
                                 visit_hops,
                                 cursor + 1u64,
-                                end_pos,
+                                end_position,
                                 visited_count,
                                 nested_count,
                                 hop_count

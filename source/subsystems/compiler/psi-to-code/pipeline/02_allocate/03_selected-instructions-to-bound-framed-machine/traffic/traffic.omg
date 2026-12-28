@@ -12,40 +12,41 @@
 // spill addresses, carry-register windows, and optimal one-register DP bounds
 // across selected instruction blocks.
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use accounting/spill_cost.omg as sc;
-use accounting/schedule.omg as sch;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use accounting/spill_cost.omg;
+use accounting/schedule.omg;
 
 public data TrafficTotals [copy] {
-    spills: |sch|::TrafficCount;
+    spills: |schedule|::TrafficCount;
     spill_bytes: u64;
     frame_bytes: u64;
     unresolved: u64;
     windows: u64;
     unsupported: u64;
-    model: |sch|::TrafficCount;
-    optimum: |sch|::TrafficCount;
+    model: |schedule|::TrafficCount;
+    optimum: |schedule|::TrafficCount;
 }
 
 public machine empty_traffic_totals(
 ) -> TrafficTotals {
     TrafficTotals {
-        spills: |sch|::zero_traffic(),
+        spills: |schedule|::zero_traffic(),
         spill_bytes: 0u64,
         frame_bytes: 0u64,
         unresolved: 0u64,
         windows: 0u64,
         unsupported: 0u64,
-        model: |sch|::zero_traffic(),
-        optimum: |sch|::zero_traffic()
+        model: |schedule|::zero_traffic(),
+        optimum: |schedule|::zero_traffic()
     }
 }
 
 public machine is_copy_instruction_kind(
     kind: u8
 ) -> bool8 {
-    kind == |sc|::INST_COPY_I64 || kind == |sc|::INST_COPY_F64 || kind == |sc|::INST_PACKED_COPY128 || kind == |sc|::INST_PACKED_COPY256 || kind == |sc|::INST_PACKED_COPY512
+    kind == |spill_cost|::INST_COPY_I64 || kind == |spill_cost|::INST_COPY_F64 || kind == |spill_cost|::INST_PACKED_COPY128 || kind == |spill_cost|::INST_PACKED_COPY256
+        || kind == |spill_cost|::INST_PACKED_COPY512
 }
 
 machine sat_add(
@@ -59,7 +60,7 @@ machine sat_add(
 }
 
 machine count_window_stores(
-    requests: @[|sch|::SpillRequest],
+    requests: @[|schedule|::SpillRequest],
     byte_length: u64,
     index: u64,
     accumulator: u64
@@ -83,16 +84,16 @@ machine count_window_stores(
 
 machine finish_window_with_scratch(
     totals: @mutable TrafficTotals,
-    requests: @[|sch|::SpillRequest],
-    req_len: u64,
+    requests: @[|schedule|::SpillRequest],
+    req_length: u64,
     overflowed: bool8,
     slots: @mutable [u32],
-    dp_a: @mutable [|sch|::StateEntry],
-    dp_b: @mutable [|sch|::StateEntry]
+    dp_a: @mutable [|schedule|::StateEntry],
+    dp_b: @mutable [|schedule|::StateEntry]
 )
-    requires req_len <= requests.length
+    requires req_length <= requests.length
 {
-    match req_len == 0u64 && !overflowed {
+    match req_length == 0u64 && !overflowed {
         true -> {},
         false -> {
             totals.windows = sat_add(totals.windows, 1u64);
@@ -101,21 +102,21 @@ machine finish_window_with_scratch(
                     totals.unsupported = sat_add(totals.unsupported, 1u64);
                 },
                 false -> {
-                    let opt_res: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic_with_scratch(requests, req_len, slots, dp_a, dp_b);
-                    match !opt_res.supported {
+                    let opt_result: |schedule|::MinimumTrafficResult = |schedule|::minimum_spill_traffic_with_scratch(requests, req_length, slots, dp_a, dp_b);
+                    match !opt_result.supported {
                         true -> {
                             totals.unsupported = sat_add(totals.unsupported, 1u64);
                         },
                         false -> {
-                            let stores: u64 = count_window_stores(requests, req_len, 0u64, 0u64);
-                            let reloads: u64 = req_len - stores;
-                            totals.model = |sch|::TrafficCount {
+                            let stores: u64 = count_window_stores(requests, req_length, 0u64, 0u64);
+                            let reloads: u64 = req_length - stores;
+                            totals.model = |schedule|::TrafficCount {
                                 stores: sat_add(totals.model.stores, stores),
                                 reloads: sat_add(totals.model.reloads, reloads)
                             };
-                            totals.optimum = |sch|::TrafficCount {
-                                stores: sat_add(totals.optimum.stores, opt_res.optimum.stores),
-                                reloads: sat_add(totals.optimum.reloads, opt_res.optimum.reloads)
+                            totals.optimum = |schedule|::TrafficCount {
+                                stores: sat_add(totals.optimum.stores, opt_result.optimum.stores),
+                                reloads: sat_add(totals.optimum.reloads, opt_result.optimum.reloads)
                             };
                         }
                     }
@@ -126,10 +127,10 @@ machine finish_window_with_scratch(
 }
 
 public data TrafficScratch [linear] {
-    requests: |dyn|::DynamicBuffer<|sch|::SpillRequest>;
-    slots: |dyn|::DynamicBuffer<u32>;
-    current: |dyn|::DynamicBuffer<|sch|::StateEntry>;
-    next: |dyn|::DynamicBuffer<|sch|::StateEntry>;
+    requests: |dynamic_buffer|::DynamicBuffer<|schedule|::SpillRequest>;
+    slots: |dynamic_buffer|::DynamicBuffer<u32>;
+    current: |dynamic_buffer|::DynamicBuffer<|schedule|::StateEntry>;
+    next: |dynamic_buffer|::DynamicBuffer<|schedule|::StateEntry>;
 }
 
 public data TrafficScratchOutcome {
@@ -140,45 +141,45 @@ public data TrafficScratchOutcome {
 public machine release_traffic_scratch(
     storage: TrafficScratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let TrafficScratch { requests, slots, current, next } = move storage;
-    |dyn|::release::<|sch|::StateEntry>(move next);
-    |dyn|::release::<|sch|::StateEntry>(move current);
-    |dyn|::release::<u32>(move slots);
-    |dyn|::release::<|sch|::SpillRequest>(move requests);
+    |dynamic_buffer|::release::<|schedule|::StateEntry>(move next);
+    |dynamic_buffer|::release::<|schedule|::StateEntry>(move current);
+    |dynamic_buffer|::release::<u32>(move slots);
+    |dynamic_buffer|::release::<|schedule|::SpillRequest>(move requests);
 }
 
 public machine create_traffic_scratch(
 ) -> TrafficScratchOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TrafficScratchOutcome = match |dyn|::allocate_zeroed::<|sch|::SpillRequest>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: TrafficScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|schedule|::SpillRequest>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             TrafficScratchOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as requests } ->
-            match |dyn|::allocate_zeroed::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|sch|::SpillRequest>(move requests);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as requests } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|schedule|::SpillRequest>(move requests);
                     TrafficScratchOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as slots } ->
-                    match |dyn|::allocate_zeroed::<|sch|::StateEntry>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move slots);
-                            |dyn|::release::<|sch|::SpillRequest>(move requests);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|schedule|::StateEntry>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move slots);
+                            |dynamic_buffer|::release::<|schedule|::SpillRequest>(move requests);
                             TrafficScratchOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as current } ->
-                            match |dyn|::allocate_zeroed::<|sch|::StateEntry>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|sch|::StateEntry>(move current);
-                                    |dyn|::release::<u32>(move slots);
-                                    |dyn|::release::<|sch|::SpillRequest>(move requests);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as current } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|schedule|::StateEntry>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|schedule|::StateEntry>(move current);
+                                    |dynamic_buffer|::release::<u32>(move slots);
+                                    |dynamic_buffer|::release::<|schedule|::SpillRequest>(move requests);
                                     TrafficScratchOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as next } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as next } ->
                                     TrafficScratchOutcome::Ready {
                                         storage: TrafficScratch {
                                             requests: move requests,
@@ -197,20 +198,20 @@ public machine create_traffic_scratch(
 // Each row can contribute at most one request and one distinct slot.
 // The schedule has two states per slot plus the empty state.
 public machine measure_block_traffic(
-    rows: @[|sc|::TrafficInstructionRow],
+    rows: @[|spill_cost|::TrafficInstructionRow],
     scratch: @mutable TrafficScratch,
     totals: @mutable TrafficTotals
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match rows.length <= 9223372036854775807u64 {
         false -> false,
         true -> {
             let states: u64 = 2u64 * rows.length + 1u64;
-            match |dyn|::resize_zeroed_in_place::<|sch|::SpillRequest>(@mutable scratch.requests, rows.length) && |dyn|::resize_zeroed_in_place::<u32>(
+            match |dynamic_buffer|::resize_zeroed_in_place::<|schedule|::SpillRequest>(@mutable scratch.requests, rows.length) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
                     @mutable scratch.slots,
                     rows.length
-                ) && |dyn|::resize_zeroed_in_place::<|sch|::StateEntry>(@mutable scratch.current, states) && |dyn|::resize_zeroed_in_place::<|sch|::StateEntry>(
+                ) && |dynamic_buffer|::resize_zeroed_in_place::<|schedule|::StateEntry>(@mutable scratch.current, states) && |dynamic_buffer|::resize_zeroed_in_place::<|schedule|::StateEntry>(
                     @mutable scratch.next,
                     states
                 ) {
@@ -219,10 +220,10 @@ public machine measure_block_traffic(
                     measure_block_traffic_with_scratch(
                         rows,
                         rows.length,
-                        |dyn|::as_mut_slice::<|sch|::SpillRequest>(@mutable scratch.requests),
-                        |dyn|::as_mut_slice::<u32>(@mutable scratch.slots),
-                        |dyn|::as_mut_slice::<|sch|::StateEntry>(@mutable scratch.current),
-                        |dyn|::as_mut_slice::<|sch|::StateEntry>(@mutable scratch.next),
+                        |dynamic_buffer|::as_mut_slice::<|schedule|::SpillRequest>(@mutable scratch.requests),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.slots),
+                        |dynamic_buffer|::as_mut_slice::<|schedule|::StateEntry>(@mutable scratch.current),
+                        |dynamic_buffer|::as_mut_slice::<|schedule|::StateEntry>(@mutable scratch.next),
                         totals
                     );
                     true
@@ -236,12 +237,12 @@ public machine measure_block_traffic(
 // Unbounded caller-scratch version of `traffic::measure_block`, lifting the
 // 256-request carry-window cap to caller-owned scratch slices.
 public machine measure_block_traffic_with_scratch(
-    rows: @[|sc|::TrafficInstructionRow],
+    rows: @[|spill_cost|::TrafficInstructionRow],
     row_count: u64,
-    requests: @mutable [|sch|::SpillRequest],
+    requests: @mutable [|schedule|::SpillRequest],
     slots: @mutable [u32],
-    dp_a: @mutable [|sch|::StateEntry],
-    dp_b: @mutable [|sch|::StateEntry],
+    dp_a: @mutable [|schedule|::StateEntry],
+    dp_b: @mutable [|schedule|::StateEntry],
     totals: @mutable TrafficTotals
 )
     requires row_count <= rows.length
@@ -265,42 +266,45 @@ public machine measure_block_traffic_with_scratch(
     }
 
     machine walk_block(
-        rows: @[|sc|::TrafficInstructionRow],
+        rows: @[|spill_cost|::TrafficInstructionRow],
         row_count: u64,
         index: u64,
-        requests: @mutable [|sch|::SpillRequest],
-        req_len: u64,
+        requests: @mutable [|schedule|::SpillRequest],
+        req_length: u64,
         overflowed: bool8,
         slots: @mutable [u32],
-        dp_a: @mutable [|sch|::StateEntry],
-        dp_b: @mutable [|sch|::StateEntry],
+        dp_a: @mutable [|schedule|::StateEntry],
+        dp_b: @mutable [|schedule|::StateEntry],
         totals: @mutable TrafficTotals
     )
-        requires row_count <= rows.length && index <= row_count && req_len <= requests.length
+        requires row_count <= rows.length && index <= row_count && req_length <= requests.length
         terminates by row_count - index
     {
         match index < row_count {
-            false -> finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b),
+            false -> finish_window_with_scratch(totals, requests, req_length, overflowed, slots, dp_a, dp_b),
             true -> {
-                let inst: |sc|::TrafficInstructionRow = rows[index];
-                match |sc|::is_direct_frame_access(inst.kind) {
+                let instruction: |spill_cost|::TrafficInstructionRow = rows[index];
+                match |spill_cost|::is_direct_frame_access(instruction.kind) {
                     true -> {
-                        totals.frame_bytes = sat_add(totals.frame_bytes, inst.direct_access_bytes);
-                        match !inst.is_spill_slot {
-                            true -> walk_block(rows, row_count, index + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals),
+                        totals.frame_bytes = sat_add(totals.frame_bytes, instruction.direct_access_bytes);
+                        match !instruction.is_spill_slot {
+                            true -> walk_block(rows, row_count, index + 1u64, requests, req_length, overflowed, slots, dp_a, dp_b, totals),
                             false -> {
-                                add_spill(totals, inst.direct_access_writes, inst.direct_access_bytes);
-                                match inst.byte_offset == 0u32 && (inst.kind == |sc|::INST_STORE64 || inst.kind == |sc|::INST_LOAD64_FRAME) {
+                                add_spill(totals, instruction.direct_access_writes, instruction.direct_access_bytes);
+                                match instruction.byte_offset == 0u32 && (instruction.kind == |spill_cost|::INST_STORE64 || instruction.kind == |spill_cost|::INST_LOAD64_FRAME) {
                                     true ->
-                                        match !overflowed && req_len < requests.length {
+                                        match !overflowed && req_length < requests.length {
                                             true -> {
-                                                requests[req_len] = |sch|::SpillRequest { slot: inst.slot_register, writes: inst.direct_access_writes };
-                                                walk_block(rows, row_count, index + 1u64, requests, req_len + 1u64, false, slots, dp_a, dp_b, totals)
+                                                requests[req_length] = |schedule|::SpillRequest {
+                                                    slot: instruction.slot_register,
+                                                    writes: instruction.direct_access_writes
+                                                };
+                                                walk_block(rows, row_count, index + 1u64, requests, req_length + 1u64, false, slots, dp_a, dp_b, totals)
                                             },
-                                            false -> walk_block(rows, row_count, index + 1u64, requests, req_len, true, slots, dp_a, dp_b, totals)
+                                            false -> walk_block(rows, row_count, index + 1u64, requests, req_length, true, slots, dp_a, dp_b, totals)
                                         },
                                     false -> {
-                                        finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
+                                        finish_window_with_scratch(totals, requests, req_length, overflowed, slots, dp_a, dp_b);
                                         walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     }
                                 }
@@ -308,16 +312,16 @@ public machine measure_block_traffic_with_scratch(
                         }
                     },
                     false ->
-                        match inst.kind == |sc|::INST_FRAME_ADDRESS && inst.is_spill_slot {
+                        match instruction.kind == |spill_cost|::INST_FRAME_ADDRESS && instruction.is_spill_slot {
                             true -> {
-                                finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
-                                match inst.byte_offset == 0u32 && index + 1u64 < row_count {
+                                finish_window_with_scratch(totals, requests, req_length, overflowed, slots, dp_a, dp_b);
+                                match instruction.byte_offset == 0u32 && index + 1u64 < row_count {
                                     false -> {
                                         totals.unresolved = sat_add(totals.unresolved, 1u64);
                                         walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     },
                                     true -> {
-                                        let xfer: |sc|::IndirectTransferOutcome = |sc|::indirect_transfer(inst, rows[index + 1u64]);
+                                        let xfer: |spill_cost|::IndirectTransferOutcome = |spill_cost|::indirect_transfer(instruction, rows[index + 1u64]);
                                         match xfer.matched {
                                             true -> {
                                                 add_spill(totals, xfer.writes, xfer.bytes);
@@ -333,12 +337,12 @@ public machine measure_block_traffic_with_scratch(
                                 }
                             },
                             false ->
-                                match inst.kind == |sc|::INST_CALL {
+                                match instruction.kind == |spill_cost|::INST_CALL {
                                     true -> {
-                                        finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
+                                        finish_window_with_scratch(totals, requests, req_length, overflowed, slots, dp_a, dp_b);
                                         walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     },
-                                    false -> walk_block(rows, row_count, index + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals)
+                                    false -> walk_block(rows, row_count, index + 1u64, requests, req_length, overflowed, slots, dp_a, dp_b, totals)
                                 }
                         }
                 }
@@ -420,21 +424,21 @@ machine u32_is_sorted_range(
 // O(N log N) in-place subrange max-heapsort over `ids[start..end]`.
 machine u32_range_sift_down(
     ids: @mutable [u32],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= ids.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= ids.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match ids[left_child] < ids[right_child] {
                         true -> right_child,
                         false -> left_child
@@ -442,12 +446,12 @@ machine u32_range_sift_down(
                 },
                 false -> left_child
             };
-            match heap_len - best_child < heap_len - root_index && ids[root_index] < ids[best_child] {
+            match heap_length - best_child < heap_length - root_index && ids[root_index] < ids[best_child] {
                 true -> {
                     let saved: u32 = ids[root_index];
                     ids[root_index] = ids[best_child];
                     ids[best_child] = saved;
-                    u32_range_sift_down(ids, heap_len, best_child)
+                    u32_range_sift_down(ids, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -457,33 +461,33 @@ machine u32_range_sift_down(
 
 machine u32_range_heapify_loop(
     ids: @mutable [u32],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
-    requires heap_len <= ids.length && next_root <= heap_len
+    requires heap_length <= ids.length && next_root <= heap_length
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            u32_range_sift_down(ids, heap_len, root);
-            u32_range_heapify_loop(ids, heap_len, root)
+            u32_range_sift_down(ids, heap_length, root);
+            u32_range_heapify_loop(ids, heap_length, root)
         }
     };
 }
 
 machine u32_range_extract_loop(
     ids: @mutable [u32],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= ids.length
-    terminates by heap_len
+    requires heap_length <= ids.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u32 = ids[0u64];
             ids[0u64] = ids[last];
             ids[last] = top;
@@ -518,28 +522,28 @@ machine sort_u32_range_loop(
 }
 
 machine collect_fn_copies_loop(
-    inst_ids: @[u32],
-    inst_kinds: @[u8],
+    instruction_ids: @[u32],
+    instruction_kinds: @[u8],
     index: u64,
     end: u64,
-    out_ids: @mutable [u32],
+    output_ids: @mutable [u32],
     written: u64
 ) -> InitialCopiesBuildOutcome
-    requires index <= end && end <= inst_ids.length && inst_ids.length == inst_kinds.length && written <= out_ids.length
-    ensures result.total_copies <= out_ids.length
+    requires index <= end && end <= instruction_ids.length && instruction_ids.length == instruction_kinds.length && written <= output_ids.length
+    ensures result.total_copies <= output_ids.length
     terminates by end - index
 {
     let outcome: InitialCopiesBuildOutcome = match index < end {
         false -> InitialCopiesBuildOutcome { ok: true, total_copies: written },
         true ->
-            match is_copy_instruction_kind(inst_kinds[index]) {
-                false -> collect_fn_copies_loop(inst_ids, inst_kinds, index + 1u64, end, out_ids, written),
+            match is_copy_instruction_kind(instruction_kinds[index]) {
+                false -> collect_fn_copies_loop(instruction_ids, instruction_kinds, index + 1u64, end, output_ids, written),
                 true -> {
-                    match written < out_ids.length {
+                    match written < output_ids.length {
                         false -> InitialCopiesBuildOutcome { ok: false, total_copies: written },
                         true -> {
-                            out_ids[written] = inst_ids[index];
-                            collect_fn_copies_loop(inst_ids, inst_kinds, index + 1u64, end, out_ids, written + 1u64)
+                            output_ids[written] = instruction_ids[index];
+                            collect_fn_copies_loop(instruction_ids, instruction_kinds, index + 1u64, end, output_ids, written + 1u64)
                         }
                     }
                 }
@@ -549,42 +553,51 @@ machine collect_fn_copies_loop(
 }
 
 machine build_initial_copies_fns_loop(
-    fn_inst_offsets: @[u32],
-    inst_ids: @[u32],
-    inst_kinds: @[u8],
-    fn_idx: u64,
-    fn_count: u64,
-    out_offsets: @mutable [u32],
-    out_ids: @mutable [u32],
+    function_instruction_offsets: @[u32],
+    instruction_ids: @[u32],
+    instruction_kinds: @[u8],
+    function_index: u64,
+    function_count: u64,
+    output_offsets: @mutable [u32],
+    output_ids: @mutable [u32],
     written: u64
 ) -> InitialCopiesBuildOutcome
-    requires fn_idx <= fn_count
-        && fn_count < fn_inst_offsets.length
-        && fn_count < out_offsets.length
-        && inst_ids.length == inst_kinds.length
-        && written <= out_ids.length
-    ensures result.total_copies <= out_ids.length
-    terminates by fn_count - fn_idx
+    requires function_index <= function_count
+        && function_count < function_instruction_offsets.length
+        && function_count < output_offsets.length
+        && instruction_ids.length == instruction_kinds.length
+        && written <= output_ids.length
+    ensures result.total_copies <= output_ids.length
+    terminates by function_count - function_index
 {
-    let outcome: InitialCopiesBuildOutcome = match fn_idx < fn_count {
+    let outcome: InitialCopiesBuildOutcome = match function_index < function_count {
         false -> InitialCopiesBuildOutcome { ok: true, total_copies: written },
         true -> {
-            let start: u64 = fn_inst_offsets[fn_idx] as u64;
-            let end: u64 = fn_inst_offsets[fn_idx + 1u64] as u64;
-            match start <= end && end <= inst_ids.length {
+            let start: u64 = function_instruction_offsets[function_index] as u64;
+            let end: u64 = function_instruction_offsets[function_index + 1u64] as u64;
+            match start <= end && end <= instruction_ids.length {
                 false -> InitialCopiesBuildOutcome { ok: false, total_copies: written },
                 true -> {
-                    let collected: InitialCopiesBuildOutcome = collect_fn_copies_loop(inst_ids, inst_kinds, start, end, out_ids, written);
+                    let collected: InitialCopiesBuildOutcome = collect_fn_copies_loop(instruction_ids, instruction_kinds, start, end, output_ids, written);
                     match collected.ok && collected.total_copies <= 4294967295u64 && written <= collected.total_copies {
                         false -> InitialCopiesBuildOutcome { ok: false, total_copies: written },
                         true -> {
                             let next_written: u64 = collected.total_copies;
-                            match !u32_is_sorted_range(@out_ids[..], written, next_written) {
-                                true -> sort_u32_range_loop(out_ids, written, written, next_written),
+                            match !u32_is_sorted_range(@output_ids[..], written, next_written) {
+                                true -> sort_u32_range_loop(output_ids, written, written, next_written),
                                 false -> {}
                             };
-                            out_offsets[fn_idx + 1u64] = next_written as u32;
-                            build_initial_copies_fns_loop(fn_inst_offsets, inst_ids, inst_kinds, fn_idx + 1u64, fn_count, out_offsets, out_ids, next_written)
+                            output_offsets[function_index + 1u64] = next_written as u32;
+                            build_initial_copies_fns_loop(
+                                function_instruction_offsets,
+                                instruction_ids,
+                                instruction_kinds,
+                                function_index + 1u64,
+                                function_count,
+                                output_offsets,
+                                output_ids,
+                                next_written
+                            )
                         }
                     }
                 }
@@ -609,9 +622,9 @@ public machine collect_initial_copies_csr(
     let outcome: InitialCopiesBuildOutcome = match fn_inst_offsets.length == 0u64 || out_offsets.length < fn_inst_offsets.length || inst_ids.length != inst_kinds.length {
         true -> InitialCopiesBuildOutcome { ok: false, total_copies: 0u64 },
         false -> {
-            let fn_count: u64 = fn_inst_offsets.length - 1u64;
+            let function_count: u64 = fn_inst_offsets.length - 1u64;
             out_offsets[0u64] = 0u32;
-            build_initial_copies_fns_loop(fn_inst_offsets, inst_ids, inst_kinds, 0u64, fn_count, out_offsets, out_ids, 0u64)
+            build_initial_copies_fns_loop(fn_inst_offsets, inst_ids, inst_kinds, 0u64, function_count, out_offsets, out_ids, 0u64)
         }
     };
     outcome
@@ -620,21 +633,21 @@ public machine collect_initial_copies_csr(
 machine bsearch_u32_range(
     ids: @[u32],
     target: u32,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> bool8
-    requires lo <= ids.length && span <= ids.length - lo
+    requires lower_bound <= ids.length && span <= ids.length - lower_bound
     terminates by span
 {
     let outcome: bool8 = match span > 0u64 {
         false -> false,
         true -> {
             let half: u64 = span / 2u64;
-            match half < span && half <= ids.length - lo {
+            match half < span && half <= ids.length - lower_bound {
                 false -> false,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: u32 = ids[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let current: u32 = ids[midpoint];
                     match current == target {
                         true -> true,
                         false ->
@@ -642,11 +655,11 @@ machine bsearch_u32_range(
                                 true -> {
                                     let remaining: u64 = span - half;
                                     match remaining >= 1u64 {
-                                        true -> bsearch_u32_range(ids, target, mid + 1u64, remaining - 1u64),
+                                        true -> bsearch_u32_range(ids, target, midpoint + 1u64, remaining - 1u64),
                                         false -> false
                                     }
                                 },
-                                false -> bsearch_u32_range(ids, target, lo, half)
+                                false -> bsearch_u32_range(ids, target, lower_bound, half)
                             }
                     }
                 }
@@ -685,12 +698,12 @@ public machine initial_copies_contains(
 }
 
 machine lookup_vreg_view(
-    vreg_views: @[u32],
-    vreg: u32
+    virtual_register_views: @[u32],
+    virtual_register: u32
 ) -> u32 {
-    let index: u64 = vreg as u64;
-    transition index < vreg_views.length {
-        true -> vreg_views[index],
+    let index: u64 = virtual_register as u64;
+    transition index < virtual_register_views.length {
+        true -> virtual_register_views[index],
         false -> NO_VIEW_ASSIGNED
     }
 }
@@ -707,7 +720,7 @@ public machine count_copy_metrics(
 
     machine scan_copies(
         rows: @[CopyInstRow],
-        vreg_views: @[u32],
+        virtual_register_views: @[u32],
         initial_offsets: @[u32],
         initial_ids: @[u32],
         function_index: u64,
@@ -724,12 +737,12 @@ public machine count_copy_metrics(
             true -> {
                 let row: CopyInstRow = rows[index];
                 match is_copy_instruction_kind(row.kind) {
-                    false -> scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, index + 1u64, copies, coalesced, inserted),
+                    false -> scan_copies(rows, virtual_register_views, initial_offsets, initial_ids, function_index, index + 1u64, copies, coalesced, inserted),
                     true -> {
                         let was_initial: bool8 = initial_copies_contains(initial_offsets, initial_ids, function_index, row.instruction_id);
-                        let src_view: u32 = lookup_vreg_view(vreg_views, row.source_vreg);
-                        let dst_view: u32 = lookup_vreg_view(vreg_views, row.dest_vreg);
-                        let is_coalesced: bool8 = src_view != NO_VIEW_ASSIGNED && src_view == dst_view;
+                        let source_view: u32 = lookup_vreg_view(virtual_register_views, row.source_vreg);
+                        let destination_view: u32 = lookup_vreg_view(virtual_register_views, row.dest_vreg);
+                        let is_coalesced: bool8 = source_view != NO_VIEW_ASSIGNED && source_view == destination_view;
                         let next_copies: u64 = sat_add(copies, 1u64);
                         let next_inserted: u64 = match was_initial {
                             true -> inserted,
@@ -739,7 +752,17 @@ public machine count_copy_metrics(
                             true -> sat_add(coalesced, 1u64),
                             false -> coalesced
                         };
-                        scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, index + 1u64, next_copies, next_coalesced, next_inserted)
+                        scan_copies(
+                            rows,
+                            virtual_register_views,
+                            initial_offsets,
+                            initial_ids,
+                            function_index,
+                            index + 1u64,
+                            next_copies,
+                            next_coalesced,
+                            next_inserted
+                        )
                     }
                 }
             }
@@ -852,19 +875,19 @@ public machine count_recovery_rewrites(
 public machine traffic_is_direct_frame_access(
     kind: u8
 ) -> bool8 {
-    |sc|::is_direct_frame_access(kind)
+    |spill_cost|::is_direct_frame_access(kind)
 }
 
 public machine traffic_schedule_add(
-    left: |sch|::TrafficCount,
-    right: |sch|::TrafficCount
-) -> |sch|::TrafficCount
+    left: |schedule|::TrafficCount,
+    right: |schedule|::TrafficCount
+) -> |schedule|::TrafficCount
     requires left.stores <= 9223372036854775807u64
         && right.stores <= 9223372036854775807u64
         && left.reloads <= 9223372036854775807u64
         && right.reloads <= 9223372036854775807u64
 {
-    |sch|::traffic_add(left, right)
+    |schedule|::traffic_add(left, right)
 }
 
 public machine traffic_schedule_better(
@@ -878,7 +901,7 @@ public machine traffic_schedule_better(
         && cur_stores <= 9223372036854775807u64
         && cur_reloads <= 9223372036854775807u64
 {
-    |sch|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
+    |schedule|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
 }
 
 public machine traffic_is_copy_instruction_kind(
@@ -895,24 +918,24 @@ public machine traffic_count_recovery_rewrites(
 }
 
 public machine traffic_minimum_spill_traffic_with_scratch(
-    requests: @[|sch|::SpillRequest],
+    requests: @[|schedule|::SpillRequest],
     request_count: u64,
     slots: @mutable [u32],
-    dp_a: @mutable [|sch|::StateEntry],
-    dp_b: @mutable [|sch|::StateEntry]
-) -> |sch|::MinimumTrafficResult
+    dp_a: @mutable [|schedule|::StateEntry],
+    dp_b: @mutable [|schedule|::StateEntry]
+) -> |schedule|::MinimumTrafficResult
     requires request_count <= requests.length
 {
-    |sch|::minimum_spill_traffic_with_scratch(requests, request_count, slots, dp_a, dp_b)
+    |schedule|::minimum_spill_traffic_with_scratch(requests, request_count, slots, dp_a, dp_b)
 }
 
 public machine traffic_measure_block_traffic_with_scratch(
-    rows: @[|sc|::TrafficInstructionRow],
+    rows: @[|spill_cost|::TrafficInstructionRow],
     row_count: u64,
-    requests: @mutable [|sch|::SpillRequest],
+    requests: @mutable [|schedule|::SpillRequest],
     slots: @mutable [u32],
-    dp_a: @mutable [|sch|::StateEntry],
-    dp_b: @mutable [|sch|::StateEntry],
+    dp_a: @mutable [|schedule|::StateEntry],
+    dp_b: @mutable [|schedule|::StateEntry],
     totals: @mutable TrafficTotals
 )
     requires row_count <= rows.length

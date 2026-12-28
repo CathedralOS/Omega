@@ -432,7 +432,7 @@ public machine validate_code_descriptor_selections(
 machine descriptor_prefix_bytes_loop(
     descriptors: @[CodeDescriptorSpan],
     descriptor_index: u64,
-    prev_end: u64
+    previous_end: u64
 ) -> PrefixResult
     requires descriptor_index <= descriptors.length
     terminates by descriptors.length - descriptor_index
@@ -440,12 +440,12 @@ machine descriptor_prefix_bytes_loop(
     let outcome: PrefixResult = match descriptor_index < descriptors.length {
         true -> {
             let span: CodeDescriptorSpan = descriptors[descriptor_index];
-            match span.data_offset >= prev_end && span.data_offset <= MAX_U64 - span.byte_count {
+            match span.data_offset >= previous_end && span.data_offset <= MAX_U64 - span.byte_count {
                 true -> descriptor_prefix_bytes_loop(descriptors, descriptor_index + 1u64, span.data_offset + span.byte_count),
                 false -> PrefixResult { ok: false, prefix_bytes: 0u64 }
             }
         },
-        false -> PrefixResult { ok: true, prefix_bytes: prev_end }
+        false -> PrefixResult { ok: true, prefix_bytes: previous_end }
     };
     outcome
 }

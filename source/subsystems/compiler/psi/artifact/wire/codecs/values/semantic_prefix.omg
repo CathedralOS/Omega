@@ -7,7 +7,7 @@ use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
-use {wire}/hashes/fnv1a.omg as fnv;
+use {wire}/hashes/fnv1a.omg;
 use loading_and_sections.omg as loading;
 
 const SEMANTIC_MAGIC: [u8; 8] = "PSITERM\0";
@@ -72,33 +72,30 @@ public machine write_identity_table(
 }
 
 public machine write_entry(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |records|::WireWriter,
     entry: CallableEntry
 ) -> bool8 {
     let outcome: bool8 = match entry {
-        CallableEntry::None -> (|records|::write_u8(writer, out, 0) == |err|::CODEC_OK),
-        CallableEntry::Machine { id } -> write_callable(out, writer, 1, id),
-        CallableEntry::Boundary { id } -> write_callable(out, writer, 2, id)
+        CallableEntry::None -> (|records|::write_u8(writer, output_bytes, 0) == |err|::CODEC_OK),
+        CallableEntry::Machine { id } -> write_callable(output_bytes, writer, 1, id),
+        CallableEntry::Boundary { id } -> write_callable(output_bytes, writer, 2, id)
     };
     outcome
 }
 
 machine write_callable(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |records|::WireWriter,
     tag: u8,
     id: u64
 ) -> bool8 {
-    id != 0 && |records|::write_u8(writer, out, 1) == |err|::CODEC_OK && |records|::write_u8(writer, out, tag) == |err|::CODEC_OK && |records|::write_id(
-        writer,
-        out,
-        id
-    ) == |err|::CODEC_OK
+    id != 0 && |records|::write_u8(writer, output_bytes, 1) == |err|::CODEC_OK && |records|::write_u8(writer, output_bytes, tag) == |err|::CODEC_OK
+        && |records|::write_id(writer, output_bytes, id) == |err|::CODEC_OK
 }
 
 machine write_identities(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |records|::WireWriter,
     identity_text: @[u8],
     live_identities: @[IdentitySlot],
@@ -112,8 +109,8 @@ machine write_identities(
             let row: IdentitySlot = live_identities[identity_index];
             match {
                 row.start >= row.end || row.end > identity_text.length -> false,
-                |records|::write_string(writer, out, @identity_text[row.start..row.end]) != |err|::CODEC_OK -> false,
-                _ -> write_identities(out, writer, identity_text, live_identities, identity_index + 1)
+                |records|::write_string(writer, output_bytes, @identity_text[row.start..row.end]) != |err|::CODEC_OK -> false,
+                _ -> write_identities(output_bytes, writer, identity_text, live_identities, identity_index + 1)
             }
         },
         false -> true
@@ -377,10 +374,10 @@ public machine register_identity(
             match span.start < span.end && span.end <= encoded.length {
                 false -> InsertResult::Exhausted,
                 true -> {
-                    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-                    |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..span.end]);
+                    mutable hash: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+                    |fnv1a|::fnv1a_bytes(@mutable hash, @encoded[span.start..span.end]);
                     let slot_count: u64 = slots.length;
-                    let bucket: u64 = |fnv|::fnv1a_finish(hash) % slot_count;
+                    let bucket: u64 = |fnv1a|::fnv1a_finish(hash) % slot_count;
                     insert(encoded, slots, count, index, bucket, slot_count, work)
                 }
             }
@@ -437,10 +434,10 @@ machine insert(
                             InsertResult::Exhausted,
                         _ -> {
                             let byte_length: u64 = current.end - current.start;
-                            let same_len: bool8 = prior.end - prior.start == byte_length;
+                            let same_length: bool8 = prior.end - prior.start == byte_length;
                             match {
-                                same_len && !charge(work, byte_length) -> InsertResult::Exhausted,
-                                same_len && same_bytes(@encoded[current.start..current.end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
+                                same_length && !charge(work, byte_length) -> InsertResult::Exhausted,
+                                same_length && same_bytes(@encoded[current.start..current.end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
                                 _ -> {
                                     let next: u64 = match bucket + 1 < slots.length {
                                         true -> bucket + 1,

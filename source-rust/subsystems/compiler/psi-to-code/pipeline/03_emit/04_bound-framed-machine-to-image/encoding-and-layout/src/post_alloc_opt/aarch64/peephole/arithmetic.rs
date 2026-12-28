@@ -229,11 +229,16 @@ fn next_active(words: &[Option<u32>], start: usize) -> Option<(usize, u32)> {
 /// instructions, or reaches the region exit where `live_gpr_at_end` proves it
 /// dead. Fails closed on barriers, unknown opcodes, reads, and window
 /// exhaustion before the region exit.
-fn is_gpr_dead_after(words: &[Option<u32>], start: usize, reg: u32, live_gpr_at_end: u32) -> bool {
-    if reg == REGISTER {
+fn is_gpr_dead_after(
+    words: &[Option<u32>],
+    start: usize,
+    register: u32,
+    live_gpr_at_end: u32,
+) -> bool {
+    if register == REGISTER {
         return false;
     }
-    let mask = gpr_or_zr(reg);
+    let mask = gpr_or_zr(register);
     let mut seen = 0usize;
     let mut index = start;
     while index < words.len() {
@@ -257,7 +262,7 @@ fn is_gpr_dead_after(words: &[Option<u32>], start: usize, reg: u32, live_gpr_at_
         }
         index += 1;
     }
-    (live_gpr_at_end & (1u32 << reg)) == 0
+    (live_gpr_at_end & (1u32 << register)) == 0
 }
 
 /// Rewrite `MOVZ Rd, #0; STR{,B,H}/STP Rd, ...` into `STR{,B,H}/STP ZR, ...`
@@ -276,12 +281,12 @@ fn fold_zero_stores(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
             index += 1;
             continue;
         }
-        let reg = mov & REGISTER;
-        if reg == REGISTER {
+        let register = mov & REGISTER;
+        if register == REGISTER {
             index += 1;
             continue;
         }
-        let mask = gpr_or_zr(reg);
+        let mask = gpr_or_zr(register);
         let mut cursor = index + 1;
         let mut seen = 0usize;
         let mut store_count = 0usize;
@@ -297,8 +302,8 @@ fn fold_zero_stores(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
             if word & 0x3fc0_0000 == 0x3900_0000 {
                 let rt = word & REGISTER;
                 let base = (word >> 5) & REGISTER;
-                if rt == reg {
-                    if base == reg {
+                if rt == register {
+                    if base == register {
                         break;
                     }
                     store_count += 1;
@@ -312,8 +317,8 @@ fn fold_zero_stores(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
                 let rt1 = word & REGISTER;
                 let base = (word >> 5) & REGISTER;
                 let rt2 = (word >> 10) & REGISTER;
-                if rt1 == reg || rt2 == reg {
-                    if base == reg {
+                if rt1 == register || rt2 == register {
+                    if base == register {
                         break;
                     }
                     store_count += 1;
@@ -334,7 +339,7 @@ fn fold_zero_stores(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
         }
         if cursor >= words.len()
             && seen < DEAD_SCAN_WINDOW
-            && (live_gpr_at_end & (1u32 << reg)) == 0
+            && (live_gpr_at_end & (1u32 << register)) == 0
         {
             dead_after = true;
         }
@@ -342,14 +347,14 @@ fn fold_zero_stores(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
             let mut rewrite = index + 1;
             while rewrite <= last_store_pos {
                 if let Some(word) = words[rewrite] {
-                    if word & 0x3fc0_0000 == 0x3900_0000 && (word & REGISTER) == reg {
+                    if word & 0x3fc0_0000 == 0x3900_0000 && (word & REGISTER) == register {
                         words[rewrite] = Some(word | REGISTER);
                     } else if matches!(word & 0xffc0_0000, 0x2900_0000 | 0xa900_0000) {
                         let mut updated = word;
-                        if (updated & REGISTER) == reg {
+                        if (updated & REGISTER) == register {
                             updated |= REGISTER;
                         }
-                        if ((updated >> 10) & REGISTER) == reg {
+                        if ((updated >> 10) & REGISTER) == register {
                             updated |= REGISTER << 10;
                         }
                         if updated != word {
@@ -486,8 +491,8 @@ fn zero_store_range(word: u32) -> Option<(u32, i64, i64)> {
 fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
     const WINDOW: usize = 8;
     let mut changed = false;
-    let len = words.len();
-    for first_index in 0..len {
+    let word_count = words.len();
+    for first_index in 0..word_count {
         let Some(first) = words[first_index] else {
             continue;
         };
@@ -505,7 +510,7 @@ fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
         };
         let mut seen = 0usize;
         let mut next_index = first_index + 1;
-        while next_index < len && seen < WINDOW {
+        while next_index < word_count && seen < WINDOW {
             let Some(word) = words[next_index] else {
                 next_index += 1;
                 continue;
@@ -621,13 +626,13 @@ fn rewrite_mem_with_base(
     None
 }
 
-fn invalidate_anchor(anchors: &mut [Option<(u32, i64)>; 31], reg: u32) {
-    if reg < 31 {
-        anchors[reg as usize] = None;
+fn invalidate_anchor(anchors: &mut [Option<(u32, i64)>; 31], register: u32) {
+    if register < 31 {
+        anchors[register as usize] = None;
     }
     for entry in anchors.iter_mut() {
         if let Some((base, _)) = *entry
-            && base == reg
+            && base == register
         {
             *entry = None;
         }
@@ -1657,24 +1662,27 @@ mod tests {
         // matrix_1 shape: mul x2, x3, x2; sub x0, x0, x2; ldrb w0, [x1, x0]
         let mul_x2 = 0x9b02_7c62;
         let sub_x0 = 0xcb02_0000;
-        let ldrb_idx = 0x3860_6820;
+        let indexed_byte_load = 0x3860_6820;
         let msub_x0 = 0x9b02_8060; // msub x0, x3, x2, x0
 
         // Positive: x2 dead at region exit (only x0 live).
-        let mut dead_temp = [Some(mul_x2), Some(sub_x0), Some(ldrb_idx)];
+        let mut dead_temp = [Some(mul_x2), Some(sub_x0), Some(indexed_byte_load)];
         assert!(fold_register_operations_with_liveness(
             &mut dead_temp,
             1u32 << 0
         ));
-        assert_eq!(dead_temp, [None, Some(msub_x0), Some(ldrb_idx)]);
+        assert_eq!(dead_temp, [None, Some(msub_x0), Some(indexed_byte_load)]);
 
         // Negative: x2 live at region exit.
-        let mut live_temp = [Some(mul_x2), Some(sub_x0), Some(ldrb_idx)];
+        let mut live_temp = [Some(mul_x2), Some(sub_x0), Some(indexed_byte_load)];
         assert!(!fold_register_operations_with_liveness(
             &mut live_temp,
             (1u32 << 0) | (1u32 << 2)
         ));
-        assert_eq!(live_temp, [Some(mul_x2), Some(sub_x0), Some(ldrb_idx)]);
+        assert_eq!(
+            live_temp,
+            [Some(mul_x2), Some(sub_x0), Some(indexed_byte_load)]
+        );
     }
 
     #[test]

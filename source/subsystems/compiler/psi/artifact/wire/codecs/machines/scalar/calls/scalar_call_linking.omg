@@ -27,13 +27,13 @@ public machine forwards_result(
     block: |scalar|::ScalarBlock,
     record_results: @|scalar|::RecordResultPool,
     rr_rows: @[|inputs|::RecordResult],
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     operation: |scalar|::ScalarOperation,
     index: u64
 ) -> bool8 {
     let end: u64 = block.first_op +| block.op_count;
     let outcome: bool8 = match {
-        index >= ops.length || |scalar|::final_call(ops, block.first_op, end) != index -> false,
+        index >= operations.length || |scalar|::final_call(operations, block.first_op, end) != index -> false,
         _ ->
             match |scalar|::return_path(blocks, first, count, block) {
                 |scalar|::ScalarExit::Return { edge, value } -> operation.kind == |scalar|::SCALAR_CALL && value == operation.result.id,
@@ -217,12 +217,12 @@ machine call_route(
     cause: u8,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     caller: @|scalar|::ScalarBodyResult,
     callee: @|scalar|::ScalarBodyResult,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     inputs: |inputs|::Span,
     expected: @[|scalar|::ScalarValue],
@@ -278,16 +278,16 @@ machine call_route(
                                 |crash_routes|::carrier(route),
                                 table,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 caller,
                                 arguments,
-                                params,
+                                parameters,
                                 prior
                             );
                             let range: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
                                 table,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 caller,
                                 prior,
                                 arguments,
@@ -319,12 +319,12 @@ public machine call_at(
     callee: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    params: @[|scalar|::ScalarValue],
-    ops: @[|scalar|::ScalarOperation],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
     expected: @[|scalar|::ScalarValue],
     arguments: @[u64],
     op_index: u64,
@@ -338,14 +338,14 @@ public machine call_at(
         callee,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
         @no_selections[..],
         @no_routes[..],
-        params,
-        ops,
+        parameters,
+        operations,
         expected,
         arguments,
         op_index,
@@ -359,14 +359,14 @@ public machine call_at_with_pools(
     callee: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     selection_rows: @[|callbacks|::Selection],
     route_rows: @[|crash_routes|::RoutePredicates],
-    params: @[|scalar|::ScalarValue],
-    ops: @[|scalar|::ScalarOperation],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
     expected: @[|scalar|::ScalarValue],
     arguments: @[u64],
     op_index: u64,
@@ -385,14 +385,14 @@ public machine call_at_with_pools(
         callee,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
         selection_rows,
         route_rows,
-        params,
-        ops,
+        parameters,
+        operations,
         expected,
         arguments,
         op_index,
@@ -411,14 +411,14 @@ public machine call_at_with_scratch(
     callee: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     selection_rows: @[|callbacks|::Selection],
     route_rows: @[|crash_routes|::RoutePredicates],
     params: @[|scalar|::ScalarValue],
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     expected: @[|scalar|::ScalarValue],
     arguments: @[u64],
     op_index: u64,
@@ -428,46 +428,46 @@ public machine call_at_with_scratch(
     let block: u64 = |scalar|::operation_block(block_rows, caller, op_index, caller.block_count);
     let outcome: bool8 = match {
         !caller.ok || !callee.ok || block >= block_rows.length -> false,
-        op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
+        op_index >= caller.operation_count || op_index >= operations.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
         recursive && callee.record_result.view -> false,
-        recursive && !forwards_result(block_rows, caller.first_block, caller.block_count, block_rows[block], @table.record_results, rr_rows, ops, ops[op_index], op_index) ->
+        recursive && !forwards_result(block_rows, caller.first_block, caller.block_count, block_rows[block], @table.record_results, rr_rows, operations, operations[op_index], op_index) ->
             false,
-        !call_result(ops[op_index], callee) -> false,
-        ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, selection_rows, ops[op_index].selection_slot), callee) ->
+        !call_result(operations[op_index], callee) -> false,
+        operations[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, selection_rows, operations[op_index].selection_slot), callee) ->
             false,
-        ops[op_index].constant != (callee.crash_mask as u64) -> false,
-        !|field_layout|::arguments_match(@caller.layout, @callee.layout, @table.records, record_rows, ops[op_index].record_arguments, callee.layout.parameters.span) ->
+        operations[op_index].constant != (callee.crash_mask as u64) -> false,
+        !|field_layout|::arguments_match(@caller.layout, @callee.layout, @table.records, record_rows, operations[op_index].record_arguments, callee.layout.parameters.span) ->
             false,
-        !projected_loans(changes, bindings, bytes, caller, callee, @table.records, record_rows, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
+        !projected_loans(changes, bindings, bytes, caller, callee, @table.records, record_rows, operations[op_index].record_arguments, recursive, operations[op_index].record_arguments.count as u64) ->
             false,
-        !|frames|::covers_call(@table.records, record_rows, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.field_keys[..], @callee.layout.field_keys[..], @caller.layout.first[..]) ->
+        !|frames|::covers_call(@table.records, record_rows, operations[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.field_keys[..], @callee.layout.field_keys[..], @caller.layout.first[..]) ->
             false,
-        !matching_record_results(@caller.layout, |scalar|::get_record_result(@table.record_results, rr_rows, ops[op_index].record_result_slot), @callee.layout, callee.record_result) ->
+        !matching_record_results(@caller.layout, |scalar|::get_record_result(@table.record_results, rr_rows, operations[op_index].record_result_slot), @callee.layout, callee.record_result) ->
             false,
-        ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
+        operations[op_index].argument_count != callee.parameter_count || operations[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - operations[op_index].argument_start ->
             false,
         callee.requirements.count > callee_requirements.length || callee.requirements.additional > callee_requirements.length - callee.requirements.count || callee.requirements.nested != callee_requirements.length - callee.requirements.count - callee.requirements.additional ->
             false,
-        ops[op_index].requirements.count != callee_requirements.length -| callee.requirements.nested -> false,
-        (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
-        !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, route_rows, ops[op_index].route_slot).trap, 1, table, block_rows, block_params, record_rows, rt_rows, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        operations[op_index].requirements.count != callee_requirements.length -| callee.requirements.nested -> false,
+        (operations[op_index].has_binding || operations[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
+        !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, route_rows, operations[op_index].route_slot).trap, 1, table, block_rows, block_parameters, record_rows, rt_rows, caller, callee, @params[..caller.parameter_count], @operations[..op_index], operations[op_index].record_arguments, expected, arguments, operations[op_index].argument_start, block) ->
             false,
-        !call_route(callee.routes.abort, |crash_routes|::get_route(@table.routes, route_rows, ops[op_index].route_slot).abort, 2, table, block_rows, block_params, record_rows, rt_rows, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.abort, |crash_routes|::get_route(@table.routes, route_rows, operations[op_index].route_slot).abort, 2, table, block_rows, block_parameters, record_rows, rt_rows, caller, callee, @params[..caller.parameter_count], @operations[..op_index], operations[op_index].record_arguments, expected, arguments, operations[op_index].argument_start, block) ->
             false,
         _ ->
             argument_types(
                 @mutable none[..],
                 0,
                 block_rows,
-                block_params,
+                block_parameters,
                 block,
                 params,
                 caller,
-                ops,
+                operations,
                 op_index,
                 expected,
-                @arguments[ops[op_index].argument_start..arguments.length],
+                @arguments[operations[op_index].argument_start..arguments.length],
                 callee.parameter_count,
                 0
             ) && proves_call(
@@ -476,7 +476,7 @@ public machine call_at_with_scratch(
                 bytes,
                 table,
                 block_rows,
-                block_params,
+                block_parameters,
                 record_rows,
                 rt_rows,
                 rr_rows,
@@ -485,10 +485,10 @@ public machine call_at_with_scratch(
                 arguments,
                 @params[..caller.parameter_count],
                 callee_requirements,
-                ops[op_index].requirements.count,
+                operations[op_index].requirements.count,
                 @expected[..callee.parameter_count],
-                @arguments[ops[op_index].argument_start..],
-                ops,
+                @arguments[operations[op_index].argument_start..],
+                operations,
                 op_index
             )
     };
@@ -534,37 +534,52 @@ public machine argument_types(
     changes: @mutable [|prelude|::Coercion],
     edge: u64,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     block_slot: u64,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     at: u64,
     expected: @[|scalar|::ScalarValue],
     arguments: @[u64],
     count: u64,
-    arg_index: u64
+    argument_index: u64
 ) -> bool8
-    requires arg_index <= count
-    terminates by count - arg_index
+    requires argument_index <= count
+    terminates by count - argument_index
 {
     let outcome: bool8 = match {
-        arg_index == count -> true,
-        arg_index >= expected.length || arg_index >= arguments.length -> false,
+        argument_index == count -> true,
+        argument_index >= expected.length || argument_index >= arguments.length -> false,
         _ -> {
-            let source: u64 = arguments[arg_index];
-            let actual: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, block_slot, params, body, ops, at, source);
-            let dest: |scalar|::ScalarValue = expected[arg_index];
-            match |scalar|::same_type(actual, dest.scalar_type) && |policies|::transfer(
+            let source: u64 = arguments[argument_index];
+            let actual: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_parameters, block_slot, parameters, body, operations, at, source);
+            let destination: |scalar|::ScalarValue = expected[argument_index];
+            match |scalar|::same_type(actual, destination.scalar_type) && |policies|::transfer(
                     changes,
                     edge,
-                    arg_index,
+                    argument_index,
                     source,
-                    dest.id,
+                    destination.id,
                     actual.qualifications,
-                    dest.scalar_type.qualifications
+                    destination.scalar_type.qualifications
                 ) {
-                true -> argument_types(changes, edge, block_rows, block_params, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1),
+                true ->
+                    argument_types(
+                        changes,
+                        edge,
+                        block_rows,
+                        block_parameters,
+                        block_slot,
+                        parameters,
+                        body,
+                        operations,
+                        at,
+                        expected,
+                        arguments,
+                        count,
+                        argument_index + 1
+                    ),
                 false -> false
             }
         }
@@ -575,46 +590,66 @@ public machine argument_types(
 public machine satisfies_range(
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     caller: @|scalar|::ScalarBodyResult,
     block: u64,
     arguments: @[u64],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     goal: |conditions|::Comparison
 ) -> bool8 {
-    let ty: |scalar|::ScalarType = goal.ty;
-    let left: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.left, ty, table, block_rows, block_params, caller, arguments, params, prior);
-    let right: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.right, ty, table, block_rows, block_params, caller, arguments, params, prior);
-    satisfies_bounds(table, block_rows, block_params, caller, block, arguments, params, prior, goal, left, right)
+    let scalar_type: |scalar|::ScalarType = goal.ty;
+    let left: |ranges|::ScalarInterval = |range_evidence|::term_range(
+        goal.left,
+        scalar_type,
+        table,
+        block_rows,
+        block_parameters,
+        caller,
+        arguments,
+        parameters,
+        prior
+    );
+    let right: |ranges|::ScalarInterval = |range_evidence|::term_range(
+        goal.right,
+        scalar_type,
+        table,
+        block_rows,
+        block_parameters,
+        caller,
+        arguments,
+        parameters,
+        prior
+    );
+    satisfies_bounds(table, block_rows, block_parameters, caller, block, arguments, parameters, prior, goal, left, right)
 }
 
 machine satisfies_bounds(
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     caller: @|scalar|::ScalarBodyResult,
     block: u64,
     arguments: @[u64],
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     goal: |conditions|::Comparison,
     left: |ranges|::ScalarInterval,
     right: |ranges|::ScalarInterval
 ) -> bool8 {
-    let ty: |scalar|::ScalarType = goal.ty;
+    let scalar_type: |scalar|::ScalarType = goal.ty;
     let same: bool8 = |conditions|::same(goal.left, goal.right);
     let outcome: bool8 = match {
-        !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
+        !left.valid || !right.valid || !|scalar|::same_type(left.ty, scalar_type) || !|scalar|::same_type(right.ty, scalar_type) -> false,
         |ranges|::satisfy(left, right, same, goal.relation) -> true,
         |range_evidence|::exact_cast_order(prior, goal) -> true,
         goal.left in |conditions|::Term::Invalid || goal.right in |conditions|::Term::Invalid -> false,
-        |range_evidence|::guarded_comparison(table, block_rows, block_params, caller, prior, arguments, params, block, goal) -> true,
-        |range_evidence|::midpoint_comparison(table, block_rows, block_params, caller, prior, arguments, params, block, goal) -> true,
+        |range_evidence|::guarded_comparison(table, block_rows, block_parameters, caller, prior, arguments, parameters, block, goal) -> true,
+        |range_evidence|::midpoint_comparison(table, block_rows, block_parameters, caller, prior, arguments, parameters, block, goal) -> true,
         _ ->
             |ranges|::satisfy(
-                |range_evidence|::guarded_range(table, block_rows, block_params, caller, prior, arguments, block, |conditions|::value_id(goal.left), left),
-                |range_evidence|::guarded_range(table, block_rows, block_params, caller, prior, arguments, block, |conditions|::value_id(goal.right), right),
+                |range_evidence|::guarded_range(table, block_rows, block_parameters, caller, prior, arguments, block, |conditions|::value_id(goal.left), left),
+                |range_evidence|::guarded_range(table, block_rows, block_parameters, caller, prior, arguments, block, |conditions|::value_id(goal.right), right),
                 same,
                 goal.relation
             )

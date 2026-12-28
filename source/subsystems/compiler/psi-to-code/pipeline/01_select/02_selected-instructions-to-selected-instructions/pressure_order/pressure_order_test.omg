@@ -1,11 +1,11 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use reduction/reduction_model.omg as po;
+use reduction/reduction_model.omg;
 use reduction/interactions.omg as inter;
 use reduction/predicates.omg as pred;
 use reduction/discovery.omg as disc;
-use scheduling/feedback.omg as fb;
-use scheduling/latency.omg as lat;
+use scheduling/feedback.omg;
+use scheduling/latency.omg;
 
 public trait PressureOrderTests {
     machine run()
@@ -34,13 +34,13 @@ machine require_true(
 }
 
 machine empty_row(
-) -> |po|::SelectedRow {
-    |po|::SelectedRow {
+) -> |reduction_model|::SelectedRow {
+    |reduction_model|::SelectedRow {
         instruction_id: 0u32,
-        kind: |po|::KIND_OTHER,
-        left_use: |po|::NO_REGISTER,
-        right_use: |po|::NO_REGISTER,
-        defined_register: |po|::NO_REGISTER,
+        kind: |reduction_model|::KIND_OTHER,
+        left_use: |reduction_model|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
+        defined_register: |reduction_model|::NO_REGISTER,
         clobber_mask: 0u64,
         implicit_use_mask: 0u64,
         is_movable_reduction: false,
@@ -55,93 +55,93 @@ machine build_four_call_xor_example(
     o1: u32,
     o2: u32,
     o3: u32,
-    out_rows: @mutable [|po|::SelectedRow]
+    output_rows: @mutable [|reduction_model|::SelectedRow]
 )
-    requires out_rows.length >= 11u64
+    requires output_rows.length >= 11u64
 {
     // 4 pairs of (CallScalar -> r{2k}, CopyI64 r{2k} -> r{2k+1})
-    out_rows[0u64] = |po|::SelectedRow {
+    output_rows[0u64] = |reduction_model|::SelectedRow {
         instruction_id: 0u32,
-        kind: |po|::KIND_CALL_SCALAR,
-        left_use: |po|::NO_REGISTER,
-        right_use: |po|::NO_REGISTER,
+        kind: |reduction_model|::KIND_CALL_SCALAR,
+        left_use: |reduction_model|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 0u32,
         clobber_mask: 0u64,
         implicit_use_mask: 2u64,
         is_movable_reduction: false,
         is_direct_scalar_call: true
     };
-    out_rows[1u64] = |po|::SelectedRow {
+    output_rows[1u64] = |reduction_model|::SelectedRow {
         instruction_id: 1u32,
-        kind: |po|::KIND_COPY_I64,
+        kind: |reduction_model|::KIND_COPY_I64,
         left_use: 0u32,
-        right_use: |po|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 1u32,
         clobber_mask: 0u64,
         implicit_use_mask: 0u64,
         is_movable_reduction: false,
         is_direct_scalar_call: false
     };
-    out_rows[2u64] = |po|::SelectedRow {
+    output_rows[2u64] = |reduction_model|::SelectedRow {
         instruction_id: 2u32,
-        kind: |po|::KIND_CALL_SCALAR,
-        left_use: |po|::NO_REGISTER,
-        right_use: |po|::NO_REGISTER,
+        kind: |reduction_model|::KIND_CALL_SCALAR,
+        left_use: |reduction_model|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 2u32,
         clobber_mask: 0u64,
         implicit_use_mask: 2u64,
         is_movable_reduction: false,
         is_direct_scalar_call: true
     };
-    out_rows[3u64] = |po|::SelectedRow {
+    output_rows[3u64] = |reduction_model|::SelectedRow {
         instruction_id: 3u32,
-        kind: |po|::KIND_COPY_I64,
+        kind: |reduction_model|::KIND_COPY_I64,
         left_use: 2u32,
-        right_use: |po|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 3u32,
         clobber_mask: 0u64,
         implicit_use_mask: 0u64,
         is_movable_reduction: false,
         is_direct_scalar_call: false
     };
-    out_rows[4u64] = |po|::SelectedRow {
+    output_rows[4u64] = |reduction_model|::SelectedRow {
         instruction_id: 4u32,
-        kind: |po|::KIND_CALL_SCALAR,
-        left_use: |po|::NO_REGISTER,
-        right_use: |po|::NO_REGISTER,
+        kind: |reduction_model|::KIND_CALL_SCALAR,
+        left_use: |reduction_model|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 4u32,
         clobber_mask: 0u64,
         implicit_use_mask: 2u64,
         is_movable_reduction: false,
         is_direct_scalar_call: true
     };
-    out_rows[5u64] = |po|::SelectedRow {
+    output_rows[5u64] = |reduction_model|::SelectedRow {
         instruction_id: 5u32,
-        kind: |po|::KIND_COPY_I64,
+        kind: |reduction_model|::KIND_COPY_I64,
         left_use: 4u32,
-        right_use: |po|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 5u32,
         clobber_mask: 0u64,
         implicit_use_mask: 0u64,
         is_movable_reduction: false,
         is_direct_scalar_call: false
     };
-    out_rows[6u64] = |po|::SelectedRow {
+    output_rows[6u64] = |reduction_model|::SelectedRow {
         instruction_id: 6u32,
-        kind: |po|::KIND_CALL_SCALAR,
-        left_use: |po|::NO_REGISTER,
-        right_use: |po|::NO_REGISTER,
+        kind: |reduction_model|::KIND_CALL_SCALAR,
+        left_use: |reduction_model|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 6u32,
         clobber_mask: 0u64,
         implicit_use_mask: 2u64,
         is_movable_reduction: false,
         is_direct_scalar_call: true
     };
-    out_rows[7u64] = |po|::SelectedRow {
+    output_rows[7u64] = |reduction_model|::SelectedRow {
         instruction_id: 7u32,
-        kind: |po|::KIND_COPY_I64,
+        kind: |reduction_model|::KIND_COPY_I64,
         left_use: 6u32,
-        right_use: |po|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 7u32,
         clobber_mask: 0u64,
         implicit_use_mask: 0u64,
@@ -149,9 +149,9 @@ machine build_four_call_xor_example(
         is_direct_scalar_call: false
     };
     // 3 XOR reductions clobbering flags bit 1u64
-    out_rows[8u64] = |po|::SelectedRow {
+    output_rows[8u64] = |reduction_model|::SelectedRow {
         instruction_id: 8u32,
-        kind: |po|::KIND_BITWISE_XOR_I64,
+        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
         left_use: o0 *% 2u32 +% 1u32,
         right_use: o1 *% 2u32 +% 1u32,
         defined_register: 8u32,
@@ -160,9 +160,9 @@ machine build_four_call_xor_example(
         is_movable_reduction: true,
         is_direct_scalar_call: false
     };
-    out_rows[9u64] = |po|::SelectedRow {
+    output_rows[9u64] = |reduction_model|::SelectedRow {
         instruction_id: 9u32,
-        kind: |po|::KIND_BITWISE_XOR_I64,
+        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
         left_use: 8u32,
         right_use: o2 *% 2u32 +% 1u32,
         defined_register: 9u32,
@@ -171,9 +171,9 @@ machine build_four_call_xor_example(
         is_movable_reduction: true,
         is_direct_scalar_call: false
     };
-    out_rows[10u64] = |po|::SelectedRow {
+    output_rows[10u64] = |reduction_model|::SelectedRow {
         instruction_id: 10u32,
-        kind: |po|::KIND_BITWISE_XOR_I64,
+        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
         left_use: 9u32,
         right_use: o3 *% 2u32 +% 1u32,
         defined_register: 10u32,
@@ -185,40 +185,40 @@ machine build_four_call_xor_example(
 }
 
 machine test_measure_cost(
-    rows: @[|po|::SelectedRow],
+    rows: @[|reduction_model|::SelectedRow],
     row_count: u64,
     terminator_use: u32,
     register_count: u64
-) -> |po|::PressureCost
+) -> |reduction_model|::PressureCost
     requires row_count <= rows.length && register_count <= 16u64
 {
     mutable use_counts: [u64; 16];
     mutable defined_flags: [bool8; 16];
-    |po|::measure_live_pressure_cost_slice(rows, row_count, terminator_use, register_count, @mutable use_counts[..], @mutable defined_flags[..])
+    |reduction_model|::measure_live_pressure_cost_slice(rows, row_count, terminator_use, register_count, @mutable use_counts[..], @mutable defined_flags[..])
 }
 
 machine test_plan_schedule(
-    rows: @[|po|::SelectedRow],
+    rows: @[|reduction_model|::SelectedRow],
     row_count: u64,
     terminator_use: u32,
     register_count: u64,
-    mode: |po|::ScheduleMode,
-    out_rows: @mutable [|po|::SelectedRow]
-) -> |po|::SchedulePlanResult
-    requires row_count <= rows.length && row_count <= out_rows.length && row_count <= 16u64 && register_count <= 16u64
+    mode: |reduction_model|::ScheduleMode,
+    output_rows: @mutable [|reduction_model|::SelectedRow]
+) -> |reduction_model|::SchedulePlanResult
+    requires row_count <= rows.length && row_count <= output_rows.length && row_count <= 16u64 && register_count <= 16u64
 {
-    mutable def_positions: [u32; 16];
+    mutable definition_positions: [u32; 16];
     mutable use_counts: [u64; 16];
     mutable leaves: [u32; 16];
-    mutable inputs: [|po|::LeafInput; 16];
-    |po|::plan_reduction_schedule_slice(
+    mutable inputs: [|reduction_model|::LeafInput; 16];
+    |reduction_model|::plan_reduction_schedule_slice(
         rows,
         row_count,
         terminator_use,
         register_count,
         mode,
-        out_rows,
-        @mutable def_positions[..],
+        output_rows,
+        @mutable definition_positions[..],
         @mutable use_counts[..],
         @mutable leaves[..],
         @mutable inputs[..]
@@ -226,8 +226,8 @@ machine test_plan_schedule(
 }
 
 machine test_verify_cert(
-    before: @[|po|::SelectedRow],
-    candidate: @[|po|::SelectedRow],
+    before: @[|reduction_model|::SelectedRow],
+    candidate: @[|reduction_model|::SelectedRow],
     row_count: u64,
     terminator_use: u32,
     register_count: u64,
@@ -241,7 +241,7 @@ machine test_verify_cert(
     mutable source_call_id: [u32; 16];
     mutable before_leaves: [u32; 16];
     mutable candidate_leaves: [u32; 16];
-    |po|::verify_reduction_certificate_slice(
+    |reduction_model|::verify_reduction_certificate_slice(
         before,
         candidate,
         row_count,
@@ -260,22 +260,22 @@ machine test_verify_cert(
 machine test_apply_reduction(
     selected: |selections|::OptimizationSelections,
     rule: u8,
-    before: @[|po|::SelectedRow],
+    before: @[|reduction_model|::SelectedRow],
     row_count: u64,
     terminator_use: u32,
     register_count: u64,
-    budget: |po|::ReductionBudget,
-    out_rows: @mutable [|po|::SelectedRow]
-) -> |po|::ReductionDecision
-    requires row_count <= before.length && row_count <= out_rows.length && row_count <= 16u64 && register_count <= 16u64
+    budget: |reduction_model|::ReductionBudget,
+    output_rows: @mutable [|reduction_model|::SelectedRow]
+) -> |reduction_model|::ReductionDecision
+    requires row_count <= before.length && row_count <= output_rows.length && row_count <= 16u64 && register_count <= 16u64
 {
-    mutable def_positions: [u32; 16];
+    mutable definition_positions: [u32; 16];
     mutable use_counts: [u64; 16];
     mutable defined_flags: [bool8; 16];
     mutable leaves_a: [u32; 16];
     mutable leaves_b: [u32; 16];
-    mutable leaf_inputs: [|po|::LeafInput; 16];
-    |po|::apply_selected_reduction_slice(
+    mutable leaf_inputs: [|reduction_model|::LeafInput; 16];
+    |reduction_model|::apply_selected_reduction_slice(
         selected,
         rule,
         before,
@@ -283,8 +283,8 @@ machine test_apply_reduction(
         terminator_use,
         register_count,
         budget,
-        out_rows,
-        @mutable def_positions[..],
+        output_rows,
+        @mutable definition_positions[..],
         @mutable use_counts[..],
         @mutable defined_flags[..],
         @mutable leaves_a[..],
@@ -294,31 +294,31 @@ machine test_apply_reduction(
 }
 
 machine test_evaluate_candidate(
-    before: @[|po|::SelectedRow],
+    before: @[|reduction_model|::SelectedRow],
     row_count: u64,
     terminator_use: u32,
     register_count: u64,
-    mode: |po|::ScheduleMode,
-    budget: |po|::ReductionBudget,
-    out_rows: @mutable [|po|::SelectedRow]
-) -> |po|::ReductionDecision
-    requires row_count <= before.length && row_count <= out_rows.length && row_count <= 16u64 && register_count <= 16u64
+    mode: |reduction_model|::ScheduleMode,
+    budget: |reduction_model|::ReductionBudget,
+    output_rows: @mutable [|reduction_model|::SelectedRow]
+) -> |reduction_model|::ReductionDecision
+    requires row_count <= before.length && row_count <= output_rows.length && row_count <= 16u64 && register_count <= 16u64
 {
-    mutable def_positions: [u32; 16];
+    mutable definition_positions: [u32; 16];
     mutable use_counts: [u64; 16];
     mutable defined_flags: [bool8; 16];
     mutable leaves_a: [u32; 16];
     mutable leaves_b: [u32; 16];
-    mutable leaf_inputs: [|po|::LeafInput; 16];
-    |po|::evaluate_reduction_candidate_slice(
+    mutable leaf_inputs: [|reduction_model|::LeafInput; 16];
+    |reduction_model|::evaluate_reduction_candidate_slice(
         before,
         row_count,
         terminator_use,
         register_count,
         mode,
         budget,
-        out_rows,
-        @mutable def_positions[..],
+        output_rows,
+        @mutable definition_positions[..],
         @mutable use_counts[..],
         @mutable defined_flags[..],
         @mutable leaves_a[..],
@@ -331,7 +331,7 @@ public machine test_expression_order_and_issue_order_independence()
     satisfies PressureOrderTests::run
     crashes? Trap
 {
-    mutable sequential: [|po|::SelectedRow; 11] = [
+    mutable sequential: [|reduction_model|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -346,7 +346,7 @@ public machine test_expression_order_and_issue_order_independence()
     ];
     build_four_call_xor_example(0u32, 1u32, 2u32, 3u32, @mutable sequential[..]);
 
-    mutable scheduled_out: [|po|::SelectedRow; 11] = [
+    mutable scheduled_output: [|reduction_model|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -359,16 +359,23 @@ public machine test_expression_order_and_issue_order_independence()
         empty_row(),
         empty_row()
     ];
-    let ready_res: |po|::SchedulePlanResult = test_plan_schedule(@sequential[..], 11u64, 10u32, 11u64, |po|::mode_ready(), @mutable scheduled_out[..]);
-    require_true(ready_res.admitted && !ready_res.regrouped && ready_res.moved_count == 2u64);
-    require_true(test_verify_cert(@sequential[..], @scheduled_out[..], 11u64, 10u32, 11u64, false, true));
-    let before_cost: |po|::PressureCost = test_measure_cost(@sequential[..], 11u64, 10u32, 11u64);
-    let after_cost: |po|::PressureCost = test_measure_cost(@scheduled_out[..], 11u64, 10u32, 11u64);
+    let ready_result: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @sequential[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_ready(),
+        @mutable scheduled_output[..]
+    );
+    require_true(ready_result.admitted && !ready_result.regrouped && ready_result.moved_count == 2u64);
+    require_true(test_verify_cert(@sequential[..], @scheduled_output[..], 11u64, 10u32, 11u64, false, true));
+    let before_cost: |reduction_model|::PressureCost = test_measure_cost(@sequential[..], 11u64, 10u32, 11u64);
+    let after_cost: |reduction_model|::PressureCost = test_measure_cost(@scheduled_output[..], 11u64, 10u32, 11u64);
     require_true(before_cost.peak_live == 4u64 && after_cost.peak_live == 2u64);
 
     // Delayed order [0, 3, 1, 2]: ready-only cannot move; algebra regroups without lowering peak;
     // combined regroups AND lowers peak from 4 to 2.
-    mutable delayed: [|po|::SelectedRow; 11] = [
+    mutable delayed: [|reduction_model|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -383,26 +390,47 @@ public machine test_expression_order_and_issue_order_independence()
     ];
     build_four_call_xor_example(0u32, 3u32, 1u32, 2u32, @mutable delayed[..]);
 
-    let delayed_ready: |po|::SchedulePlanResult = test_plan_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_ready(), @mutable scheduled_out[..]);
+    let delayed_ready: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_ready(),
+        @mutable scheduled_output[..]
+    );
     require_true(!delayed_ready.admitted);
 
-    let algebra_res: |po|::SchedulePlanResult = test_plan_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_algebra(), @mutable scheduled_out[..]);
-    require_true(algebra_res.admitted && algebra_res.regrouped && algebra_res.moved_count == 0u64);
-    require_true(test_verify_cert(@delayed[..], @scheduled_out[..], 11u64, 10u32, 11u64, true, false));
-    require_true(test_measure_cost(@scheduled_out[..], 11u64, 10u32, 11u64).peak_live == 4u64);
+    let algebra_result: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_algebra(),
+        @mutable scheduled_output[..]
+    );
+    require_true(algebra_result.admitted && algebra_result.regrouped && algebra_result.moved_count == 0u64);
+    require_true(test_verify_cert(@delayed[..], @scheduled_output[..], 11u64, 10u32, 11u64, true, false));
+    require_true(test_measure_cost(@scheduled_output[..], 11u64, 10u32, 11u64).peak_live == 4u64);
 
-    let combined_res: |po|::SchedulePlanResult = test_plan_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable scheduled_out[..]);
-    require_true(combined_res.admitted && combined_res.regrouped && combined_res.moved_count == 2u64);
-    require_true(test_verify_cert(@delayed[..], @scheduled_out[..], 11u64, 10u32, 11u64, true, true));
-    require_true(!test_verify_cert(@delayed[..], @scheduled_out[..], 11u64, 10u32, 11u64, false, true));
-    require_true(test_measure_cost(@scheduled_out[..], 11u64, 10u32, 11u64).peak_live == 2u64);
+    let combined_result: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_combined(),
+        @mutable scheduled_output[..]
+    );
+    require_true(combined_result.admitted && combined_result.regrouped && combined_result.moved_count == 2u64);
+    require_true(test_verify_cert(@delayed[..], @scheduled_output[..], 11u64, 10u32, 11u64, true, true));
+    require_true(!test_verify_cert(@delayed[..], @scheduled_output[..], 11u64, 10u32, 11u64, false, true));
+    require_true(test_measure_cost(@scheduled_output[..], 11u64, 10u32, 11u64).peak_live == 2u64);
 }
 
 public machine test_reject_changed_transcript_missing_leaves_and_hazards()
     satisfies PressureOrderTests::run
     crashes? Trap
 {
-    mutable delayed: [|po|::SelectedRow; 11] = [
+    mutable delayed: [|reduction_model|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -417,7 +445,7 @@ public machine test_reject_changed_transcript_missing_leaves_and_hazards()
     ];
     build_four_call_xor_example(0u32, 3u32, 1u32, 2u32, @mutable delayed[..]);
 
-    mutable candidate: [|po|::SelectedRow; 11] = [
+    mutable candidate: [|reduction_model|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -430,11 +458,18 @@ public machine test_reject_changed_transcript_missing_leaves_and_hazards()
         empty_row(),
         empty_row()
     ];
-    let planned: |po|::SchedulePlanResult = test_plan_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    let planned: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_combined(),
+        @mutable candidate[..]
+    );
     require_true(planned.admitted);
 
     // 1. Swapping two call rows violates the non-reduction transcript.
-    let saved0: |po|::SelectedRow = candidate[0u64];
+    let saved0: |reduction_model|::SelectedRow = candidate[0u64];
     candidate[0u64] = candidate[2u64];
     candidate[2u64] = saved0;
     require_true(!test_verify_cert(@delayed[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
@@ -442,8 +477,8 @@ public machine test_reject_changed_transcript_missing_leaves_and_hazards()
     candidate[0u64] = saved0;
 
     // 2. Duplicating a leaf input breaks the unique leaf signature.
-    let saved4: |po|::SelectedRow = candidate[4u64];
-    candidate[4u64] = |po|::SelectedRow {
+    let saved4: |reduction_model|::SelectedRow = candidate[4u64];
+    candidate[4u64] = |reduction_model|::SelectedRow {
         instruction_id: saved4.instruction_id,
         kind: saved4.kind,
         left_use: 3u32,
@@ -458,8 +493,8 @@ public machine test_reject_changed_transcript_missing_leaves_and_hazards()
     candidate[4u64] = saved4;
 
     // 3. Crossed instruction reading the moved reduction's clobbered flags (bit 1u64) is rejected.
-    let orig4: |po|::SelectedRow = delayed[4u64];
-    delayed[4u64] = |po|::SelectedRow {
+    let orig4: |reduction_model|::SelectedRow = delayed[4u64];
+    delayed[4u64] = |reduction_model|::SelectedRow {
         instruction_id: orig4.instruction_id,
         kind: orig4.kind,
         left_use: orig4.left_use,
@@ -470,13 +505,20 @@ public machine test_reject_changed_transcript_missing_leaves_and_hazards()
         is_movable_reduction: orig4.is_movable_reduction,
         is_direct_scalar_call: orig4.is_direct_scalar_call
     };
-    let hazard_plan: |po|::SchedulePlanResult = test_plan_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    let hazard_plan: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_combined(),
+        @mutable candidate[..]
+    );
     require_true(hazard_plan.admitted);
     require_true(!test_verify_cert(@delayed[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
     delayed[4u64] = orig4;
 
     // 4. Non-movable reduction is rejected by planner.
-    delayed[8u64] = |po|::SelectedRow {
+    delayed[8u64] = |reduction_model|::SelectedRow {
         instruction_id: delayed[8u64].instruction_id,
         kind: delayed[8u64].kind,
         left_use: delayed[8u64].left_use,
@@ -487,7 +529,14 @@ public machine test_reject_changed_transcript_missing_leaves_and_hazards()
         is_movable_reduction: false,
         is_direct_scalar_call: false
     };
-    let non_movable: |po|::SchedulePlanResult = test_plan_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    let non_movable: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_combined(),
+        @mutable candidate[..]
+    );
     require_true(!non_movable.admitted);
 }
 
@@ -495,7 +544,7 @@ public machine test_experiment_budget_gating()
     satisfies PressureOrderTests::run
     crashes? Trap
 {
-    mutable delayed: [|po|::SelectedRow; 11] = [
+    mutable delayed: [|reduction_model|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -509,7 +558,7 @@ public machine test_experiment_budget_gating()
         empty_row()
     ];
     build_four_call_xor_example(0u32, 3u32, 1u32, 2u32, @mutable delayed[..]);
-    mutable candidate: [|po|::SelectedRow; 11] = [
+    mutable candidate: [|reduction_model|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -528,13 +577,13 @@ public machine test_experiment_budget_gating()
         |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION
     ];
     let selected: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@rules[..]).selections;
-    let budget: |po|::ReductionBudget = |po|::ReductionBudget {
+    let budget: |reduction_model|::ReductionBudget = |reduction_model|::ReductionBudget {
         remaining_commits: 1u64,
         remaining_visits: 1000u64,
         remaining_candidates: 2u64,
         remaining_checks: 1000u64
     };
-    let disabled: |po|::ReductionDecision = test_apply_reduction(
+    let disabled: |reduction_model|::ReductionDecision = test_apply_reduction(
         |selections|::opt_selections_empty(),
         rules[1u64],
         @delayed[..],
@@ -545,20 +594,38 @@ public machine test_experiment_budget_gating()
         @mutable candidate[..]
     );
     require_true(!disabled.accepted && disabled.next_budget.remaining_visits == 1000u64);
-    let regrouped: |po|::ReductionDecision = test_apply_reduction(selected, rules[1u64], @delayed[..], 11u64, 10u32, 11u64, budget, @mutable candidate[..]);
-    require_true(regrouped.accepted && test_measure_cost(@candidate[..], 11u64, 10u32, 11u64).peak_live == 4u64);
-    mutable reordered: [|po|::SelectedRow; 11];
-    let scheduled: |po|::ReductionDecision = test_apply_reduction(selected, rules[0u64], @candidate[..], 11u64, 10u32, 11u64, budget, @mutable reordered[..]);
-    require_true(scheduled.accepted && test_measure_cost(@reordered[..], 11u64, 10u32, 11u64).peak_live == 2u64);
-
-    // Exhausted visits budget -> rejected.
-    let low_visits: |po|::ReductionDecision = test_evaluate_candidate(
+    let regrouped: |reduction_model|::ReductionDecision = test_apply_reduction(
+        selected,
+        rules[1u64],
         @delayed[..],
         11u64,
         10u32,
         11u64,
-        |po|::mode_combined(),
-        |po|::ReductionBudget {
+        budget,
+        @mutable candidate[..]
+    );
+    require_true(regrouped.accepted && test_measure_cost(@candidate[..], 11u64, 10u32, 11u64).peak_live == 4u64);
+    mutable reordered: [|reduction_model|::SelectedRow; 11];
+    let scheduled: |reduction_model|::ReductionDecision = test_apply_reduction(
+        selected,
+        rules[0u64],
+        @candidate[..],
+        11u64,
+        10u32,
+        11u64,
+        budget,
+        @mutable reordered[..]
+    );
+    require_true(scheduled.accepted && test_measure_cost(@reordered[..], 11u64, 10u32, 11u64).peak_live == 2u64);
+
+    // Exhausted visits budget -> rejected.
+    let low_visits: |reduction_model|::ReductionDecision = test_evaluate_candidate(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_combined(),
+        |reduction_model|::ReductionBudget {
             remaining_commits: 2u64,
             remaining_visits: 1u64,
             remaining_candidates: 2u64,
@@ -569,13 +636,13 @@ public machine test_experiment_budget_gating()
     require_true(!low_visits.accepted);
 
     // Exhausted checks budget -> rejected.
-    let low_checks: |po|::ReductionDecision = test_evaluate_candidate(
+    let low_checks: |reduction_model|::ReductionDecision = test_evaluate_candidate(
         @delayed[..],
         11u64,
         10u32,
         11u64,
-        |po|::mode_combined(),
-        |po|::ReductionBudget {
+        |reduction_model|::mode_combined(),
+        |reduction_model|::ReductionBudget {
             remaining_commits: 2u64,
             remaining_visits: 1000u64,
             remaining_candidates: 2u64,
@@ -587,13 +654,13 @@ public machine test_experiment_budget_gating()
 
     // Full budget accepts two consecutive candidates when commit/candidate limits allow 2,
     // and stops when commits reach 0.
-    let first: |po|::ReductionDecision = test_evaluate_candidate(
+    let first: |reduction_model|::ReductionDecision = test_evaluate_candidate(
         @delayed[..],
         11u64,
         10u32,
         11u64,
-        |po|::mode_combined(),
-        |po|::ReductionBudget {
+        |reduction_model|::mode_combined(),
+        |reduction_model|::ReductionBudget {
             remaining_commits: 1u64,
             remaining_visits: 1000u64,
             remaining_candidates: 2u64,
@@ -603,12 +670,12 @@ public machine test_experiment_budget_gating()
     );
     require_true(first.accepted && first.next_budget.remaining_commits == 0u64);
 
-    let second: |po|::ReductionDecision = test_evaluate_candidate(
+    let second: |reduction_model|::ReductionDecision = test_evaluate_candidate(
         @delayed[..],
         11u64,
         10u32,
         11u64,
-        |po|::mode_combined(),
+        |reduction_model|::mode_combined(),
         first.next_budget,
         @mutable candidate[..]
     );
@@ -623,23 +690,30 @@ public machine test_wrapping_subtract_preserves_positive_first_term()
     // Producer order of copies: r1@1, r3@3, r5@5, r7@7.
     // Positive term r5 MUST stay as operand 0 of the first subtraction; subtrahends
     // reassociate by producer order to r1, r3, r7 -> ((r5 - r1) - r3) - r7.
-    mutable before: [|po|::SelectedRow; 11];
+    mutable before: [|reduction_model|::SelectedRow; 11];
     build_four_call_xor_example(2u32, 3u32, 0u32, 1u32, @mutable before[..]);
-    before[8u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
-    before[9u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
-    before[10u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+    before[8u64].kind = |reduction_model|::KIND_WRAPPING_SUBTRACT_I64;
+    before[9u64].kind = |reduction_model|::KIND_WRAPPING_SUBTRACT_I64;
+    before[10u64].kind = |reduction_model|::KIND_WRAPPING_SUBTRACT_I64;
 
-    mutable candidate: [|po|::SelectedRow; 11];
-    let plan: |po|::SchedulePlanResult = test_plan_schedule(@before[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    mutable candidate: [|reduction_model|::SelectedRow; 11];
+    let plan: |reduction_model|::SchedulePlanResult = test_plan_schedule(
+        @before[..],
+        11u64,
+        10u32,
+        11u64,
+        |reduction_model|::mode_combined(),
+        @mutable candidate[..]
+    );
     require_true(plan.admitted && plan.regrouped && plan.output_count == 11u64);
     // First sub must keep r5 as left_use and take earliest subtrahend r1 as right_use.
     // It schedules right after r5@5 (index 6 in output, after copies at 1,3,5).
-    require_true(candidate[6u64].kind == |po|::KIND_WRAPPING_SUBTRACT_I64 && candidate[6u64].left_use == 5u32 && candidate[6u64].right_use == 1u32);
-    require_true(candidate[7u64].kind == |po|::KIND_WRAPPING_SUBTRACT_I64 && candidate[7u64].left_use == 8u32 && candidate[7u64].right_use == 3u32);
+    require_true(candidate[6u64].kind == |reduction_model|::KIND_WRAPPING_SUBTRACT_I64 && candidate[6u64].left_use == 5u32 && candidate[6u64].right_use == 1u32);
+    require_true(candidate[7u64].kind == |reduction_model|::KIND_WRAPPING_SUBTRACT_I64 && candidate[7u64].left_use == 8u32 && candidate[7u64].right_use == 3u32);
     require_true(test_verify_cert(@before[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
 
     // Tampering with operand 0 of the first subtraction (swapping r5 and r1) MUST fail the certificate!
-    mutable invalid_candidate: [|po|::SelectedRow; 11] = candidate;
+    mutable invalid_candidate: [|reduction_model|::SelectedRow; 11] = candidate;
     invalid_candidate[6u64].left_use = 1u32;
     invalid_candidate[6u64].right_use = 5u32;
     require_true(!test_verify_cert(@before[..], @invalid_candidate[..], 11u64, 10u32, 11u64, true, true));
@@ -654,7 +728,7 @@ public machine test_pairwise_interaction_screening()
     // 1. Enabling pair: baseline=12, single0=12, single1=12, both=8 -> winner={0,1}, bonus=+4, requires_both=true.
     let s_enabling: [u64; 2] = [12u64, 12u64];
     let p_enabling: [u64; 1] = [8u64];
-    let d1: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(
+    let dense_discovery_result_1: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(
         2u64,
         4u64,
         12u64,
@@ -662,31 +736,55 @@ public machine test_pairwise_interaction_screening()
         @p_enabling[..],
         @mutable comparisons[..]
     );
-    require_true(d1.valid && d1.winner_rule_count == 2u64 && d1.winner_left_rule == 0u64 && d1.winner_right_rule == 1u64 && d1.comparison_count == 1u64);
+    require_true(dense_discovery_result_1.valid && dense_discovery_result_1.winner_rule_count == 2u64 && dense_discovery_result_1.winner_left_rule == 0u64
+        && dense_discovery_result_1.winner_right_rule == 1u64 && dense_discovery_result_1.comparison_count == 1u64);
     require_true(comparisons[0u64].improves_on_both && comparisons[0u64].requires_both);
     require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 4u64 }));
 
     // 2. Negative interaction that still wins (baseline=12, singles=[9, 8], pair=[7] -> winner={0,1}, bonus=-2, requires_both=false).
     let s_neg: [u64; 2] = [9u64, 8u64];
     let p_neg: [u64; 1] = [7u64];
-    let d2: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(2u64, 4u64, 12u64, @s_neg[..], @p_neg[..], @mutable comparisons[..]);
-    require_true(d2.valid && d2.winner_rule_count == 2u64 && d2.winner_left_rule == 0u64 && d2.winner_right_rule == 1u64);
+    let dense_discovery_result_2: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(
+        2u64,
+        4u64,
+        12u64,
+        @s_neg[..],
+        @p_neg[..],
+        @mutable comparisons[..]
+    );
+    require_true(dense_discovery_result_2.valid && dense_discovery_result_2.winner_rule_count == 2u64 && dense_discovery_result_2.winner_left_rule == 0u64
+        && dense_discovery_result_2.winner_right_rule == 1u64);
     require_true(comparisons[0u64].improves_on_both && !comparisons[0u64].requires_both);
     require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: true, magnitude_hi: 0u64, magnitude_lo: 2u64 }));
 
     // 3. Positive interaction that still loses to baseline (baseline=12, singles=[17, 19], pair=[14] -> winner=baseline, bonus=+10).
     let s_worse: [u64; 2] = [17u64, 19u64];
     let p_worse: [u64; 1] = [14u64];
-    let d3: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(2u64, 4u64, 12u64, @s_worse[..], @p_worse[..], @mutable comparisons[..]);
-    require_true(d3.valid && d3.winner_rule_count == 0u64 && !comparisons[0u64].improves_on_both);
+    let dense_discovery_result_3: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(
+        2u64,
+        4u64,
+        12u64,
+        @s_worse[..],
+        @p_worse[..],
+        @mutable comparisons[..]
+    );
+    require_true(dense_discovery_result_3.valid && dense_discovery_result_3.winner_rule_count == 0u64 && !comparisons[0u64].improves_on_both);
     require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 10u64 }));
 
     // 4. u64::MAX extreme values without overflow: baseline=MAX, singles=[MAX, MAX], pair=[0] -> winner={0,1}, bonus=+MAX.
     let max_u64: u64 = 18446744073709551615u64;
     let s_max: [u64; 2] = [max_u64, max_u64];
     let p_max: [u64; 1] = [0u64];
-    let d4: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(2u64, 4u64, max_u64, @s_max[..], @p_max[..], @mutable comparisons[..]);
-    require_true(d4.valid && d4.winner_rule_count == 2u64 && d4.winner_left_rule == 0u64 && d4.winner_right_rule == 1u64);
+    let dense_discovery_result_4: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(
+        2u64,
+        4u64,
+        max_u64,
+        @s_max[..],
+        @p_max[..],
+        @mutable comparisons[..]
+    );
+    require_true(dense_discovery_result_4.valid && dense_discovery_result_4.winner_rule_count == 2u64 && dense_discovery_result_4.winner_left_rule == 0u64
+        && dense_discovery_result_4.winner_right_rule == 1u64);
     require_true(|inter|::signed_delta_eq(
         comparisons[0u64].extra_savings,
         |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: max_u64 }
@@ -747,7 +845,7 @@ public machine test_predicate_trace_schedule_and_optimality()
     mutable event_test_slots: [u64; 5];
     mutable test_ready: [bool8; 3];
     mutable steps: [|pred|::PredicateStep; 16];
-    let res1: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+    let predicate_schedule_result_1: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
         @events1[..],
         4u64,
         |pred|::PRED_OP_AND,
@@ -760,7 +858,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         @mutable test_ready[..],
         @mutable steps[..]
     );
-    require_true(res1.improved && res1.step_count == 7u64 && res1.before_cost == 2u64 && res1.after_cost == 1u64);
+    require_true(predicate_schedule_result_1.improved && predicate_schedule_result_1.step_count == 7u64 && predicate_schedule_result_1.before_cost == 2u64
+        && predicate_schedule_result_1.after_cost == 1u64);
 
     // 2. Hole-as-barrier: tests ordered [3, 0, 1] on same events -> at Call@2, test 0 (pos 3) is NOT ready,
     //    so trailing_ones == 0, consumed == 0 -> before_cost == 2, after_cost == 2 -> no improvement!
@@ -802,7 +901,7 @@ public machine test_predicate_trace_schedule_and_optimality()
     require_true(!res_dup.improved);
 
     // 4. Negative twins: unknown operator, unknown event kind, and unknown step kind must fail closed.
-    let res_bad_op: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+    let invalid_operation_schedule: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
         @events1[..],
         4u64,
         2u8,
@@ -815,7 +914,7 @@ public machine test_predicate_trace_schedule_and_optimality()
         @mutable test_ready[..],
         @mutable steps[..]
     );
-    require_true(!res_bad_op.improved);
+    require_true(!invalid_operation_schedule.improved);
 
     let bad_events: [u8; 5] = [
         |pred|::EVENT_BOOLEAN,
@@ -881,7 +980,7 @@ public machine test_discovery_reduction_census()
     crashes? Trap
 {
     // 1. Connected 3-XOR chain reports depth=3, shared=false, constrained=false.
-    mutable rows: [|po|::SelectedRow; 12] = [
+    mutable rows: [|reduction_model|::SelectedRow; 12] = [
         empty_row(),
         empty_row(),
         empty_row(),
@@ -896,12 +995,12 @@ public machine test_discovery_reduction_census()
         empty_row()
     ];
     build_four_call_xor_example(0u32, 1u32, 2u32, 3u32, @mutable rows[..]);
-    let blocks_one: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 11u64, term_use_a: 10u32, term_use_b: |po|::NO_REGISTER }];
+    let blocks_one: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 11u64, term_use_a: 10u32, term_use_b: |reduction_model|::NO_REGISTER }];
     let empty_edges: [|disc|::EdgeUse; 0] = [];
     mutable sites: [|disc|::ReductionSite; 4];
     mutable uses: [u32; 12];
     mutable prod_block: [u32; 12];
-    mutable prod_pos: [u32; 12];
+    mutable prod_position: [u32; 12];
     mutable chains: [|disc|::DiscoveryChain; 11];
     let out1: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_one[..],
@@ -914,14 +1013,14 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
     );
     require_true(out1.status in |disc|::DiscoveryStatus::Complete && out1.remaining_extent == 0u64 && out1.site_count == 1u64);
-    require_true(sites[0u64].block_id == 0u32 && sites[0u64].root_instruction_id == 10u32 && sites[0u64].kind == |po|::KIND_BITWISE_XOR_I64 && sites[0u64].depth == 3u64
-        && !sites[0u64].shared && !sites[0u64].constrained);
+    require_true(sites[0u64].block_id == 0u32 && sites[0u64].root_instruction_id == 10u32 && sites[0u64].kind == |reduction_model|::KIND_BITWISE_XOR_I64
+        && sites[0u64].depth == 3u64 && !sites[0u64].shared && !sites[0u64].constrained);
 
     let no_output: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_one[..],
@@ -934,7 +1033,7 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..0u64],
         0u64
@@ -951,7 +1050,7 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..11u64],
+        @mutable prod_position[..11u64],
         @mutable chains[..],
         @mutable sites[..],
         0u64
@@ -968,7 +1067,7 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
@@ -976,8 +1075,8 @@ public machine test_discovery_reduction_census()
     require_true(one_short.status in |disc|::DiscoveryStatus::ExtentLimit && one_short.site_count == 0u64);
 
     // 2. Subtraction breaks the chain -> 0 sites.
-    rows[9u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
-    let out_sub: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    rows[9u64].kind = |reduction_model|::KIND_WRAPPING_SUBTRACT_I64;
+    let output_sub: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_one[..],
         1u64,
         @rows[..],
@@ -988,18 +1087,18 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_sub.status in |disc|::DiscoveryStatus::Complete && out_sub.site_count == 0u64);
+    require_true(output_sub.status in |disc|::DiscoveryStatus::Complete && output_sub.site_count == 0u64);
 
     // 3. Restore XOR, add external terminator use on partial r8 and mark row 9 constrained.
-    rows[9u64].kind = |po|::KIND_BITWISE_XOR_I64;
+    rows[9u64].kind = |reduction_model|::KIND_BITWISE_XOR_I64;
     rows[9u64].is_movable_reduction = false;
     let blocks_shared: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 11u64, term_use_a: 10u32, term_use_b: 8u32 }];
-    let out_sc: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    let output_sc: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_shared[..],
         1u64,
         @rows[..],
@@ -1010,12 +1109,12 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_sc.status in |disc|::DiscoveryStatus::Complete && out_sc.site_count == 1u64 && sites[0u64].depth == 3u64 && sites[0u64].shared
+    require_true(output_sc.status in |disc|::DiscoveryStatus::Complete && output_sc.site_count == 1u64 && sites[0u64].depth == 3u64 && sites[0u64].shared
         && sites[0u64].constrained);
 
     // 4. Split across two blocks + overwrite in block 1 resets producer; site_limit=0 truncates explicitly.
@@ -1025,18 +1124,18 @@ public machine test_discovery_reduction_census()
             block_id: 0u32,
             row_start: 0u64,
             row_count: 9u64,
-            term_use_a: |po|::NO_REGISTER,
-            term_use_b: |po|::NO_REGISTER
+            term_use_a: |reduction_model|::NO_REGISTER,
+            term_use_b: |reduction_model|::NO_REGISTER
         },
         |disc|::DiscoveryBlockSpan {
             block_id: 1u32,
             row_start: 9u64,
             row_count: 2u64,
             term_use_a: 10u32,
-            term_use_b: |po|::NO_REGISTER
+            term_use_b: |reduction_model|::NO_REGISTER
         }
     ];
-    let out_two: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    let output_two: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_two[..],
         2u64,
         @rows[..],
@@ -1047,14 +1146,14 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_two.status in |disc|::DiscoveryStatus::Complete && out_two.site_count == 1u64 && sites[0u64].block_id == 1u32 && sites[0u64].depth == 2u64);
+    require_true(output_two.status in |disc|::DiscoveryStatus::Complete && output_two.site_count == 1u64 && sites[0u64].block_id == 1u32 && sites[0u64].depth == 2u64);
 
-    let out_lim: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    let output_limit: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_two[..],
         2u64,
         @rows[..],
@@ -1065,14 +1164,14 @@ public machine test_discovery_reduction_census()
         0u64,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_lim.status in |disc|::DiscoveryStatus::SiteLimit && out_lim.site_count == 0u64);
+    require_true(output_limit.status in |disc|::DiscoveryStatus::SiteLimit && output_limit.site_count == 0u64);
 
-    let out_ext: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    let output_ext: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_two[..],
         2u64,
         @rows[..],
@@ -1083,33 +1182,33 @@ public machine test_discovery_reduction_census()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_ext.status in |disc|::DiscoveryStatus::ExtentLimit && out_ext.site_count == 0u64);
+    require_true(output_ext.status in |disc|::DiscoveryStatus::ExtentLimit && output_ext.site_count == 0u64);
 }
 
 machine fill_large_chain_rows(
-    out_rows: @mutable [|po|::SelectedRow],
-    idx: u64,
+    output_rows: @mutable [|reduction_model|::SelectedRow],
+    index: u64,
     count: u64
 )
-    requires count <= out_rows.length && idx <= count && count <= 1024u64
-    terminates by count - idx
+    requires count <= output_rows.length && index <= count && count <= 1024u64
+    terminates by count - index
 {
-    match idx >= count {
+    match index >= count {
         true -> {},
         false -> {
-            let id_u32: u32 = idx as u32;
-            out_rows[idx] = match idx < 2u64 {
+            let id_u32: u32 = index as u32;
+            output_rows[index] = match index < 2u64 {
                 true ->
-                    |po|::SelectedRow {
+                    |reduction_model|::SelectedRow {
                         instruction_id: id_u32,
-                        kind: |po|::KIND_CALL_SCALAR,
-                        left_use: |po|::NO_REGISTER,
-                        right_use: |po|::NO_REGISTER,
+                        kind: |reduction_model|::KIND_CALL_SCALAR,
+                        left_use: |reduction_model|::NO_REGISTER,
+                        right_use: |reduction_model|::NO_REGISTER,
                         defined_register: id_u32,
                         clobber_mask: 0u64,
                         implicit_use_mask: 0u64,
@@ -1117,10 +1216,10 @@ machine fill_large_chain_rows(
                         is_direct_scalar_call: true
                     },
                 false ->
-                    |po|::SelectedRow {
+                    |reduction_model|::SelectedRow {
                         instruction_id: id_u32,
-                        kind: |po|::KIND_BITWISE_XOR_I64,
-                        left_use: (idx - 1u64) as u32,
+                        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
+                        left_use: (index - 1u64) as u32,
                         right_use: 0u32,
                         defined_register: id_u32,
                         clobber_mask: 1u64,
@@ -1129,19 +1228,19 @@ machine fill_large_chain_rows(
                         is_direct_scalar_call: false
                     }
             };
-            fill_large_chain_rows(out_rows, idx + 1u64, count)
+            fill_large_chain_rows(output_rows, index + 1u64, count)
         }
     };
 }
 
 machine fill_multi_block_chains(
-    out_blocks: @mutable [|disc|::DiscoveryBlockSpan],
-    out_rows: @mutable [|po|::SelectedRow],
+    output_blocks: @mutable [|disc|::DiscoveryBlockSpan],
+    output_rows: @mutable [|reduction_model|::SelectedRow],
     blk: u64,
     block_count: u64
 )
-    requires block_count <= out_blocks.length && blk <= block_count && block_count <= 64u64
-    requires block_count * 2u64 <= out_rows.length
+    requires block_count <= output_blocks.length && blk <= block_count && block_count <= 64u64
+    requires block_count * 2u64 <= output_rows.length
     terminates by block_count - blk
 {
     match blk >= block_count {
@@ -1149,27 +1248,27 @@ machine fill_multi_block_chains(
         false -> {
             let base: u64 = blk * 2u64;
             let base1: u64 = base + 1u64;
-            let reg_a: u32 = (base + 2u64) as u32;
-            let reg_b: u32 = (base + 3u64) as u32;
-            match base < out_rows.length && base1 < out_rows.length {
+            let register_a: u32 = (base + 2u64) as u32;
+            let register_b: u32 = (base + 3u64) as u32;
+            match base < output_rows.length && base1 < output_rows.length {
                 true -> {
-                    out_rows[base] = |po|::SelectedRow {
+                    output_rows[base] = |reduction_model|::SelectedRow {
                         instruction_id: base as u32,
-                        kind: |po|::KIND_BITWISE_XOR_I64,
+                        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
                         left_use: 0u32,
                         right_use: 1u32,
-                        defined_register: reg_a,
+                        defined_register: register_a,
                         clobber_mask: 1u64,
                         implicit_use_mask: 0u64,
                         is_movable_reduction: true,
                         is_direct_scalar_call: false
                     };
-                    out_rows[base1] = |po|::SelectedRow {
+                    output_rows[base1] = |reduction_model|::SelectedRow {
                         instruction_id: base1 as u32,
-                        kind: |po|::KIND_BITWISE_XOR_I64,
-                        left_use: reg_a,
+                        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
+                        left_use: register_a,
                         right_use: 1u32,
-                        defined_register: reg_b,
+                        defined_register: register_b,
                         clobber_mask: 1u64,
                         implicit_use_mask: 0u64,
                         is_movable_reduction: true,
@@ -1178,14 +1277,14 @@ machine fill_multi_block_chains(
                 },
                 false -> {}
             };
-            out_blocks[blk] = |disc|::DiscoveryBlockSpan {
+            output_blocks[blk] = |disc|::DiscoveryBlockSpan {
                 block_id: blk as u32,
                 row_start: base,
                 row_count: 2u64,
-                term_use_a: reg_b,
-                term_use_b: |po|::NO_REGISTER
+                term_use_a: register_b,
+                term_use_b: |reduction_model|::NO_REGISTER
             };
-            fill_multi_block_chains(out_blocks, out_rows, blk + 1u64, block_count)
+            fill_multi_block_chains(output_blocks, output_rows, blk + 1u64, block_count)
         }
     };
 }
@@ -1195,17 +1294,17 @@ public machine test_discovery_reuses_scratch_across_blocks()
     crashes? Trap
 {
     // 1. 80-register / 80-row single-block chain.
-    mutable rows80: [|po|::SelectedRow; 80];
+    mutable rows80: [|reduction_model|::SelectedRow; 80];
     fill_large_chain_rows(@mutable rows80[..], 0u64, 80u64);
-    let blk1: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 80u64, term_use_a: 79u32, term_use_b: |po|::NO_REGISTER }];
+    let blk1: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 80u64, term_use_a: 79u32, term_use_b: |reduction_model|::NO_REGISTER }];
     let empty_edges: [|disc|::EdgeUse; 0] = [];
     mutable uses: [u32; 96];
     mutable prod_block: [u32; 96];
-    mutable prod_pos: [u32; 96];
+    mutable prod_position: [u32; 96];
     mutable chains: [|disc|::DiscoveryChain; 80];
     mutable sites: [|disc|::ReductionSite; 48];
 
-    let out_clean: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    let output_clean: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blk1[..],
         1u64,
         @rows80[..],
@@ -1216,40 +1315,40 @@ public machine test_discovery_reuses_scratch_across_blocks()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_clean.status in |disc|::DiscoveryStatus::Complete && out_clean.site_count == 1u64);
+    require_true(output_clean.status in |disc|::DiscoveryStatus::Complete && output_clean.site_count == 1u64);
     require_true(sites[0u64].root_instruction_id == 79u32 && sites[0u64].depth == 78u64 && !sites[0u64].shared && !sites[0u64].constrained);
 
     // 2. Reuse dirty scratch slices with an external edge use on r40 and constrained row 50.
     rows80[50u64].is_movable_reduction = false;
     let shared_edges: [|disc|::EdgeUse; 1] = [|disc|::EdgeUse { register: 40u32, is_read_role: true }];
-    let out_sc: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    let output_sc: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blk1[..],
         1u64,
         @rows80[..],
         @shared_edges[..],
         1u64,
         80u64,
-        out_clean.remaining_extent,
-        out_clean.remaining_sites,
+        output_clean.remaining_extent,
+        output_clean.remaining_sites,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
-        out_clean.site_count
+        output_clean.site_count
     );
-    require_true(out_sc.status in |disc|::DiscoveryStatus::Complete && out_sc.site_count == 2u64);
+    require_true(output_sc.status in |disc|::DiscoveryStatus::Complete && output_sc.site_count == 2u64);
     require_true(sites[1u64].depth == 78u64 && sites[1u64].shared && sites[1u64].constrained);
 
     // 3. 40-block function with 2-row XOR chains in every block.
     mutable blocks40: [|disc|::DiscoveryBlockSpan; 40];
     fill_multi_block_chains(@mutable blocks40[..], @mutable rows80[..], 0u64, 40u64);
-    let out_multi: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+    let output_multi: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks40[..],
         40u64,
         @rows80[..],
@@ -1260,12 +1359,12 @@ public machine test_discovery_reuses_scratch_across_blocks()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..2u64],
         @mutable sites[..],
         0u64
     );
-    require_true(out_multi.status in |disc|::DiscoveryStatus::Complete && out_multi.site_count == 40u64);
+    require_true(output_multi.status in |disc|::DiscoveryStatus::Complete && output_multi.site_count == 40u64);
     require_true(sites[0u64].block_id == 0u32 && sites[0u64].depth == 2u64 && sites[39u64].block_id == 39u32 && sites[39u64].depth == 2u64);
     // A late block that cannot be scanned must not leave a plausible prefix.
     sites[1u64].depth = 99u64;
@@ -1282,7 +1381,7 @@ public machine test_discovery_reuses_scratch_across_blocks()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..2u64],
         @mutable sites[..],
         1u64
@@ -1300,7 +1399,7 @@ public machine test_discovery_reuses_scratch_across_blocks()
         |disc|::DISCOVERY_SITE_LIMIT,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable sites[..],
         1u64
@@ -1313,7 +1412,7 @@ public machine test_feedback_xor_exchange()
     crashes? Trap
 {
     // 1. Extent budget admission and refusal.
-    let ext_ok: |fb|::FeedbackExtentResult = |fb|::feedback_extent(|fb|::FeedbackExtentInput {
+    let ext_ok: |feedback|::FeedbackExtentResult = |feedback|::feedback_extent(|feedback|::FeedbackExtentInput {
         block_count: 3u64,
         register_count: 12u64,
         call_count: 1u64,
@@ -1325,7 +1424,7 @@ public machine test_feedback_xor_exchange()
         xor_count: 3u64
     });
     require_true(ext_ok.admitted && ext_ok.charge == 27u64);
-    let ext_bad: |fb|::FeedbackExtentResult = |fb|::feedback_extent(|fb|::FeedbackExtentInput {
+    let ext_bad: |feedback|::FeedbackExtentResult = |feedback|::feedback_extent(|feedback|::FeedbackExtentInput {
         block_count: 1u64,
         register_count: 12u64,
         call_count: 1u64,
@@ -1339,21 +1438,21 @@ public machine test_feedback_xor_exchange()
     require_true(!ext_bad.admitted);
 
     // 2. Callee serial-work depth check (depth >= 2 accepted, depth == 1 rejected).
-    let callee_rows: [|fb|::CalleeRow; 3] = [
-        |fb|::CalleeRow {
-            kind: |po|::KIND_BITWISE_OR_I64,
+    let callee_rows: [|feedback|::CalleeRow; 3] = [
+        |feedback|::CalleeRow {
+            kind: |reduction_model|::KIND_BITWISE_OR_I64,
             left_use: 1u32,
             right_use: 3u32,
             defined_register: 8u32
         },
-        |fb|::CalleeRow {
-            kind: |po|::KIND_BITWISE_OR_I64,
+        |feedback|::CalleeRow {
+            kind: |reduction_model|::KIND_BITWISE_OR_I64,
             left_use: 8u32,
             right_use: 5u32,
             defined_register: 9u32
         },
-        |fb|::CalleeRow {
-            kind: |po|::KIND_BITWISE_OR_I64,
+        |feedback|::CalleeRow {
+            kind: |reduction_model|::KIND_BITWISE_OR_I64,
             left_use: 9u32,
             right_use: 7u32,
             defined_register: 10u32
@@ -1361,8 +1460,8 @@ public machine test_feedback_xor_exchange()
     ];
     mutable has_depth: [bool8; 12];
     mutable depths: [u64; 12];
-    require_true(|fb|::has_serial_work(
-        |fb|::PRIVATE_XOR_LIMITS,
+    require_true(|feedback|::has_serial_work(
+        |feedback|::PRIVATE_XOR_LIMITS,
         1u64,
         12u64,
         true,
@@ -1375,8 +1474,8 @@ public machine test_feedback_xor_exchange()
         @mutable depths[..]
     ));
     // Parameter 7 is consumed only by the final OR (depth 1) -> must not qualify.
-    require_true(!|fb|::has_serial_work(
-        |fb|::PRIVATE_XOR_LIMITS,
+    require_true(!|feedback|::has_serial_work(
+        |feedback|::PRIVATE_XOR_LIMITS,
         1u64,
         12u64,
         true,
@@ -1391,10 +1490,10 @@ public machine test_feedback_xor_exchange()
 
     // 3. Positive feedback exchange: r3 is loop-carried feedback, r7 is independent header param.
     // Body: r8 = r1 ^ r3; r9 = r8 ^ r5; r10 = r9 ^ r7; r0 = call(r10).
-    mutable body: [|po|::SelectedRow; 4] = [
-        |po|::SelectedRow {
+    mutable body: [|reduction_model|::SelectedRow; 4] = [
+        |reduction_model|::SelectedRow {
             instruction_id: 8u32,
-            kind: |po|::KIND_BITWISE_XOR_I64,
+            kind: |reduction_model|::KIND_BITWISE_XOR_I64,
             left_use: 1u32,
             right_use: 3u32,
             defined_register: 8u32,
@@ -1403,9 +1502,9 @@ public machine test_feedback_xor_exchange()
             is_movable_reduction: true,
             is_direct_scalar_call: false
         },
-        |po|::SelectedRow {
+        |reduction_model|::SelectedRow {
             instruction_id: 9u32,
-            kind: |po|::KIND_BITWISE_XOR_I64,
+            kind: |reduction_model|::KIND_BITWISE_XOR_I64,
             left_use: 8u32,
             right_use: 5u32,
             defined_register: 9u32,
@@ -1414,9 +1513,9 @@ public machine test_feedback_xor_exchange()
             is_movable_reduction: true,
             is_direct_scalar_call: false
         },
-        |po|::SelectedRow {
+        |reduction_model|::SelectedRow {
             instruction_id: 10u32,
-            kind: |po|::KIND_BITWISE_XOR_I64,
+            kind: |reduction_model|::KIND_BITWISE_XOR_I64,
             left_use: 9u32,
             right_use: 7u32,
             defined_register: 10u32,
@@ -1425,11 +1524,11 @@ public machine test_feedback_xor_exchange()
             is_movable_reduction: true,
             is_direct_scalar_call: false
         },
-        |po|::SelectedRow {
+        |reduction_model|::SelectedRow {
             instruction_id: 11u32,
-            kind: |po|::KIND_CALL_SCALAR,
+            kind: |reduction_model|::KIND_CALL_SCALAR,
             left_use: 10u32,
-            right_use: |po|::NO_REGISTER,
+            right_use: |reduction_model|::NO_REGISTER,
             defined_register: 0u32,
             clobber_mask: 0u64,
             implicit_use_mask: 2u64,
@@ -1437,39 +1536,39 @@ public machine test_feedback_xor_exchange()
             is_direct_scalar_call: true
         }
     ];
-    let empty_edge: [|po|::SelectedRow; 0] = [];
-    let bindings: [|fb|::EdgeBinding; 1] = [|fb|::EdgeBinding { argument: 0u32, parameter: 3u32 }];
+    let empty_edge: [|reduction_model|::SelectedRow; 0] = [];
+    let bindings: [|feedback|::EdgeBinding; 1] = [|feedback|::EdgeBinding { argument: 0u32, parameter: 3u32 }];
     mutable mentions: [u64; 12] = [
         2u64, 1u64, 0u64, 2u64, 0u64, 1u64, 0u64, 2u64, 2u64, 2u64, 2u64, 0u64
     ];
-    mutable origins: [|fb|::VregOrigin; 12];
-    origins[3u64] = |fb|::VregOrigin {
+    mutable origins: [|feedback|::VregOrigin; 12];
+    origins[3u64] = |feedback|::VregOrigin {
         is_block_param: true,
         block_id: 0u32,
         is_inst_scratch: false,
         scratch_inst_id: 0u32
     };
-    origins[7u64] = |fb|::VregOrigin {
+    origins[7u64] = |feedback|::VregOrigin {
         is_block_param: true,
         block_id: 0u32,
         is_inst_scratch: false,
         scratch_inst_id: 0u32
     };
-    origins[8u64] = |fb|::VregOrigin {
+    origins[8u64] = |feedback|::VregOrigin {
         is_block_param: false,
         block_id: 0u32,
         is_inst_scratch: true,
         scratch_inst_id: 8u32
     };
-    origins[9u64] = |fb|::VregOrigin {
+    origins[9u64] = |feedback|::VregOrigin {
         is_block_param: false,
         block_id: 0u32,
         is_inst_scratch: true,
         scratch_inst_id: 9u32
     };
 
-    let plan1: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
-        |fb|::PRIVATE_XOR_LIMITS,
+    let plan1: |feedback|::FeedbackExchangePlan = |feedback|::plan_feedback_exchange(
+        |feedback|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1487,8 +1586,8 @@ public machine test_feedback_xor_exchange()
 
     // Negative twin: shared intermediate r8 (mentions == 3) -> refused.
     mentions[8u64] = 3u64;
-    let plan_shared: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
-        |fb|::PRIVATE_XOR_LIMITS,
+    let plan_shared: |feedback|::FeedbackExchangePlan = |feedback|::plan_feedback_exchange(
+        |feedback|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1506,8 +1605,8 @@ public machine test_feedback_xor_exchange()
 
     // Negative twin: non-movable first XOR -> refused.
     body[0u64].is_movable_reduction = false;
-    let plan_pinned: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
-        |fb|::PRIVATE_XOR_LIMITS,
+    let plan_pinned: |feedback|::FeedbackExchangePlan = |feedback|::plan_feedback_exchange(
+        |feedback|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1524,10 +1623,10 @@ public machine test_feedback_xor_exchange()
     body[0u64].is_movable_reduction = true;
 
     // Apply exchange: row 0 now uses r7, row 2 now uses r3; re-planning finds no second exchange.
-    require_true(|fb|::apply_feedback_exchange(@mutable body[..], 4u64, plan1));
+    require_true(|feedback|::apply_feedback_exchange(@mutable body[..], 4u64, plan1));
     require_true(body[0u64].right_use == 7u32 && body[2u64].right_use == 3u32);
-    let plan2: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
-        |fb|::PRIVATE_XOR_LIMITS,
+    let plan2: |feedback|::FeedbackExchangePlan = |feedback|::plan_feedback_exchange(
+        |feedback|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1544,9 +1643,9 @@ public machine test_feedback_xor_exchange()
 }
 
 machine build_latency_arithmetic_window(
-    out_rows: @mutable [|lat|::LatencyRow]
+    output_rows: @mutable [|latency|::LatencyRow]
 )
-    requires out_rows.length >= 5u64
+    requires output_rows.length >= 5u64
 {
     // 5-instruction arithmetic window mirroring Rust `latency::tests::arithmetic`:
     //   0: r2 = mul(r0, r1)  (lat 3)
@@ -1554,9 +1653,9 @@ machine build_latency_arithmetic_window(
     //   2: r4 = mul(r0, r1)  (lat 3, independent of 0..1)
     //   3: r5 = add(r4, r1)  (lat 1, depends on 2)
     //   4: r6 = mul(r0, r1)  (lat 3, independent of 0..3)
-    out_rows[0u64] = |lat|::LatencyRow {
+    output_rows[0u64] = |latency|::LatencyRow {
         instruction_id: 5u32,
-        kind: |po|::KIND_WRAPPING_MULTIPLY_I64,
+        kind: |reduction_model|::KIND_WRAPPING_MULTIPLY_I64,
         left_use: 0u32,
         right_use: 1u32,
         defined_register: 2u32,
@@ -1568,9 +1667,9 @@ machine build_latency_arithmetic_window(
         provenance_clean: true,
         clobber_mask: 1u64
     };
-    out_rows[1u64] = |lat|::LatencyRow {
+    output_rows[1u64] = |latency|::LatencyRow {
         instruction_id: 6u32,
-        kind: |po|::KIND_WRAPPING_ADD_I64,
+        kind: |reduction_model|::KIND_WRAPPING_ADD_I64,
         left_use: 2u32,
         right_use: 1u32,
         defined_register: 3u32,
@@ -1582,9 +1681,9 @@ machine build_latency_arithmetic_window(
         provenance_clean: true,
         clobber_mask: 1u64
     };
-    out_rows[2u64] = |lat|::LatencyRow {
+    output_rows[2u64] = |latency|::LatencyRow {
         instruction_id: 7u32,
-        kind: |po|::KIND_WRAPPING_MULTIPLY_I64,
+        kind: |reduction_model|::KIND_WRAPPING_MULTIPLY_I64,
         left_use: 0u32,
         right_use: 1u32,
         defined_register: 4u32,
@@ -1596,9 +1695,9 @@ machine build_latency_arithmetic_window(
         provenance_clean: true,
         clobber_mask: 1u64
     };
-    out_rows[3u64] = |lat|::LatencyRow {
+    output_rows[3u64] = |latency|::LatencyRow {
         instruction_id: 8u32,
-        kind: |po|::KIND_WRAPPING_ADD_I64,
+        kind: |reduction_model|::KIND_WRAPPING_ADD_I64,
         left_use: 4u32,
         right_use: 1u32,
         defined_register: 5u32,
@@ -1610,9 +1709,9 @@ machine build_latency_arithmetic_window(
         provenance_clean: true,
         clobber_mask: 1u64
     };
-    out_rows[4u64] = |lat|::LatencyRow {
+    output_rows[4u64] = |latency|::LatencyRow {
         instruction_id: 9u32,
-        kind: |po|::KIND_WRAPPING_MULTIPLY_I64,
+        kind: |reduction_model|::KIND_WRAPPING_MULTIPLY_I64,
         left_use: 0u32,
         right_use: 1u32,
         defined_register: 6u32,
@@ -1630,48 +1729,48 @@ public machine test_latency_list_scheduling_and_validation()
     satisfies PressureOrderTests::run
     crashes? Trap
 {
-    mutable rows: [|lat|::LatencyRow; 5] = [
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row()
+    mutable rows: [|latency|::LatencyRow; 5] = [
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row()
     ];
     build_latency_arithmetic_window(@mutable rows[..]);
-    require_true(|lat|::row_is_pure(rows[0u64]) && |lat|::row_is_pure(rows[1u64]) && |lat|::row_is_pure(rows[4u64]));
-    require_true(|lat|::row_latency(rows[0u64]) == 3u64 && |lat|::row_latency(rows[1u64]) == 1u64);
+    require_true(|latency|::row_is_pure(rows[0u64]) && |latency|::row_is_pure(rows[1u64]) && |latency|::row_is_pure(rows[4u64]));
+    require_true(|latency|::row_latency(rows[0u64]) == 3u64 && |latency|::row_latency(rows[1u64]) == 1u64);
 
     // 1. Original distance (0) makes no changes; near distance (4) schedules [0, 2, 4, 1, 3].
     mutable order: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let p_orig: |lat|::LatencyPlanOutcome = |lat|::plan_latency_window(@rows[..], 0u64, 5u64, |lat|::SCHEDULE_DISTANCE_ORIGINAL, @mutable order[..]);
+    let p_orig: |latency|::LatencyPlanOutcome = |latency|::plan_latency_window(@rows[..], 0u64, 5u64, |latency|::SCHEDULE_DISTANCE_ORIGINAL, @mutable order[..]);
     require_true(!p_orig.changed);
-    let p_near: |lat|::LatencyPlanOutcome = |lat|::plan_latency_window(@rows[..], 0u64, 5u64, |lat|::SCHEDULE_DISTANCE_NEAR, @mutable order[..]);
+    let p_near: |latency|::LatencyPlanOutcome = |latency|::plan_latency_window(@rows[..], 0u64, 5u64, |latency|::SCHEDULE_DISTANCE_NEAR, @mutable order[..]);
     require_true(p_near.changed && p_near.order_len == 5u64);
     require_true(order[0u64] == 0u64 && order[1u64] == 2u64 && order[2u64] == 4u64 && order[3u64] == 1u64 && order[4u64] == 3u64);
-    require_true(|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @order[..], 5u64));
+    require_true(|latency|::validate_latency_order(@rows[..], 0u64, 5u64, @order[..], 5u64));
 
     // 2. Invalid permutations: RAW inversion, duplicate entry, out-of-range index.
     let bad_raw: [u64; 5] = [1u64, 0u64, 2u64, 3u64, 4u64];
     let bad_dup: [u64; 5] = [0u64, 2u64, 2u64, 1u64, 3u64];
     let bad_oob: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 5u64];
-    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_raw[..], 5u64));
-    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_dup[..], 5u64));
-    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_oob[..], 5u64));
+    require_true(!|latency|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_raw[..], 5u64));
+    require_true(!|latency|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_dup[..], 5u64));
+    require_true(!|latency|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_oob[..], 5u64));
 
     // 3. Reversed WAR (write to r0) and WAW (write to r2) conflicts must be rejected.
     let rev_20: [u64; 5] = [2u64, 0u64, 1u64, 3u64, 4u64];
     rows[2u64].defined_register = 0u32;
-    require_true(|lat|::rows_conflict(rows[0u64], rows[2u64]));
-    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @rev_20[..], 5u64));
+    require_true(|latency|::rows_conflict(rows[0u64], rows[2u64]));
+    require_true(!|latency|::validate_latency_order(@rows[..], 0u64, 5u64, @rev_20[..], 5u64));
     rows[2u64].defined_register = 2u32;
-    require_true(|lat|::rows_conflict(rows[0u64], rows[2u64]));
-    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @rev_20[..], 5u64));
+    require_true(|latency|::rows_conflict(rows[0u64], rows[2u64]));
+    require_true(!|latency|::validate_latency_order(@rows[..], 0u64, 5u64, @rev_20[..], 5u64));
 
     // 4. Constrained operand (tied_to) and CopyI64 are rejected by row_is_pure.
     rows[0u64].has_operand_constraint = true;
-    require_true(!|lat|::row_is_pure(rows[0u64]));
-    rows[1u64].kind = |po|::KIND_COPY_I64;
-    require_true(!|lat|::row_is_pure(rows[1u64]));
+    require_true(!|latency|::row_is_pure(rows[0u64]));
+    rows[1u64].kind = |reduction_model|::KIND_COPY_I64;
+    require_true(!|latency|::row_is_pure(rows[1u64]));
 }
 
 public machine test_latency_prefix_and_budgeted_apply()
@@ -1679,12 +1778,12 @@ public machine test_latency_prefix_and_budgeted_apply()
     crashes? Trap
 {
     // 1. Preserve last writer across flag-neutral adds (mirrors Rust `preserves_the_last_writer_across_flag_neutral_adds`).
-    mutable rows: [|lat|::LatencyRow; 5] = [
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row()
+    mutable rows: [|latency|::LatencyRow; 5] = [
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row()
     ];
     build_latency_arithmetic_window(@mutable rows[..]);
     rows[0u64].clobber_mask = 1u64;
@@ -1692,77 +1791,77 @@ public machine test_latency_prefix_and_budgeted_apply()
     rows[2u64].clobber_mask = 1u64;
     rows[3u64].clobber_mask = 0u64;
     rows[4u64].clobber_mask = 0u64;
-    require_true(|lat|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 2u64);
+    require_true(|latency|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 2u64);
     rows[4u64].clobber_mask = 2u64;
-    require_true(|lat|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 2u64);
+    require_true(|latency|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 2u64);
     rows[4u64].clobber_mask = 3u64;
-    require_true(|lat|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 4u64);
+    require_true(|latency|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 4u64);
 
     // 2. Budget & machine-filter gating + retaining the boundary clobber row on apply.
-    mutable block: [|lat|::LatencyRow; 7] = [
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row(),
-        |lat|::empty_latency_row()
+    mutable block: [|latency|::LatencyRow; 7] = [
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row(),
+        |latency|::empty_latency_row()
     ];
     // Row 0 is a non-pure boundary (CopyI64); rows 1..6 are the 5-row arithmetic window; row 6 is a trailing pure mul preserving clobbers.
-    block[0u64].kind = |po|::KIND_COPY_I64;
+    block[0u64].kind = |reduction_model|::KIND_COPY_I64;
     build_latency_arithmetic_window(@mutable block[1u64..6u64]);
     block[6u64] = block[1u64];
     block[6u64].instruction_id = 10u32;
     block[6u64].defined_register = 7u32;
 
-    let small_budget: |lat|::LatencyBudget = |lat|::clamp_latency_budget(1u64, 1u64, 1u64, 1u64);
-    let r_small: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(
+    let small_budget: |latency|::LatencyBudget = |latency|::clamp_latency_budget(1u64, 1u64, 1u64, 1u64);
+    let r_small: |latency|::LatencyApplyOutcome = |latency|::apply_latency_schedule_block(
         42u64,
         1u64,
         @mutable block[..],
         7u64,
         small_budget,
-        |lat|::LatencyTrial {
-            max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
-            distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+        |latency|::LatencyTrial {
+            max_block_rows: |latency|::LATENCY_MAX_BLOCK_ROWS,
+            distance: |latency|::SCHEDULE_DISTANCE_NEAR,
             has_machine_filter: false,
             machine_id: 0u64
         }
     );
-    require_true(r_small.windows_changed == 0u64 && block[2u64].kind == |po|::KIND_WRAPPING_ADD_I64);
+    require_true(r_small.windows_changed == 0u64 && block[2u64].kind == |reduction_model|::KIND_WRAPPING_ADD_I64);
 
-    let full_budget: |lat|::LatencyBudget = |lat|::clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
-    let r_wrong_machine: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(
+    let full_budget: |latency|::LatencyBudget = |latency|::clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
+    let r_wrong_machine: |latency|::LatencyApplyOutcome = |latency|::apply_latency_schedule_block(
         42u64,
         1u64,
         @mutable block[..],
         7u64,
         full_budget,
-        |lat|::LatencyTrial {
-            max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
-            distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+        |latency|::LatencyTrial {
+            max_block_rows: |latency|::LATENCY_MAX_BLOCK_ROWS,
+            distance: |latency|::SCHEDULE_DISTANCE_NEAR,
             has_machine_filter: true,
             machine_id: 0u64
         }
     );
-    require_true(r_wrong_machine.windows_changed == 0u64 && block[2u64].kind == |po|::KIND_WRAPPING_ADD_I64);
+    require_true(r_wrong_machine.windows_changed == 0u64 && block[2u64].kind == |reduction_model|::KIND_WRAPPING_ADD_I64);
 
-    let r_applied: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(
+    let r_applied: |latency|::LatencyApplyOutcome = |latency|::apply_latency_schedule_block(
         42u64,
         1u64,
         @mutable block[..],
         7u64,
         full_budget,
-        |lat|::LatencyTrial {
-            max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
-            distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+        |latency|::LatencyTrial {
+            max_block_rows: |latency|::LATENCY_MAX_BLOCK_ROWS,
+            distance: |latency|::SCHEDULE_DISTANCE_NEAR,
             has_machine_filter: true,
             machine_id: 42u64
         }
     );
     require_true(r_applied.windows_changed == 1u64 && r_applied.next_budget.remaining_commits == 7u64);
     // Window [1..6] scheduled to [0, 2, 4, 1, 3] -> index 2 is now the second multiply, and boundary row 6 stays untouched!
-    require_true(block[2u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[2u64].defined_register == 4u32);
+    require_true(block[2u64].kind == |reduction_model|::KIND_WRAPPING_MULTIPLY_I64 && block[2u64].defined_register == 4u32);
     require_true(block[6u64].defined_register == 7u32 && block[6u64].instruction_id == 6u32);
     // All rows renumbered to exact positions.
     require_true(block[0u64].instruction_id == 0u32 && block[1u64].instruction_id == 1u32 && block[2u64].instruction_id == 2u32);
@@ -1773,16 +1872,16 @@ public machine test_pressure_order_empty_inputs_and_budgets()
     crashes? Trap
 {
     // 1. discovery
-    let empty_blks: [|disc|::DiscoveryBlockSpan; 0] = [];
-    let empty_rows: [|po|::SelectedRow; 0] = [];
+    let empty_blocks: [|disc|::DiscoveryBlockSpan; 0] = [];
+    let empty_rows: [|reduction_model|::SelectedRow; 0] = [];
     let empty_edges: [|disc|::EdgeUse; 0] = [];
     mutable empty_sites: [|disc|::ReductionSite; 0] = [];
     mutable uses: [u32; 0];
     mutable prod_block: [u32; 0];
-    mutable prod_pos: [u32; 0];
+    mutable prod_position: [u32; 0];
     mutable chains: [|disc|::DiscoveryChain; 0];
     let dout: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
-        @empty_blks[..],
+        @empty_blocks[..],
         0u64,
         @empty_rows[..],
         @empty_edges[..],
@@ -1792,7 +1891,7 @@ public machine test_pressure_order_empty_inputs_and_budgets()
         0u64,
         @mutable uses[..],
         @mutable prod_block[..],
-        @mutable prod_pos[..],
+        @mutable prod_position[..],
         @mutable chains[..],
         @mutable empty_sites[..],
         0u64
@@ -1802,9 +1901,9 @@ public machine test_pressure_order_empty_inputs_and_budgets()
     // 2. feedback
     mutable has_depth: [bool8; 0];
     mutable depths: [u64; 0];
-    let empty_callees: [|fb|::CalleeRow; 0] = [];
-    require_true(!|fb|::has_serial_work(
-        |fb|::PRIVATE_XOR_LIMITS,
+    let empty_callees: [|feedback|::CalleeRow; 0] = [];
+    require_true(!|feedback|::has_serial_work(
+        |feedback|::PRIVATE_XOR_LIMITS,
         0u64,
         0u64,
         true,
@@ -1822,35 +1921,35 @@ public machine test_pressure_order_empty_inputs_and_budgets()
     require_true(!delta.negative && delta.magnitude_lo == 0u64 && delta.magnitude_hi == 0u64);
 
     // 4. latency + predicates + pressure_order
-    let bud: |lat|::LatencyBudget = |lat|::clamp_latency_budget(10u64, 20u64, 30u64, 40u64);
+    let bud: |latency|::LatencyBudget = |latency|::clamp_latency_budget(10u64, 20u64, 30u64, 40u64);
     require_true(bud.remaining_visits == 10u64 && bud.remaining_commits == 40u64);
     require_true(|pred|::predicate_step_count(2u64, 2u64, 2u64, 6u64) == 4u64);
     require_true(|pred|::predicate_step_count(10u64, 10u64, 10u64, 4u64) == 0u64);
-    let m: |po|::ScheduleMode = |po|::mode_ready();
-    require_true(m.schedule && !m.reassociate);
+    let ready_mode: |reduction_model|::ScheduleMode = |reduction_model|::mode_ready();
+    require_true(ready_mode.schedule && !ready_mode.reassociate);
 }
 
 machine fill_unbounded_call_xor_chain(
-    out_rows: @mutable [|po|::SelectedRow],
+    output_rows: @mutable [|reduction_model|::SelectedRow],
     call_count: u64,
     total_rows: u64,
-    idx: u64
+    index: u64
 )
-    requires call_count >= 2u64 && call_count <= 256u64 && total_rows == call_count * 2u64 - 1u64 && total_rows <= out_rows.length && idx <= total_rows
-    terminates by total_rows - idx
+    requires call_count >= 2u64 && call_count <= 256u64 && total_rows == call_count * 2u64 - 1u64 && total_rows <= output_rows.length && index <= total_rows
+    terminates by total_rows - index
 {
-    match idx < total_rows {
+    match index < total_rows {
         false -> {},
         true -> {
-            match idx < call_count {
+            match index < call_count {
                 true -> {
                     // Direct scalar call k defining register k (id = 1000 + k).
-                    out_rows[idx] = |po|::SelectedRow {
-                        instruction_id: (1000u64 + idx) as u32,
-                        kind: |po|::KIND_CALL_SCALAR,
-                        left_use: |po|::NO_REGISTER,
-                        right_use: |po|::NO_REGISTER,
-                        defined_register: idx as u32,
+                    output_rows[index] = |reduction_model|::SelectedRow {
+                        instruction_id: (1000u64 + index) as u32,
+                        kind: |reduction_model|::KIND_CALL_SCALAR,
+                        left_use: |reduction_model|::NO_REGISTER,
+                        right_use: |reduction_model|::NO_REGISTER,
+                        defined_register: index as u32,
                         clobber_mask: 0u64,
                         implicit_use_mask: 2u64,
                         is_movable_reduction: false,
@@ -1860,25 +1959,25 @@ machine fill_unbounded_call_xor_chain(
                 false -> {
                     // Reverse-ordered left-fold XOR reduction chain over call results:
                     // first XOR uses (call_count - 1, call_count - 2); step r uses (prev_def, call_count - 2 - r).
-                    let r: u64 = idx - call_count;
-                    let left_reg: u32 = match r == 0u64 {
+                    let xor_index: u64 = index - call_count;
+                    let left_register: u32 = match xor_index == 0u64 {
                         true -> (call_count - 1u64) as u32,
-                        false -> (idx - 1u64) as u32
+                        false -> (index - 1u64) as u32
                     };
-                    let right_reg: u32 = match r == 0u64 {
+                    let right_register: u32 = match xor_index == 0u64 {
                         true -> (call_count - 2u64) as u32,
                         false ->
-                            match r <= call_count - 2u64 {
-                                true -> (call_count - 2u64 - r) as u32,
+                            match xor_index <= call_count - 2u64 {
+                                true -> (call_count - 2u64 - xor_index) as u32,
                                 false -> 0u32
                             }
                     };
-                    out_rows[idx] = |po|::SelectedRow {
-                        instruction_id: (2000u64 + r) as u32,
-                        kind: |po|::KIND_BITWISE_XOR_I64,
-                        left_use: left_reg,
-                        right_use: right_reg,
-                        defined_register: idx as u32,
+                    output_rows[index] = |reduction_model|::SelectedRow {
+                        instruction_id: (2000u64 + xor_index) as u32,
+                        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
+                        left_use: left_register,
+                        right_use: right_register,
+                        defined_register: index as u32,
                         clobber_mask: 1u64,
                         implicit_use_mask: 0u64,
                         is_movable_reduction: true,
@@ -1886,36 +1985,36 @@ machine fill_unbounded_call_xor_chain(
                     };
                 }
             };
-            fill_unbounded_call_xor_chain(out_rows, call_count, total_rows, idx + 1u64)
+            fill_unbounded_call_xor_chain(output_rows, call_count, total_rows, index + 1u64)
         }
     };
 }
 
 machine dirty_po_scratch(
-    def_positions: @mutable [u32],
+    definition_positions: @mutable [u32],
     use_counts: @mutable [u64],
     defined_flags: @mutable [bool8],
     leaves_a: @mutable [u32],
     leaves_b: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires def_positions.length == 257u64
+    requires definition_positions.length == 257u64
         && use_counts.length == 257u64
         && defined_flags.length == 257u64
         && leaves_a.length == 257u64
         && leaves_b.length == 257u64
-        && idx <= 257u64
-    terminates by 257u64 - idx
+        && index <= 257u64
+    terminates by 257u64 - index
 {
-    match idx < 257u64 {
+    match index < 257u64 {
         false -> {},
         true -> {
-            def_positions[idx] = 12345u32;
-            use_counts[idx] = 777u64;
-            defined_flags[idx] = true;
-            leaves_a[idx] = 888u32;
-            leaves_b[idx] = 999u32;
-            dirty_po_scratch(def_positions, use_counts, defined_flags, leaves_a, leaves_b, idx + 1u64)
+            definition_positions[index] = 12345u32;
+            use_counts[index] = 777u64;
+            defined_flags[index] = true;
+            leaves_a[index] = 888u32;
+            leaves_b[index] = 999u32;
+            dirty_po_scratch(definition_positions, use_counts, defined_flags, leaves_a, leaves_b, index + 1u64)
         }
     };
 }
@@ -1925,23 +2024,23 @@ public machine test_pressure_order_unbounded_slices()
     crashes? Trap
 {
     // 80 calls + 79 reverse-ordered XOR reductions = 159 rows, 159 registers (> 2.4x legacy MAX_ROWS=64 / MAX_REGISTERS=64).
-    mutable before: [|po|::SelectedRow; 257];
-    mutable scheduled_out: [|po|::SelectedRow; 257];
+    mutable before: [|reduction_model|::SelectedRow; 257];
+    mutable scheduled_output: [|reduction_model|::SelectedRow; 257];
     fill_unbounded_call_xor_chain(@mutable before[..], 80u64, 159u64, 0u64);
 
-    mutable def_positions: [u32; 257];
+    mutable definition_positions: [u32; 257];
     mutable use_counts: [u64; 257];
     mutable defined_flags: [bool8; 257];
     mutable leaves_a: [u32; 257];
     mutable leaves_b: [u32; 257];
-    mutable leaf_inputs: [|po|::LeafInput; 257];
-    dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
+    mutable leaf_inputs: [|reduction_model|::LeafInput; 257];
+    dirty_po_scratch(@mutable definition_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
 
-    let term_reg: u32 = 158u32;
-    let before_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
+    let term_register: u32 = 158u32;
+    let before_cost: |reduction_model|::PressureCost = |reduction_model|::measure_live_pressure_cost_slice(
         @before[..],
         159u64,
-        term_reg,
+        term_register,
         159u64,
         @mutable use_counts[..],
         @mutable defined_flags[..]
@@ -1950,22 +2049,22 @@ public machine test_pressure_order_unbounded_slices()
     require_true(before_cost.peak_live == 80u64 && before_cost.call_crossings == 3160u64);
 
     // Full combined reassociation (heapsort over 80 reverse-ordered leaves) + ready scheduling over pre-dirtied scratch.
-    dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
-    let budget: |po|::ReductionBudget = |po|::ReductionBudget {
+    dirty_po_scratch(@mutable definition_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
+    let budget: |reduction_model|::ReductionBudget = |reduction_model|::ReductionBudget {
         remaining_commits: 4u64,
         remaining_visits: 10000u64,
         remaining_candidates: 16u64,
         remaining_checks: 10000u64
     };
-    let decision: |po|::ReductionDecision = |po|::evaluate_reduction_candidate_slice(
+    let decision: |reduction_model|::ReductionDecision = |reduction_model|::evaluate_reduction_candidate_slice(
         @before[..],
         159u64,
-        term_reg,
+        term_register,
         159u64,
-        |po|::mode_combined(),
+        |reduction_model|::mode_combined(),
         budget,
-        @mutable scheduled_out[..],
-        @mutable def_positions[..],
+        @mutable scheduled_output[..],
+        @mutable definition_positions[..],
         @mutable use_counts[..],
         @mutable defined_flags[..],
         @mutable leaves_a[..],
@@ -1975,10 +2074,10 @@ public machine test_pressure_order_unbounded_slices()
     require_true(decision.accepted && decision.next_budget.remaining_commits == 3u64);
 
     // After reassociation + scheduling: peak_live drops 80 -> 2, call_crossings drops 3160 -> 79!
-    let after_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
-        @scheduled_out[..],
+    let after_cost: |reduction_model|::PressureCost = |reduction_model|::measure_live_pressure_cost_slice(
+        @scheduled_output[..],
         159u64,
-        term_reg,
+        term_register,
         159u64,
         @mutable use_counts[..],
         @mutable defined_flags[..]
@@ -1986,18 +2085,18 @@ public machine test_pressure_order_unbounded_slices()
     require_true(after_cost.peak_live == 2u64 && after_cost.call_crossings == 79u64);
 
     // Independent certificate check over pre-dirtied scratch passes.
-    dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
-    require_true(|po|::verify_reduction_certificate_slice(
+    dirty_po_scratch(@mutable definition_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
+    require_true(|reduction_model|::verify_reduction_certificate_slice(
         @before[..],
-        @scheduled_out[..],
+        @scheduled_output[..],
         159u64,
-        term_reg,
+        term_register,
         159u64,
         true,
         true,
         @mutable use_counts[..],
         @mutable defined_flags[..],
-        @mutable def_positions[..],
+        @mutable definition_positions[..],
         @mutable leaves_a[..],
         @mutable leaves_b[..]
     ));
@@ -2005,17 +2104,17 @@ public machine test_pressure_order_unbounded_slices()
     // apply_selected_reduction_slice accepts reassociation when selected.
     let reassoc_rules: [u8; 1] = [|catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION];
     let sel_reassoc: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@reassoc_rules[..]).selections;
-    mutable reassoc_only: [|po|::SelectedRow; 257];
-    let applied: |po|::ReductionDecision = |po|::apply_selected_reduction_slice(
+    mutable reassoc_only: [|reduction_model|::SelectedRow; 257];
+    let applied: |reduction_model|::ReductionDecision = |reduction_model|::apply_selected_reduction_slice(
         sel_reassoc,
         |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION,
         @before[..],
         159u64,
-        term_reg,
+        term_register,
         159u64,
         budget,
         @mutable reassoc_only[..],
-        @mutable def_positions[..],
+        @mutable definition_positions[..],
         @mutable use_counts[..],
         @mutable defined_flags[..],
         @mutable leaves_a[..],
@@ -2025,52 +2124,52 @@ public machine test_pressure_order_unbounded_slices()
     require_true(applied.accepted);
 
     // Fail-closed twin 1: corrupting a call's instruction_id past index 64 fails certificate verification.
-    let saved_id: u32 = scheduled_out[120u64].instruction_id;
-    scheduled_out[120u64].instruction_id = 99999u32;
-    require_true(!|po|::verify_reduction_certificate_slice(
+    let saved_id: u32 = scheduled_output[120u64].instruction_id;
+    scheduled_output[120u64].instruction_id = 99999u32;
+    require_true(!|reduction_model|::verify_reduction_certificate_slice(
         @before[..],
-        @scheduled_out[..],
+        @scheduled_output[..],
         159u64,
-        term_reg,
+        term_register,
         159u64,
         true,
         true,
         @mutable use_counts[..],
         @mutable defined_flags[..],
-        @mutable def_positions[..],
+        @mutable definition_positions[..],
         @mutable leaves_a[..],
         @mutable leaves_b[..]
     ));
-    scheduled_out[120u64].instruction_id = saved_id;
+    scheduled_output[120u64].instruction_id = saved_id;
 
     // Fail-closed twin 2: clobber hazard (implicit_use_mask & clobber_mask != 0) on a crossed call fails certificate.
     before[70u64].implicit_use_mask = 1u64;
-    scheduled_out[139u64].implicit_use_mask = 1u64;
-    require_true(!|po|::verify_reduction_certificate_slice(
+    scheduled_output[139u64].implicit_use_mask = 1u64;
+    require_true(!|reduction_model|::verify_reduction_certificate_slice(
         @before[..],
-        @scheduled_out[..],
+        @scheduled_output[..],
         159u64,
-        term_reg,
+        term_register,
         159u64,
         true,
         true,
         @mutable use_counts[..],
         @mutable defined_flags[..],
-        @mutable def_positions[..],
+        @mutable definition_positions[..],
         @mutable leaves_a[..],
         @mutable leaves_b[..]
     ));
 
     // Fail-closed twin 3: 129 calls + 128 XORs (257 rows, chain_len = 128 > Rust policy limit 127) rejected by plan_reduction_schedule_slice.
     fill_unbounded_call_xor_chain(@mutable before[..], 129u64, 257u64, 0u64);
-    let over_chain: |po|::SchedulePlanResult = |po|::plan_reduction_schedule_slice(
+    let over_chain: |reduction_model|::SchedulePlanResult = |reduction_model|::plan_reduction_schedule_slice(
         @before[..],
         257u64,
         256u32,
         257u64,
-        |po|::mode_combined(),
-        @mutable scheduled_out[..],
-        @mutable def_positions[..],
+        |reduction_model|::mode_combined(),
+        @mutable scheduled_output[..],
+        @mutable definition_positions[..],
         @mutable use_counts[..],
         @mutable leaves_a[..],
         @mutable leaf_inputs[..]
@@ -2083,31 +2182,32 @@ public machine test_latency_and_feedback_limits_and_workspace()
     crashes? Trap
 {
     // 1. Latency scheduling on a 1032-row block (> LATENCY_MAX_BLOCK_ROWS = 1024) using in-place cycle permutation.
-    mutable block: [|lat|::LatencyRow; 1032];
+    mutable block: [|latency|::LatencyRow; 1032];
     fill_copy_prefix(@mutable block[..], 0u64, 1026u64);
     build_latency_arithmetic_window(@mutable block[1026u64..1031u64]);
     block[1031u64] = block[1026u64];
     block[1031u64].defined_register = 7u32;
 
-    let budget: |lat|::LatencyBudget = |lat|::clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
-    mutable trial: |lat|::LatencyTrial = |lat|::LatencyTrial {
-        max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
-        distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+    let budget: |latency|::LatencyBudget = |latency|::clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
+    mutable trial: |latency|::LatencyTrial = |latency|::LatencyTrial {
+        max_block_rows: |latency|::LATENCY_MAX_BLOCK_ROWS,
+        distance: |latency|::SCHEDULE_DISTANCE_NEAR,
         has_machine_filter: false,
         machine_id: 0u64
     };
-    let skipped: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
-    require_true(skipped.windows_changed == 0u64 && skipped.next_budget.remaining_visits == 4095u64 && block[1027u64].kind == |po|::KIND_WRAPPING_ADD_I64);
+    let skipped: |latency|::LatencyApplyOutcome = |latency|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
+    require_true(skipped.windows_changed == 0u64 && skipped.next_budget.remaining_visits == 4095u64 && block[1027u64].kind == |reduction_model|::KIND_WRAPPING_ADD_I64);
 
     trial.max_block_rows = block.length;
-    let scheduled: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
+    let scheduled: |latency|::LatencyApplyOutcome = |latency|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
     require_true(scheduled.windows_changed == 1u64 && scheduled.next_budget.remaining_commits == 7u64);
-    require_true(block[1026u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1027u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1028u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64
-        && block[1029u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1030u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1031u64].defined_register == 7u32);
+    require_true(block[1026u64].kind == |reduction_model|::KIND_WRAPPING_MULTIPLY_I64 && block[1027u64].kind == |reduction_model|::KIND_WRAPPING_MULTIPLY_I64
+        && block[1028u64].kind == |reduction_model|::KIND_WRAPPING_MULTIPLY_I64 && block[1029u64].kind == |reduction_model|::KIND_WRAPPING_ADD_I64
+        && block[1030u64].kind == |reduction_model|::KIND_WRAPPING_ADD_I64 && block[1031u64].defined_register == 7u32);
     require_true(block[0u64].instruction_id == 0u32 && block[1031u64].instruction_id == 1031u32);
 
     // 2. Feedback callee serial work over 80 registers (> MAX_CALLEE_REGS=64) and 40 rows (> MAX_CALLEE_ROWS=32).
-    mutable callee_rows: [|fb|::CalleeRow; 40];
+    mutable callee_rows: [|feedback|::CalleeRow; 40];
     fill_callee_or_chain(@mutable callee_rows[..], 0u64, 40u64);
     mutable has_depth: [bool8; 80];
     mutable depths: [u64; 80];
@@ -2118,15 +2218,15 @@ public machine test_latency_and_feedback_limits_and_workspace()
     depths[79u64] = 999u64;
 
     // Eligibility and workspace are independent checks.
-    let expanded: |fb|::FeedbackLimits = |fb|::FeedbackLimits {
+    let expanded: |feedback|::FeedbackLimits = |feedback|::FeedbackLimits {
         callee_regs: 80u64,
         callee_rows: 40u64,
         body_rows: 40u64,
         edge_rows: 64u64,
         edge_bindings: 40u64
     };
-    require_true(!|fb|::has_serial_work(
-        |fb|::PRIVATE_XOR_LIMITS,
+    require_true(!|feedback|::has_serial_work(
+        |feedback|::PRIVATE_XOR_LIMITS,
         1u64,
         80u64,
         true,
@@ -2138,7 +2238,7 @@ public machine test_latency_and_feedback_limits_and_workspace()
         @mutable has_depth[..],
         @mutable depths[..]
     ));
-    require_true(!|fb|::has_serial_work(
+    require_true(!|feedback|::has_serial_work(
         expanded,
         1u64,
         80u64,
@@ -2151,18 +2251,54 @@ public machine test_latency_and_feedback_limits_and_workspace()
         @mutable small_has_depth[..],
         @mutable small_depths[..]
     ));
-    require_true(|fb|::has_serial_work(expanded, 1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(|feedback|::has_serial_work(
+        expanded,
+        1u64,
+        80u64,
+        true,
+        1u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        41u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
     // Unrelated dirty reg 79 was cleared -> returns false.
-    require_true(!|fb|::has_serial_work(expanded, 1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 79u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(!|feedback|::has_serial_work(
+        expanded,
+        1u64,
+        80u64,
+        true,
+        1u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        79u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
     // Reg 70 used only in final OR (depth 1) -> returns false.
-    require_true(!|fb|::has_serial_work(expanded, 1u64, 80u64, true, 70u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(!|feedback|::has_serial_work(
+        expanded,
+        1u64,
+        80u64,
+        true,
+        70u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        41u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
 
     // 3. Feedback exchange planning over 40 body rows (> MAX_BODY_ROWS=32) and 40 edge bindings (> MAX_EDGE_BINDINGS=32).
-    mutable body40: [|po|::SelectedRow; 40];
+    mutable body40: [|reduction_model|::SelectedRow; 40];
     fill_body_prefix_copies(@mutable body40[..], 0u64, 36u64);
-    body40[36u64] = |po|::SelectedRow {
+    body40[36u64] = |reduction_model|::SelectedRow {
         instruction_id: 36u32,
-        kind: |po|::KIND_BITWISE_XOR_I64,
+        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
         left_use: 1u32,
         right_use: 3u32,
         defined_register: 8u32,
@@ -2171,9 +2307,9 @@ public machine test_latency_and_feedback_limits_and_workspace()
         is_movable_reduction: true,
         is_direct_scalar_call: false
     };
-    body40[37u64] = |po|::SelectedRow {
+    body40[37u64] = |reduction_model|::SelectedRow {
         instruction_id: 37u32,
-        kind: |po|::KIND_BITWISE_XOR_I64,
+        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
         left_use: 8u32,
         right_use: 5u32,
         defined_register: 9u32,
@@ -2182,9 +2318,9 @@ public machine test_latency_and_feedback_limits_and_workspace()
         is_movable_reduction: true,
         is_direct_scalar_call: false
     };
-    body40[38u64] = |po|::SelectedRow {
+    body40[38u64] = |reduction_model|::SelectedRow {
         instruction_id: 38u32,
-        kind: |po|::KIND_BITWISE_XOR_I64,
+        kind: |reduction_model|::KIND_BITWISE_XOR_I64,
         left_use: 9u32,
         right_use: 7u32,
         defined_register: 10u32,
@@ -2193,52 +2329,52 @@ public machine test_latency_and_feedback_limits_and_workspace()
         is_movable_reduction: true,
         is_direct_scalar_call: false
     };
-    body40[39u64] = |po|::SelectedRow {
+    body40[39u64] = |reduction_model|::SelectedRow {
         instruction_id: 39u32,
-        kind: |po|::KIND_CALL_SCALAR,
+        kind: |reduction_model|::KIND_CALL_SCALAR,
         left_use: 10u32,
-        right_use: |po|::NO_REGISTER,
+        right_use: |reduction_model|::NO_REGISTER,
         defined_register: 0u32,
         clobber_mask: 0u64,
         implicit_use_mask: 2u64,
         is_movable_reduction: false,
         is_direct_scalar_call: true
     };
-    mutable bindings40: [|fb|::EdgeBinding; 40];
+    mutable bindings40: [|feedback|::EdgeBinding; 40];
     fill_dummy_bindings(@mutable bindings40[..], 0u64, 39u64);
-    bindings40[39u64] = |fb|::EdgeBinding { argument: 0u32, parameter: 3u32 };
-    let empty_edge: [|po|::SelectedRow; 0] = [];
+    bindings40[39u64] = |feedback|::EdgeBinding { argument: 0u32, parameter: 3u32 };
+    let empty_edge: [|reduction_model|::SelectedRow; 0] = [];
     mutable mentions: [u64; 12] = [
         2u64, 1u64, 0u64, 2u64, 0u64, 1u64, 0u64, 2u64, 2u64, 2u64, 2u64, 0u64
     ];
-    mutable origins: [|fb|::VregOrigin; 12];
-    origins[3u64] = |fb|::VregOrigin {
+    mutable origins: [|feedback|::VregOrigin; 12];
+    origins[3u64] = |feedback|::VregOrigin {
         is_block_param: true,
         block_id: 0u32,
         is_inst_scratch: false,
         scratch_inst_id: 0u32
     };
-    origins[7u64] = |fb|::VregOrigin {
+    origins[7u64] = |feedback|::VregOrigin {
         is_block_param: true,
         block_id: 0u32,
         is_inst_scratch: false,
         scratch_inst_id: 0u32
     };
-    origins[8u64] = |fb|::VregOrigin {
+    origins[8u64] = |feedback|::VregOrigin {
         is_block_param: false,
         block_id: 0u32,
         is_inst_scratch: true,
         scratch_inst_id: 36u32
     };
-    origins[9u64] = |fb|::VregOrigin {
+    origins[9u64] = |feedback|::VregOrigin {
         is_block_param: false,
         block_id: 0u32,
         is_inst_scratch: true,
         scratch_inst_id: 37u32
     };
 
-    let declined: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
-        |fb|::PRIVATE_XOR_LIMITS,
+    let declined: |feedback|::FeedbackExchangePlan = |feedback|::plan_feedback_exchange(
+        |feedback|::PRIVATE_XOR_LIMITS,
         @body40[..],
         40u64,
         @empty_edge[..],
@@ -2253,7 +2389,7 @@ public machine test_latency_and_feedback_limits_and_workspace()
     );
     require_true(!declined.found);
 
-    let exchange: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+    let exchange: |feedback|::FeedbackExchangePlan = |feedback|::plan_feedback_exchange(
         expanded,
         @body40[..],
         40u64,
@@ -2268,96 +2404,96 @@ public machine test_latency_and_feedback_limits_and_workspace()
         12u64
     );
     require_true(exchange.found && exchange.first_row == 36u64 && exchange.last_row == 38u64 && exchange.feedback_reg == 3u32 && exchange.independent_reg == 7u32);
-    require_true(|fb|::carried_input(expanded, @body40[..], 40u64, 39u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == 3u32);
-    require_true(|fb|::carried_input(expanded, @body40[..], 40u64, 38u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == |po|::NO_REGISTER);
-    require_true(|fb|::apply_feedback_exchange(@mutable body40[..], 40u64, exchange));
+    require_true(|feedback|::carried_input(expanded, @body40[..], 40u64, 39u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == 3u32);
+    require_true(|feedback|::carried_input(expanded, @body40[..], 40u64, 38u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == |reduction_model|::NO_REGISTER);
+    require_true(|feedback|::apply_feedback_exchange(@mutable body40[..], 40u64, exchange));
     require_true(body40[36u64].right_use == 7u32 && body40[38u64].right_use == 3u32);
 
     machine fill_copy_prefix(
-        dst: @mutable [|lat|::LatencyRow],
-        idx: u64,
+        destination: @mutable [|latency|::LatencyRow],
+        index: u64,
         count: u64
     )
-        requires count <= dst.length && idx <= count && count <= 2048u64
-        terminates by count - idx
+        requires count <= destination.length && index <= count && count <= 2048u64
+        terminates by count - index
     {
-        match idx < count {
+        match index < count {
             false -> {},
             true -> {
-                mutable r: |lat|::LatencyRow = |lat|::empty_latency_row();
-                r.instruction_id = idx as u32;
-                r.kind = |po|::KIND_COPY_I64;
-                dst[idx] = r;
-                fill_copy_prefix(dst, idx + 1u64, count)
+                mutable latency_row: |latency|::LatencyRow = |latency|::empty_latency_row();
+                latency_row.instruction_id = index as u32;
+                latency_row.kind = |reduction_model|::KIND_COPY_I64;
+                destination[index] = latency_row;
+                fill_copy_prefix(destination, index + 1u64, count)
             }
         };
     }
 
     machine fill_callee_or_chain(
-        dst: @mutable [|fb|::CalleeRow],
-        idx: u64,
+        destination: @mutable [|feedback|::CalleeRow],
+        index: u64,
         count: u64
     )
-        requires count <= dst.length && idx <= count && count <= 40u64
-        terminates by count - idx
+        requires count <= destination.length && index <= count && count <= 40u64
+        terminates by count - index
     {
-        match idx < count {
+        match index < count {
             false -> {},
             true -> {
-                dst[idx] = |fb|::CalleeRow {
-                    kind: |po|::KIND_BITWISE_OR_I64,
-                    left_use: (idx + 1u64) as u32,
-                    right_use: match idx == 39u64 {
+                destination[index] = |feedback|::CalleeRow {
+                    kind: |reduction_model|::KIND_BITWISE_OR_I64,
+                    left_use: (index + 1u64) as u32,
+                    right_use: match index == 39u64 {
                         true -> 70u32,
                         false -> 60u32
                     },
-                    defined_register: (idx + 2u64) as u32
+                    defined_register: (index + 2u64) as u32
                 };
-                fill_callee_or_chain(dst, idx + 1u64, count)
+                fill_callee_or_chain(destination, index + 1u64, count)
             }
         };
     }
 
     machine fill_body_prefix_copies(
-        dst: @mutable [|po|::SelectedRow],
-        idx: u64,
+        destination: @mutable [|reduction_model|::SelectedRow],
+        index: u64,
         count: u64
     )
-        requires count <= dst.length && idx <= count && count <= 64u64
-        terminates by count - idx
+        requires count <= destination.length && index <= count && count <= 64u64
+        terminates by count - index
     {
-        match idx < count {
+        match index < count {
             false -> {},
             true -> {
-                dst[idx] = |po|::SelectedRow {
-                    instruction_id: idx as u32,
-                    kind: |po|::KIND_COPY_I64,
+                destination[index] = |reduction_model|::SelectedRow {
+                    instruction_id: index as u32,
+                    kind: |reduction_model|::KIND_COPY_I64,
                     left_use: 11u32,
-                    right_use: |po|::NO_REGISTER,
+                    right_use: |reduction_model|::NO_REGISTER,
                     defined_register: 11u32,
                     clobber_mask: 0u64,
                     implicit_use_mask: 0u64,
                     is_movable_reduction: false,
                     is_direct_scalar_call: false
                 };
-                fill_body_prefix_copies(dst, idx + 1u64, count)
+                fill_body_prefix_copies(destination, index + 1u64, count)
             }
         };
     }
 
     machine fill_dummy_bindings(
-        dst: @mutable [|fb|::EdgeBinding],
-        idx: u64,
+        destination: @mutable [|feedback|::EdgeBinding],
+        index: u64,
         count: u64
     )
-        requires count <= dst.length && idx <= count && count <= 64u64
-        terminates by count - idx
+        requires count <= destination.length && index <= count && count <= 64u64
+        terminates by count - index
     {
-        match idx < count {
+        match index < count {
             false -> {},
             true -> {
-                dst[idx] = |fb|::EdgeBinding { argument: 11u32, parameter: 11u32 };
-                fill_dummy_bindings(dst, idx + 1u64, count)
+                destination[index] = |feedback|::EdgeBinding { argument: 11u32, parameter: 11u32 };
+                fill_dummy_bindings(destination, index + 1u64, count)
             }
         };
     }
@@ -2412,7 +2548,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
     let empty_lazy: [u32; 0] = [];
     mutable event_test_slots: [u64; 300];
     mutable test_ready: [bool8; 40];
-    mutable out_steps: [|pred|::PredicateStep; 340];
+    mutable output_steps: [|pred|::PredicateStep; 340];
 
     let short: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
         @events300[..],
@@ -2425,7 +2561,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         340u64,
         @mutable event_test_slots[..299u64],
         @mutable test_ready[..],
-        @mutable out_steps[..]
+        @mutable output_steps[..]
     );
     require_true(!short.improved && short.step_count == 0u64);
     // All 40 tests arrive at events 0..40, followed by calls at events 40..60 (20 calls).
@@ -2441,7 +2577,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         400u64,
         @mutable event_test_slots[..],
         @mutable test_ready[..],
-        @mutable out_steps[..]
+        @mutable output_steps[..]
     );
     require_true(scheduled.improved && scheduled.step_count == 340u64 && scheduled.before_cost == 800u64 && scheduled.after_cost == 20u64);
     let pred_chk: |pred|::PredicateCheckResult = |pred|::check_predicate_plan(
@@ -2452,7 +2588,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         40u64,
         @empty_lazy[..],
         0u64,
-        @out_steps[..],
+        @output_steps[..],
         340u64,
         |pred|::PRED_OP_AND,
         @empty_lazy[..],
@@ -2464,35 +2600,35 @@ public machine test_interactions_and_predicates_unbounded_slices()
     require_true(pred_chk.valid && pred_chk.before_cost == 800u64 && pred_chk.after_cost == 20u64 && pred_chk.minimum_cost == 20u64);
 
     machine fill_u64_const(
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         index: u64,
         count: u64,
         value: u64
     )
-        requires count <= dst.length && index <= count
+        requires count <= destination.length && index <= count
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                dst[index] = value;
-                fill_u64_const(dst, index + 1u64, count, value)
+                destination[index] = value;
+                fill_u64_const(destination, index + 1u64, count, value)
             }
         };
     }
 
     machine fill_predicate_events_300(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         index: u64,
         count: u64
     )
-        requires count <= dst.length && index <= count
+        requires count <= destination.length && index <= count
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                dst[index] = match index < 40u64 {
+                destination[index] = match index < 40u64 {
                     true -> |pred|::EVENT_BOOLEAN,
                     false ->
                         match index < 60u64 {
@@ -2500,24 +2636,24 @@ public machine test_interactions_and_predicates_unbounded_slices()
                             false -> |pred|::EVENT_BARRIER
                         }
                 };
-                fill_predicate_events_300(dst, index + 1u64, count)
+                fill_predicate_events_300(destination, index + 1u64, count)
             }
         };
     }
 
     machine fill_predicate_tests_40(
-        dst: @mutable [|pred|::PredicateTest],
+        destination: @mutable [|pred|::PredicateTest],
         index: u64,
         count: u64
     )
-        requires count <= dst.length && index <= count
+        requires count <= destination.length && index <= count
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                dst[index] = |pred|::PredicateTest { event_pos: index, has_equals: false, equals_value: 0u64 };
-                fill_predicate_tests_40(dst, index + 1u64, count)
+                destination[index] = |pred|::PredicateTest { event_pos: index, has_equals: false, equals_value: 0u64 };
+                fill_predicate_tests_40(destination, index + 1u64, count)
             }
         };
     }

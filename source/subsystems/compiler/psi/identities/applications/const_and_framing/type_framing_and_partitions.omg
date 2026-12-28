@@ -160,8 +160,8 @@ public machine scan_raw_framed_value(
                     false ->
                         match byte == 92u8 {
                             true -> {
-                                let next_cur: u64 = current + 1u64;
-                                match next_cur >= bytes.length {
+                                let next_current: u64 = current + 1u64;
+                                match next_current >= bytes.length {
                                     true -> RawFramedScanResult {
                                             ok: false,
                                             raw_start: 0u64,
@@ -170,7 +170,7 @@ public machine scan_raw_framed_value(
                                             next_pos: 0u64
                                         },
                                     false -> {
-                                        let esc: u8 = bytes[next_cur];
+                                        let esc: u8 = bytes[next_current];
                                         let ok_esc: bool8 = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
                                         match !ok_esc || decoded == 18446744073709551615u64 {
                                             true -> RawFramedScanResult {
@@ -180,7 +180,7 @@ public machine scan_raw_framed_value(
                                                     decoded_len: 0u64,
                                                     next_pos: 0u64
                                                 },
-                                            false -> scan(bytes, start, next_cur + 1u64, decoded + 1u64)
+                                            false -> scan(bytes, start, next_current + 1u64, decoded + 1u64)
                                         }
                                     }
                                 }

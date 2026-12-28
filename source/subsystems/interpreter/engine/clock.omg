@@ -1,15 +1,15 @@
 // A clock read can write only a checked timespec. Keep the original path
 // and both field identities while the host obtains a single reading.
-use engine.omg as eng;
-use instructions/values.omg as vals;
-use memory/storage.omg as st;
+use engine.omg;
+use instructions/values.omg as scalar_values;
+use memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const CONTAINED_WAIT_MS: u64 = 60000;
 
@@ -19,10 +19,10 @@ machine timespec(
     bytes: @[u8],
     types: @[|structural|::StructuralRow],
     id: u64
-) -> |st|::ClockRead {
+) -> |storage|::ClockRead {
     let index: u64 = |structural|::structural_type_position(types, id);
-    let invalid: |st|::ClockRead = |st|::ClockRead { .. };
-    let outcome: |st|::ClockRead = match {
+    let invalid: |storage|::ClockRead = |storage|::ClockRead { .. };
+    let outcome: |storage|::ClockRead = match {
         index >= types.length -> invalid,
         _ -> {
             let row: |structural|::StructuralRow = types[index];
@@ -31,12 +31,12 @@ machine timespec(
             mutable first: |fields|::FieldDeclaration;
             mutable second: |fields|::FieldDeclaration;
             match {
-                row.header.shape.shape_tag != |stype|::TAG_RECORD_PACKED || start == 0 || end > bytes.length || row.field_count != 2 -> invalid,
+                row.header.shape.shape_tag != |structural_type_wire|::TAG_RECORD_PACKED || start == 0 || end > bytes.length || row.field_count != 2 -> invalid,
                 row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
                 |fields|::decode_field(@bytes[..end], start, @mutable first) != |fields|::OK || !word(@first) -> invalid,
                 |fields|::decode_field(@bytes[..end], first.end, @mutable second) != |fields|::OK || !word(@second) -> invalid,
                 first.header.identity == second.header.identity || first.header.field_id == second.header.field_id -> invalid,
-                _ -> |st|::ClockRead {
+                _ -> |storage|::ClockRead {
                         active: true,
                         seconds_field: first.header.identity as u64,
                         nanos_field: second.header.identity as u64,
@@ -61,30 +61,30 @@ machine timespec(
 machine read(
     bytes: @[u8],
     types: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     scalars: u64,
     structural: u64,
     result: |contracts|::ScalarDeclaration
-) -> |eng|::OpOutcome {
-    let args: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
-    let loans: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-    let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
-    let outcome: |eng|::OpOutcome = match {
-        scalars != 1 || structural != 1 || args.length == 0 || loans.length == 0 || vm.pending_clock.active -> refused,
-        args[0].tag != |vals|::VAL_INT || args[0].width_bits != 32 || args[0].hi != 0 -> refused,
-        args[0].sign != |places|::INT_WIRE_UNSIGNED && args[0].sign != |places|::INT_WIRE_SIGNED -> refused,
-        args[0].lo != 0 && args[0].lo != 1 && args[0].lo != 4 && args[0].lo != 7 -> refused,
-        loans[0].kind != |st|::PLACE_HOME || loans[0].access != |tags|::ACCESS_MUTABLE_BORROW || loans[0].root_id == 0 -> refused,
+) -> |engine|::OpOutcome {
+    let arguments: @[|scalar_values|::ScalarVal] = |storage|::opt_as_slice::<|scalar_values|::ScalarVal>(@interpreter.tmp_scalars);
+    let loans: @[|storage|::PlaceBinding] = |storage|::opt_as_slice::<|storage|::PlaceBinding>(@interpreter.tmp_places);
+    let refused: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused);
+    let outcome: |engine|::OpOutcome = match {
+        scalars != 1 || structural != 1 || arguments.length == 0 || loans.length == 0 || interpreter.pending_clock.active -> refused,
+        arguments[0].tag != |scalar_values|::VAL_INT || arguments[0].width_bits != 32 || arguments[0].hi != 0 -> refused,
+        arguments[0].sign != |places|::INT_WIRE_UNSIGNED && arguments[0].sign != |places|::INT_WIRE_SIGNED -> refused,
+        arguments[0].lo != 0 && arguments[0].lo != 1 && arguments[0].lo != 4 && arguments[0].lo != 7 -> refused,
+        loans[0].kind != |storage|::PLACE_HOME || loans[0].access != |tags|::ACCESS_MUTABLE_BORROW || loans[0].root_id == 0 -> refused,
         _ -> {
-            mutable request: |st|::ClockRead = timespec(bytes, types, loans[0].type_id);
-            request.wall = args[0].lo == 0;
+            mutable request: |storage|::ClockRead = timespec(bytes, types, loans[0].type_id);
+            request.wall = arguments[0].lo == 0;
             request.root = loans[0].root_id;
             request.path = loans[0].path;
             match {
-                !request.active || !publish_success(vm, result) -> refused,
+                !request.active || !publish_success(interpreter, result) -> refused,
                 _ -> {
-                    vm.pending_clock = request;
-                    |eng|::yield_op(|eng|::RunEvent::ReadClock)
+                    interpreter.pending_clock = request;
+                    |engine|::yield_op(|engine|::RunEvent::ReadClock)
                 }
             }
         }
@@ -93,20 +93,20 @@ machine read(
 }
 
 public machine supply(
-    vm: @mutable |st|::InterpreterState,
+    vm: @mutable |storage|::InterpreterState,
     seconds: u64,
     nanos: u32
 ) -> bool8
-    reaches |vmem|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let request: |st|::ClockRead = vm.pending_clock;
-    let sec: |st|::PathKey = |st|::path_append(request.path, |st|::SEG_KIND_FIELD, request.seconds_field);
-    let sub: |st|::PathKey = |st|::path_append(request.path, |st|::SEG_KIND_FIELD, request.nanos_field);
+    let request: |storage|::ClockRead = vm.pending_clock;
+    let sec: |storage|::PathKey = |storage|::path_append(request.path, |storage|::SEG_KIND_FIELD, request.seconds_field);
+    let sub: |storage|::PathKey = |storage|::path_append(request.path, |storage|::SEG_KIND_FIELD, request.nanos_field);
     let outcome: bool8 = match {
         !request.active || !vm.waiting.process_stream || seconds > 9223372036854775807 || nanos >= 1000000000 -> false,
-        !|st|::path_is_valid(@sec) || !|st|::path_is_valid(@sub) -> false,
-        !|st|::cell_set_ref(vm, request.root, @sec, |vals|::i64_val(seconds, false)) -> false,
-        !|st|::cell_set_ref(vm, request.root, @sub, |vals|::i64_val(nanos as u64, false)) -> false,
+        !|storage|::path_is_valid(@sec) || !|storage|::path_is_valid(@sub) -> false,
+        !|storage|::cell_set_ref(vm, request.root, @sec, |scalar_values|::i64_val(seconds, false)) -> false,
+        !|storage|::cell_set_ref(vm, request.root, @sub, |scalar_values|::i64_val(nanos as u64, false)) -> false,
         _ -> {
             vm.pending_clock.active = false;
             true
@@ -117,31 +117,31 @@ public machine supply(
 
 // Only a finite timer is admitted. The host observes no descriptor.
 machine poll(
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     scalars: u64,
     structural: u64,
     result: |contracts|::ScalarDeclaration
-) -> |eng|::OpOutcome {
-    let args: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
-    let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
-    let outcome: |eng|::OpOutcome = match {
-        scalars != 3 || structural != 0 || args.length < 3 -> refused,
-        !null_word(args[0], 64) || (!null_word(args[1], 32) && !null_word(args[1], 64)) -> refused,
-        args[2].tag != |vals|::VAL_INT || args[2].sign != |places|::INT_WIRE_SIGNED || args[2].width_bits != 32 -> refused,
-        args[2].hi != 0 -> refused,
+) -> |engine|::OpOutcome {
+    let arguments: @[|scalar_values|::ScalarVal] = |storage|::opt_as_slice::<|scalar_values|::ScalarVal>(@interpreter.tmp_scalars);
+    let refused: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused);
+    let outcome: |engine|::OpOutcome = match {
+        scalars != 3 || structural != 0 || arguments.length < 3 -> refused,
+        !null_word(arguments[0], 64) || (!null_word(arguments[1], 32) && !null_word(arguments[1], 64)) -> refused,
+        arguments[2].tag != |scalar_values|::VAL_INT || arguments[2].sign != |places|::INT_WIRE_SIGNED || arguments[2].width_bits != 32 -> refused,
+        arguments[2].hi != 0 -> refused,
         _ -> {
-            let delay: u64 = args[2].lo;
+            let delay: u64 = arguments[2].lo;
             match {
-                delay > 2147483647 || (vm.contained && delay > vm.remaining_wait_ms) -> refused,
-                !publish_success(vm, result) -> refused,
+                delay > 2147483647 || (interpreter.contained && delay > interpreter.remaining_wait_ms) -> refused,
+                !publish_success(interpreter, result) -> refused,
                 _ -> {
-                    match vm.contained {
+                    match interpreter.contained {
                         true -> {
-                            vm.remaining_wait_ms = vm.remaining_wait_ms -| delay;
+                            interpreter.remaining_wait_ms = interpreter.remaining_wait_ms -| delay;
                         },
                         false -> {}
                     };
-                    |eng|::yield_op(|eng|::RunEvent::WaitTimer { milliseconds: delay as u32 })
+                    |engine|::yield_op(|engine|::RunEvent::WaitTimer { milliseconds: delay as u32 })
                 }
             }
         }
@@ -149,22 +149,28 @@ machine poll(
     outcome
 
     machine null_word(
-        value: |vals|::ScalarVal,
+        value: |scalar_values|::ScalarVal,
         width: u16
     ) -> bool8 {
-        value.tag == |vals|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == width && value.lo == 0 && value.hi == 0
+        value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == width && value.lo == 0 && value.hi == 0
     }
 }
 
 machine publish_success(
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     result: |contracts|::ScalarDeclaration
 ) -> bool8 {
-    let ty: |places|::ScalarTypeWire = result.scalar_type;
+    let scalar_type: |places|::ScalarTypeWire = result.scalar_type;
     let outcome: bool8 = match {
         result.identity == 0 -> true,
-        ty.tag != |places|::SCALAR_INTEGER || ty.sub_tag != |places|::INT_WIRE_SIGNED || (ty.width_bits != 32 && ty.width_bits != 64) -> false,
-        _ -> |st|::frame_set_scalar(vm, result.identity, |vals|::with_qualifications(|vals|::int_val_from_type(ty, 0, 0), result.qualifications))
+        scalar_type.tag != |places|::SCALAR_INTEGER || scalar_type.sub_tag != |places|::INT_WIRE_SIGNED || (scalar_type.width_bits != 32 && scalar_type.width_bits != 64) ->
+            false,
+        _ ->
+            |storage|::frame_set_scalar(
+                interpreter,
+                result.identity,
+                |scalar_values|::with_qualifications(|scalar_values|::int_val_from_type(scalar_type, 0, 0), result.qualifications)
+            )
     };
     outcome
 }

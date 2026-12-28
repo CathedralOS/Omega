@@ -908,7 +908,7 @@ fn core_proved_value_ranges_integrity_unsorted_params_is_empty_and_boundary_ledg
     );
 
     // Probe 12B: Inverted ValueRange { min > max } must fail verify_transport_integrity.
-    let inverted_param = ProvedValueRanges::from_entries(vec![(
+    let inverted_parameter = ProvedValueRanges::from_entries(vec![(
         machine,
         MachineValueRanges {
             parameters: vec![(value_one, ValueRange { min: 100, max: 0 })],
@@ -916,7 +916,7 @@ fn core_proved_value_ranges_integrity_unsorted_params_is_empty_and_boundary_ledg
         },
     )]);
     assert!(matches!(
-        inverted_param.verify_transport_integrity(),
+        inverted_parameter.verify_transport_integrity(),
         Err(FactTransportIntegrityError::InvalidParameterRange { .. })
     ));
     let inverted_return = ProvedValueRanges::from_entries(vec![(

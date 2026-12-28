@@ -42,7 +42,7 @@ use {product_publication}/output.omg as pub_output;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Legacy sizing constants still referenced by caller scratch slices.
 // `manifest_planner` itself grows all manifest, plan, alias-table, and path buffers dynamically.
@@ -264,7 +264,7 @@ public data DynamicManifestBuffersOutcome {
 
 public machine allocate_dynamic_manifest_buffers(
 ) -> DynamicManifestBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicManifestBuffersOutcome = match |dynamic_buffer|::allocate::<u8>(4096u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicManifestBuffersOutcome::Failed,
@@ -375,7 +375,7 @@ public machine manifest_services_mut(
 public machine release_dynamic_manifest_buffers(
     buffers: DynamicManifestBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { text_pool, authored_bindings, dependencies, services } = move buffers;
     |dynamic_buffer|::release::<u8>(move text_pool);
@@ -398,7 +398,7 @@ public data DynamicPlanBuffersOutcome {
 
 public machine allocate_dynamic_plan_buffers(
 ) -> DynamicPlanBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicPlanBuffersOutcome = match |dynamic_buffer|::allocate::<u64>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicPlanBuffersOutcome::Failed,
@@ -501,7 +501,7 @@ public machine plan_text_mut(
 public machine release_dynamic_plan_buffers(
     buffers: DynamicPlanBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         binding_indices,
@@ -533,7 +533,7 @@ data DynamicGraphScratchOutcome {
 public machine release_dynamic_graph_scratch(
     scratch: DynamicGraphScratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         sorted_packages,
@@ -725,7 +725,7 @@ public machine manifest_append_text(
     buffers: @mutable DynamicManifestBuffers,
     source_bytes: @[u8]
 ) -> TextAppendResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start_offset: u64 = manifest.text_len;
     let outcome: TextAppendResult = match source_bytes.length == 0u64 {
@@ -789,7 +789,7 @@ public machine manifest_add_dependency(
     has_explicit_alias: bool8,
     alias_bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot_index: u64 = manifest.dependency_count;
     let outcome: bool8 = match slot_index < 0x7FFF_FFFF_FFFF_FFFFu64 {
@@ -798,18 +798,18 @@ public machine manifest_add_dependency(
             false
         },
         true -> {
-            let locator_res: TextAppendResult = manifest_append_text(manifest, buffers, locator_bytes);
-            match locator_res.ok {
+            let locator_result: TextAppendResult = manifest_append_text(manifest, buffers, locator_bytes);
+            match locator_result.ok {
                 false -> false,
                 true -> {
-                    let alias_res: TextAppendResult = match has_explicit_alias {
+                    let alias_result: TextAppendResult = match has_explicit_alias {
                         true -> manifest_append_text(manifest, buffers, alias_bytes),
                         false -> TextAppendResult {
                                 ok: true,
                                 span: ManifestTextSpan { offset: 0u64, length: 0u64 }
                             }
                     };
-                    match alias_res.ok {
+                    match alias_result.ok {
                         false -> false,
                         true -> {
                             match |dynamic_buffer|::ensure_len_zeroed_in_place::<ManifestDependencyRow>(@mutable buffers.dependencies, slot_index + 1u64) {
@@ -823,8 +823,8 @@ public machine manifest_add_dependency(
                                         identity: DependencyIdentity::Provisional,
                                         source_kind: source_kind,
                                         purpose: purpose,
-                                        locator: locator_res.span,
-                                        alias: alias_res.span,
+                                        locator: locator_result.span,
+                                        alias: alias_result.span,
                                         has_explicit_alias: has_explicit_alias,
                                         service_end: manifest.service_count
                                     };
@@ -851,7 +851,7 @@ public machine manifest_add_service(
     name: @[u8],
     deferred: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = manifest.service_count;
     let start: u64 = manifest.text_len;
@@ -930,7 +930,7 @@ public machine manifest_bind_target(
     implementation_index: u32,
     implementation_generation: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let profile: u8 = |target_prof|::profile_from_root_slot_owner(target_name);
     let slot: |target_prof|::EntrySlotInfo = |target_prof|::profile_required_root_slot(profile, slot_name);
@@ -986,7 +986,7 @@ machine select_product_entries(
     profile: u8,
     implicit_main: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let status: u8 = |contracts|::select_product_entries(implicit_main, manifest.test_group_count > 0, @mutable plan.entry_contracts);
     status == |contracts|::SEED_OK && select_binding_indices(manifest, manifest_buffers, plan, plan_buffers, profile, 0)
@@ -1001,7 +1001,7 @@ machine select_binding_indices(
     index: u64
 ) -> bool8
     requires index <= manifest.authored_binding_count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by manifest.authored_binding_count - index
 {
     let bindings_view: @[AuthoredBinding] = |dynamic_buffer|::as_slice::<AuthoredBinding>(@manifest_buffers.authored_bindings);
@@ -1028,7 +1028,7 @@ machine select_binding_indices(
         plan_buffers: @mutable DynamicPlanBuffers,
         binding_index: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = plan.binding_count;
         let outcome: bool8 = match count < 0x7FFF_FFFF_FFFF_FFFFu64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
@@ -1075,7 +1075,7 @@ machine append_plan_text(
     plan_buffers: @mutable DynamicPlanBuffers,
     source_bytes: @[u8]
 ) -> TextAppendResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start_offset: u64 = plan.normalized_pool_len;
     let outcome: TextAppendResult = match source_bytes.length == 0u64 {
@@ -1289,13 +1289,13 @@ machine apply_relative_segments_into_buffer(
 }
 
 machine copy_segment_at(
-    source_buf: @[u8],
+    source_buffer: @[u8],
     start_offset: u64,
     segment_length: u64,
     output_buffer: @mutable [u8],
     write_offset: u64
 ) -> NormalizePathOutcome
-    requires start_offset <= source_buf.length && segment_length <= source_buf.length - start_offset
+    requires start_offset <= source_buffer.length && segment_length <= source_buffer.length - start_offset
     requires write_offset <= output_buffer.length
 {
     let outcome: NormalizePathOutcome = match segment_length <= output_buffer.length - write_offset {
@@ -1305,7 +1305,7 @@ machine copy_segment_at(
                 is_self_directory: false
             },
         true -> {
-            copy_bytes_into(output_buffer, write_offset, @source_buf[start_offset..start_offset + segment_length], 0u64);
+            copy_bytes_into(output_buffer, write_offset, @source_buffer[start_offset..start_offset + segment_length], 0u64);
             NormalizePathOutcome {
                 status: PLAN_OK,
                 normalized_len: write_offset + segment_length,
@@ -1317,7 +1317,7 @@ machine copy_segment_at(
 }
 
 machine serialize_one_segment(
-    source_buf: @[u8],
+    source_buffer: @[u8],
     start_offset: u64,
     segment_length: u64,
     needs_slash: bool8,
@@ -1326,7 +1326,7 @@ machine serialize_one_segment(
 ) -> NormalizePathOutcome
     requires write_offset <= output_buffer.length
 {
-    let outcome: NormalizePathOutcome = match start_offset <= source_buf.length && segment_length <= source_buf.length - start_offset {
+    let outcome: NormalizePathOutcome = match start_offset <= source_buffer.length && segment_length <= source_buffer.length - start_offset {
         false -> NormalizePathOutcome {
                 status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
                 normalized_len: 0u64,
@@ -1343,11 +1343,11 @@ machine serialize_one_segment(
                             },
                         true -> {
                             output_buffer[write_offset] = 47u8;
-                            copy_segment_at(source_buf, start_offset, segment_length, output_buffer, write_offset + 1u64)
+                            copy_segment_at(source_buffer, start_offset, segment_length, output_buffer, write_offset + 1u64)
                         }
                     }
                 },
-                false -> copy_segment_at(source_buf, start_offset, segment_length, output_buffer, write_offset)
+                false -> copy_segment_at(source_buffer, start_offset, segment_length, output_buffer, write_offset)
             }
         }
     };
@@ -1404,9 +1404,9 @@ machine sanitize_default_alias(
     locator: @[u8],
     output_buffer: @mutable [u8]
 ) -> u64 {
-    let slash_pos: u64 = find_last_slash(locator, 0u64, locator.length);
-    let tail: @[u8] = match slash_pos < locator.length {
-        true -> @locator[slash_pos + 1u64..locator.length],
+    let slash_position: u64 = find_last_slash(locator, 0u64, locator.length);
+    let tail: @[u8] = match slash_position < locator.length {
+        true -> @locator[slash_position + 1u64..locator.length],
         false -> locator
     };
     transition tail.length == 0u64 || tail.length > output_buffer.length {
@@ -1482,17 +1482,17 @@ machine alias_bucket_hash_loop(
     alias: @[u8],
     index: u64,
     accumulator: u64,
-    table_len: u64
+    table_length: u64
 ) -> u64
-    requires index <= alias.length && accumulator < 65536u64 && table_len > 0u64
-    ensures result < table_len
+    requires index <= alias.length && accumulator < 65536u64 && table_length > 0u64
+    ensures result < table_length
     terminates by alias.length - index
 {
     let outcome: u64 = match index >= alias.length {
-        true -> (accumulator + (purpose as u64) * 193u64) % table_len,
+        true -> (accumulator + (purpose as u64) * 193u64) % table_length,
         false -> {
-            let next_acc: u64 = (((accumulator & 4095u64) * 131u64) + (alias[index] as u64)) & 65535u64;
-            alias_bucket_hash_loop(purpose, alias, index + 1u64, next_acc, table_len)
+            let next_accumulator: u64 = (((accumulator & 4095u64) * 131u64) + (alias[index] as u64)) & 65535u64;
+            alias_bucket_hash_loop(purpose, alias, index + 1u64, next_accumulator, table_length)
         }
     };
     outcome
@@ -1523,12 +1523,12 @@ machine alias_slot_has_duplicate(
     requires count <= resolved.length && slots.length > 0u64 && slot < slots.length
     terminates by steps_left
 {
-    let table_len: u64 = slots.length;
+    let table_length: u64 = slots.length;
     let outcome: bool8 = match steps_left == 0u64 {
         true -> duplicate_alias(resolved, normalized_pool, count, candidate_purpose, candidate_alias, 0u64),
         false -> {
             let entry: u32 = slots[slot];
-            let next_slot: u64 = match slot + 1u64 < table_len {
+            let next_slot: u64 = match slot + 1u64 < table_length {
                 true -> slot + 1u64,
                 false -> 0u64
             };
@@ -1577,7 +1577,7 @@ machine alias_slot_insert(
     requires dependency_index < 4294967294u64 && slots.length > 0u64 && slot < slots.length
     terminates by steps_left
 {
-    let table_len: u64 = slots.length;
+    let table_length: u64 = slots.length;
     match steps_left == 0u64 {
         true -> {},
         false -> {
@@ -1587,7 +1587,7 @@ machine alias_slot_insert(
                     slots[slot] = stored as u32;
                 },
                 false -> {
-                    let next_slot: u64 = match slot + 1u64 < table_len {
+                    let next_slot: u64 = match slot + 1u64 < table_length {
                         true -> slot + 1u64,
                         false -> 0u64
                     };
@@ -1639,7 +1639,7 @@ machine resolve_manifest_dependencies(
 ) -> u8
     requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
     requires dependency_index <= manifest.dependency_count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by manifest.dependency_count - dependency_index
 {
     let manifest_deps: @[ManifestDependencyRow] = |dynamic_buffer|::as_slice::<ManifestDependencyRow>(@manifest_buffers.dependencies);
@@ -1708,7 +1708,7 @@ machine resolve_manifest_dependencies_small(
     plan_buffers: @mutable DynamicPlanBuffers
 ) -> u8
     requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable alias_slots: [u32; ALIAS_SMALL_SLOTS];
     resolve_manifest_dependencies(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers, 0u64, @mutable alias_slots[..], 0u64)
@@ -1723,7 +1723,7 @@ machine resolve_manifest_dependencies_medium(
     plan_buffers: @mutable DynamicPlanBuffers
 ) -> u8
     requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable alias_slots: [u32; ALIAS_MEDIUM_SLOTS];
     resolve_manifest_dependencies(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers, 0u64, @mutable alias_slots[..], 0u64)
@@ -1738,7 +1738,7 @@ machine resolve_manifest_dependencies_dynamic(
     plan_buffers: @mutable DynamicPlanBuffers
 ) -> u8
     requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot_count: u64 = alias_dynamic_slot_count(manifest.dependency_count);
     let outcome: u8 = match slot_count == 0u64 {
@@ -1747,8 +1747,8 @@ machine resolve_manifest_dependencies_dynamic(
             match |dynamic_buffer|::allocate_zeroed::<u32>(slot_count) {
                 |dynamic_buffer|::CreateOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_slots } -> {
-                    mutable slots_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_slots;
-                    let slots_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable slots_buf);
+                    mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move owned_slots;
+                    let slots_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable slots_buffer);
                     let status: u8 = resolve_manifest_dependencies(
                         manifest,
                         manifest_buffers,
@@ -1760,7 +1760,7 @@ machine resolve_manifest_dependencies_dynamic(
                         slots_mut,
                         0u64
                     );
-                    |dynamic_buffer|::release::<u32>(move slots_buf);
+                    |dynamic_buffer|::release::<u32>(move slots_buffer);
                     status
                 }
             }
@@ -1800,7 +1800,7 @@ machine resolve_all_manifest_dependencies(
     plan_buffers: @mutable DynamicPlanBuffers
 ) -> u8
     requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let dep_count: u64 = manifest.dependency_count;
     let outcome: u8 = match {
@@ -1841,13 +1841,13 @@ machine derive_dependency_identities(
         _ -> {
             let row: ResolvedDependencyPlan = plan_deps_mut[index];
             let span: ManifestTextSpan = row.normalized_locator;
-            let text_len: u64 = plan_text.length;
+            let text_length: u64 = plan_text.length;
             let start: u64 = span.offset;
             let byte_length: u64 = span.length;
-            match start <= text_len {
+            match start <= text_length {
                 false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 true -> {
-                    match byte_length <= text_len - start {
+                    match byte_length <= text_length - start {
                         false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                         true -> {
                             let end: u64 = start + byte_length;
@@ -1889,17 +1889,17 @@ machine resolve_path_into_buf(
     alias: @[u8],
     pool: @[u8],
     services: @[|reach|::ServiceByteSpan],
-    path_buf: @mutable [u8]
+    path_buffer: @mutable [u8]
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let normalized: NormalizePathOutcome = normalize_relative_dependency_path(base_dir, extra_base_depth, locator, path_buf);
+    let normalized: NormalizePathOutcome = normalize_relative_dependency_path(base_dir, extra_base_depth, locator, path_buffer);
     let outcome: u8 = match {
         normalized.status != PLAN_OK -> normalized.status,
         normalized.is_self_directory -> PLAN_ERR_SELF_DEPENDENCY,
-        normalized.normalized_len > path_buf.length -> PLAN_ERR_CAPACITY_EXCEEDED,
+        normalized.normalized_len > path_buffer.length -> PLAN_ERR_CAPACITY_EXCEEDED,
         _ -> {
-            let source: @[u8] = @path_buf[..normalized.normalized_len];
+            let source: @[u8] = @path_buffer[..normalized.normalized_len];
             mutable fallback: [u8; 256];
             match {
                 row.has_explicit_alias && alias.length > fallback.length -> PLAN_ERR_CLOSURE_INVALID,
@@ -1930,12 +1930,12 @@ machine resolve_path_dynamic(
     services: @[|reach|::ServiceByteSpan],
     needed: u64
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(needed) {
         |dynamic_buffer|::CreateOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_path } -> {
-            mutable path_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_path;
+            mutable path_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move owned_path;
             let status: u8 = resolve_path_into_buf(
                 alias_slots,
                 plan,
@@ -1947,9 +1947,9 @@ machine resolve_path_dynamic(
                 alias,
                 pool,
                 services,
-                |dynamic_buffer|::as_mut_slice::<u8>(@mutable path_buf)
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable path_buffer)
             );
-            |dynamic_buffer|::release::<u8>(move path_buf);
+            |dynamic_buffer|::release::<u8>(move path_buffer);
             status
         }
     };
@@ -1968,7 +1968,7 @@ machine resolve_source(
     pool: @[u8],
     services: @[|reach|::ServiceByteSpan]
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u8 = match {
         row.source_kind == DEP_SOURCE_BUNDLED -> {
@@ -2002,19 +2002,19 @@ machine store_dependency(
     pool: @[u8],
     services: @[|reach|::ServiceByteSpan]
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = plan.dependency_count;
     let start: u64 = plan.service_count;
-    let table_len: u64 = alias_slots.length;
+    let table_length: u64 = alias_slots.length;
     let resolved_view: @[ResolvedDependencyPlan] = |dynamic_buffer|::as_slice::<ResolvedDependencyPlan>(@plan_buffers.resolved_dependencies);
     let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@plan_buffers.normalized_pool);
     let has_dup: bool8 = match plan.normalized_pool_len <= pool_view.length && index <= resolved_view.length {
         false -> true,
         true ->
-            match table_len > 0u64 && index < table_len - 1u64 {
+            match table_length > 0u64 && index < table_length - 1u64 {
                 true -> {
-                    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64, table_len);
+                    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64, table_length);
                     alias_slot_has_duplicate(
                         @alias_slots[..],
                         resolved_view,
@@ -2023,7 +2023,7 @@ machine store_dependency(
                         row.purpose,
                         alias,
                         bucket,
-                        table_len
+                        table_length
                     )
                 },
                 false -> duplicate_alias(resolved_view, @pool_view[..plan.normalized_pool_len], index, row.purpose, alias, 0u64)
@@ -2035,10 +2035,10 @@ machine store_dependency(
             PLAN_ERR_CAPACITY_EXCEEDED,
         has_dup -> PLAN_ERR_DUPLICATE_DEPENDENCY,
         _ -> {
-            match table_len > 0u64 && index < table_len - 1u64 && index < 4294967294u64 {
+            match table_length > 0u64 && index < table_length - 1u64 && index < 4294967294u64 {
                 true -> {
-                    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64, table_len);
-                    alias_slot_insert(alias_slots, index, bucket, table_len);
+                    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64, table_length);
+                    alias_slot_insert(alias_slots, index, bucket, table_length);
                 },
                 false -> {}
             };
@@ -2082,7 +2082,7 @@ machine store_dependency(
     ) -> u8
         requires start <= 0x7FFF_FFFF_FFFF_FFFFu64
         requires checked_count <= 0x7FFF_FFFF_FFFF_FFFFu64 - start
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let status: u8 = copy_services_in_place(plan, plan_buffers, pool, start, checked_count, 0);
         let outcome: u8 = match {
@@ -2131,7 +2131,7 @@ machine copy_services_in_place(
     requires start <= 0x7FFF_FFFF_FFFF_FFFFu64
     requires count <= 0x7FFF_FFFF_FFFF_FFFFu64 - start
     requires index <= count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by count - index
 {
     let outcome: u8 = match index == count {
@@ -2254,11 +2254,11 @@ machine edge_less_than(
     left: |dep_graph|::PackageDependencyEdge,
     right: |dep_graph|::PackageDependencyEdge
 ) -> bool8 {
-    let req_cmp: i8 = |dep_graph|::digest_cmp(@left.requester, @right.requester);
-    let outcome: bool8 = match req_cmp < 0i8 {
+    let requester_comparison: i8 = |dep_graph|::digest_cmp(@left.requester, @right.requester);
+    let outcome: bool8 = match requester_comparison < 0i8 {
         true -> true,
         false ->
-            match req_cmp > 0i8 {
+            match requester_comparison > 0i8 {
                 true -> false,
                 false -> |dep_graph|::span_cmp(pool, left.alias_offset, left.alias_len, right.alias_offset, right.alias_len) < 0i8
             }
@@ -2577,8 +2577,8 @@ machine run_plan_closure_with_scratch(
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
         false -> {
             sorted_packages[0u64] = plan.root_package_digest;
-            let raw_pkg_count: u64 = collect_raw_packages(resolved_view, dep_count, sorted_packages, 1u64, 0u64);
-            let pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, raw_pkg_count);
+            let raw_package_count: u64 = collect_raw_packages(resolved_view, dep_count, sorted_packages, 1u64, 0u64);
+            let pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, raw_package_count);
             let edge_count: u64 = collect_raw_edges(plan.root_package_digest, resolved_view, dep_count, sorted_edges, 0u64, 0u64);
             sort_edges_heapsort(sorted_edges, @pool_view[0u64..plan.normalized_pool_len], edge_count);
             let closure_code: u8 = |dep_graph|::validate_canonical_closure(
@@ -2755,19 +2755,19 @@ machine validate_plan_closure_dynamic(
     dep_count: u64
 ) -> u8
     requires dep_count < 0x7FFF_FFFF_FFFF_FFFFu64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let pkg_cap: u64 = dep_count + 1u64;
-    let off_cap: u64 = pkg_cap + 1u64;
+    let package_capacity: u64 = dep_count + 1u64;
+    let off_cap: u64 = package_capacity + 1u64;
     let edge_cap: u64 = match dep_count > 0u64 {
         true -> dep_count,
         false -> 1u64
     };
-    let outcome: u8 = match allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
+    let outcome: u8 = match allocate_dynamic_graph_scratch(package_capacity, edge_cap, off_cap) {
         DynamicGraphScratchOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
         DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
             mutable scratch: DynamicGraphScratch = move initial_scratch;
-            match size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
+            match size_dynamic_graph_scratch(@mutable scratch, package_capacity, edge_cap, off_cap) {
                 false -> {
                     release_dynamic_graph_scratch(move scratch);
                     PLAN_ERR_CAPACITY_EXCEEDED
@@ -2798,7 +2798,7 @@ machine validate_plan_closure(
     plan: @ValidatedBuildPlan,
     plan_buffers: @DynamicPlanBuffers
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let dep_count: u64 = plan.dependency_count;
     transition {
@@ -2827,37 +2827,38 @@ public machine plan_package_graph_slices(
     visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> GraphPlanOutcome {
-    let pkg_len: u64 = package_digests.length;
-    let edge_len: u64 = graph_edges.length;
-    let scratch_ok: bool8 = pkg_len > 0u64 && root_package_index < pkg_len && sorted_packages.length >= pkg_len && sorted_edges.length >= edge_len
-        && offsets.length > pkg_len && targets.length >= edge_len && inbound.length >= pkg_len && visited.length >= pkg_len && stack.length >= pkg_len;
+    let package_length: u64 = package_digests.length;
+    let edge_length: u64 = graph_edges.length;
+    let scratch_ok: bool8 = package_length > 0u64 && root_package_index < package_length && sorted_packages.length >= package_length && sorted_edges.length >= edge_length
+        && offsets.length > package_length && targets.length >= edge_length && inbound.length >= package_length && visited.length >= package_length
+        && stack.length >= package_length;
     let outcome: GraphPlanOutcome = match !scratch_ok {
         true ->
             GraphPlanOutcome {
                 status: PLAN_ERR_CAPACITY_EXCEEDED,
                 closure_code: |dep_graph|::CLOSURE_ERR_SCRATCH_TOO_SMALL,
-                package_count: pkg_len,
-                edge_count: edge_len
+                package_count: package_length,
+                edge_count: edge_length
             },
         false -> {
             copy_packages_loop(package_digests, sorted_packages, 0u64);
-            let sorted_pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, pkg_len);
+            let sorted_package_count: u64 = sort_dedup_digests_heapsort(sorted_packages, package_length);
             let edges_ok: bool8 = build_edges_loop(package_digests, graph_edges, sorted_edges, 0u64);
             match !edges_ok {
                 true ->
                     GraphPlanOutcome {
                         status: PLAN_ERR_CLOSURE_INVALID,
                         closure_code: |dep_graph|::CLOSURE_ERR_OPEN_EDGE,
-                        package_count: sorted_pkg_count,
+                        package_count: sorted_package_count,
                         edge_count: 0u64
                     },
                 false -> {
-                    sort_edges_heapsort(sorted_edges, alias_pool, edge_len);
+                    sort_edges_heapsort(sorted_edges, alias_pool, edge_length);
                     let closure_code: u8 = |dep_graph|::validate_canonical_closure(
                         @package_digests[root_package_index],
                         root_role,
-                        @sorted_packages[0u64..sorted_pkg_count],
-                        @sorted_edges[0u64..edge_len],
+                        @sorted_packages[0u64..sorted_package_count],
+                        @sorted_edges[0u64..edge_length],
                         alias_pool,
                         offsets,
                         targets,
@@ -2874,8 +2875,8 @@ public machine plan_package_graph_slices(
                     GraphPlanOutcome {
                         status: status,
                         closure_code: closure_code,
-                        package_count: sorted_pkg_count,
-                        edge_count: edge_len
+                        package_count: sorted_package_count,
+                        edge_count: edge_length
                     }
                 }
             }
@@ -2937,7 +2938,7 @@ machine allocate_dynamic_graph_scratch(
     edge_cap: u64,
     off_cap: u64
 ) -> DynamicGraphScratchOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicGraphScratchOutcome = match |dynamic_buffer|::allocate::<|dep_graph|::PackageKeyDigest>(pkg_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicGraphScratchOutcome::Failed,
@@ -2951,7 +2952,7 @@ machine allocate_dynamic_graph_scratch(
         edge_cap: u64,
         off_cap: u64
     ) -> DynamicGraphScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicGraphScratchOutcome = match |dynamic_buffer|::allocate::<|dep_graph|::PackageDependencyEdge>(edge_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -2970,7 +2971,7 @@ machine allocate_dynamic_graph_scratch(
         edge_cap: u64,
         off_cap: u64
     ) -> DynamicGraphScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicGraphScratchOutcome = match |dynamic_buffer|::allocate::<u64>(off_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -2990,7 +2991,7 @@ machine allocate_dynamic_graph_scratch(
         pkg_cap: u64,
         edge_cap: u64
     ) -> DynamicGraphScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicGraphScratchOutcome = match |dynamic_buffer|::allocate::<u64>(edge_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -3011,7 +3012,7 @@ machine allocate_dynamic_graph_scratch(
         tgt_buf: |dynamic_buffer|::DynamicBuffer<u64>,
         pkg_cap: u64
     ) -> DynamicGraphScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicGraphScratchOutcome = match |dynamic_buffer|::allocate::<u64>(pkg_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -3034,7 +3035,7 @@ machine allocate_dynamic_graph_scratch(
         inb_buf: |dynamic_buffer|::DynamicBuffer<u64>,
         pkg_cap: u64
     ) -> DynamicGraphScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicGraphScratchOutcome = match |dynamic_buffer|::allocate::<bool8>(pkg_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -3059,7 +3060,7 @@ machine allocate_dynamic_graph_scratch(
         vis_buf: |dynamic_buffer|::DynamicBuffer<bool8>,
         pkg_cap: u64
     ) -> DynamicGraphScratchOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: DynamicGraphScratchOutcome = match |dynamic_buffer|::allocate::<u64>(pkg_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -3090,13 +3091,13 @@ machine allocate_dynamic_graph_scratch(
 
 machine size_dynamic_graph_scratch(
     scratch: @mutable DynamicGraphScratch,
-    pkg_cap: u64,
+    package_capacity: u64,
     edge_cap: u64,
     off_cap: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match !|dynamic_buffer|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages, pkg_cap) {
+    let outcome: bool8 = match !|dynamic_buffer|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages, package_capacity) {
         true -> false,
         false -> {
             match !|dynamic_buffer|::resize_zeroed_in_place::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges, edge_cap) {
@@ -3108,12 +3109,12 @@ machine size_dynamic_graph_scratch(
                             match !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.targets, edge_cap) {
                                 true -> false,
                                 false -> {
-                                    match !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.inbound, pkg_cap) {
+                                    match !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.inbound, package_capacity) {
                                         true -> false,
                                         false -> {
-                                            match !|dynamic_buffer|::resize_zeroed_in_place::<bool8>(@mutable scratch.visited, pkg_cap) {
+                                            match !|dynamic_buffer|::resize_zeroed_in_place::<bool8>(@mutable scratch.visited, package_capacity) {
                                                 true -> false,
-                                                false -> |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.stack, pkg_cap)
+                                                false -> |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.stack, package_capacity)
                                             }
                                         }
                                     }
@@ -3196,10 +3197,10 @@ machine plan_package_graph_dynamic(
     alias_pool: @[u8]
 ) -> GraphPlanOutcome
     requires package_digests.length > 0u64 && package_digests.length < 18446744073709551615u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let pkg_cap: u64 = package_digests.length;
-    let off_cap: u64 = pkg_cap + 1u64;
+    let package_capacity: u64 = package_digests.length;
+    let off_cap: u64 = package_capacity + 1u64;
     let edge_cap: u64 = match graph_edges.length > 0u64 {
         true -> graph_edges.length,
         false -> 1u64
@@ -3210,11 +3211,11 @@ machine plan_package_graph_dynamic(
         package_count: package_digests.length,
         edge_count: graph_edges.length
     };
-    let selected_outcome: GraphPlanOutcome = match allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
+    let selected_outcome: GraphPlanOutcome = match allocate_dynamic_graph_scratch(package_capacity, edge_cap, off_cap) {
         DynamicGraphScratchOutcome::Failed -> fail_outcome,
         DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
             mutable scratch: DynamicGraphScratch = move initial_scratch;
-            match size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
+            match size_dynamic_graph_scratch(@mutable scratch, package_capacity, edge_cap, off_cap) {
                 false -> {
                     release_dynamic_graph_scratch(move scratch);
                     fail_outcome
@@ -3252,7 +3253,7 @@ public machine plan_package_graph(
     graph_edges: @[GraphEdgeInput],
     alias_pool: @[u8]
 ) -> GraphPlanOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition {
         package_digests.length == 0u64 || package_digests.length == 18446744073709551615u64 || root_package_index >= package_digests.length ->
@@ -3572,7 +3573,7 @@ public machine plan_build_manifest(
     out_plan: @mutable ValidatedBuildPlan,
     plan_buffers: @mutable DynamicPlanBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     clear_plan_outputs(out_plan);
     clear_dynamic_plan_buffers(plan_buffers);
@@ -3604,7 +3605,7 @@ public machine plan_build_manifest(
         plan_buffers: @mutable DynamicPlanBuffers
     )
         requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let stage: SelectedStage = select_stage(manifest_entries(manifest), manifest_relative_path, requested_target_name, request);
         out_plan.stage_selection = stage.stage_selection;
@@ -3650,7 +3651,7 @@ public machine plan_build_manifest(
         plan_buffers: @mutable DynamicPlanBuffers
     )
         requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let manifest_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool);
         match manifest.text_len > manifest_text.length {
@@ -3727,7 +3728,7 @@ public machine plan_build_manifest(
         out_plan: @mutable ValidatedBuildPlan,
         plan_buffers: @mutable DynamicPlanBuffers
     ) -> u8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: u8 = match manifest.has_package_root {
             false -> PLAN_OK,
@@ -3766,7 +3767,7 @@ public machine plan_build_manifest(
         plan_buffers: @mutable DynamicPlanBuffers
     )
         requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         // 4. Target profile validation & CheckedProduct target partitioning.
         let chosen_profile: u8 = out_plan.selected_target_profile;
@@ -3805,7 +3806,7 @@ public machine plan_build_manifest(
         plan_buffers: @mutable DynamicPlanBuffers
     )
         requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         // 6. Derive root identity & anonymous owner digest, normalize dependencies, and check closure.
         let base_dir: @[u8] = manifest_directory_slice(manifest_relative_path);
@@ -3820,15 +3821,15 @@ public machine plan_build_manifest(
                     false -> {
                         mutable owner_encoder: |digest_enc|::DomainDigestEncoder;
                         let entry_row: [|staged_tree|::TreeEntryRef; 1] = [|staged_tree|::TreeEntryRef { path_start: 0u64, path_len: manifest_relative_path.length, kind: |staged_tree|::ENTRY_FILE, executable: false, payload_start: 0u64, payload_len: manifest_relative_path.length }];
-                        let owner_res: |anon_owner|::OwnerDigestResult = |anon_owner|::provisional_check_owner(
+                        let owner_result: |anon_owner|::OwnerDigestResult = |anon_owner|::provisional_check_owner(
                             @mutable owner_encoder,
                             manifest_relative_path,
                             @entry_row[..]
                         );
-                        match owner_res.status != |anon_owner|::ANON_OWNER_OK {
+                        match owner_result.status != |anon_owner|::ANON_OWNER_OK {
                             true -> fail_plan(out_plan, PLAN_ERR_OWNER_DERIVATION_FAILED),
                             false -> {
-                                out_plan.root_owner_digest = owner_res.digest;
+                                out_plan.root_owner_digest = owner_result.digest;
                                 let current_measurement: |model_contracts|::EvaluationMeasurementIdentity = |model_contracts|::measurement_current();
                                 let measurement_ok: bool8 = |model_contracts|::measurement_is_supported(
                                     current_measurement,

@@ -1,6 +1,6 @@
 // Unit tests for `text_placement_validation.omg` (Psi interpreter & native).
 
-use text_placement_validation.omg as tpv;
+use text_placement_validation.omg;
 
 public trait TextPlacementValidationTests {
     machine run()
@@ -39,14 +39,14 @@ machine verify_nop_lengths_loop(
         false -> {},
         true -> {
             mutable buffer: [u8; 24];
-            let wrote: bool8 = |tpv|::write_x86_64_nop_padding(@mutable buffer[..], 0u64, length);
+            let wrote: bool8 = |text_placement_validation|::write_x86_64_nop_padding(@mutable buffer[..], 0u64, length);
             require_ok(wrote);
-            require_ok(|tpv|::matches_x86_64_nop_padding(@buffer[..length]));
+            require_ok(|text_placement_validation|::matches_x86_64_nop_padding(@buffer[..length]));
             match length > 0u64 {
                 true -> {
                     // Corrupt the last byte and confirm rejection.
                     buffer[length - 1u64] = buffer[length - 1u64] ^ 0xffu8;
-                    require_ok(!|tpv|::matches_x86_64_nop_padding(@buffer[..length]));
+                    require_ok(!|text_placement_validation|::matches_x86_64_nop_padding(@buffer[..length]));
                 },
                 false -> {}
             };
@@ -62,16 +62,31 @@ public machine test_x86_64_nop_padding_and_alignment()
     verify_nop_lengths_loop(0u64);
 
     // Alignment rounding on x86-64 (16-byte) vs AArch64 (unpadded).
-    let first_value: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 0u64);
-    let second_value: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 1u64);
-    let r16: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 16u64);
-    let r17: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_X86_64, 17u64);
-    let ra: |tpv|::PaddedCountResult = |tpv|::padded_function_byte_count(|tpv|::ARCH_AARCH64, 12u64);
-    require_ok(first_value.status == |tpv|::TPV_OK && first_value.padded_bytes == 0u64);
-    require_ok(second_value.status == |tpv|::TPV_OK && second_value.padded_bytes == 16u64);
-    require_ok(r16.status == |tpv|::TPV_OK && r16.padded_bytes == 16u64);
-    require_ok(r17.status == |tpv|::TPV_OK && r17.padded_bytes == 32u64);
-    require_ok(ra.status == |tpv|::TPV_OK && ra.padded_bytes == 12u64);
+    let first_padded_count_result: |text_placement_validation|::PaddedCountResult = |text_placement_validation|::padded_function_byte_count(
+        |text_placement_validation|::ARCH_X86_64,
+        0u64
+    );
+    let second_padded_count_result: |text_placement_validation|::PaddedCountResult = |text_placement_validation|::padded_function_byte_count(
+        |text_placement_validation|::ARCH_X86_64,
+        1u64
+    );
+    let r16: |text_placement_validation|::PaddedCountResult = |text_placement_validation|::padded_function_byte_count(
+        |text_placement_validation|::ARCH_X86_64,
+        16u64
+    );
+    let padded_count_result_17: |text_placement_validation|::PaddedCountResult = |text_placement_validation|::padded_function_byte_count(
+        |text_placement_validation|::ARCH_X86_64,
+        17u64
+    );
+    let ra: |text_placement_validation|::PaddedCountResult = |text_placement_validation|::padded_function_byte_count(
+        |text_placement_validation|::ARCH_AARCH64,
+        12u64
+    );
+    require_ok(first_padded_count_result.status == |text_placement_validation|::TPV_OK && first_padded_count_result.padded_bytes == 0u64);
+    require_ok(second_padded_count_result.status == |text_placement_validation|::TPV_OK && second_padded_count_result.padded_bytes == 16u64);
+    require_ok(r16.status == |text_placement_validation|::TPV_OK && r16.padded_bytes == 16u64);
+    require_ok(padded_count_result_17.status == |text_placement_validation|::TPV_OK && padded_count_result_17.padded_bytes == 32u64);
+    require_ok(ra.status == |text_placement_validation|::TPV_OK && ra.padded_bytes == 12u64);
 }
 
 public machine test_unchanged_bytes_and_trampoline_fast_paths()
@@ -79,46 +94,46 @@ public machine test_unchanged_bytes_and_trampoline_fast_paths()
     crashes? Trap
 {
     let source: [u8; 10] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
-    mutable cand: [u8; 10] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
-    mutable patches: [|tpv|::PatchSpan; 4];
+    mutable candidate: [u8; 10] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    mutable patches: [|text_placement_validation|::PatchSpan; 4];
 
     // Empty patches fast path: identical passes, single diff fails.
-    require_ok(|tpv|::validate_unchanged_bytes(@source[..], @cand[..], @mutable patches[..], 0u64) == |tpv|::TPV_OK);
-    cand[4u64] = 99u8;
-    require_ok(|tpv|::validate_unchanged_bytes(@source[..], @cand[..], @mutable patches[..], 0u64) == |tpv|::TPV_ERR_ARTIFACT_MISMATCH);
+    require_ok(|text_placement_validation|::validate_unchanged_bytes(@source[..], @candidate[..], @mutable patches[..], 0u64) == |text_placement_validation|::TPV_OK);
+    candidate[4u64] = 99u8;
+    require_ok(|text_placement_validation|::validate_unchanged_bytes(@source[..], @candidate[..], @mutable patches[..], 0u64) == |text_placement_validation|::TPV_ERR_ARTIFACT_MISMATCH);
 
     // Unsorted patches covering both modified spans get sorted and accepted.
-    cand[1u64] = 88u8;
-    patches[0u64] = |tpv|::PatchSpan { start: 4u64, end: 5u64 };
-    patches[1u64] = |tpv|::PatchSpan { start: 1u64, end: 2u64 };
-    require_ok(!|tpv|::patches_is_sorted(@patches[..], 2u64));
-    require_ok(|tpv|::validate_unchanged_bytes(@source[..], @cand[..], @mutable patches[..], 2u64) == |tpv|::TPV_OK);
-    require_ok(|tpv|::patches_is_sorted(@patches[..], 2u64));
+    candidate[1u64] = 88u8;
+    patches[0u64] = |text_placement_validation|::PatchSpan { start: 4u64, end: 5u64 };
+    patches[1u64] = |text_placement_validation|::PatchSpan { start: 1u64, end: 2u64 };
+    require_ok(!|text_placement_validation|::patches_is_sorted(@patches[..], 2u64));
+    require_ok(|text_placement_validation|::validate_unchanged_bytes(@source[..], @candidate[..], @mutable patches[..], 2u64) == |text_placement_validation|::TPV_OK);
+    require_ok(|text_placement_validation|::patches_is_sorted(@patches[..], 2u64));
 
     // Overlapping patches are rejected.
-    patches[0u64] = |tpv|::PatchSpan { start: 1u64, end: 5u64 };
-    patches[1u64] = |tpv|::PatchSpan { start: 4u64, end: 6u64 };
-    require_ok(|tpv|::validate_unchanged_bytes(@source[..], @cand[..], @mutable patches[..], 2u64) == |tpv|::TPV_ERR_ARTIFACT_MISMATCH);
+    patches[0u64] = |text_placement_validation|::PatchSpan { start: 1u64, end: 5u64 };
+    patches[1u64] = |text_placement_validation|::PatchSpan { start: 4u64, end: 6u64 };
+    require_ok(|text_placement_validation|::validate_unchanged_bytes(@source[..], @candidate[..], @mutable patches[..], 2u64) == |text_placement_validation|::TPV_ERR_ARTIFACT_MISMATCH);
 
     // Empty trampoline fast path, multi-hop chain, and cycle handling.
-    let no_tramps: [|tpv|::TrampolineEdge; 0] = [];
-    require_ok(|tpv|::resolve_internal_call_target(@no_tramps[..], 42u32) == 42u32);
-    let tramps: [|tpv|::TrampolineEdge; 3] = [
-        |tpv|::TrampolineEdge { from_machine: 1u32, to_machine: 2u32 },
-        |tpv|::TrampolineEdge { from_machine: 2u32, to_machine: 3u32 },
-        |tpv|::TrampolineEdge { from_machine: 10u32, to_machine: 10u32 }
+    let no_tramps: [|text_placement_validation|::TrampolineEdge; 0] = [];
+    require_ok(|text_placement_validation|::resolve_internal_call_target(@no_tramps[..], 42u32) == 42u32);
+    let tramps: [|text_placement_validation|::TrampolineEdge; 3] = [
+        |text_placement_validation|::TrampolineEdge { from_machine: 1u32, to_machine: 2u32 },
+        |text_placement_validation|::TrampolineEdge { from_machine: 2u32, to_machine: 3u32 },
+        |text_placement_validation|::TrampolineEdge { from_machine: 10u32, to_machine: 10u32 }
     ];
-    require_ok(|tpv|::resolve_internal_call_target(@tramps[..], 1u32) == 3u32);
-    require_ok(|tpv|::resolve_internal_call_target(@tramps[..], 10u32) == 10u32);
-    require_ok(|tpv|::resolve_internal_call_target(@tramps[..], 7u32) == 7u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target(@tramps[..], 1u32) == 3u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target(@tramps[..], 10u32) == 10u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target(@tramps[..], 7u32) == 7u32);
 
     // Rho-shaped cycle (1 -> 2 -> 3 -> 2) must return start (1) unchanged.
-    let rho: [|tpv|::TrampolineEdge; 3] = [
-        |tpv|::TrampolineEdge { from_machine: 1u32, to_machine: 2u32 },
-        |tpv|::TrampolineEdge { from_machine: 2u32, to_machine: 3u32 },
-        |tpv|::TrampolineEdge { from_machine: 3u32, to_machine: 2u32 }
+    let rho: [|text_placement_validation|::TrampolineEdge; 3] = [
+        |text_placement_validation|::TrampolineEdge { from_machine: 1u32, to_machine: 2u32 },
+        |text_placement_validation|::TrampolineEdge { from_machine: 2u32, to_machine: 3u32 },
+        |text_placement_validation|::TrampolineEdge { from_machine: 3u32, to_machine: 2u32 }
     ];
-    require_ok(|tpv|::resolve_internal_call_target(@rho[..], 1u32) == 1u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target(@rho[..], 1u32) == 1u32);
 }
 
 public machine test_trampoline_soa_sorted_and_unsorted_resolution()
@@ -127,26 +142,26 @@ public machine test_trampoline_soa_sorted_and_unsorted_resolution()
 {
     let empty_from: [u32; 0] = [];
     let empty_to: [u32; 0] = [];
-    require_ok(|tpv|::trampoline_sources_sorted(@empty_from[..]));
-    require_ok(|tpv|::resolve_internal_call_target_soa(@empty_from[..], @empty_to[..], 42u32, true) == 42u32);
+    require_ok(|text_placement_validation|::trampoline_sources_sorted(@empty_from[..]));
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@empty_from[..], @empty_to[..], 42u32, true) == 42u32);
 
     // Sorted SoA columns: 10 -> 20 -> 30 -> 99, 50 -> 50 (self-loop), 60 -> 70 -> 60 (cycle).
     let sorted_from: [u32; 6] = [10u32, 20u32, 30u32, 50u32, 60u32, 70u32];
     let sorted_to: [u32; 6] = [20u32, 30u32, 99u32, 50u32, 70u32, 60u32];
-    require_ok(|tpv|::trampoline_sources_sorted(@sorted_from[..]));
-    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 10u32, true) == 99u32);
-    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 20u32, true) == 99u32);
-    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 50u32, true) == 50u32);
-    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 60u32, true) == 60u32);
-    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 42u32, true) == 42u32);
+    require_ok(|text_placement_validation|::trampoline_sources_sorted(@sorted_from[..]));
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 10u32, true) == 99u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 20u32, true) == 99u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 50u32, true) == 50u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 60u32, true) == 60u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 42u32, true) == 42u32);
 
     // Unsorted SoA columns with rho-shaped cycle (1 -> 2 -> 3 -> 2) and linear chain (40 -> 20 -> 5).
     let unsorted_from: [u32; 5] = [40u32, 2u32, 20u32, 3u32, 1u32];
     let unsorted_to: [u32; 5] = [20u32, 3u32, 5u32, 2u32, 2u32];
-    require_ok(!|tpv|::trampoline_sources_sorted(@unsorted_from[..]));
-    require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 40u32, false) == 5u32);
-    require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 1u32, false) == 1u32);
-    require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 99u32, false) == 99u32);
+    require_ok(!|text_placement_validation|::trampoline_sources_sorted(@unsorted_from[..]));
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 40u32, false) == 5u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 1u32, false) == 1u32);
+    require_ok(|text_placement_validation|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 99u32, false) == 99u32);
 }
 
 public machine test_adjacent_aarch64_tail_fallthrough_elision_and_admission()
@@ -154,15 +169,15 @@ public machine test_adjacent_aarch64_tail_fallthrough_elision_and_admission()
     crashes? Trap
 {
     // 1. Program-level gating (`allows_adjacent_tails`).
-    require_ok(|tpv|::allows_adjacent_tail_elision(true, true, false, false));
-    require_ok(!|tpv|::allows_adjacent_tail_elision(false, true, false, false));
-    require_ok(!|tpv|::allows_adjacent_tail_elision(true, false, false, false));
-    require_ok(|tpv|::allows_adjacent_tail_elision(true, true, true, false));
-    require_ok(!|tpv|::allows_adjacent_tail_elision(true, true, false, true));
+    require_ok(|text_placement_validation|::allows_adjacent_tail_elision(true, true, false, false));
+    require_ok(!|text_placement_validation|::allows_adjacent_tail_elision(false, true, false, false));
+    require_ok(!|text_placement_validation|::allows_adjacent_tail_elision(true, false, false, false));
+    require_ok(|text_placement_validation|::allows_adjacent_tail_elision(true, true, true, false));
+    require_ok(!|text_placement_validation|::allows_adjacent_tail_elision(true, true, false, true));
 
     // 2. Happy path: 12-byte fragment (block offset 4, len 8, tail B #0 at offset 8 -> shrinks to 4/8).
-    let base_cand: |tpv|::AdjacentTailCandidate = |tpv|::AdjacentTailCandidate {
-        arch: |tpv|::ARCH_AARCH64,
+    let base_candidate: |text_placement_validation|::AdjacentTailCandidate = |text_placement_validation|::AdjacentTailCandidate {
+        arch: |text_placement_validation|::ARCH_AARCH64,
         caller_machine: 10u32,
         callee_machine: 11u32,
         has_next_machine: true,
@@ -172,7 +187,7 @@ public machine test_adjacent_aarch64_tail_fallthrough_elision_and_admission()
         has_branch: false,
         has_foreign_fixup: false,
         has_image_address_fixup: false,
-        tail_word_le: |tpv|::AARCH64_B_ZERO_WORD,
+        tail_word_le: |text_placement_validation|::AARCH64_B_ZERO_WORD,
         tail_offset: 8u64,
         block_offset: 4u64,
         block_byte_count: 8u64,
@@ -188,37 +203,37 @@ public machine test_adjacent_aarch64_tail_fallthrough_elision_and_admission()
         fixup_reference_offset: 8u64,
         fixup_addend: 0i64
     };
-    let ok_res: |tpv|::AdjacentTailElisionResult = |tpv|::evaluate_adjacent_tail_elision(base_cand);
-    require_ok(ok_res.elided && ok_res.new_patch_byte_width == 0u64 && ok_res.new_block_byte_count == 4u64 && ok_res.new_fragment_byte_count == 8u64);
+    let success_result: |text_placement_validation|::AdjacentTailElisionResult = |text_placement_validation|::evaluate_adjacent_tail_elision(base_candidate);
+    require_ok(success_result.elided && success_result.new_patch_byte_width == 0u64 && success_result.new_block_byte_count == 4u64 && success_result.new_fragment_byte_count == 8u64);
 
     // 3. Negative twins: wrong arch, self-recursion, non-adjacent next machine, empty prefix, nonzero addend, wrong word.
-    mutable bad_arch: |tpv|::AdjacentTailCandidate = base_cand;
-    bad_arch.arch = |tpv|::ARCH_X86_64;
-    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_arch).elided);
+    mutable bad_arch: |text_placement_validation|::AdjacentTailCandidate = base_candidate;
+    bad_arch.arch = |text_placement_validation|::ARCH_X86_64;
+    require_ok(!|text_placement_validation|::evaluate_adjacent_tail_elision(bad_arch).elided);
 
-    mutable bad_self: |tpv|::AdjacentTailCandidate = base_cand;
+    mutable bad_self: |text_placement_validation|::AdjacentTailCandidate = base_candidate;
     bad_self.caller_machine = 11u32;
-    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_self).elided);
+    require_ok(!|text_placement_validation|::evaluate_adjacent_tail_elision(bad_self).elided);
 
-    mutable bad_next: |tpv|::AdjacentTailCandidate = base_cand;
+    mutable bad_next: |text_placement_validation|::AdjacentTailCandidate = base_candidate;
     bad_next.next_machine = 12u32;
-    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_next).elided);
+    require_ok(!|text_placement_validation|::evaluate_adjacent_tail_elision(bad_next).elided);
 
-    mutable bad_prefix: |tpv|::AdjacentTailCandidate = base_cand;
+    mutable bad_prefix: |text_placement_validation|::AdjacentTailCandidate = base_candidate;
     bad_prefix.has_non_empty_prefix = false;
-    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_prefix).elided);
+    require_ok(!|text_placement_validation|::evaluate_adjacent_tail_elision(bad_prefix).elided);
 
-    mutable bad_addend: |tpv|::AdjacentTailCandidate = base_cand;
+    mutable bad_addend: |text_placement_validation|::AdjacentTailCandidate = base_candidate;
     bad_addend.fixup_addend = 4i64;
-    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_addend).elided);
+    require_ok(!|text_placement_validation|::evaluate_adjacent_tail_elision(bad_addend).elided);
 
-    mutable bad_word: |tpv|::AdjacentTailCandidate = base_cand;
+    mutable bad_word: |text_placement_validation|::AdjacentTailCandidate = base_candidate;
     bad_word.tail_word_le = 0x1400_0001u32;
-    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_word).elided);
+    require_ok(!|text_placement_validation|::evaluate_adjacent_tail_elision(bad_word).elided);
 
     // 4. Placement & validation zero-width tail fixup admission.
-    require_ok(|tpv|::admit_zero_width_internal_tail_fixup(true, 11u32, true, 11u32));
-    require_ok(!|tpv|::admit_zero_width_internal_tail_fixup(false, 11u32, true, 11u32));
-    require_ok(!|tpv|::admit_zero_width_internal_tail_fixup(true, 11u32, true, 12u32));
-    require_ok(!|tpv|::admit_zero_width_internal_tail_fixup(true, 11u32, false, 11u32));
+    require_ok(|text_placement_validation|::admit_zero_width_internal_tail_fixup(true, 11u32, true, 11u32));
+    require_ok(!|text_placement_validation|::admit_zero_width_internal_tail_fixup(false, 11u32, true, 11u32));
+    require_ok(!|text_placement_validation|::admit_zero_width_internal_tail_fixup(true, 11u32, true, 12u32));
+    require_ok(!|text_placement_validation|::admit_zero_width_internal_tail_fixup(true, 11u32, false, 11u32));
 }

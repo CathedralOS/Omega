@@ -1874,7 +1874,7 @@ fn solved_initialization_reuses_nested_joins_and_rejects_uninitialized_and_mutat
 
     // Negative twin 2: a mutable parameter whose field is overwritten must NOT
     // take the unwritten-parameter shortcut and assume its entry value survived.
-    let mutated_param = r#"
+    let mutated_parameter = r#"
         data Counter [copy] {
             value: u64;
         }
@@ -1890,7 +1890,7 @@ fn solved_initialization_reuses_nested_joins_and_rejects_uninitialized_and_mutat
             require_ten(c.value)
         }
     "#;
-    let mutated_verdict = crate::judge(Ok(storage_fixture(mutated_param))).unwrap();
+    let mutated_verdict = crate::judge(Ok(storage_fixture(mutated_parameter))).unwrap();
     assert!(
         matches!(
             mutated_verdict,

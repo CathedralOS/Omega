@@ -21,19 +21,19 @@ use terminal_psi::{StructuralFieldDeclaration, StructuralPathSegment, Structural
 pub(crate) fn restore_structure(
     execution: &TerminalExecution<'_>,
     target: Option<&terminal_psi::TargetLayoutInput>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     image: &[u8],
     home: StructuralRuntimePlace,
 ) -> Result<ConstructorStorage, TerminalInterpretError> {
     let mut storage = ConstructorStorage::new(execution.account.as_ref());
-    restore_structure_into(execution, target, ty, image, home, &mut storage)?;
+    restore_structure_into(execution, target, type_id, image, home, &mut storage)?;
     Ok(storage)
 }
 
 pub(crate) fn restore_structure_into(
     execution: &TerminalExecution<'_>,
     target: Option<&terminal_psi::TargetLayoutInput>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     image: &[u8],
     home: StructuralRuntimePlace,
     storage: &mut ConstructorStorage,
@@ -44,7 +44,7 @@ pub(crate) fn restore_structure_into(
     };
     DecodePlans::default().decode(
         geometry,
-        ty,
+        type_id,
         image,
         home,
         Some(storage),
@@ -71,7 +71,7 @@ impl DecodePlans {
     pub(in crate::memory::providers) fn decode(
         &mut self,
         geometry: ImageGeometry<'_, '_>,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         image: &[u8],
         home: StructuralRuntimePlace,
         storage: Option<&mut ConstructorStorage>,
@@ -86,7 +86,7 @@ impl DecodePlans {
             geometry,
             byte_order,
         }
-        .structure(ty, image)
+        .structure(type_id, image)
     }
 }
 

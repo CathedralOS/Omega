@@ -91,26 +91,26 @@ machine contains_u64_slice(
 }
 
 machine plan_transferred_slice_loop(
-    args: @[CallArgBinding],
-    arg_index: u64,
-    arg_count: u64,
-    out_retired_places: @mutable [u64],
+    arguments: @[CallArgBinding],
+    argument_index: u64,
+    argument_count: u64,
+    output_retired_places: @mutable [u64],
     retired_count: u64,
     needs_clone: bool8
 ) -> TransferPlanSliceOutcome
-    requires arg_count <= args.length
-    requires arg_index <= arg_count
-    requires retired_count <= out_retired_places.length
-    terminates by arg_count - arg_index
+    requires argument_count <= arguments.length
+    requires argument_index <= argument_count
+    requires retired_count <= output_retired_places.length
+    terminates by argument_count - argument_index
 {
-    let outcome: TransferPlanSliceOutcome = match (arg_index >= arg_count) {
+    let outcome: TransferPlanSliceOutcome = match (argument_index >= argument_count) {
         true -> TransferPlanSliceOutcome {
                 status: FRAME_OK,
                 retired_count: retired_count,
                 needs_frontier_clone: needs_clone
             },
         false -> {
-            let binding: CallArgBinding = args[arg_index];
+            let binding: CallArgBinding = arguments[argument_index];
             match (binding.arg_access > ACCESS_MUTABLE || binding.param_multiplicity > MULT_LINEAR) {
                 true -> TransferPlanSliceOutcome {
                         status: FRAME_INVALID_INPUT,
@@ -121,7 +121,7 @@ machine plan_transferred_slice_loop(
                     let next_clone: bool8 = needs_clone || (binding.param_multiplicity == MULT_AFFINE && binding.arg_access == ACCESS_OWNED);
                     let transfers_whole: bool8 = binding.arg_access == ACCESS_OWNED && binding.param_multiplicity != MULT_UNRESTRICTED && binding.path_empty;
                     match (!transfers_whole) {
-                        true -> plan_transferred_slice_loop(args, arg_index + 1u64, arg_count, out_retired_places, retired_count, next_clone),
+                        true -> plan_transferred_slice_loop(arguments, argument_index + 1u64, argument_count, output_retired_places, retired_count, next_clone),
                         false -> {
                             match (!binding.source_live) {
                                 true ->
@@ -131,10 +131,18 @@ machine plan_transferred_slice_loop(
                                         needs_frontier_clone: next_clone
                                     },
                                 false -> {
-                                    match (contains_u64_slice(@out_retired_places[..], 0u64, retired_count, binding.source_place)) {
-                                        true -> plan_transferred_slice_loop(args, arg_index + 1u64, arg_count, out_retired_places, retired_count, next_clone),
+                                    match (contains_u64_slice(@output_retired_places[..], 0u64, retired_count, binding.source_place)) {
+                                        true ->
+                                            plan_transferred_slice_loop(
+                                                arguments,
+                                                argument_index + 1u64,
+                                                argument_count,
+                                                output_retired_places,
+                                                retired_count,
+                                                next_clone
+                                            ),
                                         false -> {
-                                            match (retired_count >= out_retired_places.length) {
+                                            match (retired_count >= output_retired_places.length) {
                                                 true ->
                                                     TransferPlanSliceOutcome {
                                                         status: FRAME_INVALID_INPUT,
@@ -142,12 +150,12 @@ machine plan_transferred_slice_loop(
                                                         needs_frontier_clone: next_clone
                                                     },
                                                 false -> {
-                                                    out_retired_places[retired_count] = binding.source_place;
+                                                    output_retired_places[retired_count] = binding.source_place;
                                                     plan_transferred_slice_loop(
-                                                        args,
-                                                        arg_index + 1u64,
-                                                        arg_count,
-                                                        out_retired_places,
+                                                        arguments,
+                                                        argument_index + 1u64,
+                                                        argument_count,
+                                                        output_retired_places,
                                                         retired_count + 1u64,
                                                         next_clone
                                                     )
@@ -167,23 +175,23 @@ machine plan_transferred_slice_loop(
 }
 
 machine transferred_place_seen_before(
-    args: @[CallArgBinding],
+    arguments: @[CallArgBinding],
     scan_index: u64,
     limit: u64,
     target_place: u64
 ) -> bool8
-    requires limit <= args.length
+    requires limit <= arguments.length
     requires scan_index <= limit
     terminates by limit - scan_index
 {
     let outcome: bool8 = match (scan_index >= limit) {
         true -> false,
         false -> {
-            let prior: CallArgBinding = args[scan_index];
+            let prior: CallArgBinding = arguments[scan_index];
             let prior_transfers: bool8 = prior.arg_access == ACCESS_OWNED && prior.param_multiplicity != MULT_UNRESTRICTED && prior.path_empty;
             match (prior_transfers && prior.source_place == target_place) {
                 true -> true,
-                false -> transferred_place_seen_before(args, scan_index + 1u64, limit, target_place)
+                false -> transferred_place_seen_before(arguments, scan_index + 1u64, limit, target_place)
             }
         }
     };
@@ -191,38 +199,45 @@ machine transferred_place_seen_before(
 }
 
 machine preflight_transferred_slice_loop(
-    args: @[CallArgBinding],
-    arg_index: u64,
-    arg_count: u64,
+    arguments: @[CallArgBinding],
+    argument_index: u64,
+    argument_count: u64,
     retired_capacity: u64,
     retired_count: u64
 ) -> u64
-    requires arg_count <= args.length
-    requires arg_index <= arg_count
+    requires argument_count <= arguments.length
+    requires argument_index <= argument_count
     requires retired_count <= retired_capacity
-    terminates by arg_count - arg_index
+    terminates by argument_count - argument_index
 {
-    let outcome: u64 = match (arg_index >= arg_count) {
+    let outcome: u64 = match (argument_index >= argument_count) {
         true -> FRAME_OK,
         false -> {
-            let binding: CallArgBinding = args[arg_index];
+            let binding: CallArgBinding = arguments[argument_index];
             match (binding.arg_access > ACCESS_MUTABLE || binding.param_multiplicity > MULT_LINEAR) {
                 true -> FRAME_INVALID_INPUT,
                 false -> {
                     let transfers_whole: bool8 = binding.arg_access == ACCESS_OWNED && binding.param_multiplicity != MULT_UNRESTRICTED && binding.path_empty;
                     match (!transfers_whole) {
-                        true -> preflight_transferred_slice_loop(args, arg_index + 1u64, arg_count, retired_capacity, retired_count),
+                        true -> preflight_transferred_slice_loop(arguments, argument_index + 1u64, argument_count, retired_capacity, retired_count),
                         false -> {
                             match (!binding.source_live) {
                                 true -> FRAME_MISSING_SOURCE,
                                 false -> {
-                                    match (transferred_place_seen_before(args, 0u64, arg_index, binding.source_place)) {
-                                        true -> preflight_transferred_slice_loop(args, arg_index + 1u64, arg_count, retired_capacity, retired_count),
+                                    match (transferred_place_seen_before(arguments, 0u64, argument_index, binding.source_place)) {
+                                        true ->
+                                            preflight_transferred_slice_loop(arguments, argument_index + 1u64, argument_count, retired_capacity, retired_count),
                                         false -> {
                                             match (retired_count >= retired_capacity) {
                                                 true -> FRAME_INVALID_INPUT,
                                                 false ->
-                                                    preflight_transferred_slice_loop(args, arg_index + 1u64, arg_count, retired_capacity, retired_count + 1u64)
+                                                    preflight_transferred_slice_loop(
+                                                        arguments,
+                                                        argument_index + 1u64,
+                                                        argument_count,
+                                                        retired_capacity,
+                                                        retired_count + 1u64
+                                                    )
                                             }
                                         }
                                     }

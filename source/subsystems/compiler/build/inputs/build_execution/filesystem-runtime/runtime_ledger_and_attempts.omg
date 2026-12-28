@@ -2,7 +2,7 @@
 // `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/runtime/runtime.rs`
 // (and its canonical relative-name checks from `filesystem/grants.rs` and `source-acquisition/selection.rs`).
 
-use obligations_and_custody.omg as obl;
+use obligations_and_custody.omg;
 
 public const FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT: u64 = 16777216u64;
 
@@ -73,7 +73,7 @@ public data RuntimeLedgerState [copy] {
 public data OperationAttemptRow [copy] {
     result_scalar: i64;
     result_handle: u64;
-    authorized_name: |obl|::TextSpan;
+    authorized_name: |obligations_and_custody|::TextSpan;
     handle_input: u64;
     handle_output: u64;
     reserved_rows: u64;
@@ -104,14 +104,14 @@ public data BeginRuntimeOutcome [copy] {
 }
 
 public data SuccessorDirOutcome [copy] {
-    relative: |obl|::TextSpan;
+    relative: |obligations_and_custody|::TextSpan;
     captured_snapshot_id: u64;
     status: u8;
     has_captured: bool8;
 }
 
 public data RuntimeDirOutcome [copy] {
-    relative: |obl|::TextSpan;
+    relative: |obligations_and_custody|::TextSpan;
     captured_snapshot_id: u64;
     status: u8;
     kind: u8;
@@ -182,11 +182,11 @@ machine select_u8(
 }
 
 machine checked_add_if_ok(
-    prev: CheckedU64,
+    previous: CheckedU64,
     right: u64
 ) -> CheckedU64 {
-    transition prev.ok {
-        true -> checked_add_u64(prev.value, right),
+    transition previous.ok {
+        true -> checked_add_u64(previous.value, right),
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
@@ -244,10 +244,10 @@ machine checked_add_u64(
 public machine grant_root(
     root_id: u64
 ) -> GrantRootOutcome {
-    let outcome: GrantRootOutcome = match root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY {
+    let outcome: GrantRootOutcome = match root_id == |obligations_and_custody|::BUILD_SOURCE_ROOT_IDENTITY {
         true -> GrantRootOutcome { status: LEDGER_OK, meaning: BUILD_FS_ROOT_SOURCE },
         false -> {
-            match root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
+            match root_id == |obligations_and_custody|::BUILD_OUTPUT_ROOT_IDENTITY {
                 true -> GrantRootOutcome { status: LEDGER_OK, meaning: BUILD_FS_ROOT_OUTPUT },
                 false -> GrantRootOutcome { status: LEDGER_ERR_UNKNOWN_ROOT, meaning: 0u8 }
             }
@@ -297,7 +297,7 @@ machine is_utf8_cont(
 
 public machine is_valid_utf8_span(
     pool: @[u8],
-    span: |obl|::TextSpan
+    span: |obligations_and_custody|::TextSpan
 ) -> bool8 {
     transition span.offset <= pool.length && span.len <= pool.length - span.offset {
         false -> false,
@@ -317,36 +317,36 @@ machine scan_utf8(
     let outcome: bool8 = match position == end {
         true -> true,
         false -> {
-            let b0: u8 = pool[position];
-            let second_param: u64 = position + 1u64;
-            match b0 < 128u8 {
-                true -> scan_utf8(pool, second_param, end),
+            let pool_byte_0: u8 = pool[position];
+            let second_parameter: u64 = position + 1u64;
+            match pool_byte_0 < 128u8 {
+                true -> scan_utf8(pool, second_parameter, end),
                 false -> {
-                    match b0 >= 194u8 && b0 <= 223u8 {
+                    match pool_byte_0 >= 194u8 && pool_byte_0 <= 223u8 {
                         true -> {
-                            match second_param < end {
+                            match second_parameter < end {
                                 false -> false,
                                 true -> {
-                                    match is_utf8_cont(pool[second_param]) {
+                                    match is_utf8_cont(pool[second_parameter]) {
                                         false -> false,
-                                        true -> scan_utf8(pool, second_param + 1u64, end)
+                                        true -> scan_utf8(pool, second_parameter + 1u64, end)
                                     }
                                 }
                             }
                         },
                         false -> {
-                            match b0 >= 224u8 && b0 <= 239u8 {
+                            match pool_byte_0 >= 224u8 && pool_byte_0 <= 239u8 {
                                 true -> {
-                                    match second_param < end {
+                                    match second_parameter < end {
                                         false -> false,
                                         true -> {
-                                            let p2: u64 = second_param + 1u64;
+                                            let p2: u64 = second_parameter + 1u64;
                                             match p2 < end {
                                                 false -> false,
                                                 true -> {
-                                                    let b1: u8 = pool[second_param];
+                                                    let b1: u8 = pool[second_parameter];
                                                     let b2: u8 = pool[p2];
-                                                    let valid_b1: bool8 = utf8_valid_b1_3(b0, b1);
+                                                    let valid_b1: bool8 = utf8_valid_b1_3(pool_byte_0, b1);
                                                     match valid_b1 && is_utf8_cont(b2) {
                                                         false -> false,
                                                         true -> scan_utf8(pool, p2 + 1u64, end)
@@ -357,12 +357,12 @@ machine scan_utf8(
                                     }
                                 },
                                 false -> {
-                                    match b0 >= 240u8 && b0 <= 244u8 {
+                                    match pool_byte_0 >= 240u8 && pool_byte_0 <= 244u8 {
                                         true -> {
-                                            match second_param < end {
+                                            match second_parameter < end {
                                                 false -> false,
                                                 true -> {
-                                                    let p2: u64 = second_param + 1u64;
+                                                    let p2: u64 = second_parameter + 1u64;
                                                     match p2 < end {
                                                         false -> false,
                                                         true -> {
@@ -370,11 +370,11 @@ machine scan_utf8(
                                                             match p3 < end {
                                                                 false -> false,
                                                                 true -> {
-                                                                    let b1: u8 = pool[second_param];
+                                                                    let b1: u8 = pool[second_parameter];
                                                                     let b2: u8 = pool[p2];
-                                                                    let b3: u8 = pool[p3];
-                                                                    let valid_b1: bool8 = utf8_valid_b1_4(b0, b1);
-                                                                    match valid_b1 && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                                    let pool_byte_3: u8 = pool[p3];
+                                                                    let valid_b1: bool8 = utf8_valid_b1_4(pool_byte_0, b1);
+                                                                    match valid_b1 && is_utf8_cont(b2) && is_utf8_cont(pool_byte_3) {
                                                                         false -> false,
                                                                         true -> scan_utf8(pool, p3 + 1u64, end)
                                                                     }
@@ -410,16 +410,16 @@ machine segment_is_invalid(
     let outcome: bool8 = match seg_start == seg_end {
         true -> true,
         false -> {
-            let second_param: u64 = seg_start + 1u64;
-            match second_param == seg_end {
+            let second_parameter: u64 = seg_start + 1u64;
+            match second_parameter == seg_end {
                 true -> {
                     pool[seg_start] == 46u8
                 },
                 false -> {
-                    let b0: u8 = pool[seg_start];
-                    let b1: u8 = pool[second_param];
-                    let is_dotdot: bool8 = (second_param + 1u64 == seg_end) && b0 == 46u8 && b1 == 46u8;
-                    let is_drive: bool8 = reject_drive_prefix && is_ascii_alpha(b0) && b1 == 58u8;
+                    let pool_byte_0: u8 = pool[seg_start];
+                    let pool_byte_1: u8 = pool[second_parameter];
+                    let is_dotdot: bool8 = (second_parameter + 1u64 == seg_end) && pool_byte_0 == 46u8 && pool_byte_1 == 46u8;
+                    let is_drive: bool8 = reject_drive_prefix && is_ascii_alpha(pool_byte_0) && pool_byte_1 == 58u8;
                     is_dotdot || is_drive
                 }
             }
@@ -474,8 +474,8 @@ machine check_fs_root_relative_nonempty(
     requires end <= pool.length
 {
     let first: u8 = pool[start];
-    let second_param: u64 = start + 1u64;
-    let has_colon_second: bool8 = second_param < end && pool[second_param] == 58u8;
+    let second_parameter: u64 = start + 1u64;
+    let has_colon_second: bool8 = second_parameter < end && pool[second_parameter] == 58u8;
     let outcome: bool8 = match first == 47u8 || has_colon_second {
         true -> false,
         false -> {
@@ -510,7 +510,7 @@ machine check_snapshot_relative_nonempty(
 
 public machine filesystem_root_relative_is_canonical(
     pool: @[u8],
-    span: |obl|::TextSpan,
+    span: |obligations_and_custody|::TextSpan,
     allow_empty: bool8
 ) -> bool8 {
     let outcome: bool8 = match span.offset > pool.length || span.len > pool.length - span.offset {
@@ -532,7 +532,7 @@ public machine filesystem_root_relative_is_canonical(
 
 public machine source_snapshot_relative_is_canonical(
     pool: @[u8],
-    span: |obl|::TextSpan,
+    span: |obligations_and_custody|::TextSpan,
     allow_root: bool8
 ) -> bool8 {
     let outcome: bool8 = match span.offset > pool.length || span.len > pool.length - span.offset {
@@ -556,7 +556,7 @@ machine require_snapshot_status(
     scope: RuntimeScopeConfig,
     root_id: u64
 ) -> u8 {
-    let outcome: u8 = match root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY {
+    let outcome: u8 = match root_id == |obligations_and_custody|::BUILD_SOURCE_ROOT_IDENTITY {
         true -> {
             match scope.has_captured_source {
                 true -> LEDGER_OK,
@@ -572,9 +572,10 @@ public machine resolve_relative(
     scope: RuntimeScopeConfig,
     root_id: u64,
     pool: @[u8],
-    relative: |obl|::TextSpan
+    relative: |obligations_and_custody|::TextSpan
 ) -> u8 {
-    let host_backed: bool8 = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && scope.has_live_source);
+    let host_backed: bool8 = root_id == |obligations_and_custody|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obligations_and_custody|::BUILD_SOURCE_ROOT_IDENTITY
+        && scope.has_live_source);
     let outcome: u8 = match host_backed {
         true -> {
             match filesystem_root_relative_is_canonical(pool, relative, false) {
@@ -602,7 +603,7 @@ public machine resolve_view(
     scope: RuntimeScopeConfig,
     root_id: u64,
     pool: @[u8],
-    relative: |obl|::TextSpan
+    relative: |obligations_and_custody|::TextSpan
 ) -> u8 {
     let outcome: u8 = match relative.len > 0u64 {
         true -> resolve_relative(scope, root_id, pool, relative),
@@ -610,7 +611,7 @@ public machine resolve_view(
             match relative.offset > pool.length {
                 true -> LEDGER_ERR_NON_CANONICAL_RELATIVE,
                 false -> {
-                    match root_id != |obl|::BUILD_OUTPUT_ROOT_IDENTITY && root_id != |obl|::BUILD_SOURCE_ROOT_IDENTITY {
+                    match root_id != |obligations_and_custody|::BUILD_OUTPUT_ROOT_IDENTITY && root_id != |obligations_and_custody|::BUILD_SOURCE_ROOT_IDENTITY {
                         true -> require_snapshot_status(scope, root_id),
                         false -> LEDGER_OK
                     }
@@ -625,7 +626,7 @@ public machine successor_directory(
     scope: RuntimeScopeConfig,
     root_id: u64,
     pool: @[u8],
-    relative: |obl|::TextSpan
+    relative: |obligations_and_custody|::TextSpan
 ) -> SuccessorDirOutcome {
     let view_status: u8 = resolve_view(scope, root_id, pool, relative);
     let outcome: SuccessorDirOutcome = match view_status != LEDGER_OK {
@@ -636,7 +637,7 @@ public machine successor_directory(
                 captured_snapshot_id: 0u64
             },
         false -> {
-            match root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
+            match root_id == |obligations_and_custody|::BUILD_OUTPUT_ROOT_IDENTITY {
                 true -> SuccessorDirOutcome {
                         status: LEDGER_OK,
                         relative: relative,
@@ -671,7 +672,7 @@ public machine runtime_directory(
     scope: RuntimeScopeConfig,
     root_id: u64,
     pool: @[u8],
-    relative: |obl|::TextSpan,
+    relative: |obligations_and_custody|::TextSpan,
     access: u8
 ) -> RuntimeDirOutcome {
     let outcome: RuntimeDirOutcome = match access != DIR_ACCESS_READ_ONLY && access != DIR_ACCESS_READ_WRITE {
@@ -695,7 +696,7 @@ public machine runtime_directory(
                         captured_snapshot_id: 0u64
                     },
                 false -> {
-                    match root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
+                    match root_id == |obligations_and_custody|::BUILD_OUTPUT_ROOT_IDENTITY {
                         true ->
                             RuntimeDirOutcome {
                                 status: LEDGER_OK,
@@ -799,18 +800,27 @@ machine accumulate_forward_descendants(
             }
         },
         false -> {
-            let second_value: CheckedU64 = checked_add_u64(rows, 1u64);
-            let b1: CheckedU64 = checked_add_u64(bytes, row_size);
-            let b2: CheckedU64 = checked_add_if_ok(b1, 1u64);
-            let b3: CheckedU64 = checked_add_if_ok(b2, descendant_suffix_lens[index]);
-            match !second_value.ok || !b3.ok {
+            let checked_add_u64_result: CheckedU64 = checked_add_u64(rows, 1u64);
+            let checked_u64: CheckedU64 = checked_add_u64(bytes, row_size);
+            let checked_u64_step_2: CheckedU64 = checked_add_if_ok(checked_u64, 1u64);
+            let checked_u64_step_3: CheckedU64 = checked_add_if_ok(checked_u64_step_2, descendant_suffix_lens[index]);
+            match !checked_add_u64_result.ok || !checked_u64_step_3.ok {
                 true -> ForwardAccountingOutcome {
                         status: LEDGER_ERR_SIZE_OVERFLOW,
                         reserved_rows: 0u64,
                         reserved_bytes: 0u64,
                         account: account
                     },
-                false -> accumulate_forward_descendants(descendant_suffix_lens, index + 1u64, count, row_size, second_value.value, b3.value, account)
+                false ->
+                    accumulate_forward_descendants(
+                        descendant_suffix_lens,
+                        index + 1u64,
+                        count,
+                        row_size,
+                        checked_add_u64_result.value,
+                        checked_u64_step_3.value,
+                        account
+                    )
             }
         }
     };
@@ -820,15 +830,15 @@ machine accumulate_forward_descendants(
 public machine forward_directory_reserve(
     account: InvocationBudgetAccount,
     dir_entry_size: u64,
-    from_len: u64,
-    guest_len: u64,
+    from_length: u64,
+    guest_length: u64,
     descendant_suffix_lens: @[u64],
     descendant_count: u64
 ) -> ForwardAccountingOutcome
     requires descendant_count <= descendant_suffix_lens.length
 {
-    let row: CheckedU64 = checked_add_u64(dir_entry_size, guest_len);
-    let init_bytes: CheckedU64 = checked_add_if_ok(row, from_len);
+    let row: CheckedU64 = checked_add_u64(dir_entry_size, guest_length);
+    let init_bytes: CheckedU64 = checked_add_if_ok(row, from_length);
     transition !row.ok || !init_bytes.ok {
         true -> ForwardAccountingOutcome {
                 status: LEDGER_ERR_SIZE_OVERFLOW,
@@ -861,7 +871,7 @@ public machine begin_observation(
     has_authorized: bool8,
     authorized_root: u8,
     authorized_access: u8,
-    authorized_name: |obl|::TextSpan,
+    authorized_name: |obligations_and_custody|::TextSpan,
     has_handle: bool8,
     handle_identity: u64
 ) -> BeginAttemptOutcome {
@@ -951,7 +961,7 @@ public machine begin_attempt(
     attempts: @mutable [OperationAttemptRow],
     operation_tag: u8,
     root_id: u64,
-    relative: |obl|::TextSpan,
+    relative: |obligations_and_custody|::TextSpan,
     access: u8,
     has_descriptor: bool8,
     descriptor: i32
@@ -960,7 +970,8 @@ public machine begin_attempt(
     let outcome: BeginAttemptOutcome = match gr.status != LEDGER_OK {
         true -> BeginAttemptOutcome { status: gr.status, ordinal: 0u64, state: state },
         false -> {
-            let is_real_scoped: bool8 = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && state.scope.has_live_source);
+            let is_real_scoped: bool8 = root_id == |obligations_and_custody|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obligations_and_custody|::BUILD_SOURCE_ROOT_IDENTITY
+                && state.scope.has_live_source);
             let provider: u8 = select_u8(is_real_scoped, OBS_PROVIDER_REAL_SCOPED, OBS_PROVIDER_CAPTURED);
             match has_descriptor {
                 true -> {
@@ -984,14 +995,13 @@ public machine complete_attempt(
     result_scalar: i64,
     post_error: i32
 ) -> CompleteAttemptOutcome {
-    let outcome: CompleteAttemptOutcome = match !state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count
-            || ordinal >= attempts.length {
+    let outcome: CompleteAttemptOutcome = match !
+    state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count || ordinal >= attempts.length {
         true -> CompleteAttemptOutcome {
-                status: LEDGER_ERR_INVALID_ORDINAL,
-                result_scalar: result_scalar,
-                state: state
-            },
-        false -> {
+            status: LEDGER_ERR_INVALID_ORDINAL,
+            result_scalar: result_scalar,
+            state: state
+        }, false -> {
             attempts[ordinal].result_kind = RESULT_KIND_SCALAR;
             attempts[ordinal].result_scalar = result_scalar;
             attempts[ordinal].post_error = post_error;
@@ -1009,7 +1019,8 @@ public machine complete_attempt(
                 state: next_state
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1019,14 +1030,13 @@ public machine refuse_access(
     ordinal: u64,
     access: u8
 ) -> CompleteAttemptOutcome {
-    let outcome: CompleteAttemptOutcome = match access > GRANT_ACCESS_WRITE || !state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt
-            || ordinal >= state.attempt_count || ordinal >= attempts.length {
+    let outcome: CompleteAttemptOutcome = match access > GRANT_ACCESS_WRITE || !
+    state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count || ordinal >= attempts.length {
         true -> CompleteAttemptOutcome {
-                status: LEDGER_ERR_INVALID_ORDINAL,
-                result_scalar: -1i64,
-                state: state
-            },
-        false -> {
+            status: LEDGER_ERR_INVALID_ORDINAL,
+            result_scalar: -1i64,
+            state: state
+        }, false -> {
             attempts[ordinal].result_kind = RESULT_KIND_SCALAR;
             attempts[ordinal].result_scalar = -1i64;
             attempts[ordinal].post_error = 13i32;
@@ -1044,7 +1054,8 @@ public machine refuse_access(
             };
             CompleteAttemptOutcome { status: LEDGER_OK, result_scalar: -1i64, state: next_state }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1062,15 +1073,14 @@ public machine complete_logical_handle(
     ordinal: u64,
     descriptor: i32
 ) -> CompleteHandleOutcome {
-    let outcome: CompleteHandleOutcome = match !state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count
-            || ordinal >= attempts.length {
+    let outcome: CompleteHandleOutcome = match !
+    state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count || ordinal >= attempts.length {
         true -> CompleteHandleOutcome {
-                status: LEDGER_ERR_INVALID_ORDINAL,
-                descriptor: descriptor,
-                handle: 0u64,
-                state: state
-            },
-        false -> {
+            status: LEDGER_ERR_INVALID_ORDINAL,
+            descriptor: descriptor,
+            handle: 0u64,
+            state: state
+        }, false -> {
             let lh: LogicalHandleOutcome = logical_handle(descriptor);
             match lh.status != LEDGER_OK {
                 true -> CompleteHandleOutcome {
@@ -1102,6 +1112,7 @@ public machine complete_logical_handle(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }

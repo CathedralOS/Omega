@@ -84,14 +84,14 @@ public machine check_ieee_order_chain(
                             match goal_sym && !ieee_is_symmetric(first.kind) {
                                 true -> IEEE_ERR_ORDER_IN_EQUALITY_CHAIN,
                                 false -> {
-                                    let fwd0: StepEndpoint = ieee_step_from(conclusion.format_id, conclusion.left, first);
-                                    let rev0: StepEndpoint = match goal_sym {
+                                    let step_endpoint: StepEndpoint = ieee_step_from(conclusion.format_id, conclusion.left, first);
+                                    let step_endpoint_2: StepEndpoint = match goal_sym {
                                         true -> ieee_step_from(conclusion.format_id, conclusion.right, first),
                                         false -> StepEndpoint { valid: false, val: 0u32 }
                                     };
-                                    match !fwd0.valid && !rev0.valid {
+                                    match !step_endpoint.valid && !step_endpoint_2.valid {
                                         true -> IEEE_ERR_FIRST_PREMISE_MISMATCH,
-                                        false -> walk(conclusion, goal_sym, premises, 1u64, fwd0, rev0, ieee_is_strict(first.kind))
+                                        false -> walk(conclusion, goal_sym, premises, 1u64, step_endpoint, step_endpoint_2, ieee_is_strict(first.kind))
                                     }
                                 }
                             }

@@ -74,25 +74,25 @@ public machine isolated_declaration(
 
 machine last_def_scan_loop(
     operands: @[OperandEntry],
-    op_len: u64,
+    operand_length: u64,
     index: u64,
     position: u64,
     register: u32,
     found: bool8,
-    best_pos: u64
+    best_position: u64
 ) -> LastDefResult
-    requires op_len <= operands.length && index <= op_len
-    terminates by op_len - index
+    requires operand_length <= operands.length && index <= operand_length
+    terminates by operand_length - index
 {
-    let outcome: LastDefResult = match (index >= op_len) {
-        true -> LastDefResult { found: found, position: best_pos },
+    let outcome: LastDefResult = match (index >= operand_length) {
+        true -> LastDefResult { found: found, position: best_position },
         false -> {
-            let operation: OperandEntry = operands[index];
-            let is_def_before: bool8 = operation.instruction_index < position && (operation.access == ACCESS_DEF || operation.access == ACCESS_USE_DEF)
-                && operation.virtual_register == register;
-            match (is_def_before && (!found || operation.instruction_index >= best_pos)) {
-                true -> last_def_scan_loop(operands, op_len, index + 1u64, position, register, true, operation.instruction_index),
-                false -> last_def_scan_loop(operands, op_len, index + 1u64, position, register, found, best_pos)
+            let operand: OperandEntry = operands[index];
+            let is_definition_before: bool8 = operand.instruction_index < position && (operand.access == ACCESS_DEF || operand.access == ACCESS_USE_DEF)
+                && operand.virtual_register == register;
+            match (is_definition_before && (!found || operand.instruction_index >= best_position)) {
+                true -> last_def_scan_loop(operands, operand_length, index + 1u64, position, register, true, operand.instruction_index),
+                false -> last_def_scan_loop(operands, operand_length, index + 1u64, position, register, found, best_position)
             }
         }
     };
@@ -113,20 +113,20 @@ public machine last_definition_before(
 
 machine count_register_occurrences_capped(
     operands: @[OperandEntry],
-    op_len: u64,
+    operand_length: u64,
     index: u64,
     register: u32,
     count: u64
 ) -> u64
-    requires op_len <= operands.length && index <= op_len && count <= 2u64
-    terminates by op_len - index
+    requires operand_length <= operands.length && index <= operand_length && count <= 2u64
+    terminates by operand_length - index
 {
-    let outcome: u64 = match (count > 1u64 || index >= op_len) {
+    let outcome: u64 = match (count > 1u64 || index >= operand_length) {
         true -> count,
         false -> {
             match (operands[index].virtual_register == register) {
-                true -> count_register_occurrences_capped(operands, op_len, index + 1u64, register, count + 1u64),
-                false -> count_register_occurrences_capped(operands, op_len, index + 1u64, register, count)
+                true -> count_register_occurrences_capped(operands, operand_length, index + 1u64, register, count + 1u64),
+                false -> count_register_occurrences_capped(operands, operand_length, index + 1u64, register, count)
             }
         }
     };
@@ -150,7 +150,7 @@ machine validate_settlements_loop(
     byte_length: u64,
     index: u64,
     block: u32,
-    body_len: u32
+    body_length: u32
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
     terminates by byte_length - index
@@ -159,9 +159,9 @@ machine validate_settlements_loop(
         true -> true,
         false -> {
             let state: BoundarySettlementRow = rows[index];
-            match (state.block == block && state.instruction_index > body_len) {
+            match (state.block == block && state.instruction_index > body_length) {
                 true -> false,
-                false -> validate_settlements_loop(rows, byte_length, index + 1u64, block, body_len)
+                false -> validate_settlements_loop(rows, byte_length, index + 1u64, block, body_length)
             }
         }
     };

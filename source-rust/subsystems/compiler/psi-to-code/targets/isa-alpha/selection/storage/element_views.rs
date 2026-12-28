@@ -88,10 +88,10 @@ impl Selector<'_> {
     }
 
     fn destination_reference_access(&self, destination: PlaceId) -> Option<StructuralAccess> {
-        let dst_ty = self.place_type(destination).ok()?;
+        let destination_type = self.place_type(destination).ok()?;
         let resolver = self.resolver.as_ref()?;
-        let decl = resolver.declaration(dst_ty).ok()?;
-        match decl.shape {
+        let declaration = resolver.declaration(destination_type).ok()?;
+        match declaration.shape {
             StructuralTypeShape::Reference { access, .. } => Some(access),
             StructuralTypeShape::Opaque
             | StructuralTypeShape::BorrowingOpaque { .. }
@@ -121,9 +121,9 @@ impl Selector<'_> {
                         .into(),
                 );
             }
-            let src_ty = self.place_type(source)?;
+            let source_type = self.place_type(source)?;
             self.local_address(source)?;
-            self.emit_backing_pointer_from_scratch(src_ty)?;
+            self.emit_backing_pointer_from_scratch(source_type)?;
             self.code.push(Instruction::Mov(TEMP1, SCRATCH));
             self.local_address(destination)?;
             self.code.push(Instruction::Store(SCRATCH, TEMP1));
@@ -434,15 +434,15 @@ impl Selector<'_> {
         start: ValueId,
         end: ValueId,
     ) -> Result<(), String> {
-        let dst_view = self.element_view_layout(destination)?;
-        let src_view = self.element_view_layout(source)?;
-        if dst_view.stride != src_view.stride
-            || dst_view.element_width != src_view.element_width
-            || dst_view.element_scalar != src_view.element_scalar
+        let destination_view = self.element_view_layout(destination)?;
+        let source_view = self.element_view_layout(source)?;
+        if destination_view.stride != source_view.stride
+            || destination_view.element_width != source_view.element_width
+            || destination_view.element_scalar != source_view.element_scalar
         {
             return Err("Alpha element view subslice geometry mismatch".into());
         }
-        if dst_view.writable && !src_view.writable {
+        if destination_view.writable && !source_view.writable {
             return Err("Alpha cannot derive a mutable element view from a shared view".into());
         }
         self.local_address(source)?;
@@ -450,9 +450,9 @@ impl Selector<'_> {
             Instruction::Load(TEMP1, SCRATCH),
             Instruction::Mov(RIGHT_SCRATCH, Value(start)),
         ]);
-        if src_view.stride != 1 {
+        if source_view.stride != 1 {
             self.code.extend([
-                Instruction::Imm(AUXILIARY, u64::from(src_view.stride)),
+                Instruction::Imm(AUXILIARY, u64::from(source_view.stride)),
                 Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
             ]);
         }
@@ -559,10 +559,10 @@ impl Selector<'_> {
             .resolver
             .as_ref()
             .ok_or("missing structural contract for Alpha projected element view")?;
-        let decl = resolver
+        let declaration = resolver
             .declaration(view_type)
             .map_err(|error| format!("unknown Alpha element view type {view_type:?}: {error:?}"))?;
-        let StructuralTypeShape::ElementView { element, .. } = decl.shape else {
+        let StructuralTypeShape::ElementView { element, .. } = declaration.shape else {
             return Err(format!("expected Alpha element view type for {place:?}"));
         };
         Ok(element)
@@ -630,10 +630,10 @@ impl Selector<'_> {
             .resolver
             .as_ref()
             .ok_or("missing structural contract for Alpha projected element view")?;
-        let decl = resolver
+        let declaration = resolver
             .declaration(view_ty)
             .map_err(|error| format!("unknown Alpha element view type {view_ty:?}: {error:?}"))?;
-        let StructuralTypeShape::ElementView { element, .. } = decl.shape else {
+        let StructuralTypeShape::ElementView { element, .. } = declaration.shape else {
             return Err(format!(
                 "Alpha projected target {view_ty:?} is not an element view"
             ));
@@ -660,10 +660,10 @@ impl Selector<'_> {
                 );
             }
             let projected = self.resolve_local_path(source.place, &source.path, indices)?;
-            let src_ty = projected
+            let source_type = projected
                 .leaf_type
                 .ok_or("Alpha projected fixed-array window source is not structural")?;
-            self.emit_backing_pointer_from_scratch(src_ty)?;
+            self.emit_backing_pointer_from_scratch(source_type)?;
             self.code.push(Instruction::Mov(TEMP1, SCRATCH));
             self.local_address(destination)?;
             self.code.push(Instruction::Store(SCRATCH, TEMP1));
@@ -677,14 +677,14 @@ impl Selector<'_> {
             return Err("Alpha cannot derive a mutable element view from a shared borrow".into());
         }
         let projected = self.resolve_local_path(source.place, &source.path, indices)?;
-        let arr_ty = projected
+        let array_type = projected
             .leaf_type
             .ok_or("Alpha projected fixed array view source is not structural")?;
         let resolver = self
             .resolver
             .as_ref()
             .ok_or("missing structural contract for Alpha projected fixed array view")?;
-        let layout = resolve_structural_array_layout(resolver, arr_ty)?;
+        let layout = resolve_structural_array_layout(resolver, array_type)?;
         if layout.stride != view.stride {
             return Err("Alpha projected fixed array element view stride mismatch".into());
         }
@@ -706,30 +706,30 @@ impl Selector<'_> {
         start: ValueId,
         end: ValueId,
     ) -> Result<(), String> {
-        let dst_view = self.element_view_layout(destination)?;
-        if dst_view.writable
+        let destination_view = self.element_view_layout(destination)?;
+        if destination_view.writable
             && (source.access == StructuralAccess::SharedBorrow
                 || self.is_readonly_param(source.place))
         {
             return Err("Alpha cannot derive a mutable element view from a shared borrow".into());
         }
-        let (src_view, _) = self.resolve_element_view_target(source, indices)?;
-        if dst_view.stride != src_view.stride
-            || dst_view.element_width != src_view.element_width
-            || dst_view.element_scalar != src_view.element_scalar
+        let (source_view, _) = self.resolve_element_view_target(source, indices)?;
+        if destination_view.stride != source_view.stride
+            || destination_view.element_width != source_view.element_width
+            || destination_view.element_scalar != source_view.element_scalar
         {
             return Err("Alpha projected element view subslice geometry mismatch".into());
         }
-        if dst_view.writable && !src_view.writable {
+        if destination_view.writable && !source_view.writable {
             return Err("Alpha cannot derive a mutable element view from a shared view".into());
         }
         self.code.extend([
             Instruction::Load(TEMP1, SCRATCH),
             Instruction::Mov(RIGHT_SCRATCH, Value(start)),
         ]);
-        if src_view.stride != 1 {
+        if source_view.stride != 1 {
             self.code.extend([
-                Instruction::Imm(AUXILIARY, u64::from(src_view.stride)),
+                Instruction::Imm(AUXILIARY, u64::from(source_view.stride)),
                 Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
             ]);
         }
@@ -776,16 +776,16 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         // `indices` concatenates runtime indices for locating the view field
         // itself followed by any runtime indices inside the indexed element.
-        let src_runtime_count = source
+        let source_runtime_count = source
             .path
             .iter()
             .filter(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
             .count();
-        if src_runtime_count > indices.len() {
+        if source_runtime_count > indices.len() {
             return Err("Alpha projected element view read missing runtime index".into());
         }
         let (view, elem_type) =
-            self.resolve_element_view_target(source, &indices[..src_runtime_count])?;
+            self.resolve_element_view_target(source, &indices[..source_runtime_count])?;
         self.code.extend([
             Instruction::Load(SCRATCH, SCRATCH),
             Instruction::Mov(RIGHT_SCRATCH, Value(index)),
@@ -797,7 +797,7 @@ impl Selector<'_> {
             ]);
         }
         self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
-        let elem_indices = &indices[src_runtime_count..];
+        let elem_indices = &indices[source_runtime_count..];
         if path.is_empty() && elem_indices.is_empty() {
             let (Some(width), Some(element_scalar)) = (view.element_width, view.element_scalar)
             else {
@@ -833,16 +833,16 @@ impl Selector<'_> {
         {
             return Err("Alpha cannot write to a shared element view field".into());
         }
-        let dst_runtime_count = destination
+        let destination_runtime_count = destination
             .path
             .iter()
             .filter(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
             .count();
-        if dst_runtime_count > indices.len() {
+        if destination_runtime_count > indices.len() {
             return Err("Alpha projected element view write missing runtime index".into());
         }
         let (view, elem_type) =
-            self.resolve_element_view_target(destination, &indices[..dst_runtime_count])?;
+            self.resolve_element_view_target(destination, &indices[..destination_runtime_count])?;
         if !view.writable {
             return Err("Alpha cannot write to a shared element view field".into());
         }
@@ -857,7 +857,7 @@ impl Selector<'_> {
             ]);
         }
         self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
-        let elem_indices = &indices[dst_runtime_count..];
+        let elem_indices = &indices[destination_runtime_count..];
         let value_type = self.value_type(value);
         if path.is_empty() && elem_indices.is_empty() {
             let (Some(width), Some(element_scalar)) = (view.element_width, view.element_scalar)

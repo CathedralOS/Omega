@@ -1,9 +1,9 @@
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {symbol_table}/source_selection.omg as sources;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use build_entry.omg as admission;
-use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as es;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg;
 
 public trait BuildEntryTests {
     machine run()
@@ -13,7 +13,8 @@ public trait BuildEntryTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -23,14 +24,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_typed_build_candidates_require_selected_machine_signatures()
     satisfies BuildEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -55,33 +58,40 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
                             let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
                             |types|::sym_types_set(@mutable typed, slot, signature);
                             // Inserting a symbol without an authored identifier cannot make it an entry.
-                            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
                             |symbols|::machine_name_spans_set(
                                 @mutable resolved,
                                 slot,
-                                |rel|::SyntaxSourceSpan {
+                                |relocation|::SyntaxSourceSpan {
                                     source_id: 65545u32,
-                                    span: |rel|::SyntaxSpan { start: 8, end: 13 }
+                                    span: |relocation|::SyntaxSpan { start: 8, end: 13 }
                                 }
                             );
                             |types|::sym_types_set(@mutable typed, slot, |types|::TYPE_BOOL);
-                            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
                             |types|::sym_types_set(@mutable typed, slot, signature);
-                            let selected: |es|::BuildMachineSelectResult = |admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result;
-                            require_true(selected.status == |es|::ADMIT_OK && selected.symbol_id == sym as u64);
+                            let selected: |execution_and_snapshot|::BuildMachineSelectResult = |admission|::select(
+                                @resolved,
+                                @typed,
+                                @selection,
+                                65545u64,
+                                8,
+                                13
+                            ).result;
+                            require_true(selected.status == |execution_and_snapshot|::ADMIT_OK && selected.symbol_id == sym as u64);
 
                             // The high bits cannot be dropped when consulting the bounded selection map.
                             selection.kind = |sources|::SEL_EXPLICIT;
                             selection.flag_len = 10;
                             selection.flags[9] = true;
-                            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
-                            require_true(|admission|::select(@resolved, @typed, @selection, 4294967305u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
-                            mutable updated_span: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@resolved, slot);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 4294967305u64, 8, 13).result.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
+                            mutable updated_span: |relocation|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@resolved, slot);
                             updated_span.source_id = 9;
                             |symbols|::machine_name_spans_set(@mutable resolved, slot, updated_span);
-                            require_true(|admission|::select(@resolved, @typed, @selection, 9, 8, 13).result.status == |es|::ADMIT_OK);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 9, 8, 13).result.status == |execution_and_snapshot|::ADMIT_OK);
                             typed.refusal.kind = |types|::TYPE_REFUSAL_TYPE_MISMATCH;
-                            require_true(|admission|::select(@resolved, @typed, @selection, 9, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 9, 8, 13).result.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
                         },
                         false -> {
                             |types|::typed_syntax_side_table_release(move typed);
@@ -99,7 +109,8 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
 
 public machine test_select_unique_build_entry()
     satisfies BuildEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors Rust `#19449`: two machines (`helper` and `build`) in one source;
     // selects unique `build` directly from side tables without `TypedTrees`.
     match |symbols|::resolved_syntax_side_table_create() {
@@ -152,46 +163,46 @@ public machine test_select_unique_build_entry()
                             |symbols|::machine_name_spans_set(
                                 @mutable resolved,
                                 helper_slot,
-                                |rel|::SyntaxSourceSpan {
+                                |relocation|::SyntaxSourceSpan {
                                     source_id: 3u32,
-                                    span: |rel|::SyntaxSpan { start: 8, end: 14 }
+                                    span: |relocation|::SyntaxSpan { start: 8, end: 14 }
                                 }
                             );
                             |symbols|::machine_name_spans_set(
                                 @mutable resolved,
                                 build_slot,
-                                |rel|::SyntaxSourceSpan {
+                                |relocation|::SyntaxSourceSpan {
                                     source_id: 3u32,
-                                    span: |rel|::SyntaxSpan { start: 41, end: 46 }
+                                    span: |relocation|::SyntaxSpan { start: 41, end: 46 }
                                 }
                             );
 
                             // Positive: unique match selects `build_sym`.
-                            let hit: |es|::BuildMachineSelectResult = |admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result;
-                            require_true(hit.status == |es|::ADMIT_OK && hit.symbol_id == build_sym as u64);
+                            let hit: |execution_and_snapshot|::BuildMachineSelectResult = |admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result;
+                            require_true(hit.status == |execution_and_snapshot|::ADMIT_OK && hit.symbol_id == build_sym as u64);
 
                             // Negative twin 1: non-matching span fails closed.
-                            let miss: |es|::BuildMachineSelectResult = |admission|::select(@resolved, @typed, @selection, 3u64, 0u64, 1u64).result;
-                            require_true(miss.status == |es|::ADMIT_ERR_NO_MATCH && miss.symbol_id == 0u64);
+                            let miss: |execution_and_snapshot|::BuildMachineSelectResult = |admission|::select(@resolved, @typed, @selection, 3u64, 0u64, 1u64).result;
+                            require_true(miss.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH && miss.symbol_id == 0u64);
 
                             // Negative twin 2: explicit selection excluding source 3 fails closed.
                             selection.kind = |sources|::SEL_EXPLICIT;
                             selection.flag_len = 8;
                             selection.flags[3] = false;
-                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |es|::ADMIT_ERR_NO_MATCH);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
                             selection.flags[3] = true;
-                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |es|::ADMIT_OK);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |execution_and_snapshot|::ADMIT_OK);
 
                             // Negative twin 3: duplicate matching span fails closed as ambiguous.
                             |symbols|::machine_name_spans_set(@mutable resolved, helper_slot, |symbols|::machine_name_spans_get(@resolved, build_slot));
-                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |es|::ADMIT_ERR_AMBIGUOUS);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |execution_and_snapshot|::ADMIT_ERR_AMBIGUOUS);
 
                             // Negative twin 4: typing refusal fails closed.
-                            mutable restored_span: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@resolved, helper_slot);
-                            restored_span.span = |rel|::SyntaxSpan { start: 8, end: 14 };
+                            mutable restored_span: |relocation|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@resolved, helper_slot);
+                            restored_span.span = |relocation|::SyntaxSpan { start: 8, end: 14 };
                             |symbols|::machine_name_spans_set(@mutable resolved, helper_slot, restored_span);
                             typed.refusal.kind = |types|::TYPE_REFUSAL_TYPE_MISMATCH;
-                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |es|::ADMIT_ERR_NO_MATCH);
+                            require_true(|admission|::select(@resolved, @typed, @selection, 3u64, 41u64, 46u64).result.status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
                         },
                         false -> {
                             |types|::typed_syntax_side_table_release(move typed);

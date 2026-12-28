@@ -15,18 +15,18 @@ enum LiveCompare {
 }
 
 impl LiveCompare {
-    const fn uses_vreg(self, vreg: VirtualRegisterId) -> bool {
+    const fn uses_vreg(self, virtual_register: VirtualRegisterId) -> bool {
         match self {
-            Self::Pair(lhs, rhs) => lhs.0 == vreg.0 || rhs.0 == vreg.0,
-            Self::Immediate(lhs, _) | Self::Zero(lhs) => lhs.0 == vreg.0,
+            Self::Pair(lhs, rhs) => lhs.0 == virtual_register.0 || rhs.0 == virtual_register.0,
+            Self::Immediate(lhs, _) | Self::Zero(lhs) => lhs.0 == virtual_register.0,
         }
     }
 }
 
-fn extract_live_compare(inst: &SelectedInstruction) -> Option<LiveCompare> {
-    if inst.provenance.has_any_obligations()
-        || !inst.implicit_uses.is_empty()
-        || inst.operands.iter().any(|op| {
+fn extract_live_compare(instruction: &SelectedInstruction) -> Option<LiveCompare> {
+    if instruction.provenance.has_any_obligations()
+        || !instruction.implicit_uses.is_empty()
+        || instruction.operands.iter().any(|op| {
             op.access != RegisterOperandAccess::Use
                 || op.fixed_view.is_some()
                 || op.tied_to.is_some()
@@ -37,26 +37,32 @@ fn extract_live_compare(inst: &SelectedInstruction) -> Option<LiveCompare> {
     }
     #[allow(clippy::wildcard_enum_match_arm)]
     // Only recognizes compare instructions for flag reuse; all other kinds return None.
-    match inst.kind {
-        SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => Some(LiveCompare::Pair(
-            inst.operands[0].virtual_register,
-            inst.operands[1].virtual_register,
-        )),
-        SelectedInstructionKind::CompareI64Immediate { immediate } if inst.operands.len() == 1 => {
+    match instruction.kind {
+        SelectedInstructionKind::CompareI64 if instruction.operands.len() == 2 => {
+            Some(LiveCompare::Pair(
+                instruction.operands[0].virtual_register,
+                instruction.operands[1].virtual_register,
+            ))
+        }
+        SelectedInstructionKind::CompareI64Immediate { immediate }
+            if instruction.operands.len() == 1 =>
+        {
             Some(LiveCompare::Immediate(
-                inst.operands[0].virtual_register,
+                instruction.operands[0].virtual_register,
                 immediate,
             ))
         }
-        SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
-            Some(LiveCompare::Zero(inst.operands[0].virtual_register))
+        SelectedInstructionKind::CompareI64Zero if instruction.operands.len() == 1 => {
+            Some(LiveCompare::Zero(instruction.operands[0].virtual_register))
         }
         _ => None,
     }
 }
 
-fn extract_bool_compare_operand(inst: &SelectedInstruction) -> Option<(VirtualRegisterId, bool)> {
-    match extract_live_compare(inst)? {
+fn extract_bool_compare_operand(
+    instruction: &SelectedInstruction,
+) -> Option<(VirtualRegisterId, bool)> {
+    match extract_live_compare(instruction)? {
         LiveCompare::Zero(v) => Some((v, true)),
         LiveCompare::Immediate(v, IntegerValue::Unsigned(0) | IntegerValue::Signed(0)) => {
             Some((v, true))
@@ -69,24 +75,30 @@ fn extract_bool_compare_operand(inst: &SelectedInstruction) -> Option<(VirtualRe
 }
 
 fn inst_writes_nzcv(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     nzcv_units: &[register_model::RegisterUnitId],
 ) -> bool {
-    inst.implicit_defs.iter().any(|u| nzcv_units.contains(u))
-        || inst.clobbers.iter().any(|u| nzcv_units.contains(u))
+    instruction
+        .implicit_defs
+        .iter()
+        .any(|u| nzcv_units.contains(u))
+        || instruction.clobbers.iter().any(|u| nzcv_units.contains(u))
 }
 
 fn inst_reads_nzcv(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     nzcv_units: &[register_model::RegisterUnitId],
 ) -> bool {
-    inst.implicit_uses.iter().any(|u| nzcv_units.contains(u))
+    instruction
+        .implicit_uses
+        .iter()
+        .any(|u| nzcv_units.contains(u))
 }
 
-fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
-    inst.provenance.has_any_obligations()
-        || inst.kind.is_call_or_barrier()
-        || inst.kind.effect().may_trap
+fn is_work_motion_barrier(instruction: &SelectedInstruction) -> bool {
+    instruction.provenance.has_any_obligations()
+        || instruction.kind.is_call_or_barrier()
+        || instruction.kind.effect().may_trap
 }
 
 fn merged_provenance_valid(
@@ -138,48 +150,53 @@ impl VregAccounting {
         self.defs_len = cap;
     }
 
-    fn bump_use(&mut self, vreg: VirtualRegisterId) {
-        let idx = vreg.0 as usize;
-        if idx >= self.uses_len {
-            self.uses_len = idx + 1;
+    fn bump_use(&mut self, virtual_register: VirtualRegisterId) {
+        let register_index = virtual_register.0 as usize;
+        if register_index >= self.uses_len {
+            self.uses_len = register_index + 1;
         }
         self.counts
-            .get_or_insert_with(vreg.0, VregCountEntry::default)
+            .get_or_insert_with(virtual_register.0, VregCountEntry::default)
             .uses += 1;
     }
 
-    fn dec_use(&mut self, vreg: VirtualRegisterId) {
-        if let Some(entry) = self.counts.get_mut(vreg.0) {
+    fn dec_use(&mut self, virtual_register: VirtualRegisterId) {
+        if let Some(entry) = self.counts.get_mut(virtual_register.0) {
             entry.uses = entry.uses.saturating_sub(1);
         }
     }
 
-    fn bump_def(&mut self, vreg: VirtualRegisterId) {
-        let idx = vreg.0 as usize;
-        if idx >= self.defs_len {
-            self.defs_len = idx + 1;
+    fn bump_def(&mut self, virtual_register: VirtualRegisterId) {
+        let register_index = virtual_register.0 as usize;
+        if register_index >= self.defs_len {
+            self.defs_len = register_index + 1;
         }
         let entry = self
             .counts
-            .get_or_insert_with(vreg.0, VregCountEntry::default);
+            .get_or_insert_with(virtual_register.0, VregCountEntry::default);
         entry.defs = entry.defs.saturating_add(1);
     }
 
     // Fail closed on out-of-range vreg IDs so unindexed registers are never treated
     // as single-def or dead.
     #[inline]
-    fn use_count(&self, vreg: VirtualRegisterId) -> usize {
-        if (vreg.0 as usize) >= self.uses_len {
+    fn use_count(&self, virtual_register: VirtualRegisterId) -> usize {
+        if (virtual_register.0 as usize) >= self.uses_len {
             usize::MAX
         } else {
-            self.counts.get(vreg.0).map_or(0, |entry| entry.uses)
+            self.counts
+                .get(virtual_register.0)
+                .map_or(0, |entry| entry.uses)
         }
     }
 
     #[inline]
-    fn is_multi_def(&self, vreg: VirtualRegisterId) -> bool {
-        (vreg.0 as usize) >= self.defs_len
-            || self.counts.get(vreg.0).is_some_and(|entry| entry.defs > 1)
+    fn is_multi_def(&self, virtual_register: VirtualRegisterId) -> bool {
+        (virtual_register.0 as usize) >= self.defs_len
+            || self
+                .counts
+                .get(virtual_register.0)
+                .is_some_and(|entry| entry.defs > 1)
     }
 }
 
@@ -288,19 +305,19 @@ fn materialize_boolean_for_cond(cond: SelectI64Condition) -> Option<SelectedInst
     }
 }
 
-fn swap_compare_pair_operands(inst: &mut SelectedInstruction) {
-    debug_assert_eq!(inst.kind, SelectedInstructionKind::CompareI64);
-    debug_assert_eq!(inst.operands.len(), 2);
-    let lhs = inst.operands[0].virtual_register;
-    let rhs = inst.operands[1].virtual_register;
-    inst.operands[0].virtual_register = rhs;
-    inst.operands[1].virtual_register = lhs;
+fn swap_compare_pair_operands(instruction: &mut SelectedInstruction) {
+    debug_assert_eq!(instruction.kind, SelectedInstructionKind::CompareI64);
+    debug_assert_eq!(instruction.operands.len(), 2);
+    let left_register = instruction.operands[0].virtual_register;
+    let right_register = instruction.operands[1].virtual_register;
+    instruction.operands[0].virtual_register = right_register;
+    instruction.operands[1].virtual_register = left_register;
 }
 
 fn can_swap_live_compare_for_branch(
     instructions: &[SelectedInstruction],
-    cmp_idx: usize,
-    fold_idx: usize,
+    comparison_index: usize,
+    fold_index: usize,
     cond_vreg: VirtualRegisterId,
     vreg_accounting: &VregAccounting,
     nzcv_units: &[register_model::RegisterUnitId],
@@ -308,7 +325,7 @@ fn can_swap_live_compare_for_branch(
     if vreg_accounting.use_count(cond_vreg) != 1 || vreg_accounting.is_multi_def(cond_vreg) {
         return false;
     }
-    (cmp_idx + 1..fold_idx).all(|k| {
+    (comparison_index + 1..fold_index).all(|k| {
         let mid = &instructions[k];
         if !inst_reads_nzcv(mid, nzcv_units) {
             return true;
@@ -524,16 +541,16 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     .map(|c| (c, None))
                     .or_else(|| {
                         let saved = *saved_bool_compares.get(cond_vreg.0)?;
-                        let src_cmp = &block.instructions[saved.cmp_idx];
-                        let cur_inst = &block.instructions[i];
+                        let source_comparison = &block.instructions[saved.cmp_idx];
+                        let current_instruction = &block.instructions[i];
                         let cmp_ok = !delete.contains(saved.cmp_idx as u32)
-                            && extract_live_compare(src_cmp) == Some(saved.cmp)
-                            && src_cmp.implicit_uses == cur_inst.implicit_uses
-                            && src_cmp.implicit_defs == cur_inst.implicit_defs
-                            && src_cmp
+                            && extract_live_compare(source_comparison) == Some(saved.cmp)
+                            && source_comparison.implicit_uses == current_instruction.implicit_uses
+                            && source_comparison.implicit_defs == current_instruction.implicit_defs
+                            && source_comparison
                                 .clobbers
                                 .iter()
-                                .all(|u| cur_inst.clobbers.contains(u));
+                                .all(|u| current_instruction.clobbers.contains(u));
                         let uses = vreg_accounting.use_count(cond_vreg);
                         let worth_resinking =
                             uses <= 2 || !matches!(saved.cmp, LiveCompare::Pair(..));
@@ -803,24 +820,24 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     }
                     if let Some(saved) = resink_cmp {
                         // Replace `CompareI64Zero(b)` in place with the earlier compare.
-                        let src_cmp = block.instructions[saved.cmp_idx].clone();
-                        let dst_inst = &mut block.instructions[i];
-                        dst_inst.kind = src_cmp.kind;
-                        dst_inst.constraint = src_cmp.constraint;
-                        dst_inst.operands = src_cmp.operands;
-                        dst_inst.implicit_uses = src_cmp.implicit_uses;
-                        dst_inst.implicit_defs = src_cmp.implicit_defs;
-                        dst_inst.clobbers = src_cmp.clobbers;
+                        let source_comparison = block.instructions[saved.cmp_idx].clone();
+                        let destination_instruction = &mut block.instructions[i];
+                        destination_instruction.kind = source_comparison.kind;
+                        destination_instruction.constraint = source_comparison.constraint;
+                        destination_instruction.operands = source_comparison.operands;
+                        destination_instruction.implicit_uses = source_comparison.implicit_uses;
+                        destination_instruction.implicit_defs = source_comparison.implicit_defs;
+                        destination_instruction.clobbers = source_comparison.clobbers;
                         if swap_cmp_for_term == Some(i) {
-                            swap_compare_pair_operands(dst_inst);
+                            swap_compare_pair_operands(destination_instruction);
                         }
                         vreg_accounting.dec_use(cond_vreg);
-                        for op in &dst_inst.operands {
+                        for op in &destination_instruction.operands {
                             vreg_accounting.bump_use(op.virtual_register);
                         }
                         bool_producers.clear();
                         live_negated_bool = None;
-                        live_cmp = extract_live_compare(dst_inst).map(|c| (i, c));
+                        live_cmp = extract_live_compare(destination_instruction).map(|c| (i, c));
                     } else {
                         if let Some(cmp_idx) = swap_cmp_for_term {
                             swap_compare_pair_operands(&mut block.instructions[cmp_idx]);
@@ -982,20 +999,24 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     .iter()
                     .all(|u| nzcv_units.contains(u))
                 && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
-                && let Some((prev_idx, prev_cmp)) = live_cmp
-                && !delete.contains(prev_idx as u32)
-                && block.instructions[i].implicit_defs == block.instructions[prev_idx].implicit_defs
+                && let Some((previous_instruction_index, prev_cmp)) = live_cmp
+                && !delete.contains(previous_instruction_index as u32)
+                && block.instructions[i].implicit_defs
+                    == block.instructions[previous_instruction_index].implicit_defs
             {
                 let can_merge_into_prev = block.instructions[i].provenance.work.is_empty()
-                    || (((prev_idx + 1)..i).all(|k| {
+                    || (((previous_instruction_index + 1)..i).all(|k| {
                         delete.contains(k as u32) || !is_work_motion_barrier(&block.instructions[k])
                     }) && merged_provenance_valid(
-                        &block.instructions[prev_idx].provenance,
+                        &block.instructions[previous_instruction_index].provenance,
                         &block.instructions[i].provenance,
                     ));
                 if prev_cmp == cur_cmp && can_merge_into_prev {
                     let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
-                    merge_provenance_data(&mut block.instructions[prev_idx].provenance, dup_prov);
+                    merge_provenance_data(
+                        &mut block.instructions[previous_instruction_index].provenance,
+                        dup_prov,
+                    );
                     delete.insert(i as u32);
                     for op in &block.instructions[i].operands {
                         vreg_accounting.dec_use(op.virtual_register);
@@ -1056,26 +1077,29 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     let mut consumers: Vec<(usize, SelectI64Condition)> = Vec::new();
                     let mut flags_redefined = false;
                     let mut all_consumers_mappable = true;
-                    for (scan_idx, scan_inst) in block.instructions.iter().enumerate().skip(i + 1) {
-                        if delete.contains(scan_idx as u32) {
+                    for (scan_index, scan_instruction) in
+                        block.instructions.iter().enumerate().skip(i + 1)
+                    {
+                        if delete.contains(scan_index as u32) {
                             continue;
                         }
-                        if inst_reads_nzcv(scan_inst, nzcv_units) {
-                            if let SelectedInstructionKind::SelectI64 { condition } = scan_inst.kind
-                                && scan_inst.operands.iter().all(|operand| {
+                        if inst_reads_nzcv(scan_instruction, nzcv_units) {
+                            if let SelectedInstructionKind::SelectI64 { condition } =
+                                scan_instruction.kind
+                                && scan_instruction.operands.iter().all(|operand| {
                                     operand.fixed_view.is_none()
                                         && operand.tied_to.is_none()
                                         && !operand.early_clobber
                                 })
                                 && let Some(mapped) = map_condition(condition)
                             {
-                                consumers.push((scan_idx, mapped));
+                                consumers.push((scan_index, mapped));
                             } else {
                                 all_consumers_mappable = false;
                                 break;
                             }
                         }
-                        if inst_writes_nzcv(scan_inst, nzcv_units) {
+                        if inst_writes_nzcv(scan_instruction, nzcv_units) {
                             flags_redefined = true;
                             break;
                         }
@@ -1093,7 +1117,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         }
                         let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
                         merge_provenance_data(
-                            &mut block.instructions[prev_idx].provenance,
+                            &mut block.instructions[previous_instruction_index].provenance,
                             dup_prov,
                         );
                         delete.insert(i as u32);
@@ -1218,26 +1242,26 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     let true_vreg = inst.operands[0].virtual_register;
                     let false_vreg = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
-                    let inst_id = inst.id;
+                    let instruction_id = inst.id;
                     let t_class = inst.operands[0].class;
-                    let dst_class = inst.operands[2].class;
+                    let destination_class = inst.operands[2].class;
                     let pure_flags = inst.implicit_defs.is_empty() && inst.clobbers.is_empty();
                     if pure_flags
                         && true_vreg == false_vreg
                         && let Some(crow) = copy_row
                         && t_class == crow.operands[0].class
-                        && dst_class == crow.operands[1].class
+                        && destination_class == crow.operands[1].class
                     {
-                        let inst_mut = &mut block.instructions[i];
-                        inst_mut.kind = SelectedInstructionKind::CopyI64;
-                        inst_mut.constraint = keys.copy_i64;
-                        inst_mut.operands =
+                        let instruction_mut = &mut block.instructions[i];
+                        instruction_mut.kind = SelectedInstructionKind::CopyI64;
+                        instruction_mut.constraint = keys.copy_i64;
+                        instruction_mut.operands =
                             super::cleanup::make_operands(crow, &[true_vreg, dst]).into();
-                        inst_mut.implicit_uses = (crow.implicit_uses.as_slice()).into();
-                        inst_mut.implicit_defs = (crow.implicit_defs.as_slice()).into();
-                        inst_mut.clobbers = (crow.clobbers.as_slice()).into();
+                        instruction_mut.implicit_uses = (crow.implicit_uses.as_slice()).into();
+                        instruction_mut.implicit_defs = (crow.implicit_defs.as_slice()).into();
+                        instruction_mut.clobbers = (crow.clobbers.as_slice()).into();
                         vreg_accounting.dec_use(true_vreg);
-                        rehomed_origins.push((dst, inst_id, 1));
+                        rehomed_origins.push((dst, instruction_id, 1));
                         block_changed = true;
                     } else {
                         let t = const_01
@@ -1256,7 +1280,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         if let Some(mut eff_cond) = eff_cond {
                             if pure_flags
                                 && let Some(mrow) = mat_bool_row
-                                && dst_class == mrow.operands[0].class
+                                && destination_class == mrow.operands[0].class
                                 && block.instructions[i].implicit_uses == mrow.implicit_uses
                             {
                                 let lowered_kind = if let Some(mat_kind) =
@@ -1308,17 +1332,19 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                                     None
                                 };
                                 if let Some(mat_kind) = lowered_kind {
-                                    let inst_mut = &mut block.instructions[i];
-                                    inst_mut.kind = mat_kind;
-                                    inst_mut.constraint = keys.materialize_boolean;
-                                    inst_mut.operands =
+                                    let instruction_mut = &mut block.instructions[i];
+                                    instruction_mut.kind = mat_kind;
+                                    instruction_mut.constraint = keys.materialize_boolean;
+                                    instruction_mut.operands =
                                         super::cleanup::make_operands(mrow, &[dst]).into();
-                                    inst_mut.implicit_uses = (mrow.implicit_uses.as_slice()).into();
-                                    inst_mut.implicit_defs = (mrow.implicit_defs.as_slice()).into();
-                                    inst_mut.clobbers = (mrow.clobbers.as_slice()).into();
+                                    instruction_mut.implicit_uses =
+                                        (mrow.implicit_uses.as_slice()).into();
+                                    instruction_mut.implicit_defs =
+                                        (mrow.implicit_defs.as_slice()).into();
+                                    instruction_mut.clobbers = (mrow.clobbers.as_slice()).into();
                                     vreg_accounting.dec_use(true_vreg);
                                     vreg_accounting.dec_use(false_vreg);
-                                    rehomed_origins.push((dst, inst_id, 0));
+                                    rehomed_origins.push((dst, instruction_id, 0));
                                     block_changed = true;
                                 }
                             }
@@ -1343,15 +1369,15 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     && inst.operands[0].access == RegisterOperandAccess::Use
                     && inst.operands[1].access == RegisterOperandAccess::Def
                 {
-                    let src = inst.operands[0].virtual_register;
+                    let source_register = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if let Some(&cond) = bool_producers.get(src.0) {
+                    if let Some(&cond) = bool_producers.get(source_register.0) {
                         bool_producers.insert(dst.0, cond);
                     }
-                    if let Some(&saved) = saved_bool_compares.get(src.0) {
+                    if let Some(&saved) = saved_bool_compares.get(source_register.0) {
                         record_saved(dst, saved, saved_bool_compares, &mut *saved_bool_keys);
                     }
-                    if let Some(&c) = const_01.get(src.0) {
+                    if let Some(&c) = const_01.get(source_register.0) {
                         const_01.insert(dst.0, c);
                     }
                 }
@@ -1426,7 +1452,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         continue;
                     }
                     Some(host_idx)
-                } else if let Some(prev_idx) = (0..i).rev().find(|&k| {
+                } else if let Some(previous_instruction_index) = (0..i).rev().find(|&k| {
                     !delete.contains(k as u32)
                         && !super::cleanup::is_protected_foreign_instruction(
                             &block.instructions[k],
@@ -1434,12 +1460,15 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                             &protected_foreign_return_insts,
                         )
                 }) {
-                    let prev_inst = &block.instructions[prev_idx];
-                    if !is_work_motion_barrier(prev_inst)
+                    let previous_instruction = &block.instructions[previous_instruction_index];
+                    if !is_work_motion_barrier(previous_instruction)
                         && (!has_work
-                            || merged_provenance_valid(&prev_inst.provenance, &inst.provenance))
+                            || merged_provenance_valid(
+                                &previous_instruction.provenance,
+                                &inst.provenance,
+                            ))
                     {
-                        Some(prev_idx)
+                        Some(previous_instruction_index)
                     } else {
                         None
                     }
@@ -1563,9 +1592,10 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                 instruction,
                 operand,
             } = &mut vreg.origin
-                && let Some(&(_, _, new_operand)) = rehomed_origins
-                    .iter()
-                    .find(|&&(id, inst_id, _)| id == vreg.id && inst_id == *instruction)
+                && let Some(&(_, _, new_operand)) =
+                    rehomed_origins.iter().find(|&&(id, instruction_id, _)| {
+                        id == vreg.id && instruction_id == *instruction
+                    })
             {
                 *operand = new_operand;
             }
@@ -1599,7 +1629,7 @@ mod tests {
         class: RegisterClassId,
         origin: VirtualRegisterOrigin,
     ) -> VirtualRegister {
-        plain_vreg(VirtualRegisterId(id), class, test_i64_type(), origin)
+        plain_virtual_register(VirtualRegisterId(id), class, test_i64_type(), origin)
     }
 
     fn empty_function(
@@ -1634,7 +1664,7 @@ mod tests {
         assert!(accounting.is_multi_def(VirtualRegisterId(99)));
 
         let gpr = RegisterClassId(0);
-        let func = empty_function(
+        let function = empty_function(
             vec![
                 make_vreg(0, gpr, scratch_origin(1, 0)),
                 make_vreg(1, gpr, scratch_origin(2, 0)),
@@ -1676,7 +1706,7 @@ mod tests {
         );
         let mut block_entry_param_seen = StampSet::default();
         count_function_vreg_uses_and_multi_def_into(
-            &func,
+            &function,
             &mut accounting,
             &mut block_entry_param_seen,
         );
@@ -1699,30 +1729,40 @@ mod tests {
         let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
 
         let make_block_pair = |succ_reads_nzcv: bool| {
-            let b0 = blk(
+            let b0 = block_from_raw_ids(
                 0,
                 1,
                 vec![
                     SelectedInstruction {
                         implicit_defs: (nzcv_units.clone()).into(),
-                        ..plain_inst(
+                        ..plain_instruction(
                             SelectedInstructionId(1),
                             SelectedInstructionKind::CompareI64,
                             keys.compare_i64,
                             (vec![
-                                plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
-                                plain_op(1, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr),
+                                plain_register_operand(
+                                    0,
+                                    VirtualRegisterId(0),
+                                    RegisterOperandAccess::Use,
+                                    gpr,
+                                ),
+                                plain_register_operand(
+                                    1,
+                                    VirtualRegisterId(1),
+                                    RegisterOperandAccess::Use,
+                                    gpr,
+                                ),
                             ])
                             .into(),
                         )
                     },
                     SelectedInstruction {
                         implicit_uses: (nzcv_units.clone()).into(),
-                        ..plain_inst(
+                        ..plain_instruction(
                             SelectedInstructionId(2),
                             SelectedInstructionKind::MaterializeBooleanEqual,
                             keys.materialize_boolean,
-                            (vec![plain_op(
+                            (vec![plain_register_operand(
                                 0,
                                 VirtualRegisterId(2),
                                 RegisterOperandAccess::Def,
@@ -1733,11 +1773,11 @@ mod tests {
                     },
                     SelectedInstruction {
                         implicit_defs: (nzcv_units.clone()).into(),
-                        ..plain_inst(
+                        ..plain_instruction(
                             SelectedInstructionId(3),
                             SelectedInstructionKind::CompareI64Zero,
                             keys.compare_i64_zero,
-                            (vec![plain_op(
+                            (vec![plain_register_operand(
                                 0,
                                 VirtualRegisterId(2),
                                 RegisterOperandAccess::Use,
@@ -1748,16 +1788,31 @@ mod tests {
                     },
                     SelectedInstruction {
                         implicit_uses: (nzcv_units.clone()).into(),
-                        ..plain_inst(
+                        ..plain_instruction(
                             SelectedInstructionId(4),
                             SelectedInstructionKind::SelectI64 {
                                 condition: SelectI64Condition::NotEqual,
                             },
                             select_key,
                             (vec![
-                                plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
-                                plain_op(1, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr),
-                                plain_op(2, VirtualRegisterId(3), RegisterOperandAccess::Def, gpr),
+                                plain_register_operand(
+                                    0,
+                                    VirtualRegisterId(0),
+                                    RegisterOperandAccess::Use,
+                                    gpr,
+                                ),
+                                plain_register_operand(
+                                    1,
+                                    VirtualRegisterId(1),
+                                    RegisterOperandAccess::Use,
+                                    gpr,
+                                ),
+                                plain_register_operand(
+                                    2,
+                                    VirtualRegisterId(3),
+                                    RegisterOperandAccess::Def,
+                                    gpr,
+                                ),
                             ])
                             .into(),
                         )
@@ -1768,11 +1823,11 @@ mod tests {
             let b1_inst = if succ_reads_nzcv {
                 SelectedInstruction {
                     implicit_uses: (nzcv_units.clone()).into(),
-                    ..plain_inst(
+                    ..plain_instruction(
                         SelectedInstructionId(6),
                         SelectedInstructionKind::MaterializeBooleanEqual,
                         keys.materialize_boolean,
-                        (vec![plain_op(
+                        (vec![plain_register_operand(
                             0,
                             VirtualRegisterId(4),
                             RegisterOperandAccess::Def,
@@ -1784,11 +1839,11 @@ mod tests {
             } else {
                 SelectedInstruction {
                     implicit_defs: (nzcv_units.clone()).into(),
-                    ..plain_inst(
+                    ..plain_instruction(
                         SelectedInstructionId(6),
                         SelectedInstructionKind::CompareI64Zero,
                         keys.compare_i64_zero,
-                        (vec![plain_op(
+                        (vec![plain_register_operand(
                             0,
                             VirtualRegisterId(3),
                             RegisterOperandAccess::Use,
@@ -1798,7 +1853,12 @@ mod tests {
                     )
                 }
             };
-            let b1 = blk(1, 2, vec![b1_inst], ret_unit(7, keys.return_unit, 2));
+            let b1 = block_from_raw_ids(
+                1,
+                2,
+                vec![b1_inst],
+                return_unit_terminator(7, keys.return_unit, 2),
+            );
             empty_function(
                 vec![
                     make_vreg(0, gpr, entry_origin(0, 1)),
@@ -1862,7 +1922,7 @@ mod tests {
             if with_edge {
                 dup_prov.edges.push(EdgeId::new(7).unwrap());
             }
-            let mut instructions = vec![row_inst(
+            let mut instructions = vec![instruction_from_constraint_row(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::CompareI64,
                 keys.compare_i64,
@@ -1871,7 +1931,7 @@ mod tests {
                 cmp_row,
             )];
             if with_work_barrier {
-                instructions.push(inst0(
+                instructions.push(instruction_without_operands(
                     SelectedInstructionId(2),
                     SelectedInstructionKind::AtomicFence,
                     keys.jump,
@@ -1879,7 +1939,7 @@ mod tests {
             }
             instructions.push(SelectedInstruction {
                 provenance: dup_prov,
-                ..row_inst(
+                ..instruction_from_constraint_row(
                     SelectedInstructionId(3),
                     SelectedInstructionKind::CompareI64,
                     keys.compare_i64,
@@ -1891,7 +1951,7 @@ mod tests {
                     cmp_row,
                 )
             });
-            instructions.push(row_inst(
+            instructions.push(instruction_from_constraint_row(
                 SelectedInstructionId(4),
                 SelectedInstructionKind::MaterializeBooleanEqual,
                 keys.materialize_boolean,
@@ -1907,12 +1967,12 @@ mod tests {
                 ],
                 Vec::new(),
                 Vec::new(),
-                vec![blk(
+                vec![block_from_raw_ids(
                     0,
                     1,
                     instructions,
-                    ret_term(
-                        row_inst(
+                    return_terminator(
+                        instruction_from_constraint_row(
                             SelectedInstructionId(5),
                             SelectedInstructionKind::ReturnScalar,
                             keys.return_i64,
@@ -2020,7 +2080,7 @@ mod tests {
                                    false_const: Option<u64>| {
                 let mut instructions = Vec::new();
                 let t_vreg = if let Some(val) = true_const {
-                    instructions.push(row_inst(
+                    instructions.push(instruction_from_constraint_row(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(u128::from(val)),
@@ -2034,7 +2094,7 @@ mod tests {
                     VirtualRegisterId(0)
                 };
                 let f_vreg = if let Some(val) = false_const {
-                    instructions.push(row_inst(
+                    instructions.push(instruction_from_constraint_row(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(u128::from(val)),
@@ -2048,7 +2108,7 @@ mod tests {
                     VirtualRegisterId(0)
                 };
                 if use_imm_cmp {
-                    instructions.push(row_inst(
+                    instructions.push(instruction_from_constraint_row(
                         SelectedInstructionId(3),
                         SelectedInstructionKind::CompareI64Immediate {
                             immediate: IntegerValue::Unsigned(5),
@@ -2058,7 +2118,7 @@ mod tests {
                         cmp_imm_row,
                     ));
                 } else {
-                    instructions.push(row_inst(
+                    instructions.push(instruction_from_constraint_row(
                         SelectedInstructionId(3),
                         SelectedInstructionKind::CompareI64,
                         keys.compare_i64,
@@ -2070,7 +2130,7 @@ mod tests {
                         cmp_row,
                     ));
                 }
-                instructions.push(row_inst(
+                instructions.push(instruction_from_constraint_row(
                     SelectedInstructionId(4),
                     SelectedInstructionKind::SelectI64 { condition: cond },
                     select_key,
@@ -2088,12 +2148,12 @@ mod tests {
                     ],
                     Vec::new(),
                     Vec::new(),
-                    vec![blk(
+                    vec![block_from_raw_ids(
                         0,
                         1,
                         instructions,
-                        ret_term(
-                            row_inst(
+                        return_terminator(
+                            instruction_from_constraint_row(
                                 SelectedInstructionId(5),
                                 SelectedInstructionKind::ReturnScalar,
                                 keys.return_i64,

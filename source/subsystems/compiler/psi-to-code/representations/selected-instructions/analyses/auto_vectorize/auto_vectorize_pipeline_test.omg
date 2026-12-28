@@ -3,13 +3,13 @@
 // including `eacfaf6f` (SAD own-edge work, preheader bindings, Operation-origin
 // `batch_header_id`) and `bc280661` (`PackedStore32{,Indexed}` f32 stores).
 
-use simd_cost.omg as sc;
+use simd_cost.omg;
 use auto_vectorize/model.omg as avmod;
-use auto_vectorize/legality/disjointness.omg as avd;
-use auto_vectorize/legality/unroll_cost.omg as avu;
-use auto_vectorize/idioms/abs_diff.omg as ava;
-use auto_vectorize/idioms/reduction.omg as red;
-use auto_vectorize/straight_line.omg as sl;
+use auto_vectorize/legality/disjointness.omg;
+use auto_vectorize/legality/unroll_cost.omg;
+use auto_vectorize/idioms/abs_diff.omg;
+use auto_vectorize/idioms/reduction.omg;
+use auto_vectorize/straight_line.omg;
 use auto_vectorize/x86.omg;
 use auto_vectorize/unroll.omg;
 use auto_vectorize/analyze.omg;
@@ -21,11 +21,11 @@ public trait AutoVectorizePipelineTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         false -> fail()
     }
@@ -41,9 +41,9 @@ machine require_true(
 }
 
 machine full_sl_keys(
-) -> |sl|::StraightLineConstraintKeys {
-    let all_mask: u32 = |sl|::SL_KEY_LOAD_128 | |sl|::SL_KEY_STORE_128 | |sl|::SL_KEY_LOAD_256 | |sl|::SL_KEY_STORE_256 | |sl|::SL_KEY_LOAD_512 | |sl|::SL_KEY_STORE_512 | |sl|::SL_KEY_BROADCAST_GPR | |sl|::SL_KEY_ADD_F32X16 | |sl|::SL_KEY_MUL_F32X16 | |sl|::SL_KEY_TIED_SSE128 | |sl|::SL_KEY_ADD_F32X8 | |sl|::SL_KEY_SUB_F32X8 | |sl|::SL_KEY_MUL_F32X8 | |sl|::SL_KEY_NEON_BINARY;
-    |sl|::StraightLineConstraintKeys {
+) -> |straight_line|::StraightLineConstraintKeys {
+    let all_mask: u32 = |straight_line|::SL_KEY_LOAD_128 | |straight_line|::SL_KEY_STORE_128 | |straight_line|::SL_KEY_LOAD_256 | |straight_line|::SL_KEY_STORE_256 | |straight_line|::SL_KEY_LOAD_512 | |straight_line|::SL_KEY_STORE_512 | |straight_line|::SL_KEY_BROADCAST_GPR | |straight_line|::SL_KEY_ADD_F32X16 | |straight_line|::SL_KEY_MUL_F32X16 | |straight_line|::SL_KEY_TIED_SSE128 | |straight_line|::SL_KEY_ADD_F32X8 | |straight_line|::SL_KEY_SUB_F32X8 | |straight_line|::SL_KEY_MUL_F32X8 | |straight_line|::SL_KEY_NEON_BINARY;
+    |straight_line|::StraightLineConstraintKeys {
         present_mask: all_mask,
         load_128: 10u32,
         store_128: 11u32,
@@ -89,29 +89,53 @@ public machine test_straight_line_pack_gates_and_forms()
     satisfies AutoVectorizePipelineTests::run
     crashes? Trap
 {
-    let keys: |sl|::StraightLineConstraintKeys = full_sl_keys();
-    let neon: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_NEON, 0u32, 16u8, 4u8, keys);
-    require_true(neon.valid && neon.width == |sl|::VEC_WIDTH_128);
-    require_true(|sl|::straight_line_transfer(@neon, 256u32, false).valid);
-    require_true(!|sl|::straight_line_transfer(@neon, 257u32, false).valid);
-    require_true(|sl|::straight_line_broadcast(@neon).form_kind == |sl|::SL_FORM_BROADCAST_128);
-    require_true(|sl|::straight_line_binary(@neon, |sl|::SL_OP_INTEGER_MUL).form_kind == |sl|::SL_FORM_BINARY_NEON);
+    let keys: |straight_line|::StraightLineConstraintKeys = full_sl_keys();
+    let neon: |straight_line|::StraightLinePack = |straight_line|::straight_line_pack_new(|avmod|::LOOP_ISA_NEON, 0u32, 16u8, 4u8, keys);
+    require_true(neon.valid && neon.width == |straight_line|::VEC_WIDTH_128);
+    require_true(|straight_line|::straight_line_transfer(@neon, 256u32, false).valid);
+    require_true(!|straight_line|::straight_line_transfer(@neon, 257u32, false).valid);
+    require_true(|straight_line|::straight_line_broadcast(@neon).form_kind == |straight_line|::SL_FORM_BROADCAST_128);
+    require_true(|straight_line|::straight_line_binary(@neon, |straight_line|::SL_OP_INTEGER_MUL).form_kind == |straight_line|::SL_FORM_BINARY_NEON);
 
-    let sse2: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_SSE2, 16u8, 4u8, keys);
+    let sse2: |straight_line|::StraightLinePack = |straight_line|::straight_line_pack_new(
+        |avmod|::LOOP_ISA_X86,
+        |straight_line|::X86_FEAT_SSE2,
+        16u8,
+        4u8,
+        keys
+    );
     require_true(sse2.valid);
-    require_true(!|sl|::straight_line_binary(@sse2, |sl|::SL_OP_INTEGER_MUL).valid);
-    require_true(|sl|::straight_line_binary(@sse2, |sl|::SL_OP_INTEGER_ADD).form_kind == |sl|::SL_FORM_BINARY_SSE128);
+    require_true(!|straight_line|::straight_line_binary(@sse2, |straight_line|::SL_OP_INTEGER_MUL).valid);
+    require_true(|straight_line|::straight_line_binary(@sse2, |straight_line|::SL_OP_INTEGER_ADD).form_kind == |straight_line|::SL_FORM_BINARY_SSE128);
 
-    let sse41: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_SSE2 | |sl|::X86_FEAT_SSE4_1, 16u8, 4u8, keys);
-    require_true(|sl|::straight_line_binary(@sse41, |sl|::SL_OP_INTEGER_MUL).valid);
+    let sse41: |straight_line|::StraightLinePack = |straight_line|::straight_line_pack_new(
+        |avmod|::LOOP_ISA_X86,
+        |straight_line|::X86_FEAT_SSE2 | |straight_line|::X86_FEAT_SSE4_1,
+        16u8,
+        4u8,
+        keys
+    );
+    require_true(|straight_line|::straight_line_binary(@sse41, |straight_line|::SL_OP_INTEGER_MUL).valid);
 
-    let zmm_no_bw: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_AVX512F, 64u8, 1u8, keys);
+    let zmm_no_bw: |straight_line|::StraightLinePack = |straight_line|::straight_line_pack_new(
+        |avmod|::LOOP_ISA_X86,
+        |straight_line|::X86_FEAT_AVX512F,
+        64u8,
+        1u8,
+        keys
+    );
     require_true(!zmm_no_bw.valid);
-    let zmm_f32: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_AVX512F, 64u8, 4u8, keys);
+    let zmm_f32: |straight_line|::StraightLinePack = |straight_line|::straight_line_pack_new(
+        |avmod|::LOOP_ISA_X86,
+        |straight_line|::X86_FEAT_AVX512F,
+        64u8,
+        4u8,
+        keys
+    );
     require_true(zmm_f32.valid);
-    require_true(|sl|::straight_line_binary(@zmm_f32, |sl|::SL_OP_FLOAT32_ADD).form_kind == |sl|::SL_FORM_ADD_F32X16);
-    require_true(|sl|::straight_line_binary(@zmm_f32, |sl|::SL_OP_FLOAT32_MUL).form_kind == |sl|::SL_FORM_MUL_F32X16);
-    require_true(!|sl|::straight_line_binary(@zmm_f32, |sl|::SL_OP_FLOAT32_SUB).valid);
+    require_true(|straight_line|::straight_line_binary(@zmm_f32, |straight_line|::SL_OP_FLOAT32_ADD).form_kind == |straight_line|::SL_FORM_ADD_F32X16);
+    require_true(|straight_line|::straight_line_binary(@zmm_f32, |straight_line|::SL_OP_FLOAT32_MUL).form_kind == |straight_line|::SL_FORM_MUL_F32X16);
+    require_true(!|straight_line|::straight_line_binary(@zmm_f32, |straight_line|::SL_OP_FLOAT32_SUB).valid);
 }
 
 public machine test_x86_planning_opcodes_and_f32_nan_order()
@@ -119,7 +143,7 @@ public machine test_x86_planning_opcodes_and_f32_nan_order()
     crashes? Trap
 {
     let keys: |x86|::X86ConstraintKeys = full_x86_keys();
-    let dag_int: [|x86|::X86DagNode; 2] = [
+    let dag_integer: [|x86|::X86DagNode; 2] = [
         |x86|::X86DagNode {
             kind: |avmod|::DAG_NODE_LOAD,
             vector_op: 0u8,
@@ -133,7 +157,7 @@ public machine test_x86_planning_opcodes_and_f32_nan_order()
         |x86|::X86DagNode {
             kind: |avmod|::DAG_NODE_BINARY,
             vector_op: |x86|::X86_BINOP_DIFFERENCE,
-            diff_op: |ava|::ABS_OP_U8X16,
+            diff_op: |abs_diff|::ABS_OP_U8X16,
             widen_kind: 0u8,
             broadcast_kind: 0u8,
             compare_op: 0u8,
@@ -151,15 +175,15 @@ public machine test_x86_planning_opcodes_and_f32_nan_order()
         narrow_has_shift: false,
         has_const_limit: true,
         const_limit: 128u64,
-        features: |sl|::X86_FEAT_SSE2 | |sl|::X86_FEAT_AVX2 | |sl|::X86_FEAT_AVX512F | |sl|::X86_FEAT_AVX512BW,
-        initial_width: |sl|::VEC_WIDTH_128,
+        features: |straight_line|::X86_FEAT_SSE2 | |straight_line|::X86_FEAT_AVX2 | |straight_line|::X86_FEAT_AVX512F | |straight_line|::X86_FEAT_AVX512BW,
+        initial_width: |straight_line|::VEC_WIDTH_128,
         initial_load_key: 1u32,
         initial_store_key: 2u32,
         initial_indexed: true,
         xmm_class: 1u32
     };
-    let zmm_out: |x86|::X86PlanOutcome = |x86|::x86_plan_loop(@zmm_in, @dag_int[..], 2u64, @keys);
-    require_true(zmm_out.accepted && zmm_out.width == |sl|::VEC_WIDTH_512 && !zmm_out.indexed);
+    let zmm_output: |x86|::X86PlanOutcome = |x86|::x86_plan_loop(@zmm_in, @dag_integer[..], 2u64, @keys);
+    require_true(zmm_output.accepted && zmm_output.width == |straight_line|::VEC_WIDTH_512 && !zmm_output.indexed);
 
     let avx2_in: |x86|::X86LoopPlanInput = |x86|::X86LoopPlanInput {
         domain: |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 },
@@ -171,18 +195,18 @@ public machine test_x86_planning_opcodes_and_f32_nan_order()
         narrow_has_shift: false,
         has_const_limit: true,
         const_limit: 64u64,
-        features: |sl|::X86_FEAT_SSE2 | |sl|::X86_FEAT_AVX2,
-        initial_width: |sl|::VEC_WIDTH_128,
+        features: |straight_line|::X86_FEAT_SSE2 | |straight_line|::X86_FEAT_AVX2,
+        initial_width: |straight_line|::VEC_WIDTH_128,
         initial_load_key: 1u32,
         initial_store_key: 2u32,
         initial_indexed: true,
         xmm_class: 1u32
     };
-    let avx2_out: |x86|::X86PlanOutcome = |x86|::x86_plan_loop(@avx2_in, @dag_int[..], 2u64, @keys);
-    require_true(avx2_out.accepted && avx2_out.width == |sl|::VEC_WIDTH_256);
-    require_true(|x86|::x86_is_u8_sad(true, |x86|::X86_BINOP_DIFFERENCE, |ava|::ABS_OP_U8X16));
-    require_true(|x86|::x86_ordered_difference_ops(|ava|::ABS_OP_U8X16, |sl|::VEC_WIDTH_512, @keys).valid);
-    require_true(|x86|::x86_absolute_instruction(|ava|::ABS_OP_WRAPPED_HALFWORDS, |sl|::VEC_WIDTH_256, @keys).opcode == |x86|::X86_AVX2_ABS_I16X16);
+    let avx2_output: |x86|::X86PlanOutcome = |x86|::x86_plan_loop(@avx2_in, @dag_integer[..], 2u64, @keys);
+    require_true(avx2_output.accepted && avx2_output.width == |straight_line|::VEC_WIDTH_256);
+    require_true(|x86|::x86_is_u8_sad(true, |x86|::X86_BINOP_DIFFERENCE, |abs_diff|::ABS_OP_U8X16));
+    require_true(|x86|::x86_ordered_difference_ops(|abs_diff|::ABS_OP_U8X16, |straight_line|::VEC_WIDTH_512, @keys).valid);
+    require_true(|x86|::x86_absolute_instruction(|abs_diff|::ABS_OP_WRAPPED_HALFWORDS, |straight_line|::VEC_WIDTH_256, @keys).opcode == |x86|::X86_AVX2_ABS_I16X16);
     require_true(|x86|::x86_widen_instruction(|x86|::X86_EXT_SIGNED_HALFWORD, true, @keys).opcode == |x86|::X86_AVX2_WIDEN_I16X8_TO_I32X8);
 
     // Commutative int add swaps dying right operand; f32 add never commutes (NaN bit-exactness).
@@ -209,7 +233,7 @@ public machine test_x86_planning_opcodes_and_f32_nan_order()
         }
     ];
     let last_use: [u64; 2] = [5u64, 1u64];
-    let int_choice: |x86|::X86DestructiveChoice = |x86|::x86_destructive_inputs(
+    let integer_choice: |x86|::X86DestructiveChoice = |x86|::x86_destructive_inputs(
         @dag_comm[..],
         @last_use[..],
         2u64,
@@ -218,7 +242,7 @@ public machine test_x86_planning_opcodes_and_f32_nan_order()
         0u64,
         1u64
     );
-    require_true(int_choice.left == 1u64 && int_choice.right == 0u64 && !int_choice.needs_copy);
+    require_true(integer_choice.left == 1u64 && integer_choice.right == 0u64 && !integer_choice.needs_copy);
     let f32_choice: |x86|::X86DestructiveChoice = |x86|::x86_destructive_inputs(
         @dag_comm[..],
         @last_use[..],
@@ -235,9 +259,9 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
     satisfies AutoVectorizePipelineTests::run
     crashes? Trap
 {
-    let own_work: [|ava|::AbsWorkSettlement; 1] = [|ava|::AbsWorkSettlement { site_kind: |ava|::ABS_SITE_EDGE, site_id: 7u32, units: 1u32 }];
-    let other_work: [|ava|::AbsWorkSettlement; 1] = [|ava|::AbsWorkSettlement { site_kind: |ava|::ABS_SITE_EDGE, site_id: 8u32, units: 1u32 }];
-    let edge_own: |ava|::AbsEdgeDesc = |ava|::AbsEdgeDesc {
+    let own_work: [|abs_diff|::AbsWorkSettlement; 1] = [|abs_diff|::AbsWorkSettlement { site_kind: |abs_diff|::ABS_SITE_EDGE, site_id: 7u32, units: 1u32 }];
+    let other_work: [|abs_diff|::AbsWorkSettlement; 1] = [|abs_diff|::AbsWorkSettlement { site_kind: |abs_diff|::ABS_SITE_EDGE, site_id: 8u32, units: 1u32 }];
+    let edge_own: |abs_diff|::AbsEdgeDesc = |abs_diff|::AbsEdgeDesc {
         target_block: 1u32,
         has_psi_edge: true,
         psi_edge: 7u32,
@@ -248,7 +272,7 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
         structural_binding_count: 0u64,
         has_structural_case: false
     };
-    let edge_no_psi: |ava|::AbsEdgeDesc = |ava|::AbsEdgeDesc {
+    let edge_no_psi: |abs_diff|::AbsEdgeDesc = |abs_diff|::AbsEdgeDesc {
         target_block: 1u32,
         has_psi_edge: false,
         psi_edge: 7u32,
@@ -259,27 +283,27 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
         structural_binding_count: 0u64,
         has_structural_case: false
     };
-    require_true(|ava|::abs_plain_edge(@edge_own, @own_work[..]));
-    require_true(!|ava|::abs_plain_edge(@edge_own, @other_work[..]));
-    require_true(!|ava|::abs_plain_edge(@edge_no_psi, @own_work[..]));
+    require_true(|abs_diff|::abs_plain_edge(@edge_own, @own_work[..]));
+    require_true(!|abs_diff|::abs_plain_edge(@edge_own, @other_work[..]));
+    require_true(!|abs_diff|::abs_plain_edge(@edge_no_psi, @own_work[..]));
 
     // Preheader edge allows bindings only for `index` (10) and `carried` (20), refusing others (30).
-    let good_bindings: [|ava|::AbsEdgeBinding; 2] = [
-        |ava|::AbsEdgeBinding {
-            transport_kind: |ava|::ABS_BIND_REGISTERS,
+    let good_bindings: [|abs_diff|::AbsEdgeBinding; 2] = [
+        |abs_diff|::AbsEdgeBinding {
+            transport_kind: |abs_diff|::ABS_BIND_REGISTERS,
             argument: 1u32,
             parameter: 10u32
         },
-        |ava|::AbsEdgeBinding {
-            transport_kind: |ava|::ABS_BIND_REGISTERS,
+        |abs_diff|::AbsEdgeBinding {
+            transport_kind: |abs_diff|::ABS_BIND_REGISTERS,
             argument: 2u32,
             parameter: 20u32
         }
     ];
-    let bad_bindings: [|ava|::AbsEdgeBinding; 1] = [|ava|::AbsEdgeBinding { transport_kind: |ava|::ABS_BIND_REGISTERS, argument: 3u32, parameter: 30u32 }];
-    let edges: [|ava|::AbsEdgeDesc; 1] = [|ava|::AbsEdgeDesc { target_block: 1u32, has_psi_edge: true, psi_edge: 7u32, binding_start: 0u64, binding_count: 2u64, work_start: 0u64, work_count: 1u64, structural_binding_count: 0u64, has_structural_case: false }];
-    let blocks: [|ava|::AbsBlockDesc; 2] = [
-        |ava|::AbsBlockDesc {
+    let bad_bindings: [|abs_diff|::AbsEdgeBinding; 1] = [|abs_diff|::AbsEdgeBinding { transport_kind: |abs_diff|::ABS_BIND_REGISTERS, argument: 3u32, parameter: 30u32 }];
+    let edges: [|abs_diff|::AbsEdgeDesc; 1] = [|abs_diff|::AbsEdgeDesc { target_block: 1u32, has_psi_edge: true, psi_edge: 7u32, binding_start: 0u64, binding_count: 2u64, work_start: 0u64, work_count: 1u64, structural_binding_count: 0u64, has_structural_case: false }];
+    let blocks: [|abs_diff|::AbsBlockDesc; 2] = [
+        |abs_diff|::AbsBlockDesc {
             block_id: 0u32,
             source_block: 0u32,
             inst_start: 0u64,
@@ -290,7 +314,7 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
             edge_start: 0u64,
             edge_count: 1u64
         },
-        |ava|::AbsBlockDesc {
+        |abs_diff|::AbsBlockDesc {
             block_id: 1u32,
             source_block: 1u32,
             inst_start: 0u64,
@@ -303,7 +327,7 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
         }
     ];
     let loop_blocks: [u32; 1] = [1u32];
-    let entry_edge: |ava|::AbsEdgeDesc = |ava|::AbsEdgeDesc {
+    let entry_edge: |abs_diff|::AbsEdgeDesc = |abs_diff|::AbsEdgeDesc {
         target_block: 2u32,
         has_psi_edge: true,
         psi_edge: 7u32,
@@ -314,14 +338,14 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
         structural_binding_count: 0u64,
         has_structural_case: false
     };
-    let check_in: |ava|::AbsPreheaderCheckInput = |ava|::AbsPreheaderCheckInput {
+    let check_in: |abs_diff|::AbsPreheaderCheckInput = |abs_diff|::AbsPreheaderCheckInput {
         header_block: 1u32,
         index_vreg: 10u32,
         has_carried: true,
         carried_vreg: 20u32,
         entry_block: 0u32
     };
-    require_true(|ava|::abs_recognize_loop_check(
+    require_true(|abs_diff|::abs_recognize_loop_check(
         @blocks[..],
         2u64,
         @edges[..],
@@ -335,17 +359,17 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
         true,
         4096u64
     ));
-    require_true(!|ava|::abs_preheader_bindings_allowed(@edges[0u64], @bad_bindings[..], 10u32, true, 20u32));
+    require_true(!|abs_diff|::abs_preheader_bindings_allowed(@edges[0u64], @bad_bindings[..], 10u32, true, 20u32));
 
     // `eacfaf6f` transform emits a dedicated Operation-origin `batch_header_id` for batched byte sums.
-    mutable out_blocks: [|transform|::TrBlockEmit; 3];
-    mutable out_insts: [|transform|::TrInstEmit; 4];
+    mutable output_blocks: [|transform|::TrBlockEmit; 3];
+    mutable output_instructions: [|transform|::TrInstEmit; 4];
     let tr_in: |transform|::TrTransformInput = |transform|::TrTransformInput {
         header_block: 1u32,
         header_src_block: 9u32,
         owner_op: 42u32,
         x86: false,
-        width: |sl|::VEC_WIDTH_128,
+        width: |straight_line|::VEC_WIDTH_128,
         domain: |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 },
         is_reduce: true,
         has_const_limit: true,
@@ -355,13 +379,18 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
         next_inst_id: 100u32,
         jump_key: 55u32
     };
-    let plan: |transform|::TrTransformBlockPlan = |transform|::tr_plan_and_emit_loop_blocks(@tr_in, @mutable out_blocks[..], @mutable out_insts[..], 0u64);
+    let plan: |transform|::TrTransformBlockPlan = |transform|::tr_plan_and_emit_loop_blocks(
+        @tr_in,
+        @mutable output_blocks[..],
+        @mutable output_instructions[..],
+        0u64
+    );
     require_true(plan.valid && plan.is_batch_byte_sum && plan.has_batch_header);
     require_true(plan.batch_header_id == 3u32 && plan.batch_header_origin == |transform|::TR_ORIGIN_OPERATION);
     require_true(plan.scalar_header_id == 4u32 && plan.vec_guard_id == 5u32);
     require_true(plan.batch_backedge_target == 3u32 && plan.batch_backedge_target != tr_in.header_block);
-    require_true(plan.emitted_block_count == 3u64 && out_blocks[0u64].origin_kind == |transform|::TR_ORIGIN_OPERATION);
-    require_true(out_blocks[2u64].succ_block == plan.batch_header_id && out_blocks[2u64].succ_role == |transform|::TR_ROLE_OP_CONTINUATION);
+    require_true(plan.emitted_block_count == 3u64 && output_blocks[0u64].origin_kind == |transform|::TR_ORIGIN_OPERATION);
+    require_true(output_blocks[2u64].succ_block == plan.batch_header_id && output_blocks[2u64].succ_role == |transform|::TR_ROLE_OP_CONTINUATION);
 }
 
 public machine test_bc280661_f32_packed_store32_and_unroll_transform()
@@ -369,7 +398,7 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
     crashes? Trap
 {
     // `bc280661`: PackedStore32Indexed recognized as 4-byte unit-stride element store for f32 loops.
-    let insts: [|analyze|::AvBodyInstRow; 2] = [
+    let instructions: [|analyze|::AvBodyInstRow; 2] = [
         |analyze|::AvBodyInstRow {
             inst_id: 1u32,
             op_tag: |analyze|::AV_OP_F32_ADD,
@@ -409,20 +438,20 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
     let addrs: [|analyze|::AvIndexedAddrEntry; 1] = [|analyze|::AvIndexedAddrEntry { addr_vreg: 30u32, base: |avmod|::BasePointerSourceSpec { root_vreg: 20u32, byte_offset: 0u32, kind: |avmod|::BASE_PTR_DIRECT }, place_id: 1u32, shift: 2u8, tap_elements: 0u32 }];
     let iv_aliases: [u32; 1] = [5u32];
     let dag_map: [|analyze|::AvDagMapEntry; 1] = [|analyze|::AvDagMapEntry { vreg: 12u32, dag_node: 0u64 }];
-    let params: [|avd|::StructuralParamContract; 2] = [
-        |avd|::StructuralParamContract {
+    let parameters: [|disjointness|::StructuralParamContract; 2] = [
+        |disjointness|::StructuralParamContract {
             place_id: 1u32,
-            access: |avd|::STRUCTURAL_ACCESS_OWNED,
+            access: |disjointness|::STRUCTURAL_ACCESS_OWNED,
             has_type_decl: false,
-            type_shape: |avd|::SHAPE_OTHER,
+            type_shape: |disjointness|::SHAPE_OTHER,
             has_view_access: false,
             view_access: 0u8
         },
-        |avd|::StructuralParamContract {
+        |disjointness|::StructuralParamContract {
             place_id: 2u32,
-            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            access: |disjointness|::STRUCTURAL_ACCESS_SHARED_BORROW,
             has_type_decl: false,
-            type_shape: |avd|::SHAPE_OTHER,
+            type_shape: |disjointness|::SHAPE_OTHER,
             has_view_access: false,
             view_access: 0u8
         }
@@ -436,9 +465,9 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
         iv_vreg: 5u32,
         has_structural_contract: true
     };
-    let an_res: |analyze|::AvLoopAnalyzeResult = |analyze|::analyze_loop_body_stores(
+    let an_result: |analyze|::AvLoopAnalyzeResult = |analyze|::analyze_loop_body_stores(
         @an_in,
-        @insts[..],
+        @instructions[..],
         2u64,
         @base_loads[..],
         1u64,
@@ -448,14 +477,14 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
         1u64,
         @dag_map[..],
         1u64,
-        @params[..],
+        @parameters[..],
         @locals[..],
         @srcs[..]
     );
-    require_true(an_res.accepted && an_res.destination_bytes == 4u8 && an_res.domain.kind == |avmod|::DOMAIN_FLOAT32);
+    require_true(an_result.accepted && an_result.destination_bytes == 4u8 && an_result.domain.kind == |avmod|::DOMAIN_FLOAT32);
 
     // Direct `PackedStore32` with promoted offset also recognized.
-    let direct_insts: [|analyze|::AvBodyInstRow; 1] = [|analyze|::AvBodyInstRow { inst_id: 3u32, op_tag: |analyze|::AV_OP_PACKED_STORE_32, byte_offset: 16u32, byte_size: 4u8, scale: 4u8, operand_count: 2u8, op0: 30u32, op1: 12u32, op2: 0u32, def_vreg: 0u32, has_place: true, place_id: 1u32, imm_signed: false, imm_u64: 0u64, imm_i64: 0i64 }];
+    let direct_instructions: [|analyze|::AvBodyInstRow; 1] = [|analyze|::AvBodyInstRow { inst_id: 3u32, op_tag: |analyze|::AV_OP_PACKED_STORE_32, byte_offset: 16u32, byte_size: 4u8, scale: 4u8, operand_count: 2u8, op0: 30u32, op1: 12u32, op2: 0u32, def_vreg: 0u32, has_place: true, place_id: 1u32, imm_signed: false, imm_u64: 0u64, imm_i64: 0i64 }];
     let an_promo: |analyze|::AvLoopAnalyzeInput = |analyze|::AvLoopAnalyzeInput {
         header_origin: |analyze|::AV_ORIGIN_OPERATION,
         pass_kind: |analyze|::AV_PASS_PROMOTED_CONVERSIONS,
@@ -463,9 +492,9 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
         iv_vreg: 5u32,
         has_structural_contract: true
     };
-    let promo_res: |analyze|::AvLoopAnalyzeResult = |analyze|::analyze_loop_body_stores(
+    let promo_result: |analyze|::AvLoopAnalyzeResult = |analyze|::analyze_loop_body_stores(
         @an_promo,
-        @direct_insts[..],
+        @direct_instructions[..],
         1u64,
         @base_loads[..],
         1u64,
@@ -475,11 +504,11 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
         1u64,
         @dag_map[..],
         1u64,
-        @params[..],
+        @parameters[..],
         @locals[..],
         @srcs[..]
     );
-    require_true(promo_res.accepted && promo_res.store.base.kind == |avmod|::BASE_PTR_FIELD && promo_res.store.base.byte_offset == 16u32);
+    require_true(promo_result.accepted && promo_result.store.base.kind == |avmod|::BASE_PTR_FIELD && promo_result.store.base.byte_offset == 16u32);
 
     // Select/min/max DAG construction.
     let mm: |analyze|::AvSelectNodeResult = |analyze|::build_select_dag_node(
@@ -506,10 +535,10 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
     require_true(bsel.valid && bsel.dag_kind == |x86|::X86_DAG_SELECT);
 
     // Unroll demand + layout + finish_map planning.
-    let prof: |sc|::SimdProfile = |sc|::simd_profile_x86_64_zen4();
+    let prof: |simd_cost|::SimdProfile = |simd_cost|::simd_profile_x86_64_zen4();
     let u_in: |unroll|::UnrollLoopInput = |unroll|::UnrollLoopInput {
         x86: true,
-        width: |sl|::VEC_WIDTH_128,
+        width: |straight_line|::VEC_WIDTH_128,
         domain: |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 4u8 },
         widening: false,
         has_reduce: false,
@@ -550,7 +579,7 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
     let u_lu: [u64; 2] = [1u64, 2u64];
     let dem: |unroll|::UnrollDemandResult = |unroll|::unroll_demand_for_loop(@prof, @u_in, @u_dag[..], @u_lu[..], 2u64);
     require_true(dem.valid && dem.demand.loads == 1u32 && dem.demand.arithmetic == 1u32);
-    let lay: |avu|::UnrollLayout = |unroll|::unroll_select_group_layout(@prof, @u_in, @u_dag[..], @u_lu[..], 2u64, 4u64, false);
+    let lay: |unroll_cost|::UnrollLayout = |unroll|::unroll_select_group_layout(@prof, @u_in, @u_dag[..], @u_lu[..], 2u64, 4u64, false);
     require_true(lay.vectors >= 1u32);
     let fin: |unroll|::MapFinishPlan = |unroll|::unroll_finish_map_plan(@|unroll|::MapFinishInput {
         has_register_limit: true,
@@ -566,10 +595,10 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
     require_true(fin.valid && fin.rewind_block_id == 5u32 && fin.rewind_subtract_imm == 16u64);
 
     // Transform `emit_vector_select` emits 4 ops for AVX2/ZMM and 2 ops for 128-bit.
-    mutable sel_insts: [|transform|::TrInstEmit; 4];
-    mutable sel_vregs: [|transform|::TrVregEmit; 4];
-    let sel_out: |transform|::TrSelectEmitResult = |transform|::tr_emit_vector_select(
-        |sl|::VEC_WIDTH_256,
+    mutable sel_instructions: [|transform|::TrInstEmit; 4];
+    mutable sel_virtual_registers: [|transform|::TrVregEmit; 4];
+    let sel_output: |transform|::TrSelectEmitResult = |transform|::tr_emit_vector_select(
+        |straight_line|::VEC_WIDTH_256,
         |x86|::X86_CMP_EQ_U32,
         1u32,
         2u32,
@@ -585,13 +614,13 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
         40u32,
         true,
         99u32,
-        @mutable sel_insts[..],
+        @mutable sel_instructions[..],
         0u64,
-        @mutable sel_vregs[..],
+        @mutable sel_virtual_registers[..],
         0u64,
         50u32
     );
-    require_true(sel_out.ok && sel_out.inst_len == 4u64 && sel_out.vreg_len == 4u64);
+    require_true(sel_output.ok && sel_output.inst_len == 4u64 && sel_output.vreg_len == 4u64);
 }
 
 public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
@@ -599,29 +628,69 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
     crashes? Trap
 {
     // 1. forwarded_slot_for_register: unique match vs ambiguous duplicate.
-    let slots_unique: [|red|::ForwardedBaseSlot; 2] = [
-        |red|::ForwardedBaseSlot { slot_id: 1u32, result_vreg: 10u32 },
-        |red|::ForwardedBaseSlot { slot_id: 2u32, result_vreg: 20u32 }
+    let slots_unique: [|reduction|::ForwardedBaseSlot; 2] = [
+        |reduction|::ForwardedBaseSlot { slot_id: 1u32, result_vreg: 10u32 },
+        |reduction|::ForwardedBaseSlot { slot_id: 2u32, result_vreg: 20u32 }
     ];
-    let hit: |red|::ForwardedSlotLookup = |red|::forwarded_slot_for_register(@slots_unique[..], 2u64, 20u32);
+    let hit: |reduction|::ForwardedSlotLookup = |reduction|::forwarded_slot_for_register(@slots_unique[..], 2u64, 20u32);
     require_true(hit.found && hit.slot_id == 2u32);
-    let miss: |red|::ForwardedSlotLookup = |red|::forwarded_slot_for_register(@slots_unique[..], 2u64, 99u32);
+    let miss: |reduction|::ForwardedSlotLookup = |reduction|::forwarded_slot_for_register(@slots_unique[..], 2u64, 99u32);
     require_true(!miss.found);
-    let slots_dup: [|red|::ForwardedBaseSlot; 2] = [
-        |red|::ForwardedBaseSlot { slot_id: 1u32, result_vreg: 10u32 },
-        |red|::ForwardedBaseSlot { slot_id: 2u32, result_vreg: 10u32 }
+    let slots_dup: [|reduction|::ForwardedBaseSlot; 2] = [
+        |reduction|::ForwardedBaseSlot { slot_id: 1u32, result_vreg: 10u32 },
+        |reduction|::ForwardedBaseSlot { slot_id: 2u32, result_vreg: 10u32 }
     ];
-    require_true(!|red|::forwarded_slot_for_register(@slots_dup[..], 2u64, 10u32).found);
+    require_true(!|reduction|::forwarded_slot_for_register(@slots_dup[..], 2u64, 10u32).found);
 
     // 2. forwarded_bases_preserves_invariant: Unused requires same place + empty path.
-    require_true(|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_UNUSED, true, 5u64, 5u64, true, 0u32, 0u32));
-    require_true(!|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_UNUSED, true, 5u64, 6u64, true, 0u32, 0u32));
-    require_true(!|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_UNUSED, true, 5u64, 5u64, false, 0u32, 0u32));
-    require_true(|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_REG_ADDR_ZERO, true, 5u64, 6u64, true, 2u32, 20u32));
-    require_true(!|red|::forwarded_bases_preserves_invariant(
+    require_true(|reduction|::forwarded_bases_preserves_invariant(
         @slots_unique[..],
         2u64,
-        |red|::STRUCT_TRANSPORT_REG_ADDR_ZERO,
+        |reduction|::STRUCT_TRANSPORT_UNUSED,
+        true,
+        5u64,
+        5u64,
+        true,
+        0u32,
+        0u32
+    ));
+    require_true(!|reduction|::forwarded_bases_preserves_invariant(
+        @slots_unique[..],
+        2u64,
+        |reduction|::STRUCT_TRANSPORT_UNUSED,
+        true,
+        5u64,
+        6u64,
+        true,
+        0u32,
+        0u32
+    ));
+    require_true(!|reduction|::forwarded_bases_preserves_invariant(
+        @slots_unique[..],
+        2u64,
+        |reduction|::STRUCT_TRANSPORT_UNUSED,
+        true,
+        5u64,
+        5u64,
+        false,
+        0u32,
+        0u32
+    ));
+    require_true(|reduction|::forwarded_bases_preserves_invariant(
+        @slots_unique[..],
+        2u64,
+        |reduction|::STRUCT_TRANSPORT_REG_ADDR_ZERO,
+        true,
+        5u64,
+        6u64,
+        true,
+        2u32,
+        20u32
+    ));
+    require_true(!|reduction|::forwarded_bases_preserves_invariant(
+        @slots_unique[..],
+        2u64,
+        |reduction|::STRUCT_TRANSPORT_REG_ADDR_ZERO,
         true,
         5u64,
         6u64,
@@ -631,76 +700,76 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
     ));
 
     // 3. has_inlined_loop_storage requires both BlockParameter and owned local storage.
-    let places_both: [|avd|::ForwardedPlaceDecl; 3] = [
-        |avd|::ForwardedPlaceDecl {
+    let places_both: [|disjointness|::ForwardedPlaceDecl; 3] = [
+        |disjointness|::ForwardedPlaceDecl {
             place_id: 1u32,
-            kind: |avd|::PLACE_KIND_PARAMETER,
+            kind: |disjointness|::PLACE_KIND_PARAMETER,
             is_direct_owned_storage: true
         },
-        |avd|::ForwardedPlaceDecl {
+        |disjointness|::ForwardedPlaceDecl {
             place_id: 2u32,
-            kind: |avd|::PLACE_KIND_BLOCK_PARAMETER,
+            kind: |disjointness|::PLACE_KIND_BLOCK_PARAMETER,
             is_direct_owned_storage: false
         },
-        |avd|::ForwardedPlaceDecl {
+        |disjointness|::ForwardedPlaceDecl {
             place_id: 3u32,
-            kind: |avd|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
+            kind: |disjointness|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
             is_direct_owned_storage: true
         }
     ];
-    require_true(|avd|::has_inlined_loop_storage(@places_both[..]));
-    let places_no_bp: [|avd|::ForwardedPlaceDecl; 2] = [
-        |avd|::ForwardedPlaceDecl {
+    require_true(|disjointness|::has_inlined_loop_storage(@places_both[..]));
+    let places_no_bp: [|disjointness|::ForwardedPlaceDecl; 2] = [
+        |disjointness|::ForwardedPlaceDecl {
             place_id: 1u32,
-            kind: |avd|::PLACE_KIND_PARAMETER,
+            kind: |disjointness|::PLACE_KIND_PARAMETER,
             is_direct_owned_storage: true
         },
-        |avd|::ForwardedPlaceDecl {
+        |disjointness|::ForwardedPlaceDecl {
             place_id: 3u32,
-            kind: |avd|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
+            kind: |disjointness|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
             is_direct_owned_storage: true
         }
     ];
-    require_true(!|avd|::has_inlined_loop_storage(@places_no_bp[..]));
-    let places_no_local: [|avd|::ForwardedPlaceDecl; 2] = [
-        |avd|::ForwardedPlaceDecl {
+    require_true(!|disjointness|::has_inlined_loop_storage(@places_no_bp[..]));
+    let places_no_local: [|disjointness|::ForwardedPlaceDecl; 2] = [
+        |disjointness|::ForwardedPlaceDecl {
             place_id: 1u32,
-            kind: |avd|::PLACE_KIND_PARAMETER,
+            kind: |disjointness|::PLACE_KIND_PARAMETER,
             is_direct_owned_storage: true
         },
-        |avd|::ForwardedPlaceDecl {
+        |disjointness|::ForwardedPlaceDecl {
             place_id: 2u32,
-            kind: |avd|::PLACE_KIND_BLOCK_PARAMETER,
+            kind: |disjointness|::PLACE_KIND_BLOCK_PARAMETER,
             is_direct_owned_storage: false
         }
     ];
-    require_true(!|avd|::has_inlined_loop_storage(@places_no_local[..]));
+    require_true(!|disjointness|::has_inlined_loop_storage(@places_no_local[..]));
 
     // 4. proves_forwarded_block_parameter_disjointness:
-    let params_excl: [|avd|::StructuralParamContract; 2] = [
-        |avd|::StructuralParamContract {
+    let parameters_excl: [|disjointness|::StructuralParamContract; 2] = [
+        |disjointness|::StructuralParamContract {
             place_id: 1u32,
-            access: |avd|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            access: |disjointness|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
             has_type_decl: false,
-            type_shape: |avd|::SHAPE_OTHER,
+            type_shape: |disjointness|::SHAPE_OTHER,
             has_view_access: false,
             view_access: 0u8
         },
-        |avd|::StructuralParamContract {
+        |disjointness|::StructuralParamContract {
             place_id: 9u32,
-            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            access: |disjointness|::STRUCTURAL_ACCESS_SHARED_BORROW,
             has_type_decl: false,
-            type_shape: |avd|::SHAPE_OTHER,
+            type_shape: |disjointness|::SHAPE_OTHER,
             has_view_access: false,
             view_access: 0u8
         }
     ];
-    let slot_maps: [|avd|::ForwardedSlotMap; 2] = [
-        |avd|::ForwardedSlotMap { slot_id: 1u32, loaded_vreg: 101u32 },
-        |avd|::ForwardedSlotMap { slot_id: 2u32, loaded_vreg: 102u32 }
+    let slot_maps: [|disjointness|::ForwardedSlotMap; 2] = [
+        |disjointness|::ForwardedSlotMap { slot_id: 1u32, loaded_vreg: 101u32 },
+        |disjointness|::ForwardedSlotMap { slot_id: 2u32, loaded_vreg: 102u32 }
     ];
-    let bindings_disjoint: [|avd|::ForwardedEntryBinding; 2] = [
-        |avd|::ForwardedEntryBinding {
+    let bindings_disjoint: [|disjointness|::ForwardedEntryBinding; 2] = [
+        |disjointness|::ForwardedEntryBinding {
             parameter_place: 10u32,
             root_place: 1u32,
             source_indices_empty: true,
@@ -709,9 +778,9 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
             byte_offset: 64u32,
             byte_count: 64u32,
             destination_slot: 1u32,
-            access: |avd|::STRUCTURAL_ACCESS_MUTABLE_BORROW
+            access: |disjointness|::STRUCTURAL_ACCESS_MUTABLE_BORROW
         },
-        |avd|::ForwardedEntryBinding {
+        |disjointness|::ForwardedEntryBinding {
             parameter_place: 11u32,
             root_place: 1u32,
             source_indices_empty: true,
@@ -720,16 +789,16 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
             byte_offset: 0u32,
             byte_count: 64u32,
             destination_slot: 2u32,
-            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+            access: |disjointness|::STRUCTURAL_ACCESS_SHARED_BORROW
         }
     ];
-    let spec: |avd|::ForwardedMapSpec = |avd|::ForwardedMapSpec {
+    let spec: |disjointness|::ForwardedMapSpec = |disjointness|::ForwardedMapSpec {
         has_structural: true,
         has_const_limit: true,
         const_limit: 16u64,
         elem_size: 4u8,
         dst_place: 10u32,
-        dst_base_kind: |avd|::BASE_PTR_DIRECT,
+        dst_base_kind: |disjointness|::BASE_PTR_DIRECT,
         dst_base_vreg: 101u32,
         store_is_write_indexed_prim: true,
         store_place: 10u32,
@@ -739,10 +808,10 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
         store_has_extent: true,
         store_extent: 16u64
     };
-    let load_same_root: [|avd|::ForwardedLoadNodeSpec; 1] = [|avd|::ForwardedLoadNodeSpec { place_id: 11u32, base_kind: |avd|::BASE_PTR_DIRECT, base_vreg: 102u32, is_read_indexed_prim: true, access_place: 11u32, access_offset: 0u32, access_stride: 4u32, access_byte_count: 4u32, has_extent: true, extent: 16u64, lane_bytes: 4u8, tap_elements: 0u32 }];
-    require_true(|avd|::proves_forwarded_block_parameter_disjointness(
+    let load_same_root: [|disjointness|::ForwardedLoadNodeSpec; 1] = [|disjointness|::ForwardedLoadNodeSpec { place_id: 11u32, base_kind: |disjointness|::BASE_PTR_DIRECT, base_vreg: 102u32, is_read_indexed_prim: true, access_place: 11u32, access_offset: 0u32, access_stride: 4u32, access_byte_count: 4u32, has_extent: true, extent: 16u64, lane_bytes: 4u8, tap_elements: 0u32 }];
+    require_true(|disjointness|::proves_forwarded_block_parameter_disjointness(
         spec,
-        @params_excl[..],
+        @parameters_excl[..],
         @places_both[..],
         @slot_maps[..],
         @bindings_disjoint[..],
@@ -750,9 +819,9 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
     ));
 
     // Overlapping same-root slice refused.
-    let bindings_overlap: [|avd|::ForwardedEntryBinding; 2] = [
+    let bindings_overlap: [|disjointness|::ForwardedEntryBinding; 2] = [
         bindings_disjoint[0u64],
-        |avd|::ForwardedEntryBinding {
+        |disjointness|::ForwardedEntryBinding {
             parameter_place: 11u32,
             root_place: 1u32,
             source_indices_empty: true,
@@ -761,12 +830,12 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
             byte_offset: 32u32,
             byte_count: 64u32,
             destination_slot: 2u32,
-            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+            access: |disjointness|::STRUCTURAL_ACCESS_SHARED_BORROW
         }
     ];
-    require_true(!|avd|::proves_forwarded_block_parameter_disjointness(
+    require_true(!|disjointness|::proves_forwarded_block_parameter_disjointness(
         spec,
-        @params_excl[..],
+        @parameters_excl[..],
         @places_both[..],
         @slot_maps[..],
         @bindings_overlap[..],
@@ -774,9 +843,9 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
     ));
 
     // Distinct known root admitted.
-    let bindings_distinct: [|avd|::ForwardedEntryBinding; 2] = [
+    let bindings_distinct: [|disjointness|::ForwardedEntryBinding; 2] = [
         bindings_disjoint[0u64],
-        |avd|::ForwardedEntryBinding {
+        |disjointness|::ForwardedEntryBinding {
             parameter_place: 11u32,
             root_place: 9u32,
             source_indices_empty: true,
@@ -785,12 +854,12 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
             byte_offset: 0u32,
             byte_count: 64u32,
             destination_slot: 2u32,
-            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+            access: |disjointness|::STRUCTURAL_ACCESS_SHARED_BORROW
         }
     ];
-    require_true(|avd|::proves_forwarded_block_parameter_disjointness(
+    require_true(|disjointness|::proves_forwarded_block_parameter_disjointness(
         spec,
-        @params_excl[..],
+        @parameters_excl[..],
         @places_both[..],
         @slot_maps[..],
         @bindings_distinct[..],
@@ -798,10 +867,10 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
     ));
 
     // Empty load slice refused.
-    let no_loads: [|avd|::ForwardedLoadNodeSpec; 0] = [];
-    require_true(!|avd|::proves_forwarded_block_parameter_disjointness(
+    let no_loads: [|disjointness|::ForwardedLoadNodeSpec; 0] = [];
+    require_true(!|disjointness|::proves_forwarded_block_parameter_disjointness(
         spec,
-        @params_excl[..],
+        @parameters_excl[..],
         @places_both[..],
         @slot_maps[..],
         @bindings_disjoint[..],
@@ -809,10 +878,10 @@ public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
     ));
 
     // Non-exclusive destination root refused.
-    let params_shared: [|avd|::StructuralParamContract; 1] = [|avd|::StructuralParamContract { place_id: 1u32, access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW, has_type_decl: false, type_shape: |avd|::SHAPE_OTHER, has_view_access: false, view_access: 0u8 }];
-    require_true(!|avd|::proves_forwarded_block_parameter_disjointness(
+    let parameters_shared: [|disjointness|::StructuralParamContract; 1] = [|disjointness|::StructuralParamContract { place_id: 1u32, access: |disjointness|::STRUCTURAL_ACCESS_SHARED_BORROW, has_type_decl: false, type_shape: |disjointness|::SHAPE_OTHER, has_view_access: false, view_access: 0u8 }];
+    require_true(!|disjointness|::proves_forwarded_block_parameter_disjointness(
         spec,
-        @params_shared[..],
+        @parameters_shared[..],
         @places_both[..],
         @slot_maps[..],
         @bindings_disjoint[..],

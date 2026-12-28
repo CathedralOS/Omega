@@ -2,7 +2,7 @@ use filesystem/platforms/darwin/watch_io.omg as darwin_watch_io;
 use filesystem/watch.omg;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use filesystem/platforms/posix/filesystem_host.omg as raw;
+use filesystem/platforms/posix/filesystem_host.omg as raw_filesystem;
 
 // Darwin struct kevent, shared by x86-64 and arm64.
 
@@ -14,22 +14,22 @@ public Notifications satisfies |watch|::DirectoryChanges {
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
         mutable bytes: [u8; 4096];
-        let encoded: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
+        let encoded: bool8 = |raw_filesystem|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
         bytes[4095] = 0;
         let native_path: [u8; 4096] in |darwin_watch_io|::Terminated = bytes as + |darwin_watch_io|::Terminated;
-        let fd: i32 = match encoded && path.length != 0 {
+        let file_descriptor: i32 = match encoded && path.length != 0 {
             true -> blocks? |darwin_watch_io|::Events::open(@native_path, 17858560),
             false -> -1
         };
-        let queue: i32 = match fd >= 0 {
+        let queue: i32 = match file_descriptor >= 0 {
             true -> blocks? |darwin_watch_io|::Events::queue(),
             false -> -1
         };
-        let registered: bool8 = match queue >= 0 && fd >= 0 {
+        let registered: bool8 = match queue >= 0 && file_descriptor >= 0 {
             true -> {
                 // EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_DELETE | WRITE | RENAME | REVOKE.
                 let change: |darwin_watch_io|::Event = |darwin_watch_io|::Event {
-                    ident: fd as u64,
+                    ident: file_descriptor as u64,
                     filter: -4,
                     flags: 33, // EV_ADD | EV_CLEAR
                     notes: 99,
@@ -44,16 +44,16 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 match status == 0 {
                     true -> true,
                     false -> {
-                        _ = |raw|::PosixFilesystemHost::close(queue);
+                        _ = |raw_filesystem|::PosixFilesystemHost::close(queue);
                         false
                     }
                 }
             },
             false -> false
         };
-        let armed: bool8 = match fd >= 0 && !registered {
+        let armed: bool8 = match file_descriptor >= 0 && !registered {
             true -> {
-                _ = |raw|::PosixFilesystemHost::close(fd);
+                _ = |raw_filesystem|::PosixFilesystemHost::close(file_descriptor);
                 false
             },
             false -> registered
@@ -66,7 +66,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
                             request: 0,
                             handle: 0,
                             notification: queue,
-                            directory: fd,
+                            directory: file_descriptor,
                             signalled: false
                         } as + |watch|::Subscription::Open
                     }
@@ -135,8 +135,8 @@ public Notifications satisfies |watch|::DirectoryChanges {
         let queue: i32 = watch.subscription.notification;
         let directory: i32 = watch.subscription.directory;
         let |watch|::Watch { subscription } = move watch;
-        let ended: i32 = |raw|::PosixFilesystemHost::close(queue);
-        let released: i32 = |raw|::PosixFilesystemHost::close(directory);
+        let ended: i32 = |raw_filesystem|::PosixFilesystemHost::close(queue);
+        let released: i32 = |raw_filesystem|::PosixFilesystemHost::close(directory);
         ended == 0 && released == 0
     }
 }

@@ -1,4 +1,4 @@
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 public boundary trait Views {
@@ -12,7 +12,7 @@ public boundary trait Views {
     ) -> u64
         requires security == 0 && protection == 2 && high == 0 && low == 0 && name == 0
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead;
 
     machine view(
         section: u64,
@@ -23,19 +23,19 @@ public boundary trait Views {
     ) -> u64
         requires flags == 4
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead;
 
     machine close(
         section: u64
     ) -> i32
         blocks?
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine release(
         base: u64
     ) -> i32
         blocks?
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine read(
         process: i64,
@@ -60,7 +60,7 @@ public boundary trait WritableViews {
     ) -> u64
         requires security == 0 && protection == 4 && high == 0 && low == 0 && name == 0
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
 
     machine view_shared(
         section: u64,
@@ -71,7 +71,7 @@ public boundary trait WritableViews {
     ) -> u64
         requires flags == 2
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
 
     machine store(
         process: i64,

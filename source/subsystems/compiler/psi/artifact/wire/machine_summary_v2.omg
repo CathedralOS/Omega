@@ -12,7 +12,7 @@
 
 use interface_summary.omg as sec6;
 use loading_and_sections.omg as loading;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 
 // Describes one machine's canonical contract metadata and byte spans inside a
 // caller-owned `machine_wire_bytes` buffer.
@@ -71,7 +71,7 @@ machine emit_failed(
 // Builds strictly ordered Section 6 v2 `MachineSummary` rows and per-machine
 // `content_sha256` digests, plus the domain-separated aggregate content digest.
 public machine build_machine_summary_v2_rows(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     inputs: @[MachineSummaryV2Input],
     machine_wire_bytes: @[u8],
     out_rows: @mutable [|sec6|::MachineSummary],
@@ -86,10 +86,10 @@ public machine build_machine_summary_v2_rows(
             match status != |sec6|::SUMMARY_OK {
                 true -> build_failed(status),
                 false -> {
-                    |de|::dde_init(digest_enc, @|sec6|::CONTENT_DIGEST_DOMAIN[..]);
-                    |de|::dde_len(digest_enc, inputs.length);
+                    |digest_encoder|::dde_init(digest_enc, @|sec6|::CONTENT_DIGEST_DOMAIN[..]);
+                    |digest_encoder|::dde_len(digest_enc, inputs.length);
                     hash_content_digests_loop(digest_enc, @out_content_digests[..inputs.length], 0u64);
-                    let table_digest: [u8; 32] = |de|::dde_finish(digest_enc);
+                    let table_digest: [u8; 32] = |digest_encoder|::dde_finish(digest_enc);
                     MachineSummaryV2BuildResult {
                         status: |sec6|::SUMMARY_OK,
                         machine_count: inputs.length,
@@ -102,7 +102,7 @@ public machine build_machine_summary_v2_rows(
     outcome
 
     machine populate_rows_loop(
-        digest_enc: @mutable |de|::DomainDigestEncoder,
+        digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
         inputs: @[MachineSummaryV2Input],
         machine_wire_bytes: @[u8],
         out_rows: @mutable [|sec6|::MachineSummary],
@@ -118,17 +118,17 @@ public machine build_machine_summary_v2_rows(
             true -> {
                 let item: MachineSummaryV2Input = inputs[entry_index];
                 let header_start: u64 = item.header_start as u64;
-                let header_len: u64 = item.header_len as u64;
+                let header_length: u64 = item.header_len as u64;
                 let body_start: u64 = item.body_start as u64;
-                let body_len: u64 = item.body_len as u64;
+                let body_length: u64 = item.body_len as u64;
                 match {
                     item.decl_id == 0u64 -> |sec6|::SUMMARY_ERR_ZERO_IDENTITY,
                     entry_index > 0u64 && item.decl_id <= prev_decl_id -> |sec6|::SUMMARY_ERR_NON_CANONICAL_ORDER,
-                    header_start > machine_wire_bytes.length || header_len > machine_wire_bytes.length - header_start || body_start > machine_wire_bytes.length || body_len > machine_wire_bytes.length - body_start ->
+                    header_start > machine_wire_bytes.length || header_length > machine_wire_bytes.length - header_start || body_start > machine_wire_bytes.length || body_length > machine_wire_bytes.length - body_start ->
                         |sec6|::SUMMARY_ERR_TRUNCATED,
                     _ -> {
-                        let header_end: u64 = header_start + header_len;
-                        let body_end: u64 = body_start + body_len;
+                        let header_end: u64 = header_start + header_length;
+                        let body_end: u64 = body_start + body_length;
                         let abi_hash: u64 = |sec6|::compute_machine_row_abi_hash(
                             digest_enc,
                             @machine_wire_bytes[header_start..header_end],
@@ -166,7 +166,7 @@ public machine build_machine_summary_v2_rows(
     }
 
     machine hash_content_digests_loop(
-        digest_enc: @mutable |de|::DomainDigestEncoder,
+        digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
         digests: @[[u8; 32]],
         entry_index: u64
     )
@@ -176,7 +176,7 @@ public machine build_machine_summary_v2_rows(
         match entry_index < digests.length {
             true -> {
                 let depth: [u8; 32] = digests[entry_index];
-                |de|::dde_raw(digest_enc, @depth[..]);
+                |digest_encoder|::dde_raw(digest_enc, @depth[..]);
                 hash_content_digests_loop(digest_enc, digests, entry_index + 1u64)
             },
             false -> {}
@@ -187,7 +187,7 @@ public machine build_machine_summary_v2_rows(
 // Builds v2 `MachineSummary` rows and per-machine `content_sha256` digests, then
 // encodes the cache-line-aligned `PSIALN\0\0` slab via `omega_arena/flat_slab.omg`.
 public machine emit_machine_summaries_v2_slab(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     semantic: |loading|::TerminalPsiIdentity,
     inputs: @[MachineSummaryV2Input],
     machine_wire_bytes: @[u8],
@@ -223,7 +223,7 @@ public machine emit_machine_summaries_v2_slab(
 
 // Decodes and verifies an aligned `PSIALN\0\0` v2 slab via `omega_arena/flat_slab.omg`.
 public machine verify_machine_summaries_v2_slab(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     encoded: @[u8],
     account: @mutable |loading|::LoadAccount,
     out_rows: @mutable [|sec6|::MachineSummary]

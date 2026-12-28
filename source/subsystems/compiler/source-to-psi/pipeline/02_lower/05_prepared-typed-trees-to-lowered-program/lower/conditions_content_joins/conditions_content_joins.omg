@@ -8,8 +8,8 @@
 // - `lower_conditions_content_joins_test.omg`: Psi + native verification suite.
 
 use conditions.omg as cond;
-use content_equations.omg as eq;
-use join_reads.omg as jr;
+use content_equations.omg;
+use join_reads.omg;
 
 public machine complements(
     first: u8,
@@ -40,10 +40,11 @@ public machine canonicalize_content_contract_sides(
     left_len: u64,
     right_parts: @[u64],
     right_len: u64
-) -> |eq|::CanonicalSidesResult
+) -> |content_equations|::CanonicalSidesResult
     requires left_len <= left_parts.length
-    requires right_len <= right_parts.length {
-    |eq|::canonicalize_content_contract_sides(left_parts, left_len, right_parts, right_len)
+    requires right_len <= right_parts.length
+{
+    |content_equations|::canonicalize_content_contract_sides(left_parts, left_len, right_parts, right_len)
 }
 
 public machine is_machine_covered_sorted(
@@ -51,37 +52,38 @@ public machine is_machine_covered_sorted(
     count: u64,
     machine_id: u64
 ) -> bool8
-    requires count <= covered.length {
-    |eq|::is_machine_covered_sorted(covered, count, machine_id)
+    requires count <= covered.length
+{
+    |content_equations|::is_machine_covered_sorted(covered, count, machine_id)
 }
 
 public machine join_reads_new(
     block_id: u64,
-    before: |jr|::BeforeArms,
+    before: |join_reads|::BeforeArms,
     writes_after: u64,
     arrival_blocks: [u64; 4],
     arrival_count: u64,
     next_block_id: u64,
     next_value_id: u64
-) -> |jr|::JoinReadsState {
-    |jr|::join_reads_new(block_id, before, writes_after, arrival_blocks, arrival_count, next_block_id, next_value_id)
+) -> |join_reads|::JoinReadsState {
+    |join_reads|::join_reads_new(block_id, before, writes_after, arrival_blocks, arrival_count, next_block_id, next_value_id)
 }
 
 public machine incoming_read(
-    join: @mutable |jr|::JoinReadsState,
+    join: @mutable |join_reads|::JoinReadsState,
     current_block: u64,
     is_integer_carrier: bool8,
     root_place: u64,
     leaf_place: u64,
-    steps: @[|jr|::ReadStep],
+    steps: @[|join_reads|::ReadStep],
     step_count: u64,
-    block_info: @|jr|::JoinBlockInfo,
-    places: @[|jr|::PlaceRow],
+    block_info: @|join_reads|::JoinBlockInfo,
+    places: @[|join_reads|::PlaceRow],
     place_count: u64,
     writes: @[u64],
     writes_total: u64
-) -> |jr|::IncomingReadResult {
-    |jr|::incoming_read(
+) -> |join_reads|::IncomingReadResult {
+    |join_reads|::incoming_read(
         join,
         current_block,
         is_integer_carrier,
@@ -98,17 +100,17 @@ public machine incoming_read(
 }
 
 public machine resolve_sibling_value_index(
-    siblings: @[|eq|::SiblingFieldRow],
+    siblings: @[|content_equations|::SiblingFieldRow],
     sibling_count: u64,
-    const_bindings: @[|eq|::ConstBindingRow],
+    const_bindings: @[|content_equations|::ConstBindingRow],
     const_count: u64,
     has_sibling_case: bool8,
     sibling_case_ordinal: u64,
     sibling_case_id: u64,
     target_name_hash: u64,
     expected_scalar_kind: u8
-) -> |eq|::ResolvedValueIndex {
-    |eq|::resolve_sibling_value_index(
+) -> |content_equations|::ResolvedValueIndex {
+    |content_equations|::resolve_sibling_value_index(
         siblings,
         sibling_count,
         const_bindings,
@@ -122,19 +124,19 @@ public machine resolve_sibling_value_index(
 }
 
 public machine establish_value_index_invariant(
-    captured: @[|eq|::ValueIndexTerm],
+    captured: @[|content_equations|::ValueIndexTerm],
     captured_count: u64,
     next_block_id: u64,
     next_place_id: u64,
     out_scalar_params: @mutable [u64],
     out_predicate_fields: @mutable [u64]
-) -> |eq|::ValueIndexCheckPlan {
-    |eq|::establish_value_index_invariant(captured, captured_count, next_block_id, next_place_id, out_scalar_params, out_predicate_fields)
+) -> |content_equations|::ValueIndexCheckPlan {
+    |content_equations|::establish_value_index_invariant(captured, captured_count, next_block_id, next_place_id, out_scalar_params, out_predicate_fields)
 }
 
 public machine generic_carrier_base_matches(
-    subject_inner: |eq|::CarrierTypeDesc,
-    domain_target: |eq|::CarrierTypeDesc
+    subject_inner: |content_equations|::CarrierTypeDesc,
+    domain_target: |content_equations|::CarrierTypeDesc
 ) -> bool8 {
-    |eq|::generic_carrier_base_matches(subject_inner, domain_target)
+    |content_equations|::generic_carrier_base_matches(subject_inner, domain_target)
 }

@@ -1,4 +1,4 @@
-use terminator_wire.omg as tw;
+use terminator_wire.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 
 public trait TerminatorWireTests {
@@ -27,8 +27,8 @@ public machine test_terminator_variants_and_case_successor_roundtrip()
     mutable buffer: [u8; 160];
 
     // 1. Return (tag 2): a wide edge identity, a return value and zero cleanups occupy 21 bytes.
-    let ret: |tw|::TerminatorHead = |tw|::TerminatorHead {
-        tag: |tw|::TAG_RETURN,
+    let ret: |terminator_wire|::TerminatorHead = |terminator_wire|::TerminatorHead {
+        tag: |terminator_wire|::TAG_RETURN,
         primary_id: 4294967306u64,
         secondary_id: 20u64,
         tertiary_id: 0u64,
@@ -40,17 +40,17 @@ public machine test_terminator_variants_and_case_successor_roundtrip()
         list_count_a: 0u32,
         list_count_b: 0u32
     };
-    let c0: |tw|::WireCursor = |tw|::encode_terminator_head(@mutable buffer[..], 0u64, ret);
-    assert_true(c0.code == |tw|::OK);
-    assert_true(c0.offset == 21u64);
+    let after_ret: |terminator_wire|::WireCursor = |terminator_wire|::encode_terminator_head(@mutable buffer[..], 0u64, ret);
+    assert_true(after_ret.code == |terminator_wire|::OK);
+    assert_true(after_ret.offset == 21u64);
 
     // 2. PrivilegeExit (tag 21): edge=3, machine_control=4, interrupt_control=5, kind=2 => 26 bytes.
-    let priv_exit: |tw|::TerminatorHead = |tw|::TerminatorHead {
-        tag: |tw|::TAG_PRIVILEGE_EXIT,
+    let priv_exit: |terminator_wire|::TerminatorHead = |terminator_wire|::TerminatorHead {
+        tag: |terminator_wire|::TAG_PRIVILEGE_EXIT,
         primary_id: 3u64,
         secondary_id: 4u64,
         tertiary_id: 5u64,
-        aux_tag: |tw|::PRIV_EXIT_INTERRUPT_RETURN_FULL,
+        aux_tag: |terminator_wire|::PRIV_EXIT_INTERRUPT_RETURN_FULL,
         has_optional_u32: false,
         optional_u32: 0u32,
         has_optional_id: false,
@@ -58,13 +58,13 @@ public machine test_terminator_variants_and_case_successor_roundtrip()
         list_count_a: 0u32,
         list_count_b: 0u32
     };
-    let c1: |tw|::WireCursor = |tw|::encode_terminator_head(@mutable buffer[..], c0.offset, priv_exit);
-    assert_true(c1.code == |tw|::OK);
-    assert_true(c1.offset == 47u64);
+    let after_priv_exit: |terminator_wire|::WireCursor = |terminator_wire|::encode_terminator_head(@mutable buffer[..], after_ret.offset, priv_exit);
+    assert_true(after_priv_exit.code == |terminator_wire|::OK);
+    assert_true(after_priv_exit.offset == 47u64);
 
     // 3. InvokeNoNormal (tag 19) with static_reach=Some(7), required_contract=Some(8), callee=9.
-    let invoke: |tw|::TerminatorHead = |tw|::TerminatorHead {
-        tag: |tw|::TAG_INVOKE_NO_NORMAL,
+    let invoke: |terminator_wire|::TerminatorHead = |terminator_wire|::TerminatorHead {
+        tag: |terminator_wire|::TAG_INVOKE_NO_NORMAL,
         primary_id: 6u64,
         secondary_id: 9u64,
         tertiary_id: 0u64,
@@ -76,16 +76,16 @@ public machine test_terminator_variants_and_case_successor_roundtrip()
         list_count_a: 0u32,
         list_count_b: 0u32
     };
-    let c2: |tw|::WireCursor = |tw|::encode_terminator_head(@mutable buffer[..], c1.offset, invoke);
-    assert_true(c2.code == |tw|::OK);
+    let after_invoke: |terminator_wire|::WireCursor = |terminator_wire|::encode_terminator_head(@mutable buffer[..], after_priv_exit.offset, invoke);
+    assert_true(after_invoke.code == |terminator_wire|::OK);
 
     // 4. ExternalCompletion (tag 17) with ProcessExit (1).
-    let ext: |tw|::TerminatorHead = |tw|::TerminatorHead {
-        tag: |tw|::TAG_EXTERNAL_COMPLETION,
+    let ext: |terminator_wire|::TerminatorHead = |terminator_wire|::TerminatorHead {
+        tag: |terminator_wire|::TAG_EXTERNAL_COMPLETION,
         primary_id: 11u64,
         secondary_id: 12u64,
         tertiary_id: 0u64,
-        aux_tag: |tw|::COMPLETION_PROCESS_EXIT,
+        aux_tag: |terminator_wire|::COMPLETION_PROCESS_EXIT,
         has_optional_u32: false,
         optional_u32: 0u32,
         has_optional_id: false,
@@ -93,11 +93,11 @@ public machine test_terminator_variants_and_case_successor_roundtrip()
         list_count_a: 0u32,
         list_count_b: 0u32
     };
-    let c3: |tw|::WireCursor = |tw|::encode_terminator_head(@mutable buffer[..], c2.offset, ext);
-    assert_true(c3.code == |tw|::OK);
+    let after_ext: |terminator_wire|::WireCursor = |terminator_wire|::encode_terminator_head(@mutable buffer[..], after_invoke.offset, ext);
+    assert_true(after_ext.code == |terminator_wire|::OK);
 
     // 5. CaseSuccessor header.
-    let cs: |tw|::CaseSuccessorRow = |tw|::CaseSuccessorRow {
+    let cs: |terminator_wire|::CaseSuccessorRow = |terminator_wire|::CaseSuccessorRow {
         edge_id: 1u64,
         target_id: 2u64,
         case_id: 3u64,
@@ -105,41 +105,53 @@ public machine test_terminator_variants_and_case_successor_roundtrip()
         structural_arg_count: 5u32,
         cleanup_count: 6u32
     };
-    let c4: |tw|::WireCursor = |tw|::encode_case_successor_header(@mutable buffer[..], c3.offset, cs);
-    assert_true(c4.code == |tw|::OK);
+    let after_case_successor_header: |terminator_wire|::WireCursor = |terminator_wire|::encode_case_successor_header(@mutable buffer[..], after_ext.offset, cs);
+    assert_true(after_case_successor_header.code == |terminator_wire|::OK);
 
     // Decode all 5 back sequentially.
-    let d0: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[..], 0u64);
-    assert_true(d0.code == |tw|::OK);
-    assert_true(d0.head.tag == |tw|::TAG_RETURN);
-    assert_true(d0.head.primary_id == 4294967306u64);
-    assert_true(d0.head.secondary_id == 20u64);
+    let terminator_head_decoding: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(@buffer[..], 0u64);
+    assert_true(terminator_head_decoding.code == |terminator_wire|::OK);
+    assert_true(terminator_head_decoding.head.tag == |terminator_wire|::TAG_RETURN);
+    assert_true(terminator_head_decoding.head.primary_id == 4294967306u64);
+    assert_true(terminator_head_decoding.head.secondary_id == 20u64);
 
-    let d1: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[..], d0.offset);
-    assert_true(d1.code == |tw|::OK);
-    assert_true(d1.head.tag == |tw|::TAG_PRIVILEGE_EXIT);
-    assert_true(d1.head.tertiary_id == 5u64);
-    assert_true(d1.head.aux_tag == |tw|::PRIV_EXIT_INTERRUPT_RETURN_FULL);
+    let terminator_head_decoding_2: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(
+        @buffer[..],
+        terminator_head_decoding.offset
+    );
+    assert_true(terminator_head_decoding_2.code == |terminator_wire|::OK);
+    assert_true(terminator_head_decoding_2.head.tag == |terminator_wire|::TAG_PRIVILEGE_EXIT);
+    assert_true(terminator_head_decoding_2.head.tertiary_id == 5u64);
+    assert_true(terminator_head_decoding_2.head.aux_tag == |terminator_wire|::PRIV_EXIT_INTERRUPT_RETURN_FULL);
 
-    let d2: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[..], d1.offset);
-    assert_true(d2.code == |tw|::OK);
-    assert_true(d2.head.tag == |tw|::TAG_INVOKE_NO_NORMAL);
-    assert_true(d2.head.has_optional_u32);
-    assert_true(d2.head.optional_u32 == 7u32);
-    assert_true(d2.head.has_optional_id);
-    assert_true(d2.head.optional_id == 8u64);
-    assert_true(d2.head.secondary_id == 9u64);
+    let terminator_head_decoding_3: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(
+        @buffer[..],
+        terminator_head_decoding_2.offset
+    );
+    assert_true(terminator_head_decoding_3.code == |terminator_wire|::OK);
+    assert_true(terminator_head_decoding_3.head.tag == |terminator_wire|::TAG_INVOKE_NO_NORMAL);
+    assert_true(terminator_head_decoding_3.head.has_optional_u32);
+    assert_true(terminator_head_decoding_3.head.optional_u32 == 7u32);
+    assert_true(terminator_head_decoding_3.head.has_optional_id);
+    assert_true(terminator_head_decoding_3.head.optional_id == 8u64);
+    assert_true(terminator_head_decoding_3.head.secondary_id == 9u64);
 
-    let d3: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[..], d2.offset);
-    assert_true(d3.code == |tw|::OK);
-    assert_true(d3.head.tag == |tw|::TAG_EXTERNAL_COMPLETION);
-    assert_true(d3.head.aux_tag == |tw|::COMPLETION_PROCESS_EXIT);
+    let terminator_head_decoding_4: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(
+        @buffer[..],
+        terminator_head_decoding_3.offset
+    );
+    assert_true(terminator_head_decoding_4.code == |terminator_wire|::OK);
+    assert_true(terminator_head_decoding_4.head.tag == |terminator_wire|::TAG_EXTERNAL_COMPLETION);
+    assert_true(terminator_head_decoding_4.head.aux_tag == |terminator_wire|::COMPLETION_PROCESS_EXIT);
 
-    let d4: |tw|::DecodedCaseSuccessor = |tw|::decode_case_successor_header(@buffer[..], d3.offset);
-    assert_true(d4.code == |tw|::OK);
-    assert_true(d4.offset == c4.offset);
-    assert_true(d4.row.case_id == 3u64);
-    assert_true(d4.row.cleanup_count == 6u32);
+    let case_successor_header_decoding: |terminator_wire|::DecodedCaseSuccessor = |terminator_wire|::decode_case_successor_header(
+        @buffer[..],
+        terminator_head_decoding_4.offset
+    );
+    assert_true(case_successor_header_decoding.code == |terminator_wire|::OK);
+    assert_true(case_successor_header_decoding.offset == after_case_successor_header.offset);
+    assert_true(case_successor_header_decoding.row.case_id == 3u64);
+    assert_true(case_successor_header_decoding.row.cleanup_count == 6u32);
 }
 
 public machine test_invalid_tags_zero_ids_and_bounded_counts()
@@ -149,17 +161,17 @@ public machine test_invalid_tags_zero_ids_and_bounded_counts()
     mutable buffer: [u8; 24];
 
     // Tag validity table checks.
-    assert_true(|tw|::is_valid_terminator_tag(|tw|::TAG_RETURN));
-    assert_true(|tw|::is_valid_terminator_tag(|tw|::TAG_CRASH));
-    assert_true(|tw|::is_valid_terminator_tag(|tw|::TAG_PRIVILEGE_EXIT));
-    assert_true(!|tw|::is_valid_terminator_tag(0u8));
-    assert_true(!|tw|::is_valid_terminator_tag(12u8));
-    assert_true(!|tw|::is_valid_terminator_tag(22u8));
+    assert_true(|terminator_wire|::is_valid_terminator_tag(|terminator_wire|::TAG_RETURN));
+    assert_true(|terminator_wire|::is_valid_terminator_tag(|terminator_wire|::TAG_CRASH));
+    assert_true(|terminator_wire|::is_valid_terminator_tag(|terminator_wire|::TAG_PRIVILEGE_EXIT));
+    assert_true(!|terminator_wire|::is_valid_terminator_tag(0u8));
+    assert_true(!|terminator_wire|::is_valid_terminator_tag(12u8));
+    assert_true(!|terminator_wire|::is_valid_terminator_tag(22u8));
 
     // Invalid PrivilegeExit kind on encode fails fast without writing.
     buffer[0] = 0x55u8;
-    let bad_priv: |tw|::TerminatorHead = |tw|::TerminatorHead {
-        tag: |tw|::TAG_PRIVILEGE_EXIT,
+    let bad_priv: |terminator_wire|::TerminatorHead = |terminator_wire|::TerminatorHead {
+        tag: |terminator_wire|::TAG_PRIVILEGE_EXIT,
         primary_id: 1u64,
         secondary_id: 2u64,
         tertiary_id: 3u64,
@@ -171,13 +183,13 @@ public machine test_invalid_tags_zero_ids_and_bounded_counts()
         list_count_a: 0u32,
         list_count_b: 0u32
     };
-    let enc_bad: |tw|::WireCursor = |tw|::encode_terminator_head(@mutable buffer[..], 0u64, bad_priv);
-    assert_true(enc_bad.code == |tw|::ERR_INVALID_TAG);
+    let enc_bad: |terminator_wire|::WireCursor = |terminator_wire|::encode_terminator_head(@mutable buffer[..], 0u64, bad_priv);
+    assert_true(enc_bad.code == |terminator_wire|::ERR_INVALID_TAG);
     assert_true(buffer[0] == 0x55u8);
 
     // Bounded cleanup count refusal on ReturnUnit (claims 99 cleanups in a 24-byte buffer).
-    let huge_ru: |tw|::TerminatorHead = |tw|::TerminatorHead {
-        tag: |tw|::TAG_RETURN_UNIT,
+    let huge_ru: |terminator_wire|::TerminatorHead = |terminator_wire|::TerminatorHead {
+        tag: |terminator_wire|::TAG_RETURN_UNIT,
         primary_id: 7u64,
         secondary_id: 0u64,
         tertiary_id: 0u64,
@@ -189,13 +201,13 @@ public machine test_invalid_tags_zero_ids_and_bounded_counts()
         list_count_a: 99u32,
         list_count_b: 0u32
     };
-    let enc_ru: |tw|::WireCursor = |tw|::encode_terminator_head(@mutable buffer[..], 0u64, huge_ru);
-    assert_true(enc_ru.code == |tw|::OK);
-    let dec_ru: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[..], 0u64);
-    assert_true(dec_ru.code == |tw|::ERR_COUNT_EXCEEDS_REMAINING);
+    let enc_ru: |terminator_wire|::WireCursor = |terminator_wire|::encode_terminator_head(@mutable buffer[..], 0u64, huge_ru);
+    assert_true(enc_ru.code == |terminator_wire|::OK);
+    let dec_ru: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(@buffer[..], 0u64);
+    assert_true(dec_ru.code == |terminator_wire|::ERR_COUNT_EXCEEDS_REMAINING);
 
     // Invalid completion kind (2) refused on decode.
-    buffer[0] = |tw|::TAG_EXTERNAL_COMPLETION;
+    buffer[0] = |terminator_wire|::TAG_EXTERNAL_COMPLETION;
     buffer[1] = 1u8;
     buffer[2] = 0u8;
     buffer[3] = 0u8;
@@ -213,8 +225,8 @@ public machine test_invalid_tags_zero_ids_and_bounded_counts()
     buffer[15] = 0u8;
     buffer[16] = 0u8;
     buffer[17] = 2u8;
-    let dec_ext: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[..], 0u64);
-    assert_true(dec_ext.code == |tw|::ERR_INVALID_TAG);
+    let dec_ext: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(@buffer[..], 0u64);
+    assert_true(dec_ext.code == |terminator_wire|::ERR_INVALID_TAG);
 }
 
 public machine test_structural_case_return_structural_and_external_completion_encoders()
@@ -235,49 +247,69 @@ public machine test_structural_case_return_structural_and_external_completion_en
         has_scalar: false,
         stored_scalar: zero_scalar
     };
-    let c0: |tw|::WireCursor = |tw|::encode_structural_case_head(@mutable buffer[..], 0u64, 5u64, @case_path, 1u32);
+    let after_structural_case_head: |terminator_wire|::WireCursor = |terminator_wire|::encode_structural_case_head(
+        @mutable buffer[..],
+        0u64,
+        5u64,
+        @case_path,
+        1u32
+    );
     // 1 tag + 8 source + 4 len + 1 seg + 4 field_idx + 4 case_count = 22 bytes.
-    assert_true(c0.code == |tw|::OK && c0.offset == 22u64);
+    assert_true(after_structural_case_head.code == |terminator_wire|::OK && after_structural_case_head.offset == 22u64);
     let payload_fields: [u64; 1] = [15u64];
-    let c1: |tw|::WireCursor = |tw|::encode_case_successor_prefix(@mutable buffer[..], c0.offset, 20u64, 2u64, 31u64, @payload_fields[..]);
+    let after_payload_fields: |terminator_wire|::WireCursor = |terminator_wire|::encode_case_successor_prefix(
+        @mutable buffer[..],
+        after_structural_case_head.offset,
+        20u64,
+        2u64,
+        31u64,
+        @payload_fields[..]
+    );
     // 24 (3 ids) + 4 (count) + 8 (1 field) = 36 bytes -> total 58.
-    assert_true(c1.code == |tw|::OK && c1.offset == 58u64);
+    assert_true(after_payload_fields.code == |terminator_wire|::OK && after_payload_fields.offset == 58u64);
 
     mutable dec_path: |places|::StructuralPathList;
-    let d_sc: |tw|::DecodedTerminatorHead = |tw|::decode_structural_case_head(@buffer[0u64..58u64], 0u64, @mutable dec_path);
-    assert_true(d_sc.code == |tw|::OK && d_sc.offset == 22u64 && d_sc.head.tag == |tw|::TAG_STRUCTURAL_CASE && d_sc.head.primary_id == 5u64 && d_sc.head.list_count_a == 1u32
-        && dec_path.len == 1u64 && dec_path.segments[0u64].field_index == 3u32);
+    let d_sc: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_structural_case_head(@buffer[0u64..58u64], 0u64, @mutable dec_path);
+    assert_true(d_sc.code == |terminator_wire|::OK && d_sc.offset == 22u64 && d_sc.head.tag == |terminator_wire|::TAG_STRUCTURAL_CASE && d_sc.head.primary_id == 5u64
+        && d_sc.head.list_count_a == 1u32 && dec_path.len == 1u64 && dec_path.segments[0u64].field_index == 3u32);
 
     // 2. ReturnStructural (tag 18) with 1 claim binding and 0 cleanups.
     mutable empty_path: |places|::StructuralPathList;
     empty_path.len = 0u64;
-    let claims: [|tw|::ReturnClaimBinding; 1] = [|tw|::ReturnClaimBinding { claim: 51u64, path: empty_path }];
-    let c2: |tw|::WireCursor = |tw|::encode_return_structural(@mutable buffer[..], c1.offset, 22u64, 2u64, @claims[..], 0u32);
+    let claims: [|terminator_wire|::ReturnClaimBinding; 1] = [|terminator_wire|::ReturnClaimBinding { claim: 51u64, path: empty_path }];
+    let after_return_structural: |terminator_wire|::WireCursor = |terminator_wire|::encode_return_structural(
+        @mutable buffer[..],
+        after_payload_fields.offset,
+        22u64,
+        2u64,
+        @claims[..],
+        0u32
+    );
     // 1 tag + 8 edge + 8 place + 4 claims_cnt + (8 claim + 4 empty path) + 4 cleanup_cnt = 37 bytes -> total 95.
-    assert_true(c2.code == |tw|::OK && c2.offset == 95u64);
-    let d_rs: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[0u64..95u64], c1.offset);
-    assert_true(d_rs.code == |tw|::OK && d_rs.head.tag == |tw|::TAG_RETURN_STRUCTURAL && d_rs.head.primary_id == 22u64 && d_rs.head.secondary_id == 2u64
-        && d_rs.head.list_count_a == 1u32);
+    assert_true(after_return_structural.code == |terminator_wire|::OK && after_return_structural.offset == 95u64);
+    let d_rs: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(@buffer[0u64..95u64], after_payload_fields.offset);
+    assert_true(d_rs.code == |terminator_wire|::OK && d_rs.head.tag == |terminator_wire|::TAG_RETURN_STRUCTURAL && d_rs.head.primary_id == 22u64
+        && d_rs.head.secondary_id == 2u64 && d_rs.head.list_count_a == 1u32);
 
     // 3. ExternalCompletion (tag 17) scalar helper with 1 arg, 1 obligation, 0 frontier.
-    let args: [u64; 1] = [7u64];
+    let arguments: [u64; 1] = [7u64];
     let obls: [u64; 1] = [99u64];
     let empty_ids: [u64; 0] = [];
-    let c3: |tw|::WireCursor = |tw|::encode_external_completion_scalar(
+    let after_empty_ids: |terminator_wire|::WireCursor = |terminator_wire|::encode_external_completion_scalar(
         @mutable buffer[..],
-        c2.offset,
+        after_return_structural.offset,
         23u64,
         40u64,
-        |tw|::COMPLETION_PROCESS_EXIT,
-        @args[..],
+        |terminator_wire|::COMPLETION_PROCESS_EXIT,
+        @arguments[..],
         @obls[..],
         @empty_ids[..]
     );
     // 18 head + (4+8 args) + 4 empty sargs + (4+8 obls) + 4 empty frontier = 50 bytes -> total 145.
-    assert_true(c3.code == |tw|::OK && c3.offset == 145u64);
-    let d_ec: |tw|::DecodedTerminatorHead = |tw|::decode_terminator_head(@buffer[0u64..145u64], c2.offset);
-    assert_true(d_ec.code == |tw|::OK && d_ec.head.tag == |tw|::TAG_EXTERNAL_COMPLETION && d_ec.head.primary_id == 23u64 && d_ec.head.secondary_id == 40u64
-        && d_ec.head.aux_tag == |tw|::COMPLETION_PROCESS_EXIT);
+    assert_true(after_empty_ids.code == |terminator_wire|::OK && after_empty_ids.offset == 145u64);
+    let d_ec: |terminator_wire|::DecodedTerminatorHead = |terminator_wire|::decode_terminator_head(@buffer[0u64..145u64], after_return_structural.offset);
+    assert_true(d_ec.code == |terminator_wire|::OK && d_ec.head.tag == |terminator_wire|::TAG_EXTERNAL_COMPLETION && d_ec.head.primary_id == 23u64
+        && d_ec.head.secondary_id == 40u64 && d_ec.head.aux_tag == |terminator_wire|::COMPLETION_PROCESS_EXIT);
 
     // 4. Negative twins: forbidden AllElements in StructuralCase/ReturnStructural path, invalid completion kind, short buffer.
     mutable bad_path: |places|::StructuralPathList;
@@ -292,20 +324,20 @@ public machine test_structural_case_return_structural_and_external_completion_en
     };
     mutable scratch: [u8; 32];
     scratch[0u64] = 0xCCu8;
-    assert_true(|tw|::encode_structural_case_head(@mutable scratch[..], 0u64, 5u64, @bad_path, 1u32).code == |tw|::ERR_INVALID_PATH);
+    assert_true(|terminator_wire|::encode_structural_case_head(@mutable scratch[..], 0u64, 5u64, @bad_path, 1u32).code == |terminator_wire|::ERR_INVALID_PATH);
     assert_true(scratch[0u64] == 0xCCu8);
-    let bad_claims: [|tw|::ReturnClaimBinding; 1] = [|tw|::ReturnClaimBinding { claim: 51u64, path: bad_path }];
-    assert_true(|tw|::encode_return_structural(@mutable scratch[..], 0u64, 22u64, 2u64, @bad_claims[..], 0u32).code == |tw|::ERR_INVALID_PATH);
+    let bad_claims: [|terminator_wire|::ReturnClaimBinding; 1] = [|terminator_wire|::ReturnClaimBinding { claim: 51u64, path: bad_path }];
+    assert_true(|terminator_wire|::encode_return_structural(@mutable scratch[..], 0u64, 22u64, 2u64, @bad_claims[..], 0u32).code == |terminator_wire|::ERR_INVALID_PATH);
     assert_true(scratch[0u64] == 0xCCu8);
-    assert_true(|tw|::encode_external_completion_scalar(@mutable scratch[..], 0u64, 23u64, 40u64, 2u8, @args[..], @obls[..], @empty_ids[..]).code == |tw|::ERR_INVALID_TAG);
-    assert_true(|tw|::encode_external_completion_scalar(
+    assert_true(|terminator_wire|::encode_external_completion_scalar(@mutable scratch[..], 0u64, 23u64, 40u64, 2u8, @arguments[..], @obls[..], @empty_ids[..]).code == |terminator_wire|::ERR_INVALID_TAG);
+    assert_true(|terminator_wire|::encode_external_completion_scalar(
         @mutable scratch[..],
         0u64,
         23u64,
         40u64,
-        |tw|::COMPLETION_PROCESS_EXIT,
-        @args[..],
+        |terminator_wire|::COMPLETION_PROCESS_EXIT,
+        @arguments[..],
         @obls[..],
         @empty_ids[..]
-    ).code == |tw|::ERR_BUFFER_TOO_SMALL);
+    ).code == |terminator_wire|::ERR_BUFFER_TOO_SMALL);
 }

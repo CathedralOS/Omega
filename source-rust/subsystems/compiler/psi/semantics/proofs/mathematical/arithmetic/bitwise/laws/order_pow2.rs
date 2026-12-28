@@ -411,7 +411,7 @@ pub(super) fn emit_order_pow2_laws(
             };
             let succ_case = (lam [x: nat_type, ih: (apply motive, (var x))] {
                 let value_term = (var x);
-                let ih = (var ih);
+                let induction_hypothesis = (var ih);
                 let sx = (call core.nat_succ, value_term);
                 let mot_y = (lam [y: nat_type] {
                     let sx1 = (shift sx, 0, 1);
@@ -437,9 +437,9 @@ pub(super) fn emit_order_pow2_laws(
                     let x3 = (shift value_term, 0, 3);
                     let dx = (call core.nat_double, x3);
                     let dy = (call core.nat_double, (var y));
-                    let h2 = (call nat_le_pred_of_succ, (call core.nat_succ, dx), dy,
+                    let multi_argument_application_2 = (call nat_le_pred_of_succ, (call core.nat_succ, dx), dy,
                         (call nat_le_pred_of_succ, (call core.nat_succ, (call core.nat_succ, dx)), (call core.nat_succ, dy), (var h)));
-                    (call nat_le_succ_mono, (call core.nat_succ, x3), (var y), (apply (shift ih, 0, 3), (var y), h2))
+                    (call nat_le_succ_mono, (call core.nat_succ, x3), (var y), (apply (shift induction_hypothesis, 0, 3), (var y), multi_argument_application_2))
                 });
                 (lam [y: nat_type]
                     (apply nrec, (shift mot_y, 0, 1), (shift y_z, 0, 1), (shift y_s, 0, 1), (var y)))
@@ -552,15 +552,15 @@ pub(super) fn emit_order_pow2_laws(
                 ] {
                     let right_term = (var y);
                     let nz = (decl core.nat_zero);
-                    let e1 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_or, (var t), (shift right_term, 0, 1))),
+                    let congruence_proof_1 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_or, (var t), (shift right_term, 0, 1))),
                         (var a), nz,
                         (call nat_eq_zero_of_le_zero, (var a), (call nat_le_pred_of_succ, (var a), nz, (var ha))));
-                    let e2 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_or, nz, (var t))), right_term, nz,
+                    let congruence_proof_2 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_or, nz, (var t))), right_term, nz,
                         (call nat_eq_zero_of_le_zero, right_term, (call nat_le_pred_of_succ, right_term, nz, (var hy))));
                     let e_s = (cong nat_type, int_type, (lam [t: nat_type] (call core.int_nonneg, (call core.nat_succ, (var t)))),
                         (call bitwise_ops.nat_or, (var a), right_term), nz,
                         (trans nat_type, (call bitwise_ops.nat_or, (var a), right_term), (call bitwise_ops.nat_or, nz, right_term), nz,
-                            e1, e2));
+                            congruence_proof_1, congruence_proof_2));
                     (call order_laws.int_le_subst_left, one,
                         (call core.int_nonneg, (call core.nat_succ, (call bitwise_ops.nat_or, (var a), right_term))),
                         one,

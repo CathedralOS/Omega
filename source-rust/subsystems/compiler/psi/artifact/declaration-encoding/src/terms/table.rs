@@ -1057,11 +1057,11 @@ mod tests {
                 })
             }
         }
-        let a = Node {
+        let first_leaf = Node {
             id: 1,
             children: Vec::new(),
         };
-        let b = Node {
+        let nested_tree = Node {
             id: 2,
             children: vec![
                 Node {
@@ -1077,12 +1077,13 @@ mod tests {
                 },
             ],
         };
-        let c = Node {
+        let last_leaf = Node {
             id: 6,
             children: Vec::new(),
         };
         let mut writer = Writer::default();
-        encode_term_forest::<NodeTable>(&mut writer, [&a, &b, &c]).unwrap();
+        encode_term_forest::<NodeTable>(&mut writer, [&first_leaf, &nested_tree, &last_leaf])
+            .unwrap();
         let forest_bytes = writer.finish();
         assert_eq!(&forest_bytes[..4], &6_u32.to_le_bytes());
         let mut forest_reader = Reader::new(&forest_bytes);
@@ -1098,15 +1099,15 @@ mod tests {
 
         // Wide (>16 children) + deep (>32 depth) spill exercise.
         let mut wide_children = Vec::new();
-        for i in 0..24u8 {
+        for child_index in 0..24u8 {
             let mut chain = Node {
-                id: i.wrapping_add(100),
+                id: child_index.wrapping_add(100),
                 children: Vec::new(),
             };
-            if i == 23 {
-                for d in 0..40u8 {
+            if child_index == 23 {
+                for depth in 0..40u8 {
                     chain = Node {
-                        id: d.wrapping_add(10),
+                        id: depth.wrapping_add(10),
                         children: vec![chain],
                     };
                 }
@@ -1126,13 +1127,13 @@ mod tests {
         assert_eq!(spill_decoded.id, 99);
         assert_eq!(spill_decoded.children.len(), 24);
         assert_eq!(spill_decoded.children[0].id, 100);
-        let mut cur = &spill_decoded.children[23];
-        for d in (0..40u8).rev() {
-            assert_eq!(cur.id, d.wrapping_add(10));
-            assert_eq!(cur.children.len(), 1);
-            cur = &cur.children[0];
+        let mut current_node = &spill_decoded.children[23];
+        for depth in (0..40u8).rev() {
+            assert_eq!(current_node.id, depth.wrapping_add(10));
+            assert_eq!(current_node.children.len(), 1);
+            current_node = &current_node.children[0];
         }
-        assert_eq!(cur.id, 123);
-        assert!(cur.children.is_empty());
+        assert_eq!(current_node.id, 123);
+        assert!(current_node.children.is_empty());
     }
 }

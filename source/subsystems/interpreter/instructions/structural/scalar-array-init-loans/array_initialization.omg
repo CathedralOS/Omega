@@ -31,20 +31,20 @@ public data InitRowHeader [copy] {
 machine prefix_matches_slice_loop(
     prefix: @[u64],
     full: @[u64],
-    prefix_len: u64,
+    prefix_length: u64,
     index: u64
 ) -> bool8
-    requires prefix_len <= prefix.length
-    requires prefix_len <= full.length
-    requires index <= prefix_len
-    terminates by prefix_len - index
+    requires prefix_length <= prefix.length
+    requires prefix_length <= full.length
+    requires index <= prefix_length
+    terminates by prefix_length - index
 {
-    let outcome: bool8 = match (index >= prefix_len) {
+    let outcome: bool8 = match (index >= prefix_length) {
         true -> true,
         false -> {
             match (prefix[index] == full[index]) {
                 false -> false,
-                true -> prefix_matches_slice_loop(prefix, full, prefix_len, index + 1u64)
+                true -> prefix_matches_slice_loop(prefix, full, prefix_length, index + 1u64)
             }
         }
     };
@@ -52,13 +52,13 @@ machine prefix_matches_slice_loop(
 }
 
 machine check_prefix_len_ok(
-    cand_len: u64,
-    home_len: u64,
+    cand_length: u64,
+    home_length: u64,
     strict: bool8
 ) -> bool8 {
     transition (strict) {
-        true -> cand_len < home_len,
-        false -> cand_len <= home_len
+        true -> cand_length < home_length,
+        false -> cand_length <= home_length
     }
 }
 
@@ -72,8 +72,8 @@ machine is_prefix_of_slice(
     let outcome: bool8 = match (cand_identity != home_identity) {
         true -> false,
         false -> {
-            let len_ok: bool8 = check_prefix_len_ok(cand_segments.length, home_segments.length, strict);
-            match (!len_ok || cand_segments.length > home_segments.length) {
+            let length_ok: bool8 = check_prefix_len_ok(cand_segments.length, home_segments.length, strict);
+            match (!length_ok || cand_segments.length > home_segments.length) {
                 true -> false,
                 false -> prefix_matches_slice_loop(cand_segments, home_segments, cand_segments.length, 0u64)
             }
@@ -103,11 +103,17 @@ machine find_containing_csr_loop(
             match (row.path_offset > row_segments.length) {
                 true -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, index + 1u64, best),
                 false -> {
-                    let seg_tail: @[u64] = @row_segments[row.path_offset..row_segments.length];
-                    match (row.path_len > seg_tail.length) {
+                    let segment_tail: @[u64] = @row_segments[row.path_offset..row_segments.length];
+                    match (row.path_len > segment_tail.length) {
                         true -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, index + 1u64, best),
                         false -> {
-                            let matches: bool8 = is_prefix_of_slice(row.opaque_identity, @seg_tail[0u64..row.path_len], home_identity, home_segments, strict);
+                            let matches: bool8 = is_prefix_of_slice(
+                                row.opaque_identity,
+                                @segment_tail[0u64..row.path_len],
+                                home_identity,
+                                home_segments,
+                                strict
+                            );
                             let better: bool8 = matches && (!best.found || row.path_len > best.prefix_len);
                             match (better) {
                                 true -> {
@@ -211,13 +217,13 @@ public machine zero_primitive_allowed_csr(
 {
     let outcome: bool8 = match (last_segment_is_fixed_index && home_segments.length > 0u64) {
         true -> {
-            let parent_len: u64 = home_segments.length - 1u64;
+            let parent_length: u64 = home_segments.length - 1u64;
             let parent_bytes: ZeroByteArrayResult = resolve_zero_byte_array_csr(
                 rows,
                 row_count,
                 row_segments,
                 home_identity,
-                @home_segments[0u64..parent_len],
+                @home_segments[0u64..parent_length],
                 0u64,
                 parent_is_byte_array,
                 parent_byte_length

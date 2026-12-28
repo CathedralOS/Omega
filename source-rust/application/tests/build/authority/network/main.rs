@@ -61,10 +61,10 @@ impl Fixture {
         self.packages.path().join("root")
     }
 
-    fn cli(&self, args: &[&str], grant: bool) -> Output {
+    fn cli(&self, arguments: &[&str], grant: bool) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
         command
-            .args(args)
+            .args(arguments)
             .current_dir(self.root())
             .envs(&self.environment)
             .env(
@@ -122,7 +122,7 @@ impl Fixture {
         let mut bytes = [0u8; 256];
         loop {
             match self.peer.recv(&mut bytes) {
-                Ok(len) => packets.push(String::from_utf8(bytes[..len].to_vec()).unwrap()),
+                Ok(length) => packets.push(String::from_utf8(bytes[..length].to_vec()).unwrap()),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => return packets,
                 Err(error) => panic!("reading loopback peer: {error}"),
             }
@@ -571,8 +571,8 @@ fn a_build_reply_belongs_to_the_sending_child_and_its_admitted_peer() {
         while matches!(shutdown.try_recv(), Err(mpsc::TryRecvError::Empty)) {
             let mut packet = [0; 16];
             match socket.recv_from(&mut packet) {
-                Ok((n, client)) => {
-                    assert_eq!(&packet[..n], b"query");
+                Ok((received_byte_count, client)) => {
+                    assert_eq!(&packet[..received_byte_count], b"query");
                     stranger.send_to(b"NO", client).unwrap();
                     socket.send_to(b"OK", client).unwrap();
                     socket.send_to(b"extra", client).unwrap();

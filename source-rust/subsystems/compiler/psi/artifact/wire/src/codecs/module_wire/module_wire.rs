@@ -617,11 +617,11 @@ pub(crate) fn decode_module_body(
 /// their dense slots. Only the proof ledger uses this projection.
 pub fn encode_module_declarations_for_digest(
     module: &TerminalModule,
-    out: &mut Vec<u8>,
+    output_bytes: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
-    out.clear();
-    let mut writer = Writer::checking_identity_with_bytes(std::mem::take(out));
+    output_bytes.clear();
+    let mut writer = Writer::checking_identity_with_bytes(std::mem::take(output_bytes));
     let result = Module::write_declarations(&mut writer, module);
-    *out = writer.finish();
+    *output_bytes = writer.finish();
     result
 }

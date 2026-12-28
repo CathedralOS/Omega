@@ -1,5 +1,5 @@
-use dissolve_and_slot_sharing.omg as dss;
-use shared_parameters.omg as sp;
+use dissolve_and_slot_sharing.omg;
+use shared_parameters.omg;
 
 public trait SharedParametersTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_shared_parameters_test<const Test: SharedParametersTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -35,10 +35,10 @@ machine require_true(
 }
 
 machine solve_small_graph(
-    slots: @[|sp|::SlotDescriptor],
-    edges: @[|sp|::SlotEdge],
-    pass1: @mutable [|sp|::RootLatticeValue],
-    pass2: @mutable [|sp|::RootLatticeValue],
+    slots: @[|shared_parameters|::SlotDescriptor],
+    edges: @[|shared_parameters|::SlotEdge],
+    pass1: @mutable [|shared_parameters|::RootLatticeValue],
+    pass2: @mutable [|shared_parameters|::RootLatticeValue],
     anchors: @mutable [bool8]
 )
     requires slots.length <= 4 && edges.length <= 7
@@ -49,7 +49,7 @@ machine solve_small_graph(
     mutable targets: [u64; 7];
     mutable worklist: [u64; 16];
     mutable queued: [bool8; 4];
-    |sp|::solve_two_tier_roots_worklist(
+    |shared_parameters|::solve_two_tier_roots_worklist(
         slots,
         edges,
         pass1,
@@ -85,33 +85,33 @@ machine check_distinct_roots(
     // Two different sources feed slot 2. Its first incoming edge alone
     // would make it look interchangeable with slot 0.
     let kind: u8 = match opaque {
-        true -> |sp|::EDGE_OPAQUE,
-        false -> |sp|::EDGE_INVARIANT
+        true -> |shared_parameters|::EDGE_OPAQUE,
+        false -> |shared_parameters|::EDGE_INVARIANT
     };
-    let slots: [|sp|::SlotDescriptor; 3] = [
-        |sp|::SlotDescriptor { unwritten: true, has_opaque_edge: opaque, edge_count: 1, .. },
-        |sp|::SlotDescriptor {
+    let slots: [|shared_parameters|::SlotDescriptor; 3] = [
+        |shared_parameters|::SlotDescriptor { unwritten: true, has_opaque_edge: opaque, edge_count: 1, .. },
+        |shared_parameters|::SlotDescriptor {
             unwritten: true,
             has_opaque_edge: opaque,
             edge_start: 1,
             edge_count: 1,
             ..
         },
-        |sp|::SlotDescriptor { unwritten: true, edge_start: 2, edge_count: 2, .. }
+        |shared_parameters|::SlotDescriptor { unwritten: true, edge_start: 2, edge_count: 2, .. }
     ];
-    let edges: [|sp|::SlotEdge; 4] = [
-        |sp|::SlotEdge { kind: kind, target_id: 7 },
-        |sp|::SlotEdge { kind: kind, target_id: 9 },
-        |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0 },
-        |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1 }
+    let edges: [|shared_parameters|::SlotEdge; 4] = [
+        |shared_parameters|::SlotEdge { kind: kind, target_id: 7 },
+        |shared_parameters|::SlotEdge { kind: kind, target_id: 9 },
+        |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 0 },
+        |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 1 }
     ];
-    mutable pass1: [|sp|::RootLatticeValue; 3];
-    mutable pass2: [|sp|::RootLatticeValue; 3];
+    mutable pass1: [|shared_parameters|::RootLatticeValue; 3];
+    mutable pass2: [|shared_parameters|::RootLatticeValue; 3];
     mutable anchors: [bool8; 3];
     solve_small_graph(@slots[..], @edges[..], @mutable pass1[..], @mutable pass2[..], @mutable anchors[..]);
     match opaque {
-        true -> require_true(anchors[0] && anchors[1] && pass2[2].tag == |sp|::LATTICE_BOTTOM),
-        false -> require_true(pass1[0].root_id == 7 && pass1[1].root_id == 9 && pass1[2].tag == |sp|::LATTICE_BOTTOM)
+        true -> require_true(anchors[0] && anchors[1] && pass2[2].tag == |shared_parameters|::LATTICE_BOTTOM),
+        false -> require_true(pass1[0].root_id == 7 && pass1[1].root_id == 9 && pass1[2].tag == |shared_parameters|::LATTICE_BOTTOM)
     };
 }
 
@@ -120,12 +120,12 @@ public machine test_diamond_dominators_and_unreachable_block()
     crashes? Trap
 {
     // Diamond CFG: 0 -> {1, 2}, 1 -> {3}, 2 -> {3}, plus unreachable block 4.
-    mutable succ_spans: [|sp|::CfgEdgeSpan; 5];
-    succ_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 2u32 };
-    succ_spans[1u64] = |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 1u32 };
-    succ_spans[2u64] = |sp|::CfgEdgeSpan { start_index: 3u32, edge_count: 1u32 };
-    succ_spans[3u64] = |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
-    succ_spans[4u64] = |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
+    mutable succ_spans: [|shared_parameters|::CfgEdgeSpan; 5];
+    succ_spans[0u64] = |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 2u32 };
+    succ_spans[1u64] = |shared_parameters|::CfgEdgeSpan { start_index: 2u32, edge_count: 1u32 };
+    succ_spans[2u64] = |shared_parameters|::CfgEdgeSpan { start_index: 3u32, edge_count: 1u32 };
+    succ_spans[3u64] = |shared_parameters|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
+    succ_spans[4u64] = |shared_parameters|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
 
     mutable succ_pool: [u32; 4];
     succ_pool[0u64] = 1u32;
@@ -133,12 +133,12 @@ public machine test_diamond_dominators_and_unreachable_block()
     succ_pool[2u64] = 3u32;
     succ_pool[3u64] = 3u32;
 
-    mutable pred_spans: [|sp|::CfgEdgeSpan; 5];
-    pred_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
-    pred_spans[1u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 1u32 };
-    pred_spans[2u64] = |sp|::CfgEdgeSpan { start_index: 1u32, edge_count: 1u32 };
-    pred_spans[3u64] = |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 2u32 };
-    pred_spans[4u64] = |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
+    mutable pred_spans: [|shared_parameters|::CfgEdgeSpan; 5];
+    pred_spans[0u64] = |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
+    pred_spans[1u64] = |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 1u32 };
+    pred_spans[2u64] = |shared_parameters|::CfgEdgeSpan { start_index: 1u32, edge_count: 1u32 };
+    pred_spans[3u64] = |shared_parameters|::CfgEdgeSpan { start_index: 2u32, edge_count: 2u32 };
+    pred_spans[4u64] = |shared_parameters|::CfgEdgeSpan { start_index: 4u32, edge_count: 0u32 };
 
     mutable pred_pool: [u32; 4];
     pred_pool[0u64] = 0u32;
@@ -155,7 +155,7 @@ public machine test_diamond_dominators_and_unreachable_block()
     mutable child_targets: [u32; 5];
     mutable dom_tin: [u32; 5];
     mutable dom_tout: [u32; 5];
-    let live_blocks: u64 = |sp|::compute_dominators_euler(
+    let live_blocks: u64 = |shared_parameters|::compute_dominators_euler(
         @succ_spans[..],
         @succ_pool[..],
         @pred_spans[..],
@@ -172,10 +172,10 @@ public machine test_diamond_dominators_and_unreachable_block()
         @mutable dom_tout[..]
     );
     require_true(live_blocks == 4u64);
-    require_true(|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
-    require_true(!|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
-    require_true(!|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
-    require_true(!|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
+    require_true(|shared_parameters|::dominates_euler(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
+    require_true(!|shared_parameters|::dominates_euler(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|shared_parameters|::dominates_euler(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
+    require_true(!|shared_parameters|::dominates_euler(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
 }
 
 public machine test_invariants_and_anchors_propagate_through_loops()
@@ -187,52 +187,52 @@ public machine test_invariants_and_anchors_propagate_through_loops()
     // - slot 1: receives slot 0 + self-loop (1 -> 1) => Pass 1 resolves to Invariant(77)
     // - slot 2: opaque external edge + loop back from slot 3 => fails Pass 1, becomes Anchor(2) in Pass 2
     // - slot 3: receives slot 2 only => Pass 2 resolves to Anchor(2)
-    mutable slots: [|sp|::SlotDescriptor; 4];
-    slots[0u64] = |sp|::SlotDescriptor {
+    mutable slots: [|shared_parameters|::SlotDescriptor; 4];
+    slots[0u64] = |shared_parameters|::SlotDescriptor {
         unwritten: true,
         has_case_dispatch: false,
         has_opaque_edge: false,
         edge_start: 0u32,
         edge_count: 2u32
     };
-    slots[1u64] = |sp|::SlotDescriptor {
+    slots[1u64] = |shared_parameters|::SlotDescriptor {
         unwritten: true,
         has_case_dispatch: false,
         has_opaque_edge: false,
         edge_start: 2u32,
         edge_count: 2u32
     };
-    slots[2u64] = |sp|::SlotDescriptor {
+    slots[2u64] = |shared_parameters|::SlotDescriptor {
         unwritten: true,
         has_case_dispatch: false,
         has_opaque_edge: true,
         edge_start: 4u32,
         edge_count: 2u32
     };
-    slots[3u64] = |sp|::SlotDescriptor {
+    slots[3u64] = |shared_parameters|::SlotDescriptor {
         unwritten: true,
         has_case_dispatch: false,
         has_opaque_edge: false,
         edge_start: 6u32,
         edge_count: 1u32
     };
-    mutable edges: [|sp|::SlotEdge; 7];
-    edges[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 77u32 };
-    edges[1u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
-    edges[2u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
-    edges[3u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1u32 };
-    edges[4u64] = |sp|::SlotEdge { kind: |sp|::EDGE_OPAQUE, target_id: 0u32 };
-    edges[5u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 3u32 };
-    edges[6u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 2u32 };
+    mutable edges: [|shared_parameters|::SlotEdge; 7];
+    edges[0u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_INVARIANT, target_id: 77u32 };
+    edges[1u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    edges[2u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    edges[3u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 1u32 };
+    edges[4u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_OPAQUE, target_id: 0u32 };
+    edges[5u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 3u32 };
+    edges[6u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 2u32 };
 
-    mutable wl_pass1: [|sp|::RootLatticeValue; 4];
-    mutable wl_pass2: [|sp|::RootLatticeValue; 4];
+    mutable wl_pass1: [|shared_parameters|::RootLatticeValue; 4];
+    mutable wl_pass2: [|shared_parameters|::RootLatticeValue; 4];
     mutable wl_anchor: [bool8; 4];
     solve_small_graph(@slots[..], @edges[..], @mutable wl_pass1[..], @mutable wl_pass2[..], @mutable wl_anchor[..]);
-    require_true(wl_pass2[0u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[0u64].root_id == 77u32);
-    require_true(wl_pass2[1u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[1u64].root_id == 77u32);
-    require_true(wl_pass2[2u64].tag == |sp|::LATTICE_ANCHOR && wl_pass2[2u64].root_id == 2u32);
-    require_true(wl_pass2[3u64].tag == |sp|::LATTICE_ANCHOR && wl_pass2[3u64].root_id == 2u32);
+    require_true(wl_pass2[0u64].tag == |shared_parameters|::LATTICE_INVARIANT && wl_pass2[0u64].root_id == 77u32);
+    require_true(wl_pass2[1u64].tag == |shared_parameters|::LATTICE_INVARIANT && wl_pass2[1u64].root_id == 77u32);
+    require_true(wl_pass2[2u64].tag == |shared_parameters|::LATTICE_ANCHOR && wl_pass2[2u64].root_id == 2u32);
+    require_true(wl_pass2[3u64].tag == |shared_parameters|::LATTICE_ANCHOR && wl_pass2[3u64].root_id == 2u32);
     require_true(wl_anchor[2u64] && !wl_anchor[3u64]);
 }
 
@@ -240,7 +240,13 @@ public machine test_euler_dominators_match_bitset()
     satisfies SharedParametersTests::run
     crashes? Trap
 {
-    let idom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, |sp|::UNREACHABLE_DOM_BLOCK];
+    let idom: [u64; 5] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        |shared_parameters|::UNREACHABLE_DOM_BLOCK
+    ];
     mutable child_counts: [u64; 5];
     mutable child_offsets: [u64; 6];
     mutable child_targets: [u64; 5];
@@ -248,7 +254,7 @@ public machine test_euler_dominators_match_bitset()
     mutable dom_tout: [u64; 5];
     mutable walk_nodes: [u64; 5];
     mutable walk_cursors: [u64; 5];
-    let visited: u64 = |sp|::build_dominators_euler_from_idom(
+    let visited: u64 = |shared_parameters|::build_dominators_euler_from_idom(
         @idom[..],
         0u64,
         @mutable child_counts[..],
@@ -260,11 +266,11 @@ public machine test_euler_dominators_match_bitset()
         @mutable walk_cursors[..]
     );
     require_true(visited == 4u64);
-    require_true(|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
-    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
-    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
-    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
-    require_true(!|sp|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 4u64, 4u64));
+    require_true(|shared_parameters|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
+    require_true(!|shared_parameters|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|shared_parameters|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
+    require_true(!|shared_parameters|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
+    require_true(!|shared_parameters|::euler_dominates_block(@dom_tin[..], @dom_tout[..], 4u64, 4u64));
 }
 
 public machine test_noop_edge_clearing_and_invariance_rules()
@@ -275,30 +281,30 @@ public machine test_noop_edge_clearing_and_invariance_rules()
     // Binding 1: self-noop to slot 20 (conflicts with binding 2 writing slot 20 -> NOT cleared).
     // Binding 2: non-noop write to slot 20.
     // Binding 3: unused binding to slot 10 (does not block clearing binding 0).
-    mutable bindings: [|sp|::EdgeBindingCandidate; 4];
-    bindings[0u64] = |sp|::EdgeBindingCandidate {
+    mutable bindings: [|shared_parameters|::EdgeBindingCandidate; 4];
+    bindings[0u64] = |shared_parameters|::EdgeBindingCandidate {
         destination_slot_id: 10u32,
         is_unused: false,
         is_self_noop: true
     };
-    bindings[1u64] = |sp|::EdgeBindingCandidate {
+    bindings[1u64] = |shared_parameters|::EdgeBindingCandidate {
         destination_slot_id: 20u32,
         is_unused: false,
         is_self_noop: true
     };
-    bindings[2u64] = |sp|::EdgeBindingCandidate {
+    bindings[2u64] = |shared_parameters|::EdgeBindingCandidate {
         destination_slot_id: 20u32,
         is_unused: false,
         is_self_noop: false
     };
-    bindings[3u64] = |sp|::EdgeBindingCandidate {
+    bindings[3u64] = |shared_parameters|::EdgeBindingCandidate {
         destination_slot_id: 10u32,
         is_unused: true,
         is_self_noop: false
     };
 
     mutable cleared: [bool8; 4];
-    let cleared_count: u64 = |sp|::filter_noop_edge_bindings(@bindings[..], @mutable cleared[..]);
+    let cleared_count: u64 = |shared_parameters|::filter_noop_edge_bindings(@bindings[..], @mutable cleared[..]);
     require_true(cleared_count == 1u64);
     require_true(cleared[0u64]);
     require_true(!cleared[1u64]);
@@ -306,59 +312,73 @@ public machine test_noop_edge_clearing_and_invariance_rules()
     require_true(!cleared[3u64]);
 
     // Entry-invariant register & WholeValue invariant source checks.
-    require_true(|sp|::is_entry_invariant_register(0u32, false, false, false, |sp|::RegisterOriginKind::StructuralParameter));
-    require_true(!|sp|::is_entry_invariant_register(0u32, false, false, false, |sp|::RegisterOriginKind::Other));
-    require_true(|sp|::is_entry_invariant_register(1u32, true, false, false, |sp|::RegisterOriginKind::Other));
-    require_true(!|sp|::is_entry_invariant_register(1u32, true, true, false, |sp|::RegisterOriginKind::Other));
+    require_true(|shared_parameters|::is_entry_invariant_register(0u32, false, false, false, |shared_parameters|::RegisterOriginKind::StructuralParameter));
+    require_true(!|shared_parameters|::is_entry_invariant_register(0u32, false, false, false, |shared_parameters|::RegisterOriginKind::Other));
+    require_true(|shared_parameters|::is_entry_invariant_register(1u32, true, false, false, |shared_parameters|::RegisterOriginKind::Other));
+    require_true(!|shared_parameters|::is_entry_invariant_register(1u32, true, true, false, |shared_parameters|::RegisterOriginKind::Other));
 
-    require_true(|sp|::is_whole_value_invariant_source(|sp|::StructuralAccessKind::SharedBorrow, true, true, false, false, |sp|::RegisterOriginKind::Other));
-    require_true(!|sp|::is_whole_value_invariant_source(|sp|::StructuralAccessKind::SharedBorrow, true, true, false, true, |sp|::RegisterOriginKind::Other));
-    require_true(!|sp|::is_whole_value_invariant_source(
-        |sp|::StructuralAccessKind::Owned,
+    require_true(|shared_parameters|::is_whole_value_invariant_source(
+        |shared_parameters|::StructuralAccessKind::SharedBorrow,
+        true,
         true,
         false,
         false,
-        false,
-        |sp|::RegisterOriginKind::StructuralParameter
+        |shared_parameters|::RegisterOriginKind::Other
     ));
-    require_true(|sp|::is_whole_value_invariant_source(
-        |sp|::StructuralAccessKind::MutableBorrow,
+    require_true(!|shared_parameters|::is_whole_value_invariant_source(
+        |shared_parameters|::StructuralAccessKind::SharedBorrow,
+        true,
+        true,
+        false,
+        true,
+        |shared_parameters|::RegisterOriginKind::Other
+    ));
+    require_true(!|shared_parameters|::is_whole_value_invariant_source(
+        |shared_parameters|::StructuralAccessKind::Owned,
         true,
         false,
         false,
         false,
-        |sp|::RegisterOriginKind::AbiTransport
+        |shared_parameters|::RegisterOriginKind::StructuralParameter
+    ));
+    require_true(|shared_parameters|::is_whole_value_invariant_source(
+        |shared_parameters|::StructuralAccessKind::MutableBorrow,
+        true,
+        false,
+        false,
+        false,
+        |shared_parameters|::RegisterOriginKind::AbiTransport
     ));
 
     // LoadedPointerSlots build guard & all-invariant Pass-2 skip verification.
-    require_true(|sp|::should_build_loaded_pointer_slots(true, true));
-    require_true(!|sp|::should_build_loaded_pointer_slots(true, false));
-    require_true(!|sp|::should_build_loaded_pointer_slots(false, true));
+    require_true(|shared_parameters|::should_build_loaded_pointer_slots(true, true));
+    require_true(!|shared_parameters|::should_build_loaded_pointer_slots(true, false));
+    require_true(!|shared_parameters|::should_build_loaded_pointer_slots(false, true));
 
-    mutable inv_slots: [|sp|::SlotDescriptor; 2];
-    inv_slots[0u64] = |sp|::SlotDescriptor {
+    mutable inv_slots: [|shared_parameters|::SlotDescriptor; 2];
+    inv_slots[0u64] = |shared_parameters|::SlotDescriptor {
         unwritten: true,
         has_case_dispatch: false,
         has_opaque_edge: false,
         edge_start: 0u32,
         edge_count: 1u32
     };
-    inv_slots[1u64] = |sp|::SlotDescriptor {
+    inv_slots[1u64] = |shared_parameters|::SlotDescriptor {
         unwritten: true,
         has_case_dispatch: false,
         has_opaque_edge: false,
         edge_start: 1u32,
         edge_count: 1u32
     };
-    mutable inv_edges: [|sp|::SlotEdge; 2];
-    inv_edges[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 9u32 };
-    inv_edges[1u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
-    mutable inv_p1: [|sp|::RootLatticeValue; 2];
-    mutable inv_p2: [|sp|::RootLatticeValue; 2];
+    mutable inv_edges: [|shared_parameters|::SlotEdge; 2];
+    inv_edges[0u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_INVARIANT, target_id: 9u32 };
+    inv_edges[1u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    mutable inv_p1: [|shared_parameters|::RootLatticeValue; 2];
+    mutable inv_p2: [|shared_parameters|::RootLatticeValue; 2];
     mutable inv_anchor: [bool8; 2];
     solve_small_graph(@inv_slots[..], @inv_edges[..], @mutable inv_p1[..], @mutable inv_p2[..], @mutable inv_anchor[..]);
-    require_true(inv_p2[0u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[0u64].root_id == 9u32);
-    require_true(inv_p2[1u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[1u64].root_id == 9u32);
+    require_true(inv_p2[0u64].tag == |shared_parameters|::LATTICE_INVARIANT && inv_p2[0u64].root_id == 9u32);
+    require_true(inv_p2[1u64].tag == |shared_parameters|::LATTICE_INVARIANT && inv_p2[1u64].root_id == 9u32);
     require_true(!inv_anchor[0u64] && !inv_anchor[1u64]);
 }
 
@@ -372,73 +392,73 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
     // - slot 2 (block 2, WholeValue, 16B, Invariant 88) -> renamed to slot 1
     // - slot 3 (block 1, WholeValue, 24B, Anchor 3) -> anchor
     // - slot 4 (block 3, WholeValue, 24B, Anchor 3) -> dominated by block 1 -> renamed to slot 3
-    let slots: [|dss|::SlotLayoutInfo; 5] = [
-        |dss|::SlotLayoutInfo {
+    let slots: [|dissolve_and_slot_sharing|::SlotLayoutInfo; 5] = [
+        |dissolve_and_slot_sharing|::SlotLayoutInfo {
             slot_id: 100u32,
             block_index: 1u32,
             byte_size: 8u32,
             alignment: 8u16,
             structural_type_id: 1u32,
-            access_kind: |sp|::StructuralAccessKind::MutableBorrow,
-            kind_discriminant: |dss|::SLOT_KIND_ADDRESS,
+            access_kind: |shared_parameters|::StructuralAccessKind::MutableBorrow,
+            kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_ADDRESS,
             address_promotable: true
         },
-        |dss|::SlotLayoutInfo {
+        |dissolve_and_slot_sharing|::SlotLayoutInfo {
             slot_id: 101u32,
             block_index: 1u32,
             byte_size: 16u32,
             alignment: 8u16,
             structural_type_id: 2u32,
-            access_kind: |sp|::StructuralAccessKind::SharedBorrow,
-            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            access_kind: |shared_parameters|::StructuralAccessKind::SharedBorrow,
+            kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
             address_promotable: false
         },
-        |dss|::SlotLayoutInfo {
+        |dissolve_and_slot_sharing|::SlotLayoutInfo {
             slot_id: 102u32,
             block_index: 2u32,
             byte_size: 16u32,
             alignment: 8u16,
             structural_type_id: 2u32,
-            access_kind: |sp|::StructuralAccessKind::SharedBorrow,
-            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            access_kind: |shared_parameters|::StructuralAccessKind::SharedBorrow,
+            kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
             address_promotable: false
         },
-        |dss|::SlotLayoutInfo {
+        |dissolve_and_slot_sharing|::SlotLayoutInfo {
             slot_id: 103u32,
             block_index: 1u32,
             byte_size: 24u32,
             alignment: 8u16,
             structural_type_id: 3u32,
-            access_kind: |sp|::StructuralAccessKind::Owned,
-            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            access_kind: |shared_parameters|::StructuralAccessKind::Owned,
+            kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
             address_promotable: false
         },
-        |dss|::SlotLayoutInfo {
+        |dissolve_and_slot_sharing|::SlotLayoutInfo {
             slot_id: 104u32,
             block_index: 3u32,
             byte_size: 24u32,
             alignment: 8u16,
             structural_type_id: 3u32,
-            access_kind: |sp|::StructuralAccessKind::Owned,
-            kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+            access_kind: |shared_parameters|::StructuralAccessKind::Owned,
+            kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
             address_promotable: false
         }
     ];
-    let roots: [|sp|::RootLatticeValue; 5] = [
-        |sp|::lattice_invariant(77u32),
-        |sp|::lattice_invariant(88u32),
-        |sp|::lattice_invariant(88u32),
-        |sp|::lattice_anchor(3u32),
-        |sp|::lattice_anchor(3u32)
+    let roots: [|shared_parameters|::RootLatticeValue; 5] = [
+        |shared_parameters|::lattice_invariant(77u32),
+        |shared_parameters|::lattice_invariant(88u32),
+        |shared_parameters|::lattice_invariant(88u32),
+        |shared_parameters|::lattice_anchor(3u32),
+        |shared_parameters|::lattice_anchor(3u32)
     ];
     // Dominator tree: 0 -> {1, 2}, 1 -> 3 (1-based Euler intervals: 0:[1,4], 1:[2,3], 3:[3,3], 2:[4,4]).
     let dom_tin: [u32; 4] = [1u32, 2u32, 4u32, 3u32];
     let dom_tout: [u32; 4] = [4u32, 3u32, 4u32, 3u32];
-    mutable canonical_table: [|dss|::CanonicalInvariantEntry; 5];
+    mutable canonical_table: [|dissolve_and_slot_sharing|::CanonicalInvariantEntry; 5];
     mutable promoted: [bool8; 5];
-    mutable renames: [|dss|::SlotRenamePair; 5];
+    mutable renames: [|dissolve_and_slot_sharing|::SlotRenamePair; 5];
 
-    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
+    let plan: |dissolve_and_slot_sharing|::SharePlanResult = |dissolve_and_slot_sharing|::plan_slot_sharing_and_promotions_euler(
         @slots[..],
         @roots[..],
         @dom_tin[..],
@@ -454,73 +474,91 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
 
     // Slot unwritten classification: dissolved operation AddressLocal is allowed,
     // WritePlace rejects Owned but allows SharedBorrow descriptor.
-    let dissolved_ops: [u32; 1] = [50u32];
-    let accesses: [|dss|::MemoryAccessRow; 3] = [
-        |dss|::MemoryAccessRow {
+    let dissolved_operations: [u32; 1] = [50u32];
+    let accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 3] = [
+        |dissolve_and_slot_sharing|::MemoryAccessRow {
             instruction_id: 1u32,
-            origin_kind: |dss|::ACCESS_ORIGIN_BLOCK,
+            origin_kind: |dissolve_and_slot_sharing|::ACCESS_ORIGIN_BLOCK,
             origin_id: 7u32,
-            role_kind: |dss|::ACCESS_ROLE_ADDRESS_LOCAL,
+            role_kind: |dissolve_and_slot_sharing|::ACCESS_ROLE_ADDRESS_LOCAL,
             slot_id: 10u32,
             place_id: 20u32
         },
-        |dss|::MemoryAccessRow {
+        |dissolve_and_slot_sharing|::MemoryAccessRow {
             instruction_id: 2u32,
-            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_kind: |dissolve_and_slot_sharing|::ACCESS_ORIGIN_OPERATION,
             origin_id: 50u32,
-            role_kind: |dss|::ACCESS_ROLE_READ_LOCAL,
+            role_kind: |dissolve_and_slot_sharing|::ACCESS_ROLE_READ_LOCAL,
             slot_id: 10u32,
             place_id: 20u32
         },
-        |dss|::MemoryAccessRow {
+        |dissolve_and_slot_sharing|::MemoryAccessRow {
             instruction_id: 3u32,
-            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_kind: |dissolve_and_slot_sharing|::ACCESS_ORIGIN_OPERATION,
             origin_id: 60u32,
-            role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE,
+            role_kind: |dissolve_and_slot_sharing|::ACCESS_ROLE_WRITE_PLACE_LIKE,
             slot_id: 99u32,
             place_id: 20u32
         }
     ];
-    require_true(!|dss|::classify_slot_unwritten(true, 10u32, 7u32, 20u32, |sp|::StructuralAccessKind::Owned, false, @dissolved_ops[..], @accesses[..]));
-    require_true(|dss|::classify_slot_unwritten(true, 10u32, 7u32, 20u32, |sp|::StructuralAccessKind::SharedBorrow, false, @dissolved_ops[..], @accesses[..]));
+    require_true(!|dissolve_and_slot_sharing|::classify_slot_unwritten(
+        true,
+        10u32,
+        7u32,
+        20u32,
+        |shared_parameters|::StructuralAccessKind::Owned,
+        false,
+        @dissolved_operations[..],
+        @accesses[..]
+    ));
+    require_true(|dissolve_and_slot_sharing|::classify_slot_unwritten(
+        true,
+        10u32,
+        7u32,
+        20u32,
+        |shared_parameters|::StructuralAccessKind::SharedBorrow,
+        false,
+        @dissolved_operations[..],
+        @accesses[..]
+    ));
 
     // Owned copy dissolution: range [10, 13) all pure copy insts, place write inside range -> dissolvable.
-    let copy_insts: [|dss|::CopyInstRow; 3] = [
-        |dss|::CopyInstRow {
+    let copy_instructions: [|dissolve_and_slot_sharing|::CopyInstRow; 3] = [
+        |dissolve_and_slot_sharing|::CopyInstRow {
             instruction_id: 10u32,
-            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+            opcode_class: |dissolve_and_slot_sharing|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
             ..
         },
-        |dss|::CopyInstRow {
+        |dissolve_and_slot_sharing|::CopyInstRow {
             instruction_id: 11u32,
-            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+            opcode_class: |dissolve_and_slot_sharing|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
             ..
         },
-        |dss|::CopyInstRow {
+        |dissolve_and_slot_sharing|::CopyInstRow {
             instruction_id: 12u32,
-            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+            opcode_class: |dissolve_and_slot_sharing|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
             ..
         }
     ];
-    let copy_accesses: [|dss|::MemoryAccessRow; 2] = [
-        |dss|::MemoryAccessRow {
+    let copy_accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 2] = [
+        |dissolve_and_slot_sharing|::MemoryAccessRow {
             instruction_id: 10u32,
-            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_kind: |dissolve_and_slot_sharing|::ACCESS_ORIGIN_OPERATION,
             origin_id: 80u32,
-            role_kind: |dss|::ACCESS_ROLE_ADDRESS_LOCAL,
+            role_kind: |dissolve_and_slot_sharing|::ACCESS_ROLE_ADDRESS_LOCAL,
             slot_id: 30u32,
             place_id: 40u32
         },
-        |dss|::MemoryAccessRow {
+        |dissolve_and_slot_sharing|::MemoryAccessRow {
             instruction_id: 12u32,
-            origin_kind: |dss|::ACCESS_ORIGIN_OPERATION,
+            origin_kind: |dissolve_and_slot_sharing|::ACCESS_ORIGIN_OPERATION,
             origin_id: 80u32,
-            role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE,
+            role_kind: |dissolve_and_slot_sharing|::ACCESS_ROLE_WRITE_PLACE_LIKE,
             slot_id: 30u32,
             place_id: 40u32
         }
     ];
-    require_true(|dss|::check_owned_copy_dissolvable(
+    require_true(|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         16u32,
         16u32,
@@ -530,14 +568,14 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         40u32,
         10u32,
         13u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         true,
-        @copy_insts[..],
+        @copy_instructions[..],
         @copy_accesses[..]
     ));
     // External write to copy_place_id outside [10, 13) rejects dissolution.
-    let bad_copy_accesses: [|dss|::MemoryAccessRow; 1] = [|dss|::MemoryAccessRow { instruction_id: 20u32, origin_kind: |dss|::ACCESS_ORIGIN_OPERATION, origin_id: 90u32, role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE, slot_id: 30u32, place_id: 40u32 }];
-    require_true(!|dss|::check_owned_copy_dissolvable(
+    let bad_copy_accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 1] = [|dissolve_and_slot_sharing|::MemoryAccessRow { instruction_id: 20u32, origin_kind: |dissolve_and_slot_sharing|::ACCESS_ORIGIN_OPERATION, origin_id: 90u32, role_kind: |dissolve_and_slot_sharing|::ACCESS_ROLE_WRITE_PLACE_LIKE, slot_id: 30u32, place_id: 40u32 }];
+    require_true(!|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         16u32,
         16u32,
@@ -547,23 +585,23 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         40u32,
         10u32,
         13u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         true,
-        @copy_insts[..],
+        @copy_instructions[..],
         @bad_copy_accesses[..]
     ));
 }
 
 machine expect_copy_decision(
-    instructions: @[|dss|::CopyInstRow],
+    instructions: @[|dissolve_and_slot_sharing|::CopyInstRow],
     byte_size: u32,
     unwritten: bool8,
     expected: bool8
 )
     crashes? Trap
 {
-    mutable accesses: [|dss|::MemoryAccessRow; 1];
-    require_true(|dss|::check_owned_copy_dissolvable(
+    mutable accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 1];
+    require_true(|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         byte_size,
         byte_size,
@@ -573,7 +611,7 @@ machine expect_copy_decision(
         40u32,
         10u32,
         12u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         unwritten,
         instructions,
         @accesses[0u64..0u64]
@@ -581,13 +619,13 @@ machine expect_copy_decision(
 }
 
 machine reject_exposure(
-    instructions: @[|dss|::CopyInstRow],
-    exposure: |dss|::CopyExposure
+    instructions: @[|dissolve_and_slot_sharing|::CopyInstRow],
+    exposure: |dissolve_and_slot_sharing|::CopyExposure
 )
     crashes? Trap
 {
-    mutable accesses: [|dss|::MemoryAccessRow; 1];
-    require_true(!|dss|::check_owned_copy_dissolvable(
+    mutable accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 1];
+    require_true(!|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         96u32,
         96u32,
@@ -608,20 +646,20 @@ public machine test_owned_bulk_and_packed_transfers()
     satisfies SharedParametersTests::run
     crashes? Trap
 {
-    mutable instructions: [|dss|::CopyInstRow; 2] = [
-        |dss|::CopyInstRow {
+    mutable instructions: [|dissolve_and_slot_sharing|::CopyInstRow; 2] = [
+        |dissolve_and_slot_sharing|::CopyInstRow {
             instruction_id: 10u32,
             block_id: 3u32,
-            opcode_class: |dss|::COPY_INST_BYTE_COUNT,
+            opcode_class: |dissolve_and_slot_sharing|::COPY_INST_BYTE_COUNT,
             count_register: 7u32,
             private_count: true,
             byte_count: 96u32,
             ..
         },
-        |dss|::CopyInstRow {
+        |dissolve_and_slot_sharing|::CopyInstRow {
             instruction_id: 11u32,
             block_id: 3u32,
-            opcode_class: |dss|::COPY_INST_COPY_BYTES,
+            opcode_class: |dissolve_and_slot_sharing|::COPY_INST_COPY_BYTES,
             count_register: 7u32,
             source_register: 5u32,
             destination_resolved: true,
@@ -634,9 +672,9 @@ public machine test_owned_bulk_and_packed_transfers()
     expect_copy_decision(@instructions[..], 88u32, true, false);
     expect_copy_decision(@instructions[0u64..1u64], 96u32, true, false);
 
-    reject_exposure(@instructions[..], |dss|::CopyExposure { store_or_address_use: true,.. });
-    reject_exposure(@instructions[..], |dss|::CopyExposure { case_or_reference_edge: true,.. });
-    reject_exposure(@instructions[..], |dss|::CopyExposure { pending_edge_uses_either_slot: true,.. });
+    reject_exposure(@instructions[..], |dissolve_and_slot_sharing|::CopyExposure { store_or_address_use: true,.. });
+    reject_exposure(@instructions[..], |dissolve_and_slot_sharing|::CopyExposure { case_or_reference_edge: true,.. });
+    reject_exposure(@instructions[..], |dissolve_and_slot_sharing|::CopyExposure { pending_edge_uses_either_slot: true,.. });
 
     instructions[1u64].source_register = 6u32;
     expect_copy_decision(@instructions[..], 96u32, true, false);
@@ -656,9 +694,9 @@ public machine test_owned_bulk_and_packed_transfers()
     instructions[1u64].count_register = 8u32;
     expect_copy_decision(@instructions[..], 96u32, true, false);
     instructions[1u64].count_register = 7u32;
-    instructions[1u64].opcode_class = |dss|::COPY_INST_PACKED_LOAD_OR_STORE;
+    instructions[1u64].opcode_class = |dissolve_and_slot_sharing|::COPY_INST_PACKED_LOAD_OR_STORE;
     expect_copy_decision(@instructions[..], 96u32, true, false);
-    instructions[0u64].opcode_class = |dss|::COPY_INST_PACKED_LOAD_OR_STORE;
+    instructions[0u64].opcode_class = |dissolve_and_slot_sharing|::COPY_INST_PACKED_LOAD_OR_STORE;
     expect_copy_decision(@instructions[..], 32u32, true, true);
 }
 
@@ -666,22 +704,22 @@ public machine test_owned_copy_requires_consecutive_instructions_in_one_block()
     satisfies SharedParametersTests::run
     crashes? Trap
 {
-    let first: |dss|::CopyInstRow = |dss|::CopyInstRow {
+    let first: |dissolve_and_slot_sharing|::CopyInstRow = |dissolve_and_slot_sharing|::CopyInstRow {
         instruction_id: 10u32,
-        opcode_class: |dss|::COPY_INST_PACKED_LOAD_OR_STORE,
+        opcode_class: |dissolve_and_slot_sharing|::COPY_INST_PACKED_LOAD_OR_STORE,
         ..
     };
-    let last: |dss|::CopyInstRow = |dss|::CopyInstRow {
+    let last: |dissolve_and_slot_sharing|::CopyInstRow = |dissolve_and_slot_sharing|::CopyInstRow {
         instruction_id: 11u32,
-        opcode_class: |dss|::COPY_INST_PACKED_LOAD_OR_STORE,
+        opcode_class: |dissolve_and_slot_sharing|::COPY_INST_PACKED_LOAD_OR_STORE,
         ..
     };
-    let unrelated: |dss|::CopyInstRow = |dss|::CopyInstRow {
+    let unrelated: |dissolve_and_slot_sharing|::CopyInstRow = |dissolve_and_slot_sharing|::CopyInstRow {
         instruction_id: 99u32,
-        opcode_class: |dss|::COPY_INST_OTHER,
+        opcode_class: |dissolve_and_slot_sharing|::COPY_INST_OTHER,
         ..
     };
-    mutable instructions: [|dss|::CopyInstRow; 3] = [unrelated, first, last];
+    mutable instructions: [|dissolve_and_slot_sharing|::CopyInstRow; 3] = [unrelated, first, last];
     expect_copy_decision(@instructions[..], 32u32, true, true);
     instructions[2u64].block_id = 1u32;
     expect_copy_decision(@instructions[..], 32u32, true, false);
@@ -697,12 +735,12 @@ public machine test_wired_shared_parameters_entrypoints()
     satisfies SharedParametersTests::run
     crashes? Trap
 {
-    let top: |sp|::RootLatticeValue = |sp|::lattice_top();
-    let bottom: |sp|::RootLatticeValue = |sp|::lattice_bottom();
-    require_true(top.tag == |sp|::LATTICE_TOP && bottom.tag == |sp|::LATTICE_BOTTOM);
-    mutable insts: [|dss|::CopyInstRow; 1];
-    mutable mem: [|dss|::MemoryAccessRow; 1];
-    require_true(!|dss|::check_owned_copy_dissolvable(
+    let top: |shared_parameters|::RootLatticeValue = |shared_parameters|::lattice_top();
+    let bottom: |shared_parameters|::RootLatticeValue = |shared_parameters|::lattice_bottom();
+    require_true(top.tag == |shared_parameters|::LATTICE_TOP && bottom.tag == |shared_parameters|::LATTICE_BOTTOM);
+    mutable instructions: [|dissolve_and_slot_sharing|::CopyInstRow; 1];
+    mutable mem: [|dissolve_and_slot_sharing|::MemoryAccessRow; 1];
+    require_true(!|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         false,
         8u32,
         8u32,
@@ -712,12 +750,12 @@ public machine test_wired_shared_parameters_entrypoints()
         1u32,
         0u32,
         1u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         true,
-        @insts[..],
+        @instructions[..],
         @mem[..]
     ));
-    require_true(!|dss|::check_owned_copy_dissolvable(
+    require_true(!|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         8u32,
         16u32,
@@ -727,17 +765,17 @@ public machine test_wired_shared_parameters_entrypoints()
         1u32,
         0u32,
         1u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         true,
-        @insts[..],
+        @instructions[..],
         @mem[..]
     ));
 }
 
 machine fill_72_block_cfg(
-    succ_spans: @mutable [|sp|::CfgEdgeSpan],
+    succ_spans: @mutable [|shared_parameters|::CfgEdgeSpan],
     succ_pool: @mutable [u32],
-    pred_spans: @mutable [|sp|::CfgEdgeSpan],
+    pred_spans: @mutable [|shared_parameters|::CfgEdgeSpan],
     pred_pool: @mutable [u32],
     index: u64
 )
@@ -750,9 +788,9 @@ machine fill_72_block_cfg(
         false -> {},
         true -> {
             let next: u32 = (index + 1u64) as u32;
-            succ_spans[index] = |sp|::CfgEdgeSpan { start_index: index as u32, edge_count: 1u32 };
+            succ_spans[index] = |shared_parameters|::CfgEdgeSpan { start_index: index as u32, edge_count: 1u32 };
             succ_pool[index] = next;
-            pred_spans[index + 1u64] = |sp|::CfgEdgeSpan { start_index: index as u32, edge_count: 1u32 };
+            pred_spans[index + 1u64] = |shared_parameters|::CfgEdgeSpan { start_index: index as u32, edge_count: 1u32 };
             pred_pool[index] = index as u32;
             fill_72_block_cfg(succ_spans, succ_pool, pred_spans, pred_pool, index + 1u64)
         }
@@ -765,24 +803,24 @@ public machine test_unbounded_chk_euler_dominators()
 {
     // 1. Exact mirror of Rust `dominators_euler_handles_diamond_loop_and_unreachable_blocks`:
     //    0 -> {1, 2}, 1 -> {3}, 2 -> {3}, 3 -> {4, 5}, 4 -> {3}, block 6 unreachable.
-    let s7_spans: [|sp|::CfgEdgeSpan; 7] = [
-        |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 2u32 },
-        |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 1u32 },
-        |sp|::CfgEdgeSpan { start_index: 3u32, edge_count: 1u32 },
-        |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 2u32 },
-        |sp|::CfgEdgeSpan { start_index: 6u32, edge_count: 1u32 },
-        |sp|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 },
-        |sp|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 }
+    let s7_spans: [|shared_parameters|::CfgEdgeSpan; 7] = [
+        |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 2u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 2u32, edge_count: 1u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 3u32, edge_count: 1u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 4u32, edge_count: 2u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 6u32, edge_count: 1u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 }
     ];
     let s7_pool: [u32; 7] = [1u32, 2u32, 3u32, 3u32, 4u32, 5u32, 3u32];
-    let p7_spans: [|sp|::CfgEdgeSpan; 7] = [
-        |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 },
-        |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 1u32 },
-        |sp|::CfgEdgeSpan { start_index: 1u32, edge_count: 1u32 },
-        |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 3u32 },
-        |sp|::CfgEdgeSpan { start_index: 5u32, edge_count: 1u32 },
-        |sp|::CfgEdgeSpan { start_index: 6u32, edge_count: 1u32 },
-        |sp|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 }
+    let p7_spans: [|shared_parameters|::CfgEdgeSpan; 7] = [
+        |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 1u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 1u32, edge_count: 1u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 2u32, edge_count: 3u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 5u32, edge_count: 1u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 6u32, edge_count: 1u32 },
+        |shared_parameters|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 }
     ];
     let p7_pool: [u32; 7] = [0u32, 0u32, 1u32, 2u32, 4u32, 3u32, 3u32];
     mutable v7: [bool8; 7];
@@ -794,7 +832,7 @@ public machine test_unbounded_chk_euler_dominators()
     mutable ct7: [u32; 7];
     mutable tin7: [u32; 7];
     mutable tout7: [u32; 7];
-    let live7: u64 = |sp|::compute_dominators_euler(
+    let live7: u64 = |shared_parameters|::compute_dominators_euler(
         @s7_spans[..],
         @s7_pool[..],
         @p7_spans[..],
@@ -812,22 +850,22 @@ public machine test_unbounded_chk_euler_dominators()
     );
     require_true(live7 == 6u64);
     require_true(idom7[0u64] == 0u32 && idom7[1u64] == 0u32 && idom7[2u64] == 0u32);
-    require_true(idom7[3u64] == 0u32 && idom7[4u64] == 3u32 && idom7[5u64] == 3u32 && idom7[6u64] == |sp|::DOM_NONE_U32);
-    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 0u64));
-    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 3u64));
-    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 5u64));
-    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 3u64, 4u64));
-    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 3u64, 5u64));
-    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 1u64, 3u64));
-    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 2u64, 3u64));
-    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 4u64, 5u64));
-    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 3u64, 0u64));
-    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 6u64));
-    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 6u64, 6u64));
-    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 6u64, 0u64));
+    require_true(idom7[3u64] == 0u32 && idom7[4u64] == 3u32 && idom7[5u64] == 3u32 && idom7[6u64] == |shared_parameters|::DOM_NONE_U32);
+    require_true(|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 0u64, 0u64));
+    require_true(|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 0u64, 3u64));
+    require_true(|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 0u64, 5u64));
+    require_true(|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 3u64, 4u64));
+    require_true(|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 3u64, 5u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 1u64, 3u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 2u64, 3u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 4u64, 5u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 3u64, 0u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 0u64, 6u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 6u64, 6u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 6u64, 0u64));
 
     // Negative twin: out-of-bounds entry fails closed with 0 reachable blocks.
-    let bad_live: u64 = |sp|::compute_dominators_euler(
+    let bad_live: u64 = |shared_parameters|::compute_dominators_euler(
         @s7_spans[..],
         @s7_pool[..],
         @p7_spans[..],
@@ -843,45 +881,45 @@ public machine test_unbounded_chk_euler_dominators()
         @mutable tin7[..],
         @mutable tout7[..]
     );
-    require_true(bad_live == 0u64 && !|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 0u64));
+    require_true(bad_live == 0u64 && !|shared_parameters|::dominates_euler(@tin7[..], @tout7[..], 0u64, 0u64));
 
     // 2. 72-block CFG exceeding the old 64-block bitset limit:
     //    chain 0 -> 1 -> ... -> 65, diamond 65 -> {66, 67} -> 68, loop 68 -> {69, 70}, 69 -> 68, block 71 unreachable.
-    mutable s72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable s72_spans: [|shared_parameters|::CfgEdgeSpan; 72];
     mutable s72_pool: [u32; 72];
-    mutable p72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable p72_spans: [|shared_parameters|::CfgEdgeSpan; 72];
     mutable p72_pool: [u32; 72];
-    p72_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
+    p72_spans[0u64] = |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
     fill_72_block_cfg(@mutable s72_spans[..], @mutable s72_pool[..], @mutable p72_spans[..], @mutable p72_pool[..], 0u64);
     // 65 -> {66, 67}, 66 -> {68}, 67 -> {68}, 68 -> {69, 70}, 69 -> {68}, 70 -> {}, 71 -> {}.
-    s72_spans[65u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 2u32 };
+    s72_spans[65u64] = |shared_parameters|::CfgEdgeSpan { start_index: 65u32, edge_count: 2u32 };
     s72_pool[65u64] = 66u32;
     s72_pool[66u64] = 67u32;
-    s72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 1u32 };
+    s72_spans[66u64] = |shared_parameters|::CfgEdgeSpan { start_index: 67u32, edge_count: 1u32 };
     s72_pool[67u64] = 68u32;
-    s72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 68u32, edge_count: 1u32 };
+    s72_spans[67u64] = |shared_parameters|::CfgEdgeSpan { start_index: 68u32, edge_count: 1u32 };
     s72_pool[68u64] = 68u32;
-    s72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 69u32, edge_count: 2u32 };
+    s72_spans[68u64] = |shared_parameters|::CfgEdgeSpan { start_index: 69u32, edge_count: 2u32 };
     s72_pool[69u64] = 69u32;
     s72_pool[70u64] = 70u32;
-    s72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    s72_spans[69u64] = |shared_parameters|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
     s72_pool[71u64] = 68u32;
-    s72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
-    s72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    s72_spans[70u64] = |shared_parameters|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    s72_spans[71u64] = |shared_parameters|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
     // Predecessors for 66..71:
-    p72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 1u32 };
+    p72_spans[66u64] = |shared_parameters|::CfgEdgeSpan { start_index: 65u32, edge_count: 1u32 };
     p72_pool[65u64] = 65u32;
-    p72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 66u32, edge_count: 1u32 };
+    p72_spans[67u64] = |shared_parameters|::CfgEdgeSpan { start_index: 66u32, edge_count: 1u32 };
     p72_pool[66u64] = 65u32;
-    p72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 3u32 };
+    p72_spans[68u64] = |shared_parameters|::CfgEdgeSpan { start_index: 67u32, edge_count: 3u32 };
     p72_pool[67u64] = 66u32;
     p72_pool[68u64] = 67u32;
     p72_pool[69u64] = 69u32;
-    p72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 70u32, edge_count: 1u32 };
+    p72_spans[69u64] = |shared_parameters|::CfgEdgeSpan { start_index: 70u32, edge_count: 1u32 };
     p72_pool[70u64] = 68u32;
-    p72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    p72_spans[70u64] = |shared_parameters|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
     p72_pool[71u64] = 68u32;
-    p72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    p72_spans[71u64] = |shared_parameters|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
 
     mutable v72: [bool8; 72];
     mutable dn72: [u32; 72];
@@ -892,7 +930,7 @@ public machine test_unbounded_chk_euler_dominators()
     mutable ct72: [u32; 72];
     mutable tin72: [u32; 72];
     mutable tout72: [u32; 72];
-    let live72: u64 = |sp|::compute_dominators_euler(
+    let live72: u64 = |shared_parameters|::compute_dominators_euler(
         @s72_spans[..],
         @s72_pool[..],
         @p72_spans[..],
@@ -910,22 +948,22 @@ public machine test_unbounded_chk_euler_dominators()
     );
     require_true(live72 == 71u64);
     require_true(idom72[65u64] == 64u32 && idom72[68u64] == 65u32 && idom72[69u64] == 68u32 && idom72[70u64] == 68u32);
-    require_true(idom72[71u64] == |sp|::DOM_NONE_U32);
-    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 0u64, 70u64));
-    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 65u64, 68u64));
-    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 65u64, 70u64));
-    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 68u64, 69u64));
-    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 68u64, 70u64));
-    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 66u64, 68u64));
-    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 67u64, 68u64));
-    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 69u64, 70u64));
-    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 0u64, 71u64));
-    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 71u64, 71u64));
+    require_true(idom72[71u64] == |shared_parameters|::DOM_NONE_U32);
+    require_true(|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 0u64, 70u64));
+    require_true(|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 65u64, 68u64));
+    require_true(|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 65u64, 70u64));
+    require_true(|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 68u64, 69u64));
+    require_true(|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 68u64, 70u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 66u64, 68u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 67u64, 68u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 69u64, 70u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 0u64, 71u64));
+    require_true(!|shared_parameters|::dominates_euler(@tin72[..], @tout72[..], 71u64, 71u64));
 }
 
 machine fill_72_slots_and_roots(
-    slots: @mutable [|dss|::SlotLayoutInfo],
-    roots: @mutable [|sp|::RootLatticeValue],
+    slots: @mutable [|dissolve_and_slot_sharing|::SlotLayoutInfo],
+    roots: @mutable [|shared_parameters|::RootLatticeValue],
     index: u64
 )
     requires slots.length == 72u64 && roots.length == 72u64 && index <= 72u64
@@ -934,35 +972,35 @@ machine fill_72_slots_and_roots(
     match index < 72u64 {
         false -> {},
         true -> {
-            slots[index] = |dss|::SlotLayoutInfo {
+            slots[index] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                 slot_id: (1000u64 + index) as u32,
                 block_index: index as u32,
                 byte_size: 16u32,
                 alignment: 8u16,
                 structural_type_id: 7u32,
-                access_kind: |sp|::StructuralAccessKind::SharedBorrow,
-                kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                access_kind: |shared_parameters|::StructuralAccessKind::SharedBorrow,
+                kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
                 address_promotable: false
             };
-            roots[index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_BOTTOM, root_id: 0u32 };
+            roots[index] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_BOTTOM, root_id: 0u32 };
             match index == 0u64 {
                 true -> {
-                    slots[0u64] = |dss|::SlotLayoutInfo {
+                    slots[0u64] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                         slot_id: 1000u32,
                         block_index: 0u32,
                         byte_size: 8u32,
                         alignment: 8u16,
                         structural_type_id: 7u32,
-                        access_kind: |sp|::StructuralAccessKind::SharedBorrow,
-                        kind_discriminant: |dss|::SLOT_KIND_ADDRESS,
+                        access_kind: |shared_parameters|::StructuralAccessKind::SharedBorrow,
+                        kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_ADDRESS,
                         address_promotable: true
                     };
-                    roots[0u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 99u32 };
+                    roots[0u64] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_INVARIANT, root_id: 99u32 };
                 },
                 false ->
                     match index >= 1u64 && index <= 35u64 {
                         true -> {
-                            roots[index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 42u32 };
+                            roots[index] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_INVARIANT, root_id: 42u32 };
                         },
                         false -> {}
                     }
@@ -973,21 +1011,21 @@ machine fill_72_slots_and_roots(
 }
 
 machine fill_80_copy_insts(
-    insts: @mutable [|dss|::CopyInstRow],
+    instructions: @mutable [|dissolve_and_slot_sharing|::CopyInstRow],
     index: u64
 )
-    requires insts.length == 80u64 && index <= 80u64
+    requires instructions.length == 80u64 && index <= 80u64
     terminates by 80u64 - index
 {
     match index < 80u64 {
         false -> {},
         true -> {
-            insts[index] = |dss|::CopyInstRow {
+            instructions[index] = |dissolve_and_slot_sharing|::CopyInstRow {
                 instruction_id: (100u64 + index) as u32,
-                opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+                opcode_class: |dissolve_and_slot_sharing|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
                 ..
             };
-            fill_80_copy_insts(insts, index + 1u64)
+            fill_80_copy_insts(instructions, index + 1u64)
         }
     };
 }
@@ -997,39 +1035,39 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
     crashes? Trap
 {
     // 1. 72-block CFG -> compute_dominators_euler -> plan_slot_sharing_and_promotions_euler over 72 slots.
-    mutable s72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable s72_spans: [|shared_parameters|::CfgEdgeSpan; 72];
     mutable s72_pool: [u32; 72];
-    mutable p72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable p72_spans: [|shared_parameters|::CfgEdgeSpan; 72];
     mutable p72_pool: [u32; 72];
-    p72_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
+    p72_spans[0u64] = |shared_parameters|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
     fill_72_block_cfg(@mutable s72_spans[..], @mutable s72_pool[..], @mutable p72_spans[..], @mutable p72_pool[..], 0u64);
-    s72_spans[65u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 2u32 };
+    s72_spans[65u64] = |shared_parameters|::CfgEdgeSpan { start_index: 65u32, edge_count: 2u32 };
     s72_pool[65u64] = 66u32;
     s72_pool[66u64] = 67u32;
-    s72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 1u32 };
+    s72_spans[66u64] = |shared_parameters|::CfgEdgeSpan { start_index: 67u32, edge_count: 1u32 };
     s72_pool[67u64] = 68u32;
-    s72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 68u32, edge_count: 1u32 };
+    s72_spans[67u64] = |shared_parameters|::CfgEdgeSpan { start_index: 68u32, edge_count: 1u32 };
     s72_pool[68u64] = 68u32;
-    s72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 69u32, edge_count: 2u32 };
+    s72_spans[68u64] = |shared_parameters|::CfgEdgeSpan { start_index: 69u32, edge_count: 2u32 };
     s72_pool[69u64] = 69u32;
     s72_pool[70u64] = 70u32;
-    s72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    s72_spans[69u64] = |shared_parameters|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
     s72_pool[71u64] = 68u32;
-    s72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
-    s72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
-    p72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 1u32 };
+    s72_spans[70u64] = |shared_parameters|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    s72_spans[71u64] = |shared_parameters|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    p72_spans[66u64] = |shared_parameters|::CfgEdgeSpan { start_index: 65u32, edge_count: 1u32 };
     p72_pool[65u64] = 65u32;
-    p72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 66u32, edge_count: 1u32 };
+    p72_spans[67u64] = |shared_parameters|::CfgEdgeSpan { start_index: 66u32, edge_count: 1u32 };
     p72_pool[66u64] = 65u32;
-    p72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 3u32 };
+    p72_spans[68u64] = |shared_parameters|::CfgEdgeSpan { start_index: 67u32, edge_count: 3u32 };
     p72_pool[67u64] = 66u32;
     p72_pool[68u64] = 67u32;
     p72_pool[69u64] = 69u32;
-    p72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 70u32, edge_count: 1u32 };
+    p72_spans[69u64] = |shared_parameters|::CfgEdgeSpan { start_index: 70u32, edge_count: 1u32 };
     p72_pool[70u64] = 68u32;
-    p72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    p72_spans[70u64] = |shared_parameters|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
     p72_pool[71u64] = 68u32;
-    p72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    p72_spans[71u64] = |shared_parameters|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
 
     mutable v72: [bool8; 72];
     mutable dn72: [u32; 72];
@@ -1040,7 +1078,7 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
     mutable ct72: [u32; 72];
     mutable tin72: [u32; 72];
     mutable tout72: [u32; 72];
-    let live72: u64 = |sp|::compute_dominators_euler(
+    let live72: u64 = |shared_parameters|::compute_dominators_euler(
         @s72_spans[..],
         @s72_pool[..],
         @p72_spans[..],
@@ -1058,43 +1096,43 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
     );
     require_true(live72 == 71u64);
 
-    mutable slots: [|dss|::SlotLayoutInfo; 72];
-    mutable roots: [|sp|::RootLatticeValue; 72];
+    mutable slots: [|dissolve_and_slot_sharing|::SlotLayoutInfo; 72];
+    mutable roots: [|shared_parameters|::RootLatticeValue; 72];
     fill_72_slots_and_roots(@mutable slots[..], @mutable roots[..], 0u64);
     // Anchor sharing above index 64:
     // - slot 65 (block 65) dominates slot 68 (block 68) -> renames 1068 -> 1065
     // - slot 66 (block 66) does NOT dominate slot 69 (block 69) -> rejected
     // - slot 65 (block 65) does NOT dominate unreachable slot 71 (block 71) -> rejected
-    roots[65u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 65u32 };
-    roots[68u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 65u32 };
-    roots[66u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 66u32 };
-    roots[69u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 66u32 };
-    roots[71u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 65u32 };
+    roots[65u64] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_ANCHOR, root_id: 65u32 };
+    roots[68u64] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_ANCHOR, root_id: 65u32 };
+    roots[66u64] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_ANCHOR, root_id: 66u32 };
+    roots[69u64] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_ANCHOR, root_id: 66u32 };
+    roots[71u64] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_ANCHOR, root_id: 65u32 };
 
-    mutable canonical_table: [|dss|::CanonicalInvariantEntry; 72];
-    mutable promoted_out: [bool8; 72];
-    mutable renames_out: [|dss|::SlotRenamePair; 72];
-    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
+    mutable canonical_table: [|dissolve_and_slot_sharing|::CanonicalInvariantEntry; 72];
+    mutable promoted_output: [bool8; 72];
+    mutable renames_output: [|dissolve_and_slot_sharing|::SlotRenamePair; 72];
+    let plan: |dissolve_and_slot_sharing|::SharePlanResult = |dissolve_and_slot_sharing|::plan_slot_sharing_and_promotions_euler(
         @slots[..],
         @roots[..],
         @tin72[..],
         @tout72[..],
         @mutable canonical_table[..],
-        @mutable promoted_out[..],
-        @mutable renames_out[..]
+        @mutable promoted_output[..],
+        @mutable renames_output[..]
     );
     // 1 promoted (slot 0), 34 invariant merges (slots 2..=35 -> slot 1) + 1 dominated anchor merge (slot 68 -> slot 65) = 35 renames.
-    require_true(plan.promoted_slot_count == 1u64 && promoted_out[0u64] && !promoted_out[1u64]);
+    require_true(plan.promoted_slot_count == 1u64 && promoted_output[0u64] && !promoted_output[1u64]);
     require_true(plan.rename_count == 35u64);
-    require_true(renames_out[0u64].from_slot_id == 1002u32 && renames_out[0u64].to_slot_id == 1001u32);
-    require_true(renames_out[33u64].from_slot_id == 1035u32 && renames_out[33u64].to_slot_id == 1001u32);
-    require_true(renames_out[34u64].from_slot_id == 1068u32 && renames_out[34u64].to_slot_id == 1065u32);
+    require_true(renames_output[0u64].from_slot_id == 1002u32 && renames_output[0u64].to_slot_id == 1001u32);
+    require_true(renames_output[33u64].from_slot_id == 1035u32 && renames_output[33u64].to_slot_id == 1001u32);
+    require_true(renames_output[34u64].from_slot_id == 1068u32 && renames_output[34u64].to_slot_id == 1065u32);
 
     // 2. An 80-instruction owned copy needs no per-instruction scratch.
-    mutable copy_insts: [|dss|::CopyInstRow; 80];
-    fill_80_copy_insts(@mutable copy_insts[..], 0u64);
-    let ok_accesses: [|dss|::MemoryAccessRow; 1] = [|dss|::MemoryAccessRow { instruction_id: 179u32, origin_kind: |dss|::ACCESS_ORIGIN_OPERATION, origin_id: 80u32, role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE, slot_id: 30u32, place_id: 40u32 }];
-    require_true(|dss|::check_owned_copy_dissolvable(
+    mutable copy_instructions: [|dissolve_and_slot_sharing|::CopyInstRow; 80];
+    fill_80_copy_insts(@mutable copy_instructions[..], 0u64);
+    let ok_accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 1] = [|dissolve_and_slot_sharing|::MemoryAccessRow { instruction_id: 179u32, origin_kind: |dissolve_and_slot_sharing|::ACCESS_ORIGIN_OPERATION, origin_id: 80u32, role_kind: |dissolve_and_slot_sharing|::ACCESS_ROLE_WRITE_PLACE_LIKE, slot_id: 30u32, place_id: 40u32 }];
+    require_true(|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         640u32,
         640u32,
@@ -1104,13 +1142,13 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
         40u32,
         100u32,
         180u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         true,
-        @copy_insts[..],
+        @copy_instructions[..],
         @ok_accesses[..]
     ));
     // Negative twin 1: an incomplete sequence fails closed.
-    require_true(!|dss|::check_owned_copy_dissolvable(
+    require_true(!|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         640u32,
         640u32,
@@ -1120,18 +1158,18 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
         40u32,
         100u32,
         181u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         true,
-        @copy_insts[..],
+        @copy_instructions[..],
         @ok_accesses[..]
     ));
     // Negative twin 2: non-copy opcode at instruction 179 fails closed.
-    copy_insts[79u64] = |dss|::CopyInstRow {
+    copy_instructions[79u64] = |dissolve_and_slot_sharing|::CopyInstRow {
         instruction_id: 179u32,
-        opcode_class: |dss|::COPY_INST_OTHER,
+        opcode_class: |dissolve_and_slot_sharing|::COPY_INST_OTHER,
         ..
     };
-    require_true(!|dss|::check_owned_copy_dissolvable(
+    require_true(!|dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
         true,
         640u32,
         640u32,
@@ -1141,9 +1179,9 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
         40u32,
         100u32,
         180u32,
-        |dss|::CopyExposure { .. },
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
         true,
-        @copy_insts[..],
+        @copy_instructions[..],
         @ok_accesses[..]
     ));
 }
@@ -1230,8 +1268,8 @@ public machine test_inline_copy_keeps_a_mutable_call_argument_private()
 }
 
 machine fill_160_slot_sharing_fixture(
-    slots: @mutable [|dss|::SlotLayoutInfo],
-    roots: @mutable [|sp|::RootLatticeValue],
+    slots: @mutable [|dissolve_and_slot_sharing|::SlotLayoutInfo],
+    roots: @mutable [|shared_parameters|::RootLatticeValue],
     slot_index: u64
 )
     requires slots.length == 160u64 && roots.length == 160u64 && slot_index <= 160u64
@@ -1247,101 +1285,110 @@ machine fill_160_slot_sharing_fixture(
                         true -> 1u32,
                         false -> 0u32
                     };
-                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                    slots[slot_index] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                         slot_id: sid,
                         block_index: block_id,
                         byte_size: 16u32,
                         alignment: 8u16,
                         structural_type_id: 7u32,
-                        access_kind: |sp|::StructuralAccessKind::Owned,
-                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                        access_kind: |shared_parameters|::StructuralAccessKind::Owned,
+                        kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
                         address_promotable: false
                     };
-                    roots[slot_index] = |sp|::RootLatticeValue {
-                        tag: |sp|::LATTICE_INVARIANT,
+                    roots[slot_index] = |shared_parameters|::RootLatticeValue {
+                        tag: |shared_parameters|::LATTICE_INVARIANT,
                         root_id: (79u64 - slot_index) as u32
                     };
                 },
                 false ->
                     match slot_index < 156u64 {
                         true -> {
-                            let base_idx: u64 = slot_index - 80u64;
+                            let base_index: u64 = slot_index - 80u64;
                             let kind_disc: u8 = match slot_index == 155u64 {
-                                true -> |dss|::SLOT_KIND_ADDRESS,
-                                false -> |dss|::SLOT_KIND_WHOLE_VALUE
+                                true -> |dissolve_and_slot_sharing|::SLOT_KIND_ADDRESS,
+                                false -> |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE
                             };
-                            slots[slot_index] = |dss|::SlotLayoutInfo {
+                            slots[slot_index] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                                 slot_id: sid,
                                 block_index: 1u32,
                                 byte_size: 16u32,
                                 alignment: 8u16,
                                 structural_type_id: 7u32,
-                                access_kind: |sp|::StructuralAccessKind::Owned,
+                                access_kind: |shared_parameters|::StructuralAccessKind::Owned,
                                 kind_discriminant: kind_disc,
                                 address_promotable: false
                             };
-                            roots[slot_index] = |sp|::RootLatticeValue {
-                                tag: |sp|::LATTICE_INVARIANT,
-                                root_id: (79u64 - base_idx) as u32
+                            roots[slot_index] = |shared_parameters|::RootLatticeValue {
+                                tag: |shared_parameters|::LATTICE_INVARIANT,
+                                root_id: (79u64 - base_index) as u32
                             };
                         },
                         false ->
                             match slot_index == 156u64 {
                                 true -> {
-                                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                                    slots[slot_index] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                                         slot_id: sid,
                                         block_index: 0u32,
                                         byte_size: 16u32,
                                         alignment: 8u16,
                                         structural_type_id: 7u32,
-                                        access_kind: |sp|::StructuralAccessKind::Owned,
-                                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                        access_kind: |shared_parameters|::StructuralAccessKind::Owned,
+                                        kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
                                         address_promotable: true
                                     };
-                                    roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 999u32 };
+                                    roots[slot_index] = |shared_parameters|::RootLatticeValue { tag: |shared_parameters|::LATTICE_INVARIANT, root_id: 999u32 };
                                 },
                                 false ->
                                     match slot_index == 157u64 {
                                         true -> {
-                                            slots[slot_index] = |dss|::SlotLayoutInfo {
+                                            slots[slot_index] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                                                 slot_id: sid,
                                                 block_index: 1u32,
                                                 byte_size: 16u32,
                                                 alignment: 8u16,
                                                 structural_type_id: 7u32,
-                                                access_kind: |sp|::StructuralAccessKind::Owned,
-                                                kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                                access_kind: |shared_parameters|::StructuralAccessKind::Owned,
+                                                kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
                                                 address_promotable: false
                                             };
-                                            roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 0u32 };
+                                            roots[slot_index] = |shared_parameters|::RootLatticeValue {
+                                                tag: |shared_parameters|::LATTICE_ANCHOR,
+                                                root_id: 0u32
+                                            };
                                         },
                                         false ->
                                             match slot_index == 158u64 {
                                                 true -> {
-                                                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                                                    slots[slot_index] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                                                         slot_id: sid,
                                                         block_index: 2u32,
                                                         byte_size: 16u32,
                                                         alignment: 8u16,
                                                         structural_type_id: 7u32,
-                                                        access_kind: |sp|::StructuralAccessKind::Owned,
-                                                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                                        access_kind: |shared_parameters|::StructuralAccessKind::Owned,
+                                                        kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
                                                         address_promotable: false
                                                     };
-                                                    roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 1u32 };
+                                                    roots[slot_index] = |shared_parameters|::RootLatticeValue {
+                                                        tag: |shared_parameters|::LATTICE_ANCHOR,
+                                                        root_id: 1u32
+                                                    };
                                                 },
                                                 false -> {
-                                                    slots[slot_index] = |dss|::SlotLayoutInfo {
+                                                    slots[slot_index] = |dissolve_and_slot_sharing|::SlotLayoutInfo {
                                                         slot_id: sid,
                                                         block_index: 1u32,
                                                         byte_size: 16u32,
                                                         alignment: 8u16,
                                                         structural_type_id: 7u32,
-                                                        access_kind: |sp|::StructuralAccessKind::Owned,
-                                                        kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                                                        access_kind: |shared_parameters|::StructuralAccessKind::Owned,
+                                                        kind_discriminant: |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
                                                         address_promotable: false
                                                     };
-                                                    roots[slot_index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 156u32 };
+                                                    roots[slot_index] = |shared_parameters|::RootLatticeValue {
+                                                        tag: |shared_parameters|::LATTICE_ANCHOR,
+                                                        root_id: 156u32
+                                                    };
                                                 }
                                             }
                                     }
@@ -1357,35 +1404,35 @@ public machine test_slot_sharing_euler_nlogn_canonical_index_above_64_slots()
     satisfies SharedParametersTests::run
     crashes? Trap
 {
-    mutable slots: [|dss|::SlotLayoutInfo; 160];
-    mutable roots: [|sp|::RootLatticeValue; 160];
+    mutable slots: [|dissolve_and_slot_sharing|::SlotLayoutInfo; 160];
+    mutable roots: [|shared_parameters|::RootLatticeValue; 160];
     fill_160_slot_sharing_fixture(@mutable slots[..], @mutable roots[..], 0u64);
 
     // Block 0 dominates blocks 1 and 2; blocks 1 and 2 are incomparable siblings.
     let dom_tin: [u32; 3] = [1u32, 2u32, 4u32];
     let dom_tout: [u32; 3] = [6u32, 3u32, 5u32];
 
-    mutable canonical_table: [|dss|::CanonicalInvariantEntry; 160];
-    mutable promoted_out: [bool8; 160];
-    mutable renames_out: [|dss|::SlotRenamePair; 160];
+    mutable canonical_table: [|dissolve_and_slot_sharing|::CanonicalInvariantEntry; 160];
+    mutable promoted_output: [bool8; 160];
+    mutable renames_output: [|dissolve_and_slot_sharing|::SlotRenamePair; 160];
 
-    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
+    let plan: |dissolve_and_slot_sharing|::SharePlanResult = |dissolve_and_slot_sharing|::plan_slot_sharing_and_promotions_euler(
         @slots[..],
         @roots[..],
         @dom_tin[..],
         @dom_tout[..],
         @mutable canonical_table[..],
-        @mutable promoted_out[..],
-        @mutable renames_out[..]
+        @mutable promoted_output[..],
+        @mutable renames_output[..]
     );
     // 1 promoted slot (156); 75 matching invariant merges (80..154) + 1 dominated anchor merge (157 -> 0) = 76.
     // Slot 155 (kind mismatch), 158 (non-dominated sibling anchor), and 159 (promoted anchor) must NOT merge.
-    require_true(plan.promoted_slot_count == 1u64 && promoted_out[156u64] && !promoted_out[0u64]);
+    require_true(plan.promoted_slot_count == 1u64 && promoted_output[156u64] && !promoted_output[0u64]);
     require_true(plan.rename_count == 76u64);
-    require_true(renames_out[0u64].from_slot_id == 1080u32 && renames_out[0u64].to_slot_id == 1000u32);
-    require_true(renames_out[37u64].from_slot_id == 1117u32 && renames_out[37u64].to_slot_id == 1037u32);
-    require_true(renames_out[74u64].from_slot_id == 1154u32 && renames_out[74u64].to_slot_id == 1074u32);
-    require_true(renames_out[75u64].from_slot_id == 1157u32 && renames_out[75u64].to_slot_id == 1000u32);
+    require_true(renames_output[0u64].from_slot_id == 1080u32 && renames_output[0u64].to_slot_id == 1000u32);
+    require_true(renames_output[37u64].from_slot_id == 1117u32 && renames_output[37u64].to_slot_id == 1037u32);
+    require_true(renames_output[74u64].from_slot_id == 1154u32 && renames_output[74u64].to_slot_id == 1074u32);
+    require_true(renames_output[75u64].from_slot_id == 1157u32 && renames_output[75u64].to_slot_id == 1000u32);
 }
 
 public machine test_two_tier_roots_worklist_1100_slots_above_1024()
@@ -1396,21 +1443,27 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
     // - 0..549: Pass 1 invariant chain seeded by invariant root 77 at slot 0.
     // - 550..1098: Pass 2 anchor chain seeded by opaque edge at slot 550.
     // - 1099: conflict slot taking edges from both 549 (invariant 77) and 1098 (anchor 550) -> BOTTOM.
-    mutable slots: [|sp|::SlotDescriptor; 1100];
-    mutable edge_pool: [|sp|::SlotEdge; 1101];
+    mutable slots: [|shared_parameters|::SlotDescriptor; 1100];
+    mutable edge_pool: [|shared_parameters|::SlotEdge; 1101];
     init_1100_root_chains(@mutable slots[..], @mutable edge_pool[..], 0u64);
-    slots[1099u64] = |sp|::SlotDescriptor {
+    slots[1099u64] = |shared_parameters|::SlotDescriptor {
         unwritten: true,
         has_case_dispatch: false,
         has_opaque_edge: false,
         edge_start: 1099u32,
         edge_count: 2u32
     };
-    edge_pool[1099u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 549u32 };
-    edge_pool[1100u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 1098u32 };
+    edge_pool[1099u64] = |shared_parameters|::SlotEdge {
+        kind: |shared_parameters|::EDGE_BLOCK_SLOT,
+        target_id: 549u32
+    };
+    edge_pool[1100u64] = |shared_parameters|::SlotEdge {
+        kind: |shared_parameters|::EDGE_BLOCK_SLOT,
+        target_id: 1098u32
+    };
 
-    mutable pass1_out: [|sp|::RootLatticeValue; 1100];
-    mutable pass2_out: [|sp|::RootLatticeValue; 1100];
+    mutable pass1_output: [|shared_parameters|::RootLatticeValue; 1100];
+    mutable pass2_output: [|shared_parameters|::RootLatticeValue; 1100];
     mutable is_anchor: [bool8; 1100];
     mutable consumer_counts: [u64; 1100];
     mutable consumer_offsets: [u64; 1101];
@@ -1418,11 +1471,11 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
     mutable worklist: [u64; 4400];
     mutable in_worklist: [bool8; 1100];
 
-    |sp|::solve_two_tier_roots_worklist(
+    |shared_parameters|::solve_two_tier_roots_worklist(
         @slots[..],
         @edge_pool[..],
-        @mutable pass1_out[..],
-        @mutable pass2_out[..],
+        @mutable pass1_output[..],
+        @mutable pass2_output[..],
         @mutable is_anchor[..],
         @mutable consumer_counts[..],
         @mutable consumer_offsets[..],
@@ -1431,24 +1484,24 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
         @mutable in_worklist[..]
     );
 
-    require_true(pass1_out[0u64].tag == |sp|::LATTICE_INVARIANT && pass1_out[0u64].root_id == 77u32);
-    require_true(pass1_out[549u64].tag == |sp|::LATTICE_INVARIANT && pass1_out[549u64].root_id == 77u32);
-    require_true(pass2_out[549u64].tag == |sp|::LATTICE_INVARIANT && pass2_out[549u64].root_id == 77u32);
+    require_true(pass1_output[0u64].tag == |shared_parameters|::LATTICE_INVARIANT && pass1_output[0u64].root_id == 77u32);
+    require_true(pass1_output[549u64].tag == |shared_parameters|::LATTICE_INVARIANT && pass1_output[549u64].root_id == 77u32);
+    require_true(pass2_output[549u64].tag == |shared_parameters|::LATTICE_INVARIANT && pass2_output[549u64].root_id == 77u32);
 
-    require_true(pass1_out[550u64].tag == |sp|::LATTICE_BOTTOM && is_anchor[550u64]);
-    require_true(pass2_out[550u64].tag == |sp|::LATTICE_ANCHOR && pass2_out[550u64].root_id == 550u32);
-    require_true(pass2_out[1098u64].tag == |sp|::LATTICE_ANCHOR && pass2_out[1098u64].root_id == 550u32);
+    require_true(pass1_output[550u64].tag == |shared_parameters|::LATTICE_BOTTOM && is_anchor[550u64]);
+    require_true(pass2_output[550u64].tag == |shared_parameters|::LATTICE_ANCHOR && pass2_output[550u64].root_id == 550u32);
+    require_true(pass2_output[1098u64].tag == |shared_parameters|::LATTICE_ANCHOR && pass2_output[1098u64].root_id == 550u32);
 
     // Negative twin: conflicting invariant + anchor predecessors converge to BOTTOM in both passes.
-    require_true(pass1_out[1099u64].tag == |sp|::LATTICE_BOTTOM && pass2_out[1099u64].tag == |sp|::LATTICE_BOTTOM);
+    require_true(pass1_output[1099u64].tag == |shared_parameters|::LATTICE_BOTTOM && pass2_output[1099u64].tag == |shared_parameters|::LATTICE_BOTTOM);
 
     machine init_1100_root_chains(
-        slots_out: @mutable [|sp|::SlotDescriptor],
-        edges_out: @mutable [|sp|::SlotEdge],
+        slots_output: @mutable [|shared_parameters|::SlotDescriptor],
+        edges_output: @mutable [|shared_parameters|::SlotEdge],
         index: u64
     )
-        requires slots_out.length == 1100u64
-        requires edges_out.length == 1101u64
+        requires slots_output.length == 1100u64
+        requires edges_output.length == 1101u64
         requires index <= 1099u64
         terminates by 1099u64 - index
     {
@@ -1457,43 +1510,43 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
             false -> {
                 match index == 0u64 {
                     true -> {
-                        slots_out[0u64] = |sp|::SlotDescriptor {
+                        slots_output[0u64] = |shared_parameters|::SlotDescriptor {
                             unwritten: true,
                             has_case_dispatch: false,
                             has_opaque_edge: false,
                             edge_start: 0u32,
                             edge_count: 1u32
                         };
-                        edges_out[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 77u32 };
+                        edges_output[0u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_INVARIANT, target_id: 77u32 };
                     },
                     false ->
                         match index == 550u64 {
                             true -> {
-                                slots_out[550u64] = |sp|::SlotDescriptor {
+                                slots_output[550u64] = |shared_parameters|::SlotDescriptor {
                                     unwritten: true,
                                     has_case_dispatch: false,
                                     has_opaque_edge: true,
                                     edge_start: 550u32,
                                     edge_count: 1u32
                                 };
-                                edges_out[550u64] = |sp|::SlotEdge { kind: |sp|::EDGE_OPAQUE, target_id: 0u32 };
+                                edges_output[550u64] = |shared_parameters|::SlotEdge { kind: |shared_parameters|::EDGE_OPAQUE, target_id: 0u32 };
                             },
                             false -> {
-                                slots_out[index] = |sp|::SlotDescriptor {
+                                slots_output[index] = |shared_parameters|::SlotDescriptor {
                                     unwritten: true,
                                     has_case_dispatch: false,
                                     has_opaque_edge: false,
                                     edge_start: index as u32,
                                     edge_count: 1u32
                                 };
-                                edges_out[index] = |sp|::SlotEdge {
-                                    kind: |sp|::EDGE_BLOCK_SLOT,
+                                edges_output[index] = |shared_parameters|::SlotEdge {
+                                    kind: |shared_parameters|::EDGE_BLOCK_SLOT,
                                     target_id: (index - 1u64) as u32
                                 };
                             }
                         }
                 };
-                init_1100_root_chains(slots_out, edges_out, index + 1u64)
+                init_1100_root_chains(slots_output, edges_output, index + 1u64)
             }
         };
     }

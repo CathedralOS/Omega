@@ -219,12 +219,12 @@ public machine observe_direct(
 }
 
 machine word(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: |bytes|::WriteResult,
     value: u32
 ) -> |bytes|::WriteResult {
     transition cursor.ok {
-        true -> |bytes|::write_u32(out, cursor.next_pos, value),
+        true -> |bytes|::write_u32(output_bytes, cursor.next_pos, value),
         false -> cursor
     }
 }
@@ -232,7 +232,7 @@ machine word(
 machine write_sites(
     scope: @Scope,
     summary: @Summary,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: |bytes|::WriteResult,
     caller: u64,
     member: Member,
@@ -252,10 +252,10 @@ machine write_sites(
             match callee == 0 || callee > MACHINE_LIMIT || scope.members[callee - 1].component != member.component {
                 true -> |bytes|::WriteResult { .. },
                 false -> {
-                    let owner: |bytes|::WriteResult = word(out, cursor, caller as u32);
-                    let ordinal: |bytes|::WriteResult = word(out, owner, summary.ordinals[index]);
-                    let target: |bytes|::WriteResult = word(out, ordinal, site.callee);
-                    write_sites(scope, summary, out, target, caller, member, count, offset + 1)
+                    let owner: |bytes|::WriteResult = word(output_bytes, cursor, caller as u32);
+                    let ordinal: |bytes|::WriteResult = word(output_bytes, owner, summary.ordinals[index]);
+                    let target: |bytes|::WriteResult = word(output_bytes, ordinal, site.callee);
+                    write_sites(scope, summary, output_bytes, target, caller, member, count, offset + 1)
                 }
             }
         }
@@ -266,7 +266,7 @@ machine write_sites(
 machine write_members(
     scope: @Scope,
     summary: @Summary,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: |bytes|::WriteResult,
     component: u64,
     machines: u64,
@@ -282,10 +282,10 @@ machine write_members(
             let member: Member = scope.members[slot];
             let next: |bytes|::WriteResult = match {
                 member.component as u64 != component -> cursor,
-                sites -> write_sites(scope, summary, out, cursor, slot + 1, member, member.count as u64, 0),
-                _ -> word(out, cursor, (slot + 1) as u32)
+                sites -> write_sites(scope, summary, output_bytes, cursor, slot + 1, member, member.count as u64, 0),
+                _ -> word(output_bytes, cursor, (slot + 1) as u32)
             };
-            write_members(scope, summary, out, next, component, machines, slot + 1, sites)
+            write_members(scope, summary, output_bytes, next, component, machines, slot + 1, sites)
         }
     };
     outcome
@@ -294,7 +294,7 @@ machine write_members(
 machine write_components(
     scope: @Scope,
     summary: @Summary,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: |bytes|::WriteResult,
     machines: u64,
     slot: u64,
@@ -306,14 +306,14 @@ machine write_components(
     let outcome: |bytes|::WriteResult = match {
         !cursor.ok || remaining == 0 -> cursor,
         slot == machines -> |bytes|::WriteResult { .. },
-        scope.components[slot].members == 0 -> write_components(scope, summary, out, cursor, machines, slot + 1, remaining),
+        scope.components[slot].members == 0 -> write_components(scope, summary, output_bytes, cursor, machines, slot + 1, remaining),
         _ -> {
             let group: Component = scope.components[slot];
-            let size: |bytes|::WriteResult = word(out, cursor, group.members);
-            let members: |bytes|::WriteResult = write_members(scope, summary, out, size, slot + 1, machines, 0, false);
-            let count: |bytes|::WriteResult = word(out, members, group.calls);
-            let calls: |bytes|::WriteResult = write_members(scope, summary, out, count, slot + 1, machines, 0, true);
-            write_components(scope, summary, out, calls, machines, slot + 1, remaining - 1)
+            let size: |bytes|::WriteResult = word(output_bytes, cursor, group.members);
+            let members: |bytes|::WriteResult = write_members(scope, summary, output_bytes, size, slot + 1, machines, 0, false);
+            let count: |bytes|::WriteResult = word(output_bytes, members, group.calls);
+            let calls: |bytes|::WriteResult = write_members(scope, summary, output_bytes, count, slot + 1, machines, 0, true);
+            write_components(scope, summary, output_bytes, calls, machines, slot + 1, remaining - 1)
         }
     };
     outcome
@@ -322,17 +322,17 @@ machine write_components(
 public machine write(
     scope: @Scope,
     summary: @Summary,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     machines: u64
 ) -> |bytes|::WriteResult {
     let outcome: |bytes|::WriteResult = match summary.matched != scope.call_count || machines > MACHINE_LIMIT || scope.component_count > machines {
         true -> |bytes|::WriteResult { .. },
         false -> {
-            let count: |bytes|::WriteResult = |bytes|::write_u32(out, offset, scope.component_count as u32);
+            let count: |bytes|::WriteResult = |bytes|::write_u32(output_bytes, offset, scope.component_count as u32);
             // Pending evaluation conditions precede the component bodies.
-            let pending: |bytes|::WriteResult = word(out, count, 0);
-            write_components(scope, summary, out, pending, machines, 0, scope.component_count)
+            let pending: |bytes|::WriteResult = word(output_bytes, count, 0);
+            write_components(scope, summary, output_bytes, pending, machines, 0, scope.component_count)
         }
     };
     outcome

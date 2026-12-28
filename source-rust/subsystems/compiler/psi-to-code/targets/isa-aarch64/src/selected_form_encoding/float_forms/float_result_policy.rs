@@ -18,19 +18,19 @@ pub(crate) fn footprint(
     }
 }
 
-pub(crate) fn encode(form: FloatResultPolicyForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode(form: FloatResultPolicyForm, registers: &[u8]) -> Result<Vec<u8>, Error> {
     let inputs = form.operand_count();
-    if regs.len() != inputs + 1 || regs.iter().any(|register| *register > 30) {
+    if registers.len() != inputs + 1 || registers.iter().any(|register| *register > 30) {
         return Err(Error::OperandCountMismatch);
     }
     let wide = form.format == IeeeFloatFormat::Binary64;
     let (frac, exp) = if wide { (52_u8, 11_u8) } else { (23, 8) };
     let exp_mask = (1_u16 << exp) - 1;
-    let result_register = regs[inputs];
+    let result_register = registers[inputs];
     let mut words = enc::WordBuf::<20>::new();
     // Stage GPR inputs into scratch v16/v17 so we can inspect exponent and
     // fraction bits in `res` even when `res` aliases one of the input GPRs.
-    for (index, &input_register) in regs[..inputs].iter().enumerate() {
+    for (index, &input_register) in registers[..inputs].iter().enumerate() {
         words.push(enc::fmov_to_v(wide, 16 + index as u8, input_register));
     }
     if form.policy == FloatResultPolicyKind::Trapping {

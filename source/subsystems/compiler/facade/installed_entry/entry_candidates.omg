@@ -19,7 +19,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
 use {psi_artifact_codec}/publication/sections/entries/entry_signatures.omg as signatures;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // The contract inventory can be reused when several targets select policies
 // from the same installed sources.
@@ -43,7 +43,7 @@ public data DynamicInstalledSourcesOutcome {
 public machine allocate_dynamic_installed_sources(
     initial_bytes: u64
 ) -> DynamicInstalledSourcesOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicInstalledSourcesOutcome = match |dynamic_buffer|::allocate::<u8>(initial_bytes) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicInstalledSourcesOutcome::Failed,
@@ -62,7 +62,7 @@ public machine allocate_dynamic_installed_sources(
 public machine release_dynamic_installed_sources(
     sources: DynamicInstalledSources
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { contracts as _, bytes, calling_page_dirty as _ } = move sources;
     |dynamic_buffer|::release::<u8>(move bytes);
@@ -75,7 +75,7 @@ public machine append_dynamic_installed_target(
     workspace: @mutable InstalledProjection,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: bool8 = match |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
@@ -144,7 +144,7 @@ data SmallProjectionFieldsOutcome {
 
 machine small_projection_fields_create(
 ) -> SmallProjectionFieldsOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SmallProjectionFieldsOutcome = match |projection|::local_surface_create() {
         |projection|::LocalSurfaceCreateOutcome::Failed -> SmallProjectionFieldsOutcome::Failed,
@@ -179,7 +179,7 @@ machine small_projection_fields_create(
 
 public machine installed_projection_create(
 ) -> InstalledProjectionCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: InstalledProjectionCreateOutcome = match small_projection_fields_create() {
         SmallProjectionFieldsOutcome::Failed -> InstalledProjectionCreateOutcome::Failed,
@@ -236,7 +236,7 @@ public machine installed_projection_create(
 public machine installed_projection_release(
     projection: InstalledProjection
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         candidates,
@@ -264,7 +264,7 @@ public machine append_installed_target(
     workspace: @mutable InstalledProjection,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: bool8 = match |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
@@ -309,7 +309,7 @@ machine check_policy_paged(
     names: @|identity|::Names,
     selected_surface: @|projection|::LocalSurface
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |plans|::check_policy(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types)
@@ -324,7 +324,7 @@ machine append_projection(
     policy: @mutable |plans|::PolicyBody,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let declaration: u64 = names.declaration.length;
@@ -409,14 +409,14 @@ machine project_installed_entry_paged(
     storage: @mutable |storage_parent|::Page,
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |vocabulary|::Binding = match |vm_pages|::allocate_zeroed::<|plans|::EntryPlanScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> |vocabulary|::Binding::Refused,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-            mutable scratch_buf: |vm_pages|::PageBuffer<|plans|::EntryPlanScratch> = move owned;
-            let slots: @mutable [|plans|::EntryPlanScratch] = |vm_pages|::as_mut_slice::<|plans|::EntryPlanScratch>(@mutable scratch_buf);
+            mutable scratch_buffer: |vm_pages|::PageBuffer<|plans|::EntryPlanScratch> = move owned;
+            let slots: @mutable [|plans|::EntryPlanScratch] = |vm_pages|::as_mut_slice::<|plans|::EntryPlanScratch>(@mutable scratch_buffer);
             let result: |vocabulary|::Binding = match slots.length > 0u64 {
                 true ->
                     project_installed_entry_with_scratch(
@@ -435,7 +435,7 @@ machine project_installed_entry_paged(
                     ),
                 false -> |vocabulary|::Binding::Refused
             };
-            |vm_pages|::release_plain::<|plans|::EntryPlanScratch>(move scratch_buf);
+            |vm_pages|::release_plain::<|plans|::EntryPlanScratch>(move scratch_buffer);
             result
         }
     };
@@ -456,7 +456,7 @@ machine project_installed_entry_with_scratch(
     names: @mutable |identity|::Names,
     scratch: @mutable |plans|::EntryPlanScratch
 ) -> |vocabulary|::Binding
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match already_clean {
@@ -549,7 +549,7 @@ machine bind_installed_shapes_in(
     helpers: @mutable |plans|::Shapes,
     scratch: @mutable |plans|::EntryPlanScratch
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let records_slots: @[|plans|::RecordPage] = |vm_pages|::as_slice::<|plans|::RecordPage>(@names.records_page);
@@ -585,7 +585,7 @@ machine bind_installed_shapes(
     workspace: @mutable |frontend|::Workspace,
     helpers: @mutable |plans|::Shapes
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let records_slots: @[|plans|::RecordPage] = |vm_pages|::as_slice::<|plans|::RecordPage>(@names.records_page);
@@ -623,7 +623,7 @@ machine retain_selected_in(
     names: @mutable |identity|::Names,
     scratch: @mutable |plans|::EntryPlanScratch
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = workspace.file_index;
     let shapes_start: u64 = shapes.source.offset;
@@ -670,7 +670,7 @@ public machine project_installed_entry(
     storage: @mutable |storage_parent|::Page,
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     project_installed_entry_in(slot, sources, bytes, generation, false, workspace, surface, calling_page, helpers, storage, names)
@@ -689,7 +689,7 @@ machine project_installed_entry_in(
     storage: @mutable |storage_parent|::Page,
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match already_clean {
@@ -826,17 +826,17 @@ machine complete_parents(
             let shapes_start: u64 = shapes.source.offset;
             let shapes_size: u64 = shapes.source.length;
             let shapes_route: u64 = shapes.relative_source.offset;
-            let shapes_route_len: u64 = shapes.relative_source.length;
+            let shapes_route_length: u64 = shapes.relative_source.length;
             let parent: |projection|::ImportedParent = |dynamic_buffer|::as_slice::<|projection|::ImportedParent>(@surface.imports)[0];
             match {
                 start > input.length || size > input.length - start -> false,
                 shapes_start > input.length || shapes_size > input.length - shapes_start -> false,
-                shapes_route > input.length || shapes_route_len > input.length - shapes_route -> false,
+                shapes_route > input.length || shapes_route_length > input.length - shapes_route -> false,
                 _ -> {
                     let ordinal: u64 = |storage_parent|::storage_import(@input[start..start + size], @workspace.page.roots, parent, generation);
                     match {
                         !|frontend|::has_import(workspace, ordinal) -> false,
-                        !|storage_parent|::project_parent(|targets|::entry_slot_semantic_arrival_requirement(slot), @input[shapes_route..shapes_route + shapes_route_len], @input[shapes_start..shapes_start + shapes_size], shapes.source_id as u32, generation, parent, ordinal, storage) ->
+                        !|storage_parent|::project_parent(|targets|::entry_slot_semantic_arrival_requirement(slot), @input[shapes_route..shapes_route + shapes_route_length], @input[shapes_start..shapes_start + shapes_size], shapes.source_id as u32, generation, parent, ordinal, storage) ->
                             false,
                         _ -> {
                             surface.import_count = 0;
@@ -881,7 +881,7 @@ machine retain_selected(
     generation: u32,
     names: @mutable |identity|::Names
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = workspace.file_index;
     let shapes_start: u64 = shapes.source.offset;

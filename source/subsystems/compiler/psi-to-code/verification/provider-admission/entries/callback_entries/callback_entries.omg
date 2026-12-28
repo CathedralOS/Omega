@@ -158,10 +158,10 @@ machine project_step(
     placements: @[CallbackPlacement],
     occurrences: @[CallbackOccurrence],
     seen_placements: @mutable [u8],
-    out_proposals: @mutable [EntryRequest],
+    output_proposals: @mutable [EntryRequest],
     occurrence_index: u64
 ) -> ProjectionResult
-    requires placements.length <= seen_placements.length && occurrences.length <= out_proposals.length && occurrence_index <= occurrences.length
+    requires placements.length <= seen_placements.length && occurrences.length <= output_proposals.length && occurrence_index <= occurrences.length
     terminates by occurrences.length - occurrence_index
 {
     let outcome: ProjectionResult = match occurrence_index < occurrences.length {
@@ -179,14 +179,14 @@ machine project_step(
                 _ -> {
                     seen_placements[slot] = 1;
                     let placement: CallbackPlacement = placements[slot];
-                    out_proposals[occurrence_index] = EntryRequest {
+                    output_proposals[occurrence_index] = EntryRequest {
                         registrar_machine: applications[app].registrar_machine,
                         terminal_operation: occurrence.terminal_operation,
                         placement_index: slot,
                         callback_function: occurrence.callback_thunk_id,
                         purpose: EntryUse::Native { placement: placement }
                     };
-                    project_step(applications, placements, occurrences, seen_placements, out_proposals, occurrence_index + 1)
+                    project_step(applications, placements, occurrences, seen_placements, output_proposals, occurrence_index + 1)
                 }
             }
         }
@@ -250,31 +250,31 @@ public machine same_parameter(
 }
 
 machine collect_formal_pairs(
-    expected_params: @[EntryParameterSpec],
+    expected_parameters: @[EntryParameterSpec],
     expected_start: u64,
-    actual_params: @[EntryParameterSpec],
+    actual_parameters: @[EntryParameterSpec],
     actual_start: u64,
     formal_count: u64,
     formal_index: u64,
     pairs: @mutable [|index|::Row]
 ) -> bool8
-    requires expected_start <= expected_params.length
-        && formal_count <= expected_params.length - expected_start
-        && actual_start <= actual_params.length
-        && formal_count <= actual_params.length - actual_start
+    requires expected_start <= expected_parameters.length
+        && formal_count <= expected_parameters.length - expected_start
+        && actual_start <= actual_parameters.length
+        && formal_count <= actual_parameters.length - actual_start
         && formal_count <= pairs.length
         && formal_index <= formal_count
     terminates by formal_count - formal_index
 {
     let outcome: bool8 = match formal_index < formal_count {
         true -> {
-            let expected_param: EntryParameterSpec = expected_params[expected_start + formal_index];
-            let actual_param: EntryParameterSpec = actual_params[actual_start + formal_index];
-            let ok: bool8 = same_parameter(actual_param, expected_param);
+            let expected_parameter: EntryParameterSpec = expected_parameters[expected_start + formal_index];
+            let actual_parameter: EntryParameterSpec = actual_parameters[actual_start + formal_index];
+            let ok: bool8 = same_parameter(actual_parameter, expected_parameter);
             match ok {
                 true -> {
-                    pairs[formal_index] = |index|::plain(actual_param.formal_ordinal, actual_param.native_ordinal);
-                    collect_formal_pairs(expected_params, expected_start, actual_params, actual_start, formal_count, formal_index + 1u64, pairs)
+                    pairs[formal_index] = |index|::plain(actual_parameter.formal_ordinal, actual_parameter.native_ordinal);
+                    collect_formal_pairs(expected_parameters, expected_start, actual_parameters, actual_start, formal_count, formal_index + 1u64, pairs)
                 },
                 false -> false
             }
@@ -287,10 +287,10 @@ machine collect_formal_pairs(
 machine map_formals(
     pairs: @mutable [|index|::Row],
     formals: @[u64],
-    out: @mutable [u64],
+    output: @mutable [u64],
     entry_index: u64
 ) -> u8
-    requires pairs.length == formals.length && formals.length <= out.length && entry_index <= formals.length
+    requires pairs.length == formals.length && formals.length <= output.length && entry_index <= formals.length
     terminates by formals.length - entry_index
 {
     let outcome: u8 = match entry_index < formals.length {
@@ -306,8 +306,8 @@ machine map_formals(
                 pairs[slot].seen -> STATUS_DUPLICATE_SEMANTIC_FORMAL,
                 _ -> {
                     pairs[slot].seen = true;
-                    out[entry_index] = pairs[slot].ordinal;
-                    map_formals(pairs, formals, out, entry_index + 1)
+                    output[entry_index] = pairs[slot].ordinal;
+                    map_formals(pairs, formals, output, entry_index + 1)
                 }
             }
         }
@@ -322,7 +322,7 @@ machine project_parameters(
     inbound: InstalledCalling,
     expected: @[EntryParameterSpec],
     scratch: @mutable [|index|::Row],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u8 {
     let count: u64 = body_formals.length;
     let start: u64 = occurrence.entry_param_start;
@@ -332,10 +332,10 @@ machine project_parameters(
         inbound.has_dispatch_only_formal || count != occurrence.entry_param_count || count != inbound.param_count -> STATUS_PARAMETER_ROSTER_DRIFT,
         start > actual.length || count > actual.length - start -> STATUS_CAPACITY_EXCEEDED,
         first > expected.length || count > expected.length - first -> STATUS_CAPACITY_EXCEEDED,
-        count > scratch.length || count > out.length -> STATUS_CAPACITY_EXCEEDED,
+        count > scratch.length || count > output.length -> STATUS_CAPACITY_EXCEEDED,
         !collect_formal_pairs(expected, first, actual, start, count, 0, scratch) -> STATUS_PARAMETER_ORIGIN_OR_PLACEMENT_DRIFT,
         !|index|::prepare(@mutable scratch[..count]) -> STATUS_DUPLICATE_SEMANTIC_FORMAL,
-        _ -> map_formals(@mutable scratch[..count], body_formals, out, 0)
+        _ -> map_formals(@mutable scratch[..count], body_formals, output, 0)
     };
     outcome
 }

@@ -325,12 +325,12 @@ pub(crate) fn compact_and_fill_non_trivia_generic(
     let source_len = bytes.len();
     ends.clear();
     ends.reserve(non_trivia_count);
-    let masks_ptr = starts_masks.as_ptr();
+    let masks_pointer = starts_masks.as_ptr();
     let mask_count = starts_masks.len();
     for &start in starts.iter() {
         // SAFETY: Every compacted token start lies within `source_len`, so `start / 64 < mask_count`.
         let end = unsafe {
-            next_boundary_offset_unchecked(masks_ptr, mask_count, start as usize, source_len)
+            next_boundary_offset_unchecked(masks_pointer, mask_count, start as usize, source_len)
         };
         ends.push(end as u32);
     }
@@ -686,7 +686,7 @@ pub(crate) fn scan_run_x86_64(
 ) -> bool {
     assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
-    let out_ptr = starts_masks.as_mut_ptr();
+    let out_pointer = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= source.len()`, `starts_masks` has capacity for at least
     // `full_chunks` `u64`s, and `tier` was verified by `resolve_x86_simd_tier()`.
     unsafe {
@@ -694,7 +694,7 @@ pub(crate) fn scan_run_x86_64(
             tier,
             source,
             full_chunks,
-            out_ptr,
+            out_pointer,
             std::ptr::null_mut(),
             state,
         )
@@ -714,12 +714,19 @@ pub(crate) fn scan_run_x86_64_with_non_trivia(
     assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
     assert!(full_chunks <= non_trivia_masks.capacity());
-    let out_ptr = starts_masks.as_mut_ptr();
-    let non_trivia_ptr = non_trivia_masks.as_mut_ptr();
+    let out_pointer = starts_masks.as_mut_ptr();
+    let non_trivia_pointer = non_trivia_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= source.len()`, both mask buffers have capacity for at least
     // `full_chunks` `u64`s, and `tier` was verified by `resolve_x86_simd_tier()`.
     unsafe {
-        x86_64_impl::scan_run::<true>(tier, source, full_chunks, out_ptr, non_trivia_ptr, state)
+        x86_64_impl::scan_run::<true>(
+            tier,
+            source,
+            full_chunks,
+            out_pointer,
+            non_trivia_pointer,
+            state,
+        )
     }
 }
 
@@ -735,10 +742,10 @@ pub(crate) fn scan_fast_run_aarch64(
 ) -> bool {
     assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
-    let out_ptr = starts_masks.as_mut_ptr();
+    let out_pointer = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
-    unsafe { aarch64_impl::scan_fast_run_aarch64(source, full_chunks, out_ptr, state) }
+    unsafe { aarch64_impl::scan_fast_run_aarch64(source, full_chunks, out_pointer, state) }
 }
 
 /// Runs the AArch64 Stage-1 loop emitting paired `starts_masks` and `non_trivia_masks`
@@ -755,16 +762,16 @@ pub(crate) fn scan_fast_run_aarch64_with_non_trivia(
     assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
     assert!(full_chunks <= non_trivia_masks.capacity());
-    let out_ptr = starts_masks.as_mut_ptr();
-    let non_trivia_ptr = non_trivia_masks.as_mut_ptr();
+    let out_pointer = starts_masks.as_mut_ptr();
+    let non_trivia_pointer = non_trivia_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= source.len()` and both mask buffers have capacity for at least
     // `full_chunks` `u64`s.
     unsafe {
         aarch64_impl::scan_fast_run_aarch64_with_non_trivia(
             source,
             full_chunks,
-            out_ptr,
-            non_trivia_ptr,
+            out_pointer,
+            non_trivia_pointer,
             state,
         )
     }
@@ -784,10 +791,10 @@ pub(crate) fn scan_special_run_aarch64(
 ) -> bool {
     assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
-    let out_ptr = starts_masks.as_mut_ptr();
+    let out_pointer = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
-    unsafe { aarch64_impl::scan_special_run_aarch64(source, full_chunks, out_ptr, state) }
+    unsafe { aarch64_impl::scan_special_run_aarch64(source, full_chunks, out_pointer, state) }
 }
 
 /// Returns the 0-byte positions of binary and octal prefixes in a 64-byte window.
@@ -856,8 +863,8 @@ pub(crate) fn compact_masks_into(masks: &[u64], token_count: usize, out: &mut Ve
     // SAFETY: `out` has at least `token_count + 9` spare slots; `compact_masks_raw` writes
     // exactly `token_count` logical offsets (with at most 7 slack writes beyond the last token).
     unsafe {
-        let write_ptr = out.as_mut_ptr().add(base_len);
-        let written = compact_masks_raw(masks, 0, write_ptr);
+        let write_pointer = out.as_mut_ptr().add(base_len);
+        let written = compact_masks_raw(masks, 0, write_pointer);
         debug_assert_eq!(written, token_count);
         out.set_len(base_len + written);
     }

@@ -19,8 +19,8 @@ use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data SemanticDecodeScratch {
     scalar_invariants: [|proof_crash|::InvariantSpan; 64];
@@ -68,8 +68,9 @@ public machine decode_semantic_module_simple(
 
 public machine make_resolved(
 ) -> |symbols|::ResolvedSyntaxSideTable
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -82,23 +83,25 @@ public machine make_resolved(
 public machine release_resolved(
     resolved: |symbols|::ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |symbols|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine make_typed(
 ) -> |types|::TypedSyntaxSideTable
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
         |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as owned } -> {
             mutable typed: |types|::TypedSyntaxSideTable = move owned;
-            _ = |dyn|::ensure_len_zeroed_in_place::<|types|::FieldApplication>(@mutable typed.field_applications, 64u64);
-            _ = |dyn|::ensure_len_zeroed_in_place::<|types|::BoundaryApplication>(@mutable typed.boundary_applications, 64u64);
-            _ = |dyn|::ensure_len_zeroed_in_place::<|types|::BuildSelection>(@mutable typed.selections, 64u64);
+            _ = |dynamic_buffer|::ensure_len_zeroed_in_place::<|types|::FieldApplication>(@mutable typed.field_applications, 64u64);
+            _ = |dynamic_buffer|::ensure_len_zeroed_in_place::<|types|::BoundaryApplication>(@mutable typed.boundary_applications, 64u64);
+            _ = |dynamic_buffer|::ensure_len_zeroed_in_place::<|types|::BuildSelection>(@mutable typed.selections, 64u64);
             move typed
         }
     };
@@ -108,7 +111,8 @@ public machine make_typed(
 public machine release_typed(
     typed: |types|::TypedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |types|::typed_syntax_side_table_release(move typed);
 }
 
@@ -117,7 +121,7 @@ public machine set_type_arg(
     slot: u64,
     value: u32
 ) {
-    let args: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.args);
+    let args: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.args);
     match slot < args.length {
         true -> {
             args[slot] = value;
@@ -128,8 +132,9 @@ public machine set_type_arg(
 
 public machine make_program(
 ) -> |ir|::LoweredProgram
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -142,14 +147,16 @@ public machine make_program(
 public machine release_program(
     program: |ir|::LoweredProgram
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |ir|::lowered_program_release(move program);
 }
 
 public machine make_verdict(
 ) -> |checks|::CheckedProgramVerdict
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |checks|::CheckedProgramVerdict = match |checks|::verdict_create() {
         |checks|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -162,14 +169,16 @@ public machine make_verdict(
 public machine release_verdict(
     verdict: |checks|::CheckedProgramVerdict
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |checks|::verdict_release(move verdict);
 }
 
 public machine make_lowered_types(
 ) -> |lowered|::LoweredTypes
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |lowered|::LoweredTypes = match |lowered|::lowered_types_create() {
         |lowered|::LoweredTypesCreateOutcome::Failed -> {
             crash Trap;
@@ -182,7 +191,8 @@ public machine make_lowered_types(
 public machine release_lowered_types(
     frozen: |lowered|::LoweredTypes
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |lowered|::lowered_types_release(move frozen);
 }
 
@@ -193,8 +203,9 @@ public machine make_arenas(
     machine_cap: u64,
     block_cap: u64
 ) -> |arenas_mod|::Stage07TranslationArenas
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(inst_cap, local_cap, type_cap, machine_cap, block_cap, 64u64) {
         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
             crash Trap;
@@ -207,14 +218,16 @@ public machine make_arenas(
 public machine release_arenas(
     arenas: |arenas_mod|::Stage07TranslationArenas
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |arenas_mod|::release(move arenas);
 }
 
 public machine make_companion_names(
 ) -> |requests|::CompanionNamePools
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |requests|::CompanionNamePools = match |requests|::companion_name_pools_create() {
         |requests|::CompanionNamePoolsOutcome::Failed -> {
             crash Trap;
@@ -227,15 +240,17 @@ public machine make_companion_names(
 public machine release_companion_names(
     pools: |requests|::CompanionNamePools
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |requests|::companion_name_pools_release(move pools);
 }
 
 public machine make_type_map(
     capacity: u64
 ) -> |storage|::TypeMap
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |storage|::TypeMap = match |storage|::create_type_map(capacity) {
         |storage|::TypeMapCreateOutcome::Failed -> {
             crash Trap;
@@ -248,15 +263,17 @@ public machine make_type_map(
 public machine release_type_map(
     map: |storage|::TypeMap
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |storage|::release_type_map(move map);
 }
 
 public machine make_parameter_flow(
     block_capacity: u64
 ) -> |cleanup|::ParameterFlow
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |cleanup|::ParameterFlow = match |cleanup|::create(block_capacity) {
         |cleanup|::ParameterFlowCreateOutcome::Failed -> {
             crash Trap;
@@ -269,7 +286,8 @@ public machine make_parameter_flow(
 public machine release_parameter_flow(
     flow: |cleanup|::ParameterFlow
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |cleanup|::release(move flow);
 }
 
@@ -279,7 +297,8 @@ public machine enter_flow(
     first_param: u64,
     first_arg: u64
 ) -> |cleanup|::BlockRoots
-    crashes? Trap {
+    crashes? Trap
+{
     transition index < flow.blocks.length {
         true -> |cleanup|::enter(flow, index, first_param, first_arg),
         false -> {
@@ -291,8 +310,9 @@ public machine enter_flow(
 public machine make_layout(
     block_capacity: u64
 ) -> |edges|::Layout
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: |edges|::Layout = match |edges|::create(block_capacity) {
         |edges|::LayoutCreateOutcome::Failed -> {
             crash Trap;
@@ -305,7 +325,8 @@ public machine make_layout(
 public machine release_layout(
     layout: |edges|::Layout
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |edges|::release(move layout);
 }
 
@@ -314,8 +335,9 @@ public machine freeze(
     typed: @|types|::TypedSyntaxSideTable,
     output: @mutable |lowered|::LoweredTypes
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     match |lowering|::freeze(resolved, typed, output, resolved.symbol_count as u64) {
         true -> {},
         false -> {
@@ -327,7 +349,8 @@ public machine freeze(
 public machine initialize(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |symbols|::init_side_table(resolved);
     |symbols|::intern_build_names(@mutable resolved.names, @mutable resolved.build_names)
 }
@@ -336,8 +359,9 @@ public machine carriers(
     typed: @|types|::TypedSyntaxSideTable,
     output: @mutable |lowered|::LoweredTypes
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = make_resolved();
     |symbols|::init_side_table(@mutable resolved);
     resolved.symbol_count = 2;
@@ -349,8 +373,9 @@ public machine entry_names(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     output: @mutable |lowered|::LoweredTypes
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     match |lowering|::freeze_names(@resolved.names, @mutable output.publication.names) {
         true -> {},
         false -> {

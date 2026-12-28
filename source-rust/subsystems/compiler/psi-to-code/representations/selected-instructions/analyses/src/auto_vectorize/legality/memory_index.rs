@@ -35,8 +35,8 @@ impl LoopCfgIndex {
             .unwrap_or(0);
         let mut predecessors = vec![BlockPredecessor::None; table_len];
         let mut block_index_by_id = vec![usize::MAX; table_len];
-        for (block_idx, block) in function.blocks.iter().enumerate() {
-            block_index_by_id[block.id.0 as usize] = block_idx;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            block_index_by_id[block.id.0 as usize] = block_index;
             for successor in terminator_successors(&block.terminator) {
                 if let Some(slot) = predecessors.get_mut(successor.block.0 as usize) {
                     *slot = match *slot {
@@ -441,8 +441,8 @@ mod tests {
         assert!(index.copy_or_load0_def_by_vreg.get().is_none());
 
         // Querying `access` never forces `copy_or_load0_def_by_vreg` or `pointer_origins`.
-        let first_inst = function.memory_accesses[0].instruction;
-        assert!(index.access(&function, first_inst).is_some());
+        let first_instruction = function.memory_accesses[0].instruction;
+        assert!(index.access(&function, first_instruction).is_some());
         assert!(index.pointer_origins.get().is_none());
         assert!(index.copy_or_load0_def_by_vreg.get().is_none());
 
@@ -467,14 +467,14 @@ mod tests {
         let template_vreg = function.virtual_registers[0].clone();
         let next_vreg = |func: &mut SelectedFunction| {
             let id = VirtualRegisterId(func.virtual_registers.len() as u32);
-            let mut reg = template_vreg.clone();
-            reg.id = id;
-            func.virtual_registers.push(reg);
+            let mut register = template_vreg.clone();
+            register.id = id;
+            func.virtual_registers.push(register);
             id
         };
-        let unique_reg = next_vreg(&mut function);
-        let multi_reg = next_vreg(&mut function);
-        let param_reg = next_vreg(&mut function);
+        let unique_register = next_vreg(&mut function);
+        let multi_register = next_vreg(&mut function);
+        let parameter_register = next_vreg(&mut function);
         let copy_inst = |id: u32, src: VirtualRegisterId, dst: VirtualRegisterId| {
             selected_instructions::SelectedInstruction {
                 id: SelectedInstructionId(id),
@@ -509,16 +509,18 @@ mod tests {
         };
         function.blocks[0]
             .instructions
-            .push(copy_inst(900, VirtualRegisterId(0), unique_reg));
+            .push(copy_inst(900, VirtualRegisterId(0), unique_register));
         function.blocks[0]
             .instructions
-            .push(copy_inst(901, VirtualRegisterId(0), multi_reg));
+            .push(copy_inst(901, VirtualRegisterId(0), multi_register));
         function.blocks[0]
             .instructions
-            .push(copy_inst(902, VirtualRegisterId(1), multi_reg));
-        function.blocks[0]
-            .instructions
-            .push(copy_inst(903, VirtualRegisterId(0), param_reg));
+            .push(copy_inst(902, VirtualRegisterId(1), multi_register));
+        function.blocks[0].instructions.push(copy_inst(
+            903,
+            VirtualRegisterId(0),
+            parameter_register,
+        ));
         if let SelectedTerminator::ConditionalBranchU64LessThan { when_less, .. } =
             &mut function.blocks[0].terminator
         {
@@ -532,17 +534,17 @@ mod tests {
                     },
                     transport: selected_instructions::SelectedValueTransport::Registers {
                         argument: VirtualRegisterId(1),
-                        parameter: param_reg,
+                        parameter: parameter_register,
                     },
                 });
         }
 
         let index = MemoryPlaceIndex::build(&function);
         assert_eq!(
-            index.copy_or_load0_def(&function, unique_reg),
+            index.copy_or_load0_def(&function, unique_register),
             Some((SelectedInstructionId(900), VirtualRegisterId(0)))
         );
-        assert_eq!(index.copy_or_load0_def(&function, multi_reg), None);
-        assert_eq!(index.copy_or_load0_def(&function, param_reg), None);
+        assert_eq!(index.copy_or_load0_def(&function, multi_register), None);
+        assert_eq!(index.copy_or_load0_def(&function, parameter_register), None);
     }
 }

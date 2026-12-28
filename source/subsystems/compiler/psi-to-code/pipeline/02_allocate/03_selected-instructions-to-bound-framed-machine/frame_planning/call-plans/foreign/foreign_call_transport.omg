@@ -169,21 +169,21 @@ machine candidates_is_sorted_loop(
 
 machine candidates_sift_down(
     buffer: @mutable [DurableProducerCandidate],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= buffer.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= buffer.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match buffer[left_child].instruction_id < buffer[right_child].instruction_id {
                         true -> right_child,
                         false -> left_child
@@ -191,12 +191,12 @@ machine candidates_sift_down(
                 },
                 false -> left_child
             };
-            match heap_len - best_child < heap_len - root_index && buffer[root_index].instruction_id < buffer[best_child].instruction_id {
+            match heap_length - best_child < heap_length - root_index && buffer[root_index].instruction_id < buffer[best_child].instruction_id {
                 true -> {
                     let saved: DurableProducerCandidate = buffer[root_index];
                     buffer[root_index] = buffer[best_child];
                     buffer[best_child] = saved;
-                    candidates_sift_down(buffer, heap_len, best_child)
+                    candidates_sift_down(buffer, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -206,33 +206,33 @@ machine candidates_sift_down(
 
 machine candidates_heapify_loop(
     buffer: @mutable [DurableProducerCandidate],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
-    requires heap_len <= buffer.length && next_root <= heap_len
+    requires heap_length <= buffer.length && next_root <= heap_length
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            candidates_sift_down(buffer, heap_len, root);
-            candidates_heapify_loop(buffer, heap_len, root)
+            candidates_sift_down(buffer, heap_length, root);
+            candidates_heapify_loop(buffer, heap_length, root)
         }
     };
 }
 
 machine candidates_extract_loop(
     buffer: @mutable [DurableProducerCandidate],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= buffer.length
-    terminates by heap_len
+    requires heap_length <= buffer.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: DurableProducerCandidate = buffer[0u64];
             buffer[0u64] = buffer[last];
             buffer[last] = top;
@@ -266,13 +266,13 @@ machine assign_aligned_offsets_loop(
     sorted: @[DurableProducerCandidate],
     count: u64,
     index: u64,
-    has_prev: bool8,
-    prev_op: u64,
+    has_previous: bool8,
+    previous_operation: u64,
     cursor: u32,
-    out_offsets: @mutable [DurableHomeOffset],
+    output_offsets: @mutable [DurableHomeOffset],
     written: u64
 ) -> DurableHomeLayoutResult
-    requires count <= sorted.length && index <= count && written <= index && count <= out_offsets.length
+    requires count <= sorted.length && index <= count && written <= index && count <= output_offsets.length
     terminates by count - index
 {
     let outcome: DurableHomeLayoutResult = match index < count {
@@ -280,19 +280,19 @@ machine assign_aligned_offsets_loop(
         true -> {
             let row: DurableProducerCandidate = sorted[index];
             // Mirrors `producers.dedup_by_key(|(_, operation, _)| *operation)`.
-            match has_prev && row.operation_id == prev_op {
-                true -> assign_aligned_offsets_loop(sorted, count, index + 1u64, true, prev_op, cursor, out_offsets, written),
+            match has_previous && row.operation_id == previous_operation {
+                true -> assign_aligned_offsets_loop(sorted, count, index + 1u64, true, previous_operation, cursor, output_offsets, written),
                 false -> {
                     let aligned_u64: u64 = ((cursor as u64) + 7u64) & 4294967288u64;
                     let next_u64: u64 = aligned_u64 + (row.byte_size as u64);
                     match aligned_u64 > 4294967295u64 || next_u64 > 4294967295u64 {
                         true -> DurableHomeLayoutResult { ok: false, count: 0u64, total_bytes: 0u32 },
                         false -> {
-                            out_offsets[written] = DurableHomeOffset {
+                            output_offsets[written] = DurableHomeOffset {
                                 operation_id: row.operation_id,
                                 byte_offset: aligned_u64 as u32
                             };
-                            assign_aligned_offsets_loop(sorted, count, index + 1u64, true, row.operation_id, next_u64 as u32, out_offsets, written + 1u64)
+                            assign_aligned_offsets_loop(sorted, count, index + 1u64, true, row.operation_id, next_u64 as u32, output_offsets, written + 1u64)
                         }
                     }
                 }

@@ -237,7 +237,7 @@ fn operation(
             if !simple_call(*callee_idx, *callee) {
                 return false;
             }
-            let params = &module.machines[*callee_idx].structural_parameters;
+            let parameters = &module.machines[*callee_idx].structural_parameters;
             let result_ok = match (&op.result, dst) {
                 (OperationResult::Unit, FastCallDestination::Unit) => true,
                 (OperationResult::Scalar(res), FastCallDestination::Scalar { slot, id }) => {
@@ -263,10 +263,10 @@ fn operation(
                 && claim_transfers.is_empty()
                 && arguments(ids, scalar_args.slice(&pools.slot_indices))
                 && structural_args.len() == structural_arguments.len()
-                && structural_args.len() == params.len()
+                && structural_args.len() == parameters.len()
                 && structural_arguments
                     .iter()
-                    .zip(params)
+                    .zip(parameters)
                     .zip(structural_args.iter())
                     .all(|((arg, p), fast_arg)| {
                         arg.path.is_empty()

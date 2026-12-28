@@ -127,7 +127,7 @@ machine append_memory_op(
         true -> 8u8,
         false -> 0u8
     };
-    let reg_ext: u8 = match register_code >= 8u8 {
+    let register_ext: u8 = match register_code >= 8u8 {
         true -> 4u8,
         false -> 0u8
     };
@@ -135,7 +135,7 @@ machine append_memory_op(
         true -> 1u8,
         false -> 0u8
     };
-    let step_rex: |selected_form|::AppendResult = append_byte(output, position, 0x40u8 | wide_bit | reg_ext | root_ext);
+    let step_rex: |selected_form|::AppendResult = append_byte(output, position, 0x40u8 | wide_bit | register_ext | root_ext);
     let outcome: |selected_form|::AppendResult = match !step_rex.ok {
         true -> step_rex,
         false -> {
@@ -425,34 +425,40 @@ machine emit_extract_and_store_fragment(
     let outcome: |selected_form|::AppendResult = match !step_copy.ok {
         true -> step_copy,
         false -> {
-            let step_src_shift: |selected_form|::AppendResult = append_shift(output, step_copy.next_len, fragment_code, 5u8, source_lsb);
-            match !step_src_shift.ok {
-                true -> step_src_shift,
+            let step_source_shift: |selected_form|::AppendResult = append_shift(output, step_copy.next_len, fragment_code, 5u8, source_lsb);
+            match !step_source_shift.ok {
+                true -> step_source_shift,
                 false -> {
                     let step_mask: |selected_form|::AppendResult = match bit_width < 64u8 {
                         true -> {
                             let trim_bits: u8 = 64u8 - bit_width;
-                            let step_trim_left: |selected_form|::AppendResult = append_shift(output, step_src_shift.next_len, fragment_code, 4u8, trim_bits);
+                            let step_trim_left: |selected_form|::AppendResult = append_shift(output, step_source_shift.next_len, fragment_code, 4u8, trim_bits);
                             match !step_trim_left.ok {
                                 true -> step_trim_left,
                                 false -> append_shift(output, step_trim_left.next_len, fragment_code, 5u8, trim_bits)
                             }
                         },
-                        false -> step_src_shift
+                        false -> step_source_shift
                     };
                     match !step_mask.ok {
                         true -> step_mask,
                         false -> {
-                            let step_dest_shift: |selected_form|::AppendResult = append_shift(output, step_mask.next_len, fragment_code, 4u8, destination_lsb);
-                            match !step_dest_shift.ok {
-                                true -> step_dest_shift,
+                            let step_destination_shift: |selected_form|::AppendResult = append_shift(
+                                output,
+                                step_mask.next_len,
+                                fragment_code,
+                                4u8,
+                                destination_lsb
+                            );
+                            match !step_destination_shift.ok {
+                                true -> step_destination_shift,
                                 false -> {
                                     match is_whole {
-                                        true -> store_container(output, step_dest_shift.next_len, fragment_code, root_code, byte_offset, container_bytes),
+                                        true -> store_container(output, step_destination_shift.next_len, fragment_code, root_code, byte_offset, container_bytes),
                                         false -> {
                                             let step_merge: |selected_form|::AppendResult = append_register_binary(
                                                 output,
-                                                step_dest_shift.next_len,
+                                                step_destination_shift.next_len,
                                                 0x09u8,
                                                 fragment_code,
                                                 container_code

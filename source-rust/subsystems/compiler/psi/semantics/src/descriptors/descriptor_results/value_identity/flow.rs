@@ -158,14 +158,14 @@ fn check_csr_acyclic(
     edge_targets: &[usize],
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
-    let entry_idx = positions
+    let entry_index = positions
         .binary_search(&entry)
         .map_err(|_| "value identity entry is cyclic or absent")?;
-    if incoming[entry_idx] != 0 {
+    if incoming[entry_index] != 0 {
         return Err("value identity entry is cyclic or absent");
     }
     let mut pending = Vec::with_capacity(positions.len());
-    pending.push(entry_idx);
+    pending.push(entry_index);
     let mut count = 0usize;
     while let Some(pos_idx) = pending.pop() {
         count += 1;
@@ -207,11 +207,11 @@ pub(crate) fn require_acyclic_relevant(
             if !relevant.includes_edge(position, ordinal) {
                 continue;
             }
-            let target_idx = positions
+            let target_index = positions
                 .binary_search(&edge.target)
                 .map_err(|_| "value identity edge has no target")?;
-            incoming[target_idx] += 1;
-            edge_targets.push(target_idx);
+            incoming[target_index] += 1;
+            edge_targets.push(target_index);
         }
         edge_offsets.push(edge_targets.len());
     }

@@ -36,8 +36,8 @@ fn assert_native_and_psi_exit_zero(directory: &Path) {
         String::from_utf8_lossy(&psi.stdout),
         String::from_utf8_lossy(&psi.stderr)
     );
-    let mut build_cmd = omega_with_library(directory, &["build", "build.omg"]);
-    let built = project::build_and_run_command(&mut build_cmd);
+    let mut build_command = omega_with_library(directory, &["build", "build.omg"]);
+    let built = project::build_and_run_command(&mut build_command);
     assert!(
         built.compiler.status.success(),
         "native build failed ({}):\nstdout:\n{}\nstderr:\n{}",
@@ -69,8 +69,8 @@ fn assert_native_and_psi_exit_zero(directory: &Path) {
 }
 
 fn assert_native_exit_zero(directory: &Path) {
-    let mut build_cmd = omega_with_library(directory, &["build", "build.omg"]);
-    let built = project::build_and_run_command(&mut build_cmd);
+    let mut build_command = omega_with_library(directory, &["build", "build.omg"]);
+    let built = project::build_and_run_command(&mut build_command);
     assert!(
         built.compiler.status.success(),
         "native build failed ({}):\nstdout:\n{}\nstderr:\n{}",
@@ -104,24 +104,24 @@ fn check_project(directory: &Path) -> Output {
 // We set `-install_name` to the temporary dylib's full path so `dyld` resolves
 // it directly without requiring `DYLD_LIBRARY_PATH` overrides.
 fn compile_dylib(directory: &Path, source_name: &str, source: &str, dylib_name: &str) -> String {
-    let src_path = directory.join(source_name);
+    let source_path = directory.join(source_name);
     let dylib_path = directory.join(dylib_name);
-    std::fs::write(&src_path, source).expect("write foreign fixture source");
+    std::fs::write(&source_path, source).expect("write foreign fixture source");
     let install_name = dylib_path.display().to_string();
-    let cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+    let compiler_output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
         .args(["-dynamiclib", "-O2", "-Wall", "-Wextra", "-Werror"])
         .arg(format!("-Wl,-install_name,{install_name}"))
-        .arg(&src_path)
+        .arg(&source_path)
         .arg("-o")
         .arg(&dylib_path)
         .stdin(Stdio::null())
         .output()
         .expect("cc runs");
     assert!(
-        cc.status.success(),
+        compiler_output.status.success(),
         "compiling {source_name} failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cc.stdout),
-        String::from_utf8_lossy(&cc.stderr)
+        String::from_utf8_lossy(&compiler_output.stdout),
+        String::from_utf8_lossy(&compiler_output.stderr)
     );
     install_name
 }
@@ -224,12 +224,12 @@ machine main() reaches AddressParts crashes? Trap {
         "opaque-by-value-cleanup-reject",
         &[("main.omg", &cleanup_main), ("build.omg", build_omg)],
     );
-    let out = check_project(cleanup_negative.path());
+    let command_output = check_project(cleanup_negative.path());
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "opaque carrier with nominal cleanup must reject"
     );
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = String::from_utf8_lossy(&command_output.stderr);
     assert!(
         stderr.contains("cleanup") || stderr.contains("opaque carrier"),
         "expected cleanup refusal, got:\n{stderr}"
@@ -244,13 +244,13 @@ machine main() reaches AddressParts crashes? Trap {
         "opaque-by-value-unclosed-reject",
         &[("main.omg", affine_main), ("build.omg", &unclosed_build)],
     );
-    let out = omega_with_library(unclosed_negative.path(), &["build", "build.omg"])
+    let command_output = omega_with_library(unclosed_negative.path(), &["build", "build.omg"])
         .arg("--build-dir")
         .arg(unclosed_negative.path().join("out"))
         .output()
         .expect("omega build runs");
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "unclosed opaque by-value boundary must reject"
     );
 }
@@ -303,9 +303,9 @@ void mut_release(Capacity cap) { (void)cap; }
 "#;
 
     // 1. Retained shared borrow: positive + negative twin (write while live).
-    let shared_dir = project::stage("foreign-retained-shared", &[]);
+    let shared_directory = project::stage("foreign-retained-shared", &[]);
     let dylib = compile_dylib(
-        shared_dir.path(),
+        shared_directory.path(),
         "retention.c",
         fixture_c,
         "libomega_retained_test.dylib",
@@ -360,20 +360,20 @@ machine main() reaches Reader crashes? Trap {
 }
 "#;
     project::write(
-        shared_dir.path(),
+        shared_directory.path(),
         &[("main.omg", shared_main), ("build.omg", &shared_build)],
     );
-    assert_native_exit_zero(shared_dir.path());
+    assert_native_exit_zero(shared_directory.path());
 
     // Negative twin: writing buffer while shared Pending<'source> is live must reject.
     let shared_invalid = shared_main.replace(
         "    mutable observed: u64 = 0;",
         "    buffer.value = 99;\n    mutable observed: u64 = 0;",
     );
-    project::write(shared_dir.path(), &[("main.omg", &shared_invalid)]);
-    let out = check_project(shared_dir.path());
+    project::write(shared_directory.path(), &[("main.omg", &shared_invalid)]);
+    let command_output = check_project(shared_directory.path());
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "writing buffer while shared foreign loan is live must reject"
     );
 
@@ -429,20 +429,20 @@ machine main() reaches Writer crashes? Trap {
 }
 "#;
     project::write(
-        shared_dir.path(),
+        shared_directory.path(),
         &[("main.omg", mut_main), ("build.omg", &mut_build)],
     );
-    assert_native_exit_zero(shared_dir.path());
+    assert_native_exit_zero(shared_directory.path());
 
     // Negative twin: reading buffer while mutable Pending<'source> is live must reject.
     let mut_invalid = mut_main.replace(
         "    mutable observed: u64 = 0;",
         "    let _peek: u64 = buffer.value;\n    mutable observed: u64 = 0;",
     );
-    project::write(shared_dir.path(), &[("main.omg", &mut_invalid)]);
-    let out = check_project(shared_dir.path());
+    project::write(shared_directory.path(), &[("main.omg", &mut_invalid)]);
+    let command_output = check_project(shared_directory.path());
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "reading buffer while mutable foreign loan is live must reject"
     );
 }
@@ -472,9 +472,9 @@ uint64_t snapshot_add(Snapshot s) {
     return s.value;
 }
 "#;
-    let dir = project::stage("outbound-custody-transfer", &[]);
+    let directory = project::stage("outbound-custody-transfer", &[]);
     let dylib = compile_dylib(
-        dir.path(),
+        directory.path(),
         "custody.c",
         fixture_c,
         "libomega_custody_test.dylib",
@@ -562,20 +562,20 @@ machine main() reaches CustodyIo crashes? Trap {
 }
 "#;
     project::write(
-        dir.path(),
+        directory.path(),
         &[("main.omg", positive_main), ("build.omg", &build_omg)],
     );
-    assert_native_exit_zero(dir.path());
+    assert_native_exit_zero(directory.path());
 
     // 2. Negative twin: reading `buffer` after owned transfer into `submit_owned` must reject.
     let use_after_transfer = positive_main.replace(
         "    let reclaimed: Buffer in Buffer::Owned = CustodyIo::complete_owned(pending);",
         "    let _stale: u64 = buffer.value;\n    let reclaimed: Buffer in Buffer::Owned = CustodyIo::complete_owned(pending);",
     );
-    project::write(dir.path(), &[("main.omg", &use_after_transfer)]);
-    let out = check_project(dir.path());
+    project::write(directory.path(), &[("main.omg", &use_after_transfer)]);
+    let command_output = check_project(directory.path());
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "reading buffer after owned-backing transfer must reject"
     );
 
@@ -590,17 +590,17 @@ machine main() reaches CustodyIo crashes? Trap {
             "let pending: PendingWrite in PendingWrite::InFlight = CustodyIo::submit_owned(buffer);",
             "let pending: PendingWrite in PendingWrite::InFlight = CustodyIo::submit_owned(@buffer);\n    drop_buffer(buffer as -Buffer::Owned);",
         );
-    project::write(dir.path(), &[("main.omg", &borrowed_conservation)]);
-    let out = check_project(dir.path());
+    project::write(directory.path(), &[("main.omg", &borrowed_conservation)]);
+    let command_output = check_project(directory.path());
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "submit(@buffer) -> PendingWrite claiming content transfer must reject"
     );
 }
 
 #[test]
 fn macos_arm64_custom_calling_policy_executes_natively_and_rejects_duplicate_and_non_byte_int() {
-    let asm_src = r#".text
+    let assembly_source = r#".text
 .p2align 2
 .globl _sub_x9_stack
 _sub_x9_stack:
@@ -608,11 +608,11 @@ _sub_x9_stack:
     sub x0, x9, x10
     ret
 "#;
-    let dir = project::stage("macos-arm64-custom-policy", &[]);
+    let directory = project::stage("macos-arm64-custom-policy", &[]);
     let dylib = compile_dylib(
-        dir.path(),
+        directory.path(),
         "custom_sub.S",
-        asm_src,
+        assembly_source,
         "libcustom_arm64_sub.dylib",
     );
 
@@ -693,23 +693,23 @@ machine build(plan: @mutable BuildPlan) {{
         "|abi|::ValueLocation::Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 8, alignment: 8 }",
     );
     project::write(
-        dir.path(),
+        directory.path(),
         &[("main.omg", &valid_main), ("build.omg", &build_omg)],
     );
-    assert_native_exit_zero(dir.path());
+    assert_native_exit_zero(directory.path());
 
     // 2. Negative twin: assigning both live arguments to x9 must reject.
     let duplicate_main = make_program(
         "|abi|::ValueLocation::Register { register: |abi|::MachineRegister::Aarch64X { index: 9 }, value_byte_offset: 0, byte_size: 8 }",
     );
-    project::write(dir.path(), &[("main.omg", &duplicate_main)]);
-    let out = omega_with_library(dir.path(), &["build", "build.omg"])
+    project::write(directory.path(), &[("main.omg", &duplicate_main)]);
+    let command_output = omega_with_library(directory.path(), &["build", "build.omg"])
         .arg("--build-dir")
-        .arg(dir.path().join("dup-out"))
+        .arg(directory.path().join("dup-out"))
         .output()
         .expect("omega build runs");
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "assigning both live arguments to Arm64X9 must reject"
     );
 }

@@ -1,7 +1,7 @@
 // Wide-integer shift, comparison, and upper-limb bit-test lowering.
 // Mirrors Rust `scalar_graph/wide_integer/shifts_compare_convert.rs`.
 use wide_integer_lowering.omg as wl_core;
-use wide_lowering/storage_and_abi.omg as wl_abi;
+use wide_lowering/storage_and_abi.omg;
 use wide_integer_storage_and_abi.omg as wide_abi;
 
 public machine emit_wide_shift(
@@ -271,7 +271,7 @@ public machine emit_wide_shift(
                     let has_bit_shift: u64 = |wl_core|::emit_not_equal_i64(state, insts, registers, bit_shift, zero_const);
                     let fill_word: u64 = match is_left {
                         true -> |wl_core|::emit_const_u64(state, insts, registers, 0u64),
-                        false -> |wl_abi|::emit_sign_extension_word(state, insts, registers, src_ptr, width, result_spec.signed)
+                        false -> |storage_and_abi|::emit_sign_extension_word(state, insts, registers, src_ptr, width, result_spec.signed)
                     };
                     |wl_core|::emit_store_u64(state, insts, shift_state_ptr, 0u64, zero_const);
                     |wl_core|::emit_store_u64(state, insts, shift_state_ptr, 16u64, word_shift);
@@ -480,7 +480,7 @@ public machine emit_wide_shift(
                         }
                     };
                     |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-                    |wl_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, width, result_spec.signed);
+                    |storage_and_abi|::emit_canonicalize_top_limb(state, insts, registers, dst_ptr, width, result_spec.signed);
                     |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, width, result_spec.signed);
                     state.ok
                 }
@@ -511,8 +511,8 @@ machine prepare_compare_operand(
     let outcome: CompareOperand = match wide_def.found {
         true -> {
             let slot_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, registers, wide_def.slot_id);
-            let sign_extension_reg: u64 = |wl_abi|::emit_sign_extension_word(state, insts, registers, slot_ptr, wide_def.bit_width, wide_def.signed);
-            let is_negative_reg: u64 = |wl_abi|::emit_sign_bit(state, insts, registers, slot_ptr, wide_def.bit_width, wide_def.signed);
+            let sign_extension_reg: u64 = |storage_and_abi|::emit_sign_extension_word(state, insts, registers, slot_ptr, wide_def.bit_width, wide_def.signed);
+            let is_negative_reg: u64 = |storage_and_abi|::emit_sign_bit(state, insts, registers, slot_ptr, wide_def.bit_width, wide_def.signed);
             CompareOperand {
                 ok: true,
                 slot_ptr: slot_ptr,

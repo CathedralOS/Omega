@@ -48,9 +48,9 @@ fn success(arguments: &[&str]) -> String {
 }
 
 fn analyze(fixture: &str, flags: &[&str]) -> String {
-    let mut args = vec!["source", "analyze", fixture];
-    args.extend_from_slice(flags);
-    success(&args)
+    let mut arguments = vec!["source", "analyze", fixture];
+    arguments.extend_from_slice(flags);
+    success(&arguments)
 }
 
 #[test]

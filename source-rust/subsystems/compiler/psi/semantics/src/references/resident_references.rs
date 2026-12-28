@@ -68,9 +68,9 @@ pub fn backing_range_region_field(
             continue;
         }
         let child_type = field.field_type.as_structural()?;
-        let child_decl = module.structural_type(child_type)?;
+        let child_declaration = module.structural_type(child_type)?;
         let is_zero_byte_record = matches!(
-            &child_decl.shape,
+            &child_declaration.shape,
             StructuralTypeShape::Record {
                 fields: child_fields,
                 ..
@@ -78,7 +78,7 @@ pub fn backing_range_region_field(
                 .iter()
                 .all(|child_field| child_field.relevance.is_erased())
         );
-        if !child_decl.owns_linear_claim || !is_zero_byte_record || region_field.is_some() {
+        if !child_declaration.owns_linear_claim || !is_zero_byte_record || region_field.is_some() {
             return None;
         }
         region_field = Some((field.identity, child_type));

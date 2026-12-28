@@ -622,8 +622,8 @@ public machine test_wired_all_types_and_cast_entries_entrypoints()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap
 {
-    let sp: |spans|::PageHandleSpan = |entry|::stage01_types_arguments_span(0u64, 0u64, 1u32);
-    assert_true(sp.count == 0u32);
+    let page_handle_span: |spans|::PageHandleSpan = |entry|::stage01_types_arguments_span(0u64, 0u64, 1u32);
+    assert_true(page_handle_span.count == 0u32);
 
     let cem: |casts|::CastEntryMatch = |entry|::stage01_types_cast_entry_kind(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS);
     assert_true(cem.found && cem.kind == |semantics|::CAST_ENTRY_ADD);
@@ -645,7 +645,7 @@ public machine test_wired_all_types_and_cast_entries_entrypoints()
                 },
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
-                    let list_res: |expr_lists|::Result = |entry|::stage01_types_parse_expression_list(
+                    let list_result: |expr_lists|::Result = |entry|::stage01_types_parse_expression_list(
                         "",
                         @stream,
                         cursor,
@@ -653,16 +653,22 @@ public machine test_wired_all_types_and_cast_entries_entrypoints()
                         |expr_lists|::ListKind::Tuple,
                         @mutable tables
                     );
-                    assert_true(list_res in |expr_lists|::Result::Expected);
+                    assert_true(list_result in |expr_lists|::Result::Expected);
 
-                    let math_res: |math_types|::Read = |entry|::stage01_types_mathematical_term("", @stream, cursor, 1u32, @mutable tables);
-                    assert_true(!(math_res in |math_types|::Read::Parsed));
+                    let math_result: |math_types|::Read = |entry|::stage01_types_mathematical_term("", @stream, cursor, 1u32, @mutable tables);
+                    assert_true(!(math_result in |math_types|::Read::Parsed));
 
                     let error: |refs|::TypeError = |entry|::stage01_types_inline_callable_error();
                     assert_true(error in |refs|::TypeError::Invalid);
 
-                    let name_res: |snames|::NameResult = |entry|::stage01_types_parse_static_name(@stream, cursor, 1u32, false, @mutable tables.type_references);
-                    assert_true(name_res in |snames|::NameResult::Expected);
+                    let name_result: |snames|::NameResult = |entry|::stage01_types_parse_static_name(
+                        @stream,
+                        cursor,
+                        1u32,
+                        false,
+                        @mutable tables.type_references
+                    );
+                    assert_true(name_result in |snames|::NameResult::Expected);
 
                     assert_true(|entry|::stage01_types_requires_named_post_check(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS));
                     |tokens|::compact_token_stream_release(move stream);

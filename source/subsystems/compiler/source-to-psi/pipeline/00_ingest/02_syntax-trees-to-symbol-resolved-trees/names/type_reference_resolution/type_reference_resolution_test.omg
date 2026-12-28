@@ -15,7 +15,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -28,7 +29,8 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -41,7 +43,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -53,7 +56,8 @@ machine assert_equal_bool(
 // 1. Packed 3-bit trait slot classification and binary search over sorted slot ranges.
 public machine test_packed_trait_slot_flags_and_binary_search()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u8(
         |trait_slot_classification|::classify_trait_parameter_slot_flags(|trait_slot_classification|::PARAM_KIND_CONST, true),
         |trait_slot_classification|::SLOT_FLAG_IMPLEMENTATION
@@ -88,7 +92,8 @@ public machine test_packed_trait_slot_flags_and_binary_search()
 // 2. Role-separated lookup keeps const/value binders from hiding builtin types and vice versa.
 public machine test_type_and_value_role_separation_in_type_position()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable parameters: [|trait_slot_classification|::TypeParameterRoleRow; 3];
     // `const u32: Player` must NOT hide builtin `u32` (symbol 900) in type position.
     parameters[0u64] = |trait_slot_classification|::TypeParameterRoleRow {
@@ -124,7 +129,8 @@ public machine test_type_and_value_role_separation_in_type_position()
 // 3. Type-reference shell unwrapping and invalid-carrier short-circuiting during call target dispatch.
 public machine test_type_reference_shell_unwrapping_and_call_target_dispatch()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Node 0: Reference -> Node 1: Slice -> Node 2: Constrained -> Node 3: Generic(base=77)
     mutable nodes: [|type_reference_queries|::TypeReferenceQueryNode; 4];
     nodes[0u64] = |type_reference_queries|::TypeReferenceQueryNode {
@@ -179,62 +185,69 @@ public machine test_type_reference_shell_unwrapping_and_call_target_dispatch()
 
 public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|symbols|::SymbolNode; 8];
-    let first_value: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    let first_symbol_rows_insert_result: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
         |symbols|::sym_rows_meta_init(),
         |symbols|::SymbolNode { kind: |kinds|::KIND_MACHINE, .. }
     );
-    assert_equal_bool(first_value.ok, true);
-    let owner: |symbols|::SymbolHandle = first_value.handle;
-    let second_value: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    assert_equal_bool(first_symbol_rows_insert_result.ok, true);
+    let owner: |symbols|::SymbolHandle = first_symbol_rows_insert_result.handle;
+    let second_symbol_rows_insert_result: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
-        first_value.meta,
+        first_symbol_rows_insert_result.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_GENERIC_PARAM, parent: owner, .. }
     );
-    assert_equal_bool(second_value.ok, true);
-    let binder: |symbols|::SymbolHandle = second_value.handle;
-    let r2: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    assert_equal_bool(second_symbol_rows_insert_result.ok, true);
+    let binder: |symbols|::SymbolHandle = second_symbol_rows_insert_result.handle;
+    let third_symbol_rows_insert_result: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
-        second_value.meta,
+        second_symbol_rows_insert_result.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner, .. }
     );
-    assert_equal_bool(r2.ok, true);
-    let entry: |symbols|::SymbolHandle = r2.handle;
-    let r3: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    assert_equal_bool(third_symbol_rows_insert_result.ok, true);
+    let entry: |symbols|::SymbolHandle = third_symbol_rows_insert_result.handle;
+    let fourth_symbol_rows_insert_result: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
-        r2.meta,
+        third_symbol_rows_insert_result.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner, .. }
     );
-    assert_equal_bool(r3.ok, true);
-    let other: |symbols|::SymbolHandle = r3.handle;
+    assert_equal_bool(fourth_symbol_rows_insert_result.ok, true);
+    let other: |symbols|::SymbolHandle = fourth_symbol_rows_insert_result.handle;
     rows[0].children = |symbols|::HandleSpan { start: binder, count: 3 };
-    let r4: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    let fifth_symbol_rows_insert_result: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
-        r3.meta,
+        fourth_symbol_rows_insert_result.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_TRAIT, .. }
     );
-    assert_equal_bool(r4.ok, true);
-    let contract: |symbols|::SymbolHandle = r4.handle;
-    let r5: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    assert_equal_bool(fifth_symbol_rows_insert_result.ok, true);
+    let contract: |symbols|::SymbolHandle = fifth_symbol_rows_insert_result.handle;
+    let sixth_symbol_rows_insert_result: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
-        r4.meta,
+        fifth_symbol_rows_insert_result.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: contract, .. }
     );
-    assert_equal_bool(r5.ok, true);
-    let requirement: |symbols|::SymbolHandle = r5.handle;
+    assert_equal_bool(sixth_symbol_rows_insert_result.ok, true);
+    let requirement: |symbols|::SymbolHandle = sixth_symbol_rows_insert_result.handle;
     rows[4].children = |symbols|::HandleSpan { start: requirement, count: 1 };
     let stale: |symbols|::SymbolHandle = |symbols|::SymbolHandle { arena_index: entry.arena_index, generation: 2 };
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, entry, owner);
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, other, other);
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, owner, owner);
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, binder, binder);
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, requirement, requirement);
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, stale, stale);
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, |symbols|::sym_handle_invalid(), |symbols|::sym_handle_invalid());
+    check_selection(@rows[..], sixth_symbol_rows_insert_result.meta.len, sixth_symbol_rows_insert_result.meta.generation, entry, owner);
+    check_selection(@rows[..], sixth_symbol_rows_insert_result.meta.len, sixth_symbol_rows_insert_result.meta.generation, other, other);
+    check_selection(@rows[..], sixth_symbol_rows_insert_result.meta.len, sixth_symbol_rows_insert_result.meta.generation, owner, owner);
+    check_selection(@rows[..], sixth_symbol_rows_insert_result.meta.len, sixth_symbol_rows_insert_result.meta.generation, binder, binder);
+    check_selection(@rows[..], sixth_symbol_rows_insert_result.meta.len, sixth_symbol_rows_insert_result.meta.generation, requirement, requirement);
+    check_selection(@rows[..], sixth_symbol_rows_insert_result.meta.len, sixth_symbol_rows_insert_result.meta.generation, stale, stale);
+    check_selection(
+        @rows[..],
+        sixth_symbol_rows_insert_result.meta.len,
+        sixth_symbol_rows_insert_result.meta.generation,
+        |symbols|::sym_handle_invalid(),
+        |symbols|::sym_handle_invalid()
+    );
     rows[0].children.start.generation = 2;
-    check_selection(@rows[..], r5.meta.len, r5.meta.generation, entry, entry);
+    check_selection(@rows[..], sixth_symbol_rows_insert_result.meta.len, sixth_symbol_rows_insert_result.meta.generation, entry, entry);
 
     machine check_selection(
         rows: @[|symbols|::SymbolNode],
@@ -243,7 +256,8 @@ public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
         selected: |symbols|::SymbolHandle,
         expected: |symbols|::SymbolHandle
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let actual: |symbols|::SymbolHandle = |type_reference_queries|::lookup_cleanup_machine(rows, length, generation, selected);
         assert_equal_u32(actual.arena_index, expected.arena_index);
         assert_equal_u32(actual.generation, expected.generation);
@@ -252,7 +266,8 @@ public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
 
 public machine test_alias_reference_merge_modes()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 0u32), |trait_slot_classification|::ALIAS_REFS_USE_OUTER);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(0u32, 2u32), |trait_slot_classification|::ALIAS_REFS_USE_PROVENANCE);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 2u32), |trait_slot_classification|::ALIAS_REFS_MERGE_BOTH);
@@ -261,7 +276,8 @@ public machine test_alias_reference_merge_modes()
 // 5. Fast-path predicate skips plain Named/Unit/Callable unless supplied_operand_owner is valid.
 public machine test_type_reference_needs_value_resolution_fast_path()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_NAMED, |vesb|::SYM_INVALID), false);
     assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_UNIT, |vesb|::SYM_INVALID), false);
     assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_CALLABLE, |vesb|::SYM_INVALID), false);
@@ -274,7 +290,8 @@ public machine test_type_reference_needs_value_resolution_fast_path()
 // 6. Named-slot binding for Value, Callable (with RequirementIdentity distinction), and Implementation.
 public machine test_named_slot_binding_and_machine_declaration_remapping()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Machine entry state remaps to parent Machine; trait requirement state stays untouched.
     assert_equal_u32(|vesb|::machine_declaration_for_type_slot(200u32, |vesb|::SYM_KIND_STATE, 100u32, |vesb|::SYM_KIND_MACHINE), 100u32);
     assert_equal_u32(|vesb|::machine_declaration_for_type_slot(201u32, |vesb|::SYM_KIND_STATE, 101u32, |vesb|::SYM_KIND_TRAIT), 201u32);
@@ -382,9 +399,10 @@ public machine test_named_slot_binding_and_machine_declaration_remapping()
 // 7. Index subject resolution: variant payload > lexical frontier > type parameter > declared/static const.
 public machine test_index_subject_precedence_and_single_segment_fast_path()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
-    mutable type_params: [|vesb|::LocalBinderRow; 1];
-    type_params[0u64] = |vesb|::LocalBinderRow {
+    crashes? Trap
+{
+    mutable type_parameters: [|vesb|::LocalBinderRow; 1];
+    type_parameters[0u64] = |vesb|::LocalBinderRow {
         symbol: 300u32,
         name_hash: 77u64,
         kind: |vesb|::PARAM_KIND_CONST
@@ -405,10 +423,10 @@ public machine test_index_subject_precedence_and_single_segment_fast_path()
         static_value_sym: 800u32,
         static_value_kind: |vesb|::SYM_KIND_CONST
     };
-    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], payload_case), 11u32);
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_parameters[..], payload_case), 11u32);
 
     // Single-segment type parameter resolves directly without path traversal.
-    let param_case: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
+    let parameter_case: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
         scope_symbol: 20u32,
         scope_kind: |vesb|::SYM_KIND_MACHINE,
         head_name_hash: 77u64,
@@ -422,7 +440,7 @@ public machine test_index_subject_precedence_and_single_segment_fast_path()
         static_value_sym: 800u32,
         static_value_kind: |vesb|::SYM_KIND_CONST
     };
-    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], param_case), 300u32);
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_parameters[..], parameter_case), 300u32);
 
     // Multi-segment namespace-headed path (Module::LIMIT) selects static Const symbol (800).
     let ns_const_case: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
@@ -439,7 +457,7 @@ public machine test_index_subject_precedence_and_single_segment_fast_path()
         static_value_sym: 800u32,
         static_value_kind: |vesb|::SYM_KIND_CONST
     };
-    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], ns_const_case), 800u32);
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_parameters[..], ns_const_case), 800u32);
 
     // Multi-segment namespace-headed path selecting a non-Const/non-Variant returns SYM_INVALID.
     let ns_non_const: |vesb|::IndexSubjectInput = |vesb|::IndexSubjectInput {
@@ -456,13 +474,14 @@ public machine test_index_subject_precedence_and_single_segment_fast_path()
         static_value_sym: 801u32,
         static_value_kind: |vesb|::SYM_KIND_DATA
     };
-    assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], ns_non_const), |vesb|::SYM_INVALID);
+    assert_equal_u32(|vesb|::resolve_index_subject(@type_parameters[..], ns_non_const), |vesb|::SYM_INVALID);
 }
 
 // 8. Plain type wrapper peeling stops at metadata-bearing wrappers and concrete leaves.
 public machine test_plain_type_wrapper_peeling()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Chain: 0 (Ref -> 1) -> 1 (Slice -> 2) -> 2 (Constrained with const norm -> 3) -> 3 (Named)
     mutable nodes: [|wpcs|::SyntaxTypeNode; 4];
     nodes[0u64] = |wpcs|::SyntaxTypeNode {
@@ -523,7 +542,8 @@ public machine test_plain_type_wrapper_peeling()
 // 9. Const-argument authored expression lowering and selection/operator exposure rules.
 public machine test_const_argument_lowering_exposure_rules()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, false, false), true);
     assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, true, false), false);
     assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, true, true), true);
@@ -540,17 +560,18 @@ public machine test_const_argument_lowering_exposure_rules()
 // 10. Receiving-application const-argument slot matching skips empty selection deltas cleanly.
 public machine test_const_argument_slot_matching()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Arg 0: no origins; Arg 1: origins [100, 200]; Arg 2: origin [300]
-    mutable arg_starts: [u32; 3];
-    arg_starts[0u64] = 0u32;
-    arg_starts[1u64] = 0u32;
-    arg_starts[2u64] = 2u32;
+    mutable argument_starts: [u32; 3];
+    argument_starts[0u64] = 0u32;
+    argument_starts[1u64] = 0u32;
+    argument_starts[2u64] = 2u32;
 
-    mutable arg_counts: [u32; 3];
-    arg_counts[0u64] = 0u32;
-    arg_counts[1u64] = 2u32;
-    arg_counts[2u64] = 1u32;
+    mutable argument_counts: [u32; 3];
+    argument_counts[0u64] = 0u32;
+    argument_counts[1u64] = 2u32;
+    argument_counts[2u64] = 1u32;
 
     mutable norm_origins: [u64; 3];
     norm_origins[0u64] = 100u64;
@@ -568,12 +589,19 @@ public machine test_const_argument_slot_matching()
 
     // Empty delta (selection_start == pending.length) fast-paths to 0.
     assert_equal_u32(
-        |wpcs|::retain_const_argument_slot_matches(@arg_starts[..], @arg_counts[..], @norm_origins[..], @pending[..], 4u64, @mutable matches[..]),
+        |wpcs|::retain_const_argument_slot_matches(@argument_starts[..], @argument_counts[..], @norm_origins[..], @pending[..], 4u64, @mutable matches[..]),
         0u32
     );
 
     // Non-empty delta (selection_start == 1) matches pending[1] -> arg 1, pending[3] -> arg 2.
-    let found: u32 = |wpcs|::retain_const_argument_slot_matches(@arg_starts[..], @arg_counts[..], @norm_origins[..], @pending[..], 1u64, @mutable matches[..]);
+    let found: u32 = |wpcs|::retain_const_argument_slot_matches(
+        @argument_starts[..],
+        @argument_counts[..],
+        @norm_origins[..],
+        @pending[..],
+        1u64,
+        @mutable matches[..]
+    );
     assert_equal_u32(found, 2u32);
     assert_equal_u32(matches[0u64].selection_index, 1u32);
     assert_equal_u32(matches[0u64].ordinal, 1u32);
@@ -583,8 +611,8 @@ public machine test_const_argument_slot_matching()
     // Undersized output buffer must report only actually written slots (1, not 2).
     mutable tiny_matches: [|wpcs|::ConstSlotMatch; 1];
     let capped_found: u32 = |wpcs|::retain_const_argument_slot_matches(
-        @arg_starts[..],
-        @arg_counts[..],
+        @argument_starts[..],
+        @argument_counts[..],
         @norm_origins[..],
         @pending[..],
         1u64,
@@ -598,7 +626,8 @@ public machine test_const_argument_slot_matching()
 // 11. Trait named-slot binding gate skips empty argument lists and non-trait generic targets.
 public machine test_trait_slot_binding_gate_skips_empty_and_non_trait_targets()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(0u64, 10u32, |vesb|::SYM_KIND_TRAIT), false);
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, |vesb|::SYM_INVALID, |vesb|::SYM_KIND_TRAIT), false);
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, 10u32, |vesb|::SYM_KIND_DATA), false);
@@ -608,7 +637,8 @@ public machine test_trait_slot_binding_gate_skips_empty_and_non_trait_targets()
 // 12. Empty-argument slot-table skip and nested-machine type scope filter.
 public machine test_empty_argument_slot_skip_and_nested_scope_filter()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ranges: [|trait_slot_classification|::TraitSlotRangeRow; 1];
     ranges[0u64] = |trait_slot_classification|::TraitSlotRangeRow { trait_symbol: 10u32, slot_start: 0u32, slot_count: 2u32 };
     let skipped: |trait_slot_classification|::TraitSlotRangeResult = |trait_slot_classification|::lookup_trait_slot_range_for_arguments(
@@ -633,7 +663,8 @@ public machine test_empty_argument_slot_skip_and_nested_scope_filter()
 
 public machine test_wired_all_type_reference_resolution_entrypoints()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. trait_slot_classification.omg
     assert_equal_bool(|trre|::trr_classify_trait_parameter_slot_flags(3u32, true) == 1u8, true);
     assert_equal_bool(|trre|::trr_classify_trait_parameter_slot_flags(3u32, false) == 0u8, true);

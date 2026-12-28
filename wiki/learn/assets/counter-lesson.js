@@ -23,14 +23,14 @@ const states=[
  {ms:2800,line:11,example:2,count:3,label:'Return false',why:'The second call is finished. Count stays 3.'},
  {ms:2850,line:11,example:2,count:3,fade:'Example 2 complete',label:'Example 2 complete',why:'Both calls are done. Replay starts at Example 1.'}
 ];
-let i=0,frame=null,paused=reduced,elapsed=0,lastWall=null,rate=1,motion=null,comingFromFade=false;
+let stateIndex=0,frame=null,paused=reduced,elapsed=0,lastWall=null,rate=1,motion=null,comingFromFade=false;
 const note=el('counterNote'),caption=el('currentCaption');
 let captionPhase=-1,captionKey=null,captionBounces=false;
-for(const s of states){
+for(const captionState of states){
  const reserve=document.createElement('div');reserve.className='counter-note-sizing';
  reserve.setAttribute('aria-hidden','true');
  const heading=document.createElement('h2'),body=document.createElement('p');
- heading.textContent=s.label;body.textContent=s.why;reserve.append(heading,body);note.append(reserve);
+ heading.textContent=captionState.label;body.textContent=captionState.why;reserve.append(heading,body);note.append(reserve);
 }
 const lines=[...root.querySelectorAll('[data-code-line]')];
 const graphNodes=['gEntry','gGuard','gAdvance','gTrue','gFalse','edgeEntry','edgeTrue','edgeFalse','edgeAdvance'];
@@ -61,7 +61,7 @@ function follow(dot,edge,gap,delay=0,switching=false){
  trace(dot,motion.rails,reduced?1:0);
 }
 function graph(){
- const dot=el('gToken'),second=states[i].example===2;
+ const dot=el('gToken'),second=states[stateIndex].example===2;
  const highlight=[
   ['gEntry','edgeEntry'],
   ['gGuard','edgeEntry','edgeTrue','gAdvance'],
@@ -69,35 +69,35 @@ function graph(){
   ['edgeEntry','edgeTrue','edgeAdvance','gTrue'],['gTrue'],
   ['gEntry','edgeEntry'],['gGuard','edgeEntry','edgeFalse','gFalse'],
   ['edgeEntry','edgeFalse','gFalse'],['gFalse']
- ][states[i].fade?i-1:i];
+ ][states[stateIndex].fade?stateIndex-1:stateIndex];
  graphNodes.forEach(x=>{el(x).classList.toggle('hot',highlight.includes(x));el(x).classList.remove('warm')});
- if(graphPhase===i)return;
- graphPhase=i;motion=null;
- if(states[i].fade){park(dot,second?'edgeFalse':'edgeAdvance',13);return}
- if(i===0||i===5)follow(dot,'edgeEntry',29,introRevealMs(comingFromFade,reduced));
- else if(i===1)follow(dot,'edgeTrue',13,725,true);
- else if(i===2)follow(dot,'edgeAdvance',13);
- else if(i===3)park(dot,'edgeAdvance',13);
- else if(i===6)follow(dot,'edgeFalse',13,725,true);
+ if(graphPhase===stateIndex)return;
+ graphPhase=stateIndex;motion=null;
+ if(states[stateIndex].fade){park(dot,second?'edgeFalse':'edgeAdvance',13);return}
+ if(stateIndex===0||stateIndex===5)follow(dot,'edgeEntry',29,introRevealMs(comingFromFade,reduced));
+ else if(stateIndex===1)follow(dot,'edgeTrue',13,725,true);
+ else if(stateIndex===2)follow(dot,'edgeAdvance',13);
+ else if(stateIndex===3)park(dot,'edgeAdvance',13);
+ else if(stateIndex===6)follow(dot,'edgeFalse',13,725,true);
  else park(dot,'edgeFalse',13);
 }
 function draw(){
  graph();
- const s=states[i],fade=el('exampleFade');
- el('exampleNumber').textContent='Example '+s.example+' of 2 · one call';
- fade.setAttribute('aria-hidden',String(!s.fade));
- if(s.fade){el('fadeHeading').textContent=s.fade;el('fadeWhy').textContent=s.why}
- const noteStage=s.fade?states[i-1]:s;
- if(captionPhase!==i){
+ const currentState=states[stateIndex],fade=el('exampleFade');
+ el('exampleNumber').textContent='Example '+currentState.example+' of 2 · one call';
+ fade.setAttribute('aria-hidden',String(!currentState.fade));
+ if(currentState.fade){el('fadeHeading').textContent=currentState.fade;el('fadeWhy').textContent=currentState.why}
+ const noteStage=currentState.fade?states[stateIndex-1]:currentState;
+ if(captionPhase!==stateIndex){
   const key=noteStage.label+'|'+noteStage.why;
   captionBounces=captionKey!==null&&captionKey!==key;
-  captionPhase=i;captionKey=key;
+  captionPhase=stateIndex;captionKey=key;
  }
  el('counterBeat').textContent=noteStage.label;el('counterWhy').textContent=noteStage.why;
  for(const id of ['liveCount','gBadgeCount']){
-  const count=el(id);count.textContent=s.count;count.classList.toggle('changed',i===2);
+  const count=el(id);count.textContent=currentState.count;count.classList.toggle('changed',stateIndex===2);
  }
- lines.forEach(x=>x.classList.toggle('current',!s.fade&&Number(x.dataset.codeLine)===s.line));
+ lines.forEach(x=>x.classList.toggle('current',!currentState.fade&&Number(x.dataset.codeLine)===currentState.line));
  const prev=el('counterPlayback');
  prev.textContent=paused?'Resume':'Pause';
  prev.setAttribute('aria-pressed',String(paused));
@@ -144,13 +144,13 @@ const wireLayers=wireIds.map(id=>{
    lesson clock so changing speed or pausing never desynchronizes it. */
 function learnWireEase(x){
  if(x<=0||x>=1)return x;
- const cubic=(t,a,b)=>3*(1-t)*(1-t)*t*a+3*(1-t)*t*t*b+t*t*t;
- let lo=0,hi=1;
- for(let n=0;n<16;n++){
-  const t=(lo+hi)/2;
-  if(cubic(t,.22,.36)<x)lo=t;else hi=t;
+ const cubic=(parameter,firstControl,secondControl)=>3*(1-parameter)*(1-parameter)*parameter*firstControl+3*(1-parameter)*parameter*parameter*secondControl+parameter*parameter*parameter;
+ let lowerBound=0,upperBound=1;
+ for(let iteration=0;iteration<16;iteration++){
+  const parameter=(lowerBound+upperBound)/2;
+  if(cubic(parameter,.22,.36)<x)lowerBound=parameter;else upperBound=parameter;
  }
- return cubic((lo+hi)/2,1,1);
+ return cubic((lowerBound+upperBound)/2,1,1);
 }
 function counterWirePhase(phase){
  if(phase===1)return [2,1,0,0];
@@ -162,9 +162,9 @@ function counterWirePhase(phase){
 const wireDrawMs=380;
 const introRevealMs=(fromFade,skipMotion)=>fromFade&&!skipMotion?500:0;
 function learnWireFrame(phase,ms,skipMotion){
- const drawAt=t=>[
-  skipMotion?1:learnWireEase(Math.max(0,Math.min(1,t/wireDrawMs))),
-  skipMotion?.92:.92*learnWireEase(Math.max(0,Math.min(1,t/220)))
+ const drawAt=elapsedMs=>[
+  skipMotion?1:learnWireEase(Math.max(0,Math.min(1,elapsedMs/wireDrawMs))),
+  skipMotion?.92:.92*learnWireEase(Math.max(0,Math.min(1,elapsedMs/220)))
  ];
  if(phase===0||phase===5){
   return [drawAt(ms),[0,0],[0,0],[0,0]];
@@ -174,50 +174,50 @@ function learnWireFrame(phase,ms,skipMotion){
 }
 
 function paintCounterWires(){
- const intro=i===0||i===5;
+ const intro=stateIndex===0||stateIndex===5;
  const time=elapsed-(intro?introRevealMs(comingFromFade,reduced):0);
  if(intro)el('gEntry').classList.toggle('hot',reduced||time>=0);
- const values=learnWireFrame(i,time,reduced);
- for(let k=0;k<wireLayers.length;k++){
-  const {fill,stroke,length}=wireLayers[k],[p,opacity]=values[k];
-  fill.style.visibility=p>0?'visible':'hidden';
+ const values=learnWireFrame(stateIndex,time,reduced);
+ for(let layerIndex=0;layerIndex<wireLayers.length;layerIndex++){
+  const {fill,stroke,length}=wireLayers[layerIndex],[progress,opacity]=values[layerIndex];
+  fill.style.visibility=progress>0?'visible':'hidden';
   fill.style.opacity=String(opacity);
-  if(p>=1)fill.removeAttribute('mask');
+  if(progress>=1)fill.removeAttribute('mask');
   else{
-   fill.setAttribute('mask','url(#counter-reveal-'+wireIds[k]+')');
-   stroke.setAttribute('stroke-dashoffset',String(length*(1-p)));
+   fill.setAttribute('mask','url(#counter-reveal-'+wireIds[layerIndex]+')');
+   stroke.setAttribute('stroke-dashoffset',String(length*(1-progress)));
   }
  }
 }
 function switchPinPulse(phase,ms,skipMotion){
- const t=ms-switchLatchMs;
- if(skipMotion||(phase!==1&&phase!==6)||t<=0||t>=235)return 1;
- const bump=t<70?smooth(t/70):1-smooth((t-70)/165);
+ const timeSinceLatch=ms-switchLatchMs;
+ if(skipMotion||(phase!==1&&phase!==6)||timeSinceLatch<=0||timeSinceLatch>=235)return 1;
+ const bump=timeSinceLatch<70?smooth(timeSinceLatch/70):1-smooth((timeSinceLatch-70)/165);
  return 1+.2*bump;
 }
 function paint(){
  const cue=!reduced&&captionBounces&&!comingFromFade?.36*(1-smooth(unit(elapsed/410))):0;
  caption.style.setProperty('--caption-cue',String(cue));
- const s=states[i],fade=el('exampleFade');
- const alpha=s.fade?(reduced?1:smooth(unit(elapsed/500))):comingFromFade&&!reduced?1-smooth(unit(elapsed/500)):0;
+ const currentState=states[stateIndex],fade=el('exampleFade');
+ const alpha=currentState.fade?(reduced?1:smooth(unit(elapsed/500))):comingFromFade&&!reduced?1-smooth(unit(elapsed/500)):0;
  fade.classList.toggle('visible',alpha>0);fade.style.opacity=String(alpha);
  const visual=el('counterVisual');visual.style.opacity=String(1-alpha);visual.setAttribute('aria-hidden',String(alpha>=1));
  // Polar interpolation makes the arm rotate about its pivot;
  // the endpoint tangent relaxes into the fixed rail at the rim.
  const ports=[[-0.90951183, -0.24567079], [1.16580388, -0.02069066]];
- const engaged=i!==0&&i!==5;
- const instant=reduced||i!==1&&i!==6;
+ const engaged=stateIndex!==0&&stateIndex!==5;
+ const instant=reduced||stateIndex!==1&&stateIndex!==6;
  // The condition has already been evaluated when the switch starts turning.
  // Reveal only its actual outcome; don't wait for the physical connection.
  const labelAlpha=instant?1:.36+.64*smooth(unit(elapsed/215));
  for(const [id,example] of [['gTrueLabel',1],['gFalseLabel',2]]){
-  const shown=engaged&&s.example===example,label=el(id);
+  const shown=engaged&&currentState.example===example,label=el(id);
   label.setAttribute('visibility',shown?'visible':'hidden');
   label.setAttribute('opacity',shown?String(labelAlpha):'0');
  }
  const rotation=!engaged?0:instant?1:smooth(unit(elapsed/switchRotateMs));
  const extension=!engaged?0:instant?1:smooth(unit((elapsed-switchRotateMs)/switchExtendMs));
- const [turn,tangentOffset]=ports[s.example-1];
+ const [turn,tangentOffset]=ports[currentState.example-1];
  const angle=turn*rotation,radius=11+11*extension;
  const x=320+radius*Math.sin(angle),y=148+radius*Math.cos(angle);
  const tangent=angle+tangentOffset*extension;
@@ -227,10 +227,10 @@ function paint(){
  switchRail.setAttribute('d','M320 147.6 Q'+[x-7*Math.sin(tangent),y-7*Math.cos(tangent),x+overlap*Math.sin(tangent),y+overlap*Math.cos(tangent)].map(fmt).join(' '));
  const latched=extension>=1;
  const dim=!latched?0:instant?1:smooth(unit((elapsed-500)/185));
- visual.setAttribute('data-inactive-branch',latched?(s.example===1?'false':'true'):'none');
+ visual.setAttribute('data-inactive-branch',latched?(currentState.example===1?'false':'true'):'none');
  visual.style.setProperty('--inactive-track',String(1-.65*dim));
  visual.style.setProperty('--inactive-content',String(1-.54*dim));
- const pin=el('gSwitchPin'),pulse=switchPinPulse(i,elapsed,reduced);
+ const pin=el('gSwitchPin'),pulse=switchPinPulse(stateIndex,elapsed,reduced);
  pin.style.setProperty('fill',latched?'var(--clay,#b0403a)':'#77727a');
  pin.setAttribute('r',String(3.6*pulse));
  pin.previousElementSibling.setAttribute('r',String(6.25*pulse));
@@ -242,7 +242,7 @@ function paint(){
    placeBadge(motion.dot,{x:320,y:119+29*approach},{x:266,y:143});
   }else trace(motion.dot,motion.rails,travel);
  }
- if(i===2){
+ if(stateIndex===2){
   const scale=reduced?1:1+.29*Math.sin(Math.PI*unit(elapsed/700));
   for(const id of ['liveCount','gBadgeCount'])el(id).style.setProperty('--number-scale',String(scale));
  }
@@ -252,8 +252,8 @@ function tick(now){
  if(paused||root.hidden||document.hidden){lastWall=null;return}
  if(lastWall!==null)elapsed+=Math.min(100,Math.max(0,now-lastWall))*rate;
  lastWall=now;
- if(elapsed>=states[i].ms){
-  const previous=states[i];elapsed-=previous.ms;i=(i+1)%states.length;
+ if(elapsed>=states[stateIndex].ms){
+  const previous=states[stateIndex];elapsed-=previous.ms;stateIndex=(stateIndex+1)%states.length;
   comingFromFade=Boolean(previous.fade);draw();
  }
  paint();

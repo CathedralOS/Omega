@@ -517,24 +517,24 @@ fn loader_mapping_rejects_out_of_bounds_dyld_info_and_code_signature() {
     let mut dyld_at = None;
     let mut sig_at = None;
     for _ in 0..read_u32(&original.bytes, 16) {
-        let cmd = read_u32(&original.bytes, cursor);
+        let command = read_u32(&original.bytes, cursor);
         let size = read_u32(&original.bytes, cursor + 4) as usize;
-        if cmd == 0x8000_0022 {
+        if command == 0x8000_0022 {
             dyld_at = Some(cursor);
-        } else if cmd == 0x1d {
+        } else if command == 0x1d {
             sig_at = Some(cursor);
         }
         cursor += size;
     }
     let dyld = dyld_at.expect("LC_DYLD_INFO_ONLY command");
-    let sig = sig_at.expect("LC_CODE_SIGNATURE command");
+    let signature = sig_at.expect("LC_CODE_SIGNATURE command");
     let past_eof = (original.bytes.len() as u32) + 8;
 
     for (label, offset, value) in [
         ("rebase past EOF", dyld + 8, past_eof),
         ("bind past EOF", dyld + 16, past_eof),
-        ("zero code signature size", sig + 12, 0u32),
-        ("code signature past EOF", sig + 8, past_eof),
+        ("zero code signature size", signature + 12, 0u32),
+        ("code signature past EOF", signature + 8, past_eof),
     ] {
         let mut output = original.clone();
         let mut bytes = output.bytes.to_vec();
@@ -693,10 +693,10 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
     let mut cursor = 32usize;
     let mut patched_main = false;
     for _ in 0..cmd_count {
-        let cmd = u32::from_le_bytes(tampered[cursor..cursor + 4].try_into().unwrap());
+        let command = u32::from_le_bytes(tampered[cursor..cursor + 4].try_into().unwrap());
         let size =
             u32::from_le_bytes(tampered[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
-        if cmd == 0x8000_0028 {
+        if command == 0x8000_0028 {
             let entry = u64::from_le_bytes(tampered[cursor + 8..cursor + 16].try_into().unwrap());
             tampered[cursor + 8..cursor + 16].copy_from_slice(&(entry + 4).to_le_bytes());
             patched_main = true;
@@ -801,10 +801,10 @@ fn emit_macho_program_for_ios_and_simulator_writes_exact_build_version_platform(
         let mut cursor = 32usize;
         let mut found_platform = None;
         for _ in 0..cmd_count {
-            let cmd = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
+            let command = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
             let size =
                 u32::from_le_bytes(bytes[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
-            if cmd == 0x32 {
+            if command == 0x32 {
                 found_platform = Some(u32::from_le_bytes(
                     bytes[cursor + 8..cursor + 12].try_into().unwrap(),
                 ));

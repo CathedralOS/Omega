@@ -43,7 +43,7 @@ impl ReflectedServices {
     pub(crate) fn issue_deferred(
         &self,
         path: &str,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
@@ -58,7 +58,8 @@ impl ReflectedServices {
             .ok()
             .filter(|&index| DEFERRED_SERVICE_BASE + index < SET_BASE)
             .ok_or_else(|| refuse("Build service reflection markers exhausted"))?;
-        let marker = TerminalStructuralValue::minted(DEFERRED_SERVICE_BASE + index, ty, Vec::new());
+        let marker =
+            TerminalStructuralValue::minted(DEFERRED_SERVICE_BASE + index, type_id, Vec::new());
         let lease = account
             .map(|account| account.reserve_site(0, 1, 0))
             .transpose()
@@ -97,7 +98,7 @@ impl ReflectedServices {
     pub(crate) fn issue(
         &self,
         application: TerminalIdentityIndex,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
@@ -107,7 +108,7 @@ impl ReflectedServices {
             .map_err(|_| refuse("Build service reflection lock poisoned"))?;
         let marker = TerminalStructuralValue::minted(
             SERVICE_BASE + u64::from(application.0),
-            ty,
+            type_id,
             Vec::new(),
         );
         let insert_at =
@@ -255,12 +256,17 @@ impl IssuedDependencyOptions {
         &self,
         prior: &TerminalStructuralValue,
         marker: &TerminalStructuralValue,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
         if let Some(path) = self.reflections.deferred_path(marker)? {
-            return self.issue(Some(prior), EdgeOption::DeferredService(path), ty, account);
+            return self.issue(
+                Some(prior),
+                EdgeOption::DeferredService(path),
+                type_id,
+                account,
+            );
         }
         let service = marker
             .opaque_identity
@@ -284,22 +290,22 @@ impl IssuedDependencyOptions {
                 "reflected boundary service is absent from this Build",
             ));
         };
-        self.issue(Some(prior), EdgeOption::Service(slot), ty, account)
+        self.issue(Some(prior), EdgeOption::Service(slot), type_id, account)
     }
 
     pub fn inherit_network(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
-        self.issue(None, EdgeOption::Network, ty, account)
+        self.issue(None, EdgeOption::Network, type_id, account)
     }
 
     pub fn delegate_program(
         &self,
         prior: &TerminalStructuralValue,
         path: &str,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         package_compilation::build_execution::validate_logical_program_path(path)
@@ -307,7 +313,7 @@ impl IssuedDependencyOptions {
         self.issue(
             Some(prior),
             EdgeOption::Program(Arc::from(path)),
-            ty,
+            type_id,
             account,
         )
     }
@@ -317,7 +323,7 @@ impl IssuedDependencyOptions {
         prior: &TerminalStructuralValue,
         from: &str,
         to: &str,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         package_compilation::build_execution::validate_logical_directory_path(from)
@@ -330,7 +336,7 @@ impl IssuedDependencyOptions {
                 from: Arc::from(from),
                 to: Arc::from(to),
             },
-            ty,
+            type_id,
             account,
         )
     }
@@ -339,7 +345,7 @@ impl IssuedDependencyOptions {
         &self,
         prior: Option<&TerminalStructuralValue>,
         option: EdgeOption,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
@@ -361,7 +367,7 @@ impl IssuedDependencyOptions {
             .map_err(|error| {
                 TerminalEffectRejection::new(format!("Build dependency option storage: {error:?}"))
             })?;
-        let marker = TerminalStructuralValue::minted(SET_BASE + identity, ty, Vec::new());
+        let marker = TerminalStructuralValue::minted(SET_BASE + identity, type_id, Vec::new());
         sets.try_reserve(1)
             .map_err(|_| refuse("cannot retain Build dependency options"))?;
         sets.push(IssuedSet {
@@ -549,9 +555,9 @@ mod tests {
     #[test]
     fn only_an_issued_network_selection_delegates() {
         let options = IssuedDependencyOptions::default();
-        let ty = StructuralTypeId::new(1).unwrap();
-        let empty = TerminalStructuralValue::minted(0, ty, Vec::new());
-        let inherited = options.inherit_network(ty, None).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
+        let empty = TerminalStructuralValue::minted(0, structural_type_id, Vec::new());
+        let inherited = options.inherit_network(structural_type_id, None).unwrap();
 
         assert!(options.get(&inherited).unwrap().inherit_network);
         assert!(!options.get(&empty).unwrap().inherit_network);
@@ -564,16 +570,17 @@ mod tests {
             1 << 62,
             u64::MAX - 1,
         ] {
-            let foreign = TerminalStructuralValue::minted(foreign_identity, ty, Vec::new());
+            let foreign =
+                TerminalStructuralValue::minted(foreign_identity, structural_type_id, Vec::new());
             assert!(options.get(&foreign).is_err());
             assert!(
                 options
-                    .delegate_program(&foreign, "/tool", ty, None)
+                    .delegate_program(&foreign, "/tool", structural_type_id, None)
                     .is_err()
             );
             assert!(
                 options
-                    .remap_directory(&foreign, "/from", "/to", ty, None)
+                    .remap_directory(&foreign, "/from", "/to", structural_type_id, None)
                     .is_err()
             );
         }
@@ -581,23 +588,25 @@ mod tests {
 
     #[test]
     fn reflected_services_issue_maintains_sorted_order_across_fast_and_binary_paths() {
-        let ty = StructuralTypeId::new(4).unwrap();
+        let structural_type_id = StructuralTypeId::new(4).unwrap();
         let reflected = ReflectedServices::default();
         let m10 = reflected
-            .issue(TerminalIdentityIndex(10), ty, None)
+            .issue(TerminalIdentityIndex(10), structural_type_id, None)
             .unwrap();
         let m20 = reflected
-            .issue(TerminalIdentityIndex(20), ty, None)
+            .issue(TerminalIdentityIndex(20), structural_type_id, None)
             .unwrap();
         let m20_dup = reflected
-            .issue(TerminalIdentityIndex(20), ty, None)
+            .issue(TerminalIdentityIndex(20), structural_type_id, None)
             .unwrap();
-        let m5 = reflected.issue(TerminalIdentityIndex(5), ty, None).unwrap();
+        let m5 = reflected
+            .issue(TerminalIdentityIndex(5), structural_type_id, None)
+            .unwrap();
         let m15 = reflected
-            .issue(TerminalIdentityIndex(15), ty, None)
+            .issue(TerminalIdentityIndex(15), structural_type_id, None)
             .unwrap();
         let m10_dup = reflected
-            .issue(TerminalIdentityIndex(10), ty, None)
+            .issue(TerminalIdentityIndex(10), structural_type_id, None)
             .unwrap();
 
         assert_eq!(m20, m20_dup);
@@ -619,8 +628,8 @@ mod tests {
 
     #[test]
     fn dense_service_closure_and_order_preservation_agree_with_chain() {
-        let ty = StructuralTypeId::new(2).unwrap();
-        let svc_ty = StructuralTypeId::new(3).unwrap();
+        let structural_type_id = StructuralTypeId::new(2).unwrap();
+        let svc_type = StructuralTypeId::new(3).unwrap();
         let options = IssuedDependencyOptions {
             reflections: Arc::default(),
             services: vec![
@@ -644,25 +653,29 @@ mod tests {
         };
         let leaf_marker = options
             .reflections
-            .issue(TerminalIdentityIndex(30), svc_ty, None)
+            .issue(TerminalIdentityIndex(30), svc_type, None)
             .unwrap();
         let deferred_marker = options
             .reflections
-            .issue_deferred("dep::Service", svc_ty, None)
+            .issue_deferred("dep::Service", svc_type, None)
             .unwrap();
 
-        let net = options.inherit_network(ty, None).unwrap();
+        let net = options.inherit_network(structural_type_id, None).unwrap();
         let p1 = options
-            .delegate_program(&net, "/tools/first", ty, None)
+            .delegate_program(&net, "/tools/first", structural_type_id, None)
             .unwrap();
         let p2 = options
-            .delegate_program(&p1, "/tools/second", ty, None)
+            .delegate_program(&p1, "/tools/second", structural_type_id, None)
             .unwrap();
         let rm = options
-            .remap_directory(&p2, "/child/in", "/parent/in", ty, None)
+            .remap_directory(&p2, "/child/in", "/parent/in", structural_type_id, None)
             .unwrap();
-        let s1 = options.extend(&rm, &leaf_marker, ty, None).unwrap();
-        let s2 = options.extend(&s1, &deferred_marker, ty, None).unwrap();
+        let s1 = options
+            .extend(&rm, &leaf_marker, structural_type_id, None)
+            .unwrap();
+        let s2 = options
+            .extend(&s1, &deferred_marker, structural_type_id, None)
+            .unwrap();
 
         let resolved = options.get(&s2).unwrap();
         assert!(resolved.inherit_network);
@@ -685,7 +698,7 @@ mod tests {
         );
 
         let dup = options
-            .delegate_program(&p2, "/tools/first", ty, None)
+            .delegate_program(&p2, "/tools/first", structural_type_id, None)
             .unwrap();
         assert!(options.get(&dup).is_err());
     }

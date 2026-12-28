@@ -6,8 +6,8 @@
 // - `reborrow_and_call_authority.omg`: reborrow and call authority checking.
 // - `package_openings_test.omg`: Psi + native verification suite.
 
-use copy_history_and_invalidation.omg as chi;
-use reborrow_and_call_authority.omg as rca;
+use copy_history_and_invalidation.omg;
+use reborrow_and_call_authority.omg;
 
 public machine package_openings_survives_invalidation(
     is_spared_by_reborrow: bool8,
@@ -15,11 +15,16 @@ public machine package_openings_survives_invalidation(
     write_replaces_subject: bool8,
     write_replaces_index_binding: bool8
 ) -> bool8 {
-    |chi|::opening_survives_invalidation(is_spared_by_reborrow, has_written_place, write_replaces_subject, write_replaces_index_binding)
+    |copy_history_and_invalidation|::opening_survives_invalidation(
+        is_spared_by_reborrow,
+        has_written_place,
+        write_replaces_subject,
+        write_replaces_index_binding
+    )
 }
 
 public machine package_openings_is_closed_call_signature(
-    summary: |rca|::CallableAuthoritySummary
+    summary: |reborrow_and_call_authority|::CallableAuthoritySummary
 ) -> bool8 {
-    |rca|::is_closed_call_signature(summary)
+    |reborrow_and_call_authority|::is_closed_call_signature(summary)
 }

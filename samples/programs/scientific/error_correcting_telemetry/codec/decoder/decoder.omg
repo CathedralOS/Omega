@@ -12,7 +12,8 @@ public data Recovery {
 public machine recover(
     frame: @|field|::Frame
 ) -> Recovery
-    terminates? {
+    terminates?
+{
     transition {
         _ ->
             search(
@@ -31,7 +32,8 @@ public machine recover(
         intercept: i32 in |numeric_policy|::Wrapping,
         slope: i32 in |numeric_policy|::Wrapping
     ) -> Recovery
-        terminates? {
+        terminates?
+    {
         transition candidate < 25 {
             true -> examine(frame, candidate, matches, intercept, slope),
             false -> (Recovery { matches: matches, intercept: intercept, slope: slope })
@@ -45,13 +47,14 @@ public machine recover(
         intercept: i32 in |numeric_policy|::Wrapping,
         slope: i32 in |numeric_policy|::Wrapping
     ) -> Recovery
-        terminates? {
+        terminates?
+    {
         let encoded: |field|::Frame = |field|::encode(candidate / 5, candidate % 5);
-        let d1: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.first, encoded.first);
-        let d2: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.second, encoded.second);
-        let d3: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.third, encoded.third);
-        let d4: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.fourth, encoded.fourth);
-        let weight: i32 in |numeric_policy|::Wrapping = d1 + d2 + d3 + d4;
+        let first_discrepancy: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.first, encoded.first);
+        let second_discrepancy: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.second, encoded.second);
+        let third_discrepancy: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.third, encoded.third);
+        let fourth_discrepancy: i32 in |numeric_policy|::Wrapping = |field|::discrepancy(frame.fourth, encoded.fourth);
+        let weight: i32 in |numeric_policy|::Wrapping = first_discrepancy + second_discrepancy + third_discrepancy + fourth_discrepancy;
         transition weight <= 2 {
             true -> search(frame, candidate + 1, matches + 1, candidate / 5, candidate % 5),
             false -> search(frame, candidate + 1, matches, intercept, slope)

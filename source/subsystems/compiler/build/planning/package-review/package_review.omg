@@ -6,18 +6,18 @@
 // - `declaration-review/`         — declaration and contract closure review sub-modules
 // - `provider-review/`            — provider review subpackage
 
-use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {build_planning_package_review_provider_review}/bindings/provider_closure_and_lifetimes.omg as pcl;
-use {build_planning_package_review_provider_review}/provider_review.omg as prv;
-use policy_and_preparations.omg as pp;
-use authority-review/authority_review.omg as ar;
-use authority-review/terminal_permissions_review.omg as tp;
-use declaration-review/declaration_review.omg as dr;
-use declaration-review/declarations_and_callables_review.omg as dc;
-use declaration-review/domains_review.omg as dom;
-use declaration-review/numeric_review.omg as nr;
-use declaration-review/representations_review.omg as rr;
-use declaration-review/telescope_and_traits_review.omg as tt;
+use {compiler_foundation}/language-core/core_vocabulary.omg;
+use {build_planning_package_review_provider_review}/bindings/provider_closure_and_lifetimes.omg;
+use {build_planning_package_review_provider_review}/provider_review.omg;
+use policy_and_preparations.omg;
+use authority-review/authority_review.omg;
+use authority-review/terminal_permissions_review.omg;
+use declaration-review/declaration_review.omg;
+use declaration-review/declarations_and_callables_review.omg;
+use declaration-review/domains_review.omg;
+use declaration-review/numeric_review.omg;
+use declaration-review/representations_review.omg;
+use declaration-review/telescope_and_traits_review.omg;
 
 public machine validate_reviewed_native_binding_producer(
     supplier_package_id: u64,
@@ -25,8 +25,9 @@ public machine validate_reviewed_native_binding_producer(
     sorted_closure_packages: @[u64],
     closure_package_count: u64
 ) -> bool8
-    requires closure_package_count <= sorted_closure_packages.length {
-    |prv|::prv_validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
+    requires closure_package_count <= sorted_closure_packages.length
+{
+    |provider_review|::prv_validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
 }
 
 public machine classify_reviewed_native_binding_row(
@@ -36,7 +37,7 @@ public machine classify_reviewed_native_binding_row(
     producer_package_id: u64,
     reviewed_package_id: u64
 ) -> u8 {
-    |prv|::prv_classify_native_binding_policy_row(requirement_matches, abi_matches, has_producer_package, producer_package_id, reviewed_package_id)
+    |provider_review|::prv_classify_native_binding_policy_row(requirement_matches, abi_matches, has_producer_package, producer_package_id, reviewed_package_id)
 }
 
 public machine review_provider_boundary_callable_policy(
@@ -45,20 +46,20 @@ public machine review_provider_boundary_callable_policy(
     declared_may_suspend: bool8,
     declared_may_block: bool8,
     termination_kind: u8
-) -> |pcl|::BoundaryCallableProjection {
-    |prv|::prv_project_boundary_callable_policy(is_installation, declared_reach_count, declared_may_suspend, declared_may_block, termination_kind)
+) -> |provider_closure_and_lifetimes|::BoundaryCallableProjection {
+    |provider_review|::prv_project_boundary_callable_policy(is_installation, declared_reach_count, declared_may_suspend, declared_may_block, termination_kind)
 }
 
 public machine review_provider_machine_state_mask(
     native_state_mask: u16
 ) -> u16 {
-    |prv|::prv_project_machine_state_set_mask(native_state_mask)
+    |provider_review|::prv_project_machine_state_set_mask(native_state_mask)
 }
 
 public machine review_provider_structural_access(
     reference_access: u8
 ) -> u8 {
-    |prv|::prv_structural_access_from_reference_access(reference_access)
+    |provider_review|::prv_structural_access_from_reference_access(reference_access)
 }
 
 public machine review_validate_policy_activation_match(
@@ -67,13 +68,13 @@ public machine review_validate_policy_activation_match(
     target_profile_matches: bool8,
     native_target_matches: bool8
 ) -> bool8 {
-    |pp|::validate_policy_activation_match(package_matches, published_program_matches, target_profile_matches, native_target_matches)
+    |policy_and_preparations|::validate_policy_activation_match(package_matches, published_program_matches, target_profile_matches, native_target_matches)
 }
 
 public machine review_critical_service_class(
-    vocabulary: |cv|::CoreVocabulary
+    vocabulary: |core_vocabulary|::CoreVocabulary
 ) -> u8 {
-    |ar|::critical_class(vocabulary)
+    |authority_review|::critical_class(vocabulary)
 }
 
 public machine review_validate_terminal_permissions_context(
@@ -83,7 +84,7 @@ public machine review_validate_terminal_permissions_context(
     target_matches: bool8,
     has_nonempty_grants: bool8
 ) -> u8 {
-    |tp|::validate_terminal_permissions_context(has_package, package_matches, has_target, target_matches, has_nonempty_grants)
+    |terminal_permissions_review|::validate_terminal_permissions_context(has_package, package_matches, has_target, target_matches, has_nonempty_grants)
 }
 
 public machine review_validate_contract_domain_visibility(
@@ -91,11 +92,11 @@ public machine review_validate_contract_domain_visibility(
     same_owner_as_declaring: bool8,
     declaring_exposes_contract: bool8
 ) -> u8 {
-    |dc|::validate_contract_domain_visibility(domain_is_public, same_owner_as_declaring, declaring_exposes_contract)
+    |declarations_and_callables_review|::validate_contract_domain_visibility(domain_is_public, same_owner_as_declaring, declaring_exposes_contract)
 }
 
 public machine review_expand_instruction_service_reach_indexed(
-    services: @[|dc|::ServiceParentNode],
+    services: @[|declarations_and_callables_review|::ServiceParentNode],
     parent_pool: @[u32],
     direct_services: @[u32],
     service_index_slots: @mutable [u64],
@@ -103,8 +104,8 @@ public machine review_expand_instruction_service_reach_indexed(
     pending_nodes: @mutable [u64],
     staged_reach: @mutable [u32],
     out_reach: @mutable [u32]
-) -> |dc|::ServiceReachOutcome {
-    |dc|::expand_instruction_service_reach_indexed(
+) -> |declarations_and_callables_review|::ServiceReachOutcome {
+    |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         services,
         parent_pool,
         direct_services,
@@ -117,13 +118,13 @@ public machine review_expand_instruction_service_reach_indexed(
 }
 
 public machine review_merge_declaration_scopes_indexed(
-    product_rows: @[|dc|::ScopedPolicyRow],
-    build_rows: @[|dc|::ScopedPolicyRow],
+    product_rows: @[|declarations_and_callables_review|::ScopedPolicyRow],
+    build_rows: @[|declarations_and_callables_review|::ScopedPolicyRow],
     product_slots: @mutable [u64],
     build_slots: @mutable [u64],
-    out: @mutable [|dc|::ScopedPolicyRow]
-) -> |dc|::MergeScopesOutcome {
-    |dc|::merge_declaration_scopes_indexed(product_rows, build_rows, product_slots, build_slots, out)
+    output: @mutable [|declarations_and_callables_review|::ScopedPolicyRow]
+) -> |declarations_and_callables_review|::MergeScopesOutcome {
+    |declarations_and_callables_review|::merge_declaration_scopes_indexed(product_rows, build_rows, product_slots, build_slots, output)
 }
 
 public machine review_validate_public_domain_roles(
@@ -131,7 +132,7 @@ public machine review_validate_public_domain_roles(
     operator_count: u64,
     has_arithmetic_policy: bool8
 ) -> u8 {
-    |dom|::validate_public_domain_roles(has_cleanup_selection, operator_count, has_arithmetic_policy)
+    |domains_review|::validate_public_domain_roles(has_cleanup_selection, operator_count, has_arithmetic_policy)
 }
 
 public machine review_classify_numeric_execution(
@@ -139,27 +140,27 @@ public machine review_classify_numeric_execution(
     payload_a: u8,
     payload_b: u8,
     payload_c: u8
-) -> |nr|::NumericExecutionClassification {
-    |nr|::classify_numeric_execution(source_kind, payload_a, payload_b, payload_c)
+) -> |numeric_review|::NumericExecutionClassification {
+    |numeric_review|::classify_numeric_execution(source_kind, payload_a, payload_b, payload_c)
 }
 
 public machine review_collect_representation_demands(
-    raw: @[|rr|::RepresentationDemandRow],
-    out: @mutable [|rr|::RepresentationDemandRow]
-) -> |rr|::CollectDemandsOutcome {
-    |rr|::collect_representation_demands(raw, out)
+    raw: @[|representations_review|::RepresentationDemandRow],
+    output: @mutable [|representations_review|::RepresentationDemandRow]
+) -> |representations_review|::CollectDemandsOutcome {
+    |representations_review|::collect_representation_demands(raw, output)
 }
 
 public machine review_validate_type_parameter_kind(
     kind: u8
 ) -> u8 {
-    |tt|::validate_type_parameter_kind(kind)
+    |telescope_and_traits_review|::validate_type_parameter_kind(kind)
 }
 
 public machine review_validate_public_domain_shape(
     is_public: bool8,
-    type_param_count: u32,
-    index_arg_count: u32,
+    type_parameter_count: u32,
+    index_argument_count: u32,
     has_alias: bool8,
     has_cleanup_selection: bool8,
     has_access_policy: bool8,
@@ -169,11 +170,11 @@ public machine review_validate_public_domain_shape(
     predicate_presence: u8,
     predicate_fact_count: u64,
     classification: u8
-) -> |dom|::PublicDomainShapeVerdict {
-    |dom|::validate_public_domain_shape_retention(
+) -> |domains_review|::PublicDomainShapeVerdict {
+    |domains_review|::validate_public_domain_shape_retention(
         is_public,
-        type_param_count,
-        index_arg_count,
+        type_parameter_count,
+        index_argument_count,
         has_alias,
         has_cleanup_selection,
         has_access_policy,
@@ -188,7 +189,7 @@ public machine review_validate_public_domain_shape(
 
 public machine review_validate_public_trait_policy_shape(
     is_public: bool8,
-    lifetime_param_count: u32,
+    lifetime_parameter_count: u32,
     conformance_bound_count: u32,
     parent_count: u32,
     requires_count: u32,
@@ -196,12 +197,12 @@ public machine review_validate_public_trait_policy_shape(
     requires_fact_count: u32,
     has_refines: bool8,
     refinement_clause_count: u32,
-    all_type_params_are_type_kind: bool8,
+    all_type_parameters_are_type_kind: bool8,
     requirement_identities_unique: bool8
 ) -> u8 {
-    |tt|::validate_public_trait_policy_shape(
+    |telescope_and_traits_review|::validate_public_trait_policy_shape(
         is_public,
-        lifetime_param_count,
+        lifetime_parameter_count,
         conformance_bound_count,
         parent_count,
         requires_count,
@@ -209,7 +210,7 @@ public machine review_validate_public_trait_policy_shape(
         requires_fact_count,
         has_refines,
         refinement_clause_count,
-        all_type_params_are_type_kind,
+        all_type_parameters_are_type_kind,
         requirement_identities_unique
     )
 }
@@ -218,18 +219,18 @@ public machine review_validate_public_service_reach_target(
     is_named_type_ref: bool8,
     unique_trait_match: bool8,
     target_is_boundary: bool8,
-    target_lifetime_param_count: u32,
-    target_type_param_count: u32,
+    target_lifetime_parameter_count: u32,
+    target_type_parameter_count: u32,
     target_source_selected: bool8,
     target_is_public: bool8,
     target_is_toolchain: bool8
 ) -> u8 {
-    |tt|::validate_public_service_reach_target(
+    |telescope_and_traits_review|::validate_public_service_reach_target(
         is_named_type_ref,
         unique_trait_match,
         target_is_boundary,
-        target_lifetime_param_count,
-        target_type_param_count,
+        target_lifetime_parameter_count,
+        target_type_parameter_count,
         target_source_selected,
         target_is_public,
         target_is_toolchain
@@ -239,9 +240,9 @@ public machine review_validate_public_service_reach_target(
 public machine review_validate_public_conformance_policy_shape(
     is_public: bool8,
     has_alias: bool8,
-    lifetime_param_count: u32,
-    type_param_count: u32,
-    trait_lifetime_arg_count: u32,
+    lifetime_parameter_count: u32,
+    type_parameter_count: u32,
+    trait_lifetime_argument_count: u32,
     witness_symbol_matches: bool8,
     unique_trait_match: bool8,
     trait_source_selected: bool8,
@@ -251,15 +252,15 @@ public machine review_validate_public_conformance_policy_shape(
     all_members_are_machines: bool8,
     has_indexed_helper_instances: bool8,
     all_helper_instances_checked_ok: bool8,
-    trait_arg_count: u64,
-    trait_type_param_count: u64
+    trait_argument_count: u64,
+    trait_type_parameter_count: u64
 ) -> u8 {
-    |tt|::validate_public_conformance_policy_shape(
+    |telescope_and_traits_review|::validate_public_conformance_policy_shape(
         is_public,
         has_alias,
-        lifetime_param_count,
-        type_param_count,
-        trait_lifetime_arg_count,
+        lifetime_parameter_count,
+        type_parameter_count,
+        trait_lifetime_argument_count,
         witness_symbol_matches,
         unique_trait_match,
         trait_source_selected,
@@ -269,8 +270,8 @@ public machine review_validate_public_conformance_policy_shape(
         all_members_are_machines,
         has_indexed_helper_instances,
         all_helper_instances_checked_ok,
-        trait_arg_count,
-        trait_type_param_count
+        trait_argument_count,
+        trait_type_parameter_count
     )
 }
 
@@ -279,19 +280,19 @@ public machine review_validate_reviewed_service_declaration(
     has_owner_symbol: bool8,
     unique_trait_match: bool8,
     is_boundary: bool8,
-    lifetime_param_count: u32,
+    lifetime_parameter_count: u32,
     is_public: bool8,
-    type_param_count: u32,
+    type_parameter_count: u32,
     source_is_selected: bool8
 ) -> u8 {
-    |prv|::prv_validate_reviewed_service_declaration(
+    |provider_review|::prv_validate_reviewed_service_declaration(
         parent_count,
         has_owner_symbol,
         unique_trait_match,
         is_boundary,
-        lifetime_param_count,
+        lifetime_parameter_count,
         is_public,
-        type_param_count,
+        type_parameter_count,
         source_is_selected
     )
 }
@@ -306,14 +307,14 @@ public machine review_validate_checked_adapter_provider_row(
     result_claim_count: u32,
     domain_membership_count: u32,
     unique_trait_signature: bool8,
-    all_static_params_type_or_const: bool8,
-    source_param_count: u64,
-    surface_param_count: u64,
+    all_static_parameters_type_or_const: bool8,
+    source_parameter_count: u64,
+    surface_parameter_count: u64,
     has_result: bool8,
     result_type_valid: bool8,
     all_reach_services_reviewed: bool8
 ) -> u8 {
-    |prv|::prv_validate_checked_adapter_provider_row(
+    |provider_review|::prv_validate_checked_adapter_provider_row(
         binding_kind,
         has_nonempty_machine_identity,
         has_surface_method,
@@ -323,9 +324,9 @@ public machine review_validate_checked_adapter_provider_row(
         result_claim_count,
         domain_membership_count,
         unique_trait_signature,
-        all_static_params_type_or_const,
-        source_param_count,
-        surface_param_count,
+        all_static_parameters_type_or_const,
+        source_parameter_count,
+        surface_parameter_count,
         has_result,
         result_type_valid,
         all_reach_services_reviewed
@@ -339,38 +340,40 @@ public machine review_is_admitted_external_reach(
     is_generated_accessor: bool8,
     sorted_provided_boundaries: @[u64]
 ) -> bool8 {
-    |pp|::is_admitted_external_reach(reach_kind, boundary_id, is_effect_free_intrinsic, is_generated_accessor, sorted_provided_boundaries)
+    |policy_and_preparations|::is_admitted_external_reach(reach_kind, boundary_id, is_effect_free_intrinsic, is_generated_accessor, sorted_provided_boundaries)
 }
 
 public machine review_carried_add_supplier_slices(
     target_profile: u8,
     handoff_target: u8,
-    suppliers: @mutable [|dr|::SupplierCommitment],
+    suppliers: @mutable [|declaration_review|::SupplierCommitment],
     supplier_count: u64,
     package_digest: [u8; 32],
     source_commitment: [u8; 32]
-) -> |dr|::CarriedAddSupplierOutcome
-    ensures result.status != |dr|::CARRIED_OK || result.supplier_count <= suppliers.length {
-    |dr|::carried_add_supplier_slices(target_profile, handoff_target, suppliers, supplier_count, package_digest, source_commitment)
+) -> |declaration_review|::CarriedAddSupplierOutcome
+    ensures result.status != |declaration_review|::CARRIED_OK || result.supplier_count <= suppliers.length
+{
+    |declaration_review|::carried_add_supplier_slices(target_profile, handoff_target, suppliers, supplier_count, package_digest, source_commitment)
 }
 
 public machine review_carried_retain_slices(
-    suppliers: @[|dr|::SupplierCommitment],
+    suppliers: @[|declaration_review|::SupplierCommitment],
     supplier_count: u64,
-    uses: @mutable [|dr|::CarriedTypeUse],
+    uses: @mutable [|declaration_review|::CarriedTypeUse],
     use_count: u64,
     owner_package: [u8; 32],
     declaration_hash: [u8; 32],
     exposure: u8
-) -> |dr|::CarriedRetainOutcome
-    ensures result.status != |dr|::CARRIED_OK || result.use_count <= uses.length {
-    |dr|::carried_retain_slices(suppliers, supplier_count, uses, use_count, owner_package, declaration_hash, exposure)
+) -> |declaration_review|::CarriedRetainOutcome
+    ensures result.status != |declaration_review|::CARRIED_OK || result.use_count <= uses.length
+{
+    |declaration_review|::carried_retain_slices(suppliers, supplier_count, uses, use_count, owner_package, declaration_hash, exposure)
 }
 
 public machine review_arena_visited_init_slice(
     generations: @mutable [u64]
 ) {
-    |dr|::arena_visited_init_slice(generations);
+    |declaration_review|::arena_visited_init_slice(generations);
 }
 
 public machine review_arena_visited_insert_slice(
@@ -378,64 +381,75 @@ public machine review_arena_visited_insert_slice(
     arena_index: u32,
     generation: u32
 ) -> u8 {
-    |dr|::arena_visited_insert_slice(generations, arena_index, generation)
+    |declaration_review|::arena_visited_insert_slice(generations, arena_index, generation)
 }
 
 public machine review_signature_scope_extend_slices(
-    binders: @mutable [|tt|::ScopeBinderRow],
+    binders: @mutable [|telescope_and_traits_review|::ScopeBinderRow],
     binder_count: u64,
-    lifetimes: @mutable [|tt|::ScopeLifetimeRow],
+    lifetimes: @mutable [|telescope_and_traits_review|::ScopeLifetimeRow],
     lifetime_count: u64,
     owner_symbol: u32,
     binder_symbols: @[u32],
     add_lifetime_count: u32,
     namespace_kind: u8
-) -> |tt|::SignatureScopeExtendOutcome
-    ensures result.status != |tt|::TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length) {
-    |tt|::signature_scope_extend_slices(binders, binder_count, lifetimes, lifetime_count, owner_symbol, binder_symbols, add_lifetime_count, namespace_kind)
+) -> |telescope_and_traits_review|::SignatureScopeExtendOutcome
+    ensures result.status != |telescope_and_traits_review|::TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length)
+{
+    |telescope_and_traits_review|::signature_scope_extend_slices(
+        binders,
+        binder_count,
+        lifetimes,
+        lifetime_count,
+        owner_symbol,
+        binder_symbols,
+        add_lifetime_count,
+        namespace_kind
+    )
 }
 
 public machine review_resolve_conformance_bounds(
-    decl_param_symbols: @[u32],
-    decl_lifetime_ids: @[u32],
-    bounds: @[|tt|::ConformanceBoundInput],
-    out: @mutable [|tt|::ConformanceBoundRow]
-) -> |tt|::ResolveBoundsOutcome {
-    |tt|::resolve_conformance_bounds(decl_param_symbols, decl_lifetime_ids, bounds, out)
+    declaration_parameter_symbols: @[u32],
+    declaration_lifetime_ids: @[u32],
+    bounds: @[|telescope_and_traits_review|::ConformanceBoundInput],
+    output: @mutable [|telescope_and_traits_review|::ConformanceBoundRow]
+) -> |telescope_and_traits_review|::ResolveBoundsOutcome {
+    |telescope_and_traits_review|::resolve_conformance_bounds(declaration_parameter_symbols, declaration_lifetime_ids, bounds, output)
 }
 
 public machine review_project_parameter_qualifications(
     structural_positions: @[u32],
-    inputs: @[|tt|::ParameterQualificationInput],
-    out: @mutable [|tt|::ParameterQualificationRow]
-) -> |tt|::ProjectQualificationsOutcome {
-    |tt|::project_parameter_qualifications(structural_positions, inputs, out)
+    inputs: @[|telescope_and_traits_review|::ParameterQualificationInput],
+    output: @mutable [|telescope_and_traits_review|::ParameterQualificationRow]
+) -> |telescope_and_traits_review|::ProjectQualificationsOutcome {
+    |telescope_and_traits_review|::project_parameter_qualifications(structural_positions, inputs, output)
 }
 
 public machine review_collect_opaque_producer_availability(
-    conformances: @[|rr|::ProducerConformanceInput],
+    conformances: @[|representations_review|::ProducerConformanceInput],
     reviewed_package: [u8; 32],
-    out: @mutable [|rr|::OpaqueProducerRow]
-) -> |rr|::OpaqueProducerOutcome {
-    |rr|::collect_opaque_producer_availability(conformances, reviewed_package, out)
+    output: @mutable [|representations_review|::OpaqueProducerRow]
+) -> |representations_review|::OpaqueProducerOutcome {
+    |representations_review|::collect_opaque_producer_availability(conformances, reviewed_package, output)
 }
 
 public machine review_collect_opaque_selected_availability(
-    config_commitments: @[|rr|::Commitment32],
-    typed_selections: @[|rr|::TypedOpaqueSelectionInput],
-    terminal_relations: @[|rr|::TerminalOpaqueRelationInput],
+    config_commitments: @[|representations_review|::Commitment32],
+    typed_selections: @[|representations_review|::TypedOpaqueSelectionInput],
+    terminal_relations: @[|representations_review|::TerminalOpaqueRelationInput],
     reviewed_package: [u8; 32],
-    out: @mutable [|rr|::SelectedOpaqueRecordRow]
-) -> |rr|::OpaqueSelectionOutcome {
-    |rr|::collect_opaque_selected_availability(config_commitments, typed_selections, terminal_relations, reviewed_package, out)
+    output: @mutable [|representations_review|::SelectedOpaqueRecordRow]
+) -> |representations_review|::OpaqueSelectionOutcome {
+    |representations_review|::collect_opaque_selected_availability(config_commitments, typed_selections, terminal_relations, reviewed_package, output)
 }
 
 public machine review_merge_accounted_services_sorted_unique(
     out_services: @mutable [u64],
     current_count: u64,
     additions: @[u64]
-) -> |pp|::AccountedServicesMergeResult
+) -> |policy_and_preparations|::AccountedServicesMergeResult
     requires current_count <= out_services.length
-    ensures result.count <= out_services.length {
-    |pp|::merge_accounted_services_sorted_unique(out_services, current_count, additions)
+    ensures result.count <= out_services.length
+{
+    |policy_and_preparations|::merge_accounted_services_sorted_unique(out_services, current_count, additions)
 }

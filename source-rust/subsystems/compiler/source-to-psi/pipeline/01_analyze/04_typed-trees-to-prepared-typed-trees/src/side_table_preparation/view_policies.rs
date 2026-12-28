@@ -497,11 +497,11 @@ impl<'ctx> Plan<'ctx> {
             placed = false;
             Issuance::Only(Vec::new())
         } else if let Some(ExpressionNode::StructLiteral(lit_handle)) = self.node(value) {
-            let lit = syntax.expressions.struct_literal(*lit_handle);
+            let literal = syntax.expressions.struct_literal(*lit_handle);
             placed = false;
             let mut saw_schema = false;
             let mut explicit_issuance = None;
-            for field in syntax.expressions.struct_fields(lit.fields) {
+            for field in syntax.expressions.struct_fields(literal.fields) {
                 match field.name.as_str(syntax) {
                     "schema" => {
                         self.local(field.value, parameter)?;

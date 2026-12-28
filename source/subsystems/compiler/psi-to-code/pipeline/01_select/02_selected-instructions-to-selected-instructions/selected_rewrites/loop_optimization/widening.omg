@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/widening.rs`
 // with exhaustive fail-closed matching over a closed `LoopVecInstKind` catalog.
 
-use counted_loop.omg as cl;
+use counted_loop.omg;
 
 // Vector memory roles aligned with `selected_instructions::VectorMemoryRole`.
 public const VEC_MEM_NONE: u8 = 0u8;
@@ -338,12 +338,12 @@ public machine widen_lane_equivalent_instruction(
     outcome
 
     machine widen_copy_or_zero(
-        op_tag: u16,
+        operation_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
         reaches none
     {
-        let outcome: WidenedInstructionSpec = match op_tag == OP_COPY128 && keys.has_copy256 {
+        let outcome: WidenedInstructionSpec = match operation_tag == OP_COPY128 && keys.has_copy256 {
             true ->
                 WidenedInstructionSpec {
                     valid: true,
@@ -353,7 +353,7 @@ public machine widen_lane_equivalent_instruction(
                     supports_evex_vl: true
                 },
             false ->
-                match op_tag == OP_ZERO128 && keys.has_zero256 {
+                match operation_tag == OP_ZERO128 && keys.has_zero256 {
                     true ->
                         WidenedInstructionSpec {
                             valid: true,
@@ -369,23 +369,23 @@ public machine widen_lane_equivalent_instruction(
     }
 
     machine widen_compute_128_to_256(
-        op_tag: u16,
+        operation_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
         reaches none
     {
-        let outcome: WidenedInstructionSpec = match op_tag == OP_ADD_U8X16 {
+        let outcome: WidenedInstructionSpec = match operation_tag == OP_ADD_U8X16 {
             true -> arith_spec(OP_ADD_U8X32, keys.has_add_f32x8, 5u32, 1u16, false),
             false ->
-                match op_tag == OP_SUB_U8X16 {
+                match operation_tag == OP_SUB_U8X16 {
                     true -> arith_spec(OP_SUB_U8X32, keys.has_add_f32x8, 5u32, 1u16, false),
                     false ->
-                        match op_tag == OP_ADD_I16X8 {
+                        match operation_tag == OP_ADD_I16X8 {
                             true -> arith_spec(OP_ADD_I16X16, keys.has_add_f32x8, 5u32, 1u16, false),
                             false ->
-                                match op_tag == OP_SUB_I16X8 {
+                                match operation_tag == OP_SUB_I16X8 {
                                     true -> arith_spec(OP_SUB_I16X16, keys.has_add_f32x8, 5u32, 1u16, false),
-                                    false -> widen_compute_more(op_tag, keys)
+                                    false -> widen_compute_more(operation_tag, keys)
                                 }
                         }
                 }
@@ -394,23 +394,23 @@ public machine widen_lane_equivalent_instruction(
     }
 
     machine widen_compute_more(
-        op_tag: u16,
+        operation_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
         reaches none
     {
-        let outcome: WidenedInstructionSpec = match op_tag == OP_MUL_I16X8 {
+        let outcome: WidenedInstructionSpec = match operation_tag == OP_MUL_I16X8 {
             true -> arith_spec(OP_MUL_I16X16, keys.has_add_f32x8, 5u32, 2u16, false),
             false ->
-                match op_tag == OP_MULHRS_I16X8 {
+                match operation_tag == OP_MULHRS_I16X8 {
                     true -> arith_spec(OP_MULHRS_I16X8, keys.has_mulhrs_i16x16, 9u32, 2u16, false),
                     false ->
-                        match op_tag == OP_ADD_U32X4 {
+                        match operation_tag == OP_ADD_U32X4 {
                             true -> arith_spec(OP_ADD_I32X8, keys.has_add_f32x8, 5u32, 1u16, false),
                             false ->
-                                match op_tag == OP_SUB_I32X4 {
+                                match operation_tag == OP_SUB_I32X4 {
                                     true -> arith_spec(OP_SUB_I32X8, keys.has_add_f32x8, 5u32, 1u16, false),
-                                    false -> widen_compute_tail(op_tag, keys)
+                                    false -> widen_compute_tail(operation_tag, keys)
                                 }
                         }
                 }
@@ -419,23 +419,23 @@ public machine widen_lane_equivalent_instruction(
     }
 
     machine widen_compute_tail(
-        op_tag: u16,
+        operation_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
         reaches none
     {
-        let outcome: WidenedInstructionSpec = match op_tag == OP_MUL_I32X4 {
+        let outcome: WidenedInstructionSpec = match operation_tag == OP_MUL_I32X4 {
             true -> arith_spec(OP_MUL_I32X8, keys.has_add_f32x8, 5u32, 2u16, false),
             false ->
-                match op_tag == OP_ADD_F32X4 {
+                match operation_tag == OP_ADD_F32X4 {
                     true -> arith_spec(OP_ADD_F32X8, keys.has_add_f32x8, 5u32, 2u16, false),
                     false ->
-                        match op_tag == OP_SUB_F32X4 {
+                        match operation_tag == OP_SUB_F32X4 {
                             true -> arith_spec(OP_SUB_F32X8, keys.has_sub_f32x8, 6u32, 2u16, false),
                             false ->
-                                match op_tag == OP_MUL_F32X4 {
+                                match operation_tag == OP_MUL_F32X4 {
                                     true -> arith_spec(OP_MUL_F32X8, keys.has_mul_f32x8, 7u32, 2u16, false),
-                                    false -> widen_shuffle_and_fma(op_tag, keys)
+                                    false -> widen_shuffle_and_fma(operation_tag, keys)
                                 }
                         }
                 }
@@ -444,23 +444,23 @@ public machine widen_lane_equivalent_instruction(
     }
 
     machine widen_shuffle_and_fma(
-        op_tag: u16,
+        operation_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
         reaches none
     {
-        let outcome: WidenedInstructionSpec = match op_tag == OP_FMA_F32X4 {
+        let outcome: WidenedInstructionSpec = match operation_tag == OP_FMA_F32X4 {
             true -> arith_spec(OP_FMA_F32X8, keys.has_fma_f32x8, 8u32, 2u16, false),
             false ->
-                match op_tag == OP_NARROW_PAIR_I16_U8 {
+                match operation_tag == OP_NARROW_PAIR_I16_U8 {
                     true -> arith_spec(OP_PACK_I16X16_U8X32, keys.has_add_f32x8, 5u32, 2u16, true),
                     false ->
-                        match op_tag == OP_NARROW_I32_I16 {
+                        match operation_tag == OP_NARROW_I32_I16 {
                             true -> arith_spec(OP_PACK_I32X8_I16X16, keys.has_add_f32x8, 5u32, 2u16, true),
                             false ->
-                                match op_tag == OP_TBL_U8X16 || op_tag == OP_UNPACK_LOW_U8 || op_tag == OP_UNPACK_HIGH_U8 {
-                                    true -> arith_spec(op_tag, keys.has_add_f32x8, 5u32, 2u16, true),
-                                    false -> widen_bitwise_and_shifts(op_tag, keys)
+                                match operation_tag == OP_TBL_U8X16 || operation_tag == OP_UNPACK_LOW_U8 || operation_tag == OP_UNPACK_HIGH_U8 {
+                                    true -> arith_spec(operation_tag, keys.has_add_f32x8, 5u32, 2u16, true),
+                                    false -> widen_bitwise_and_shifts(operation_tag, keys)
                                 }
                         }
                 }
@@ -469,33 +469,34 @@ public machine widen_lane_equivalent_instruction(
     }
 
     machine widen_bitwise_and_shifts(
-        op_tag: u16,
+        operation_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
         reaches none
     {
-        let is_unit_alu: bool8 = op_tag == OP_AND_U8X16 || op_tag == OP_OR_U8X16 || op_tag == OP_MIN_U8X16 || op_tag == OP_MAX_U8X16 || op_tag == OP_CMPEQ_U8X16
-            || op_tag == OP_CMPGT_I8X16 || op_tag == OP_MIN_I16X8 || op_tag == OP_MAX_I16X8 || op_tag == OP_CMPEQ_I16X8 || op_tag == OP_CMPGT_I16X8
-            || op_tag == OP_AND_I16X8 || op_tag == OP_ANDNOT_I16X8 || op_tag == OP_MIN_I32X4 || op_tag == OP_MAX_I32X4 || op_tag == OP_AND_U32X4
-            || op_tag == OP_ANDNOT_U32X4 || op_tag == OP_OR_U32X4 || op_tag == OP_XOR_U32X4 || op_tag == OP_CMPEQ_U64X2 || op_tag == OP_CMPGT_I64X2;
+        let is_unit_alu: bool8 = operation_tag == OP_AND_U8X16 || operation_tag == OP_OR_U8X16 || operation_tag == OP_MIN_U8X16 || operation_tag == OP_MAX_U8X16
+            || operation_tag == OP_CMPEQ_U8X16 || operation_tag == OP_CMPGT_I8X16 || operation_tag == OP_MIN_I16X8 || operation_tag == OP_MAX_I16X8
+            || operation_tag == OP_CMPEQ_I16X8 || operation_tag == OP_CMPGT_I16X8 || operation_tag == OP_AND_I16X8 || operation_tag == OP_ANDNOT_I16X8
+            || operation_tag == OP_MIN_I32X4 || operation_tag == OP_MAX_I32X4 || operation_tag == OP_AND_U32X4 || operation_tag == OP_ANDNOT_U32X4
+            || operation_tag == OP_OR_U32X4 || operation_tag == OP_XOR_U32X4 || operation_tag == OP_CMPEQ_U64X2 || operation_tag == OP_CMPGT_I64X2;
         let outcome: WidenedInstructionSpec = match is_unit_alu {
-            true -> arith_spec(op_tag, keys.has_add_f32x8, 5u32, 1u16, false),
+            true -> arith_spec(operation_tag, keys.has_add_f32x8, 5u32, 1u16, false),
             false -> {
-                let is_two_cycle: bool8 = op_tag == OP_MADD_UBSW_I16X8 || op_tag == OP_ABSDIFF_I16X8;
+                let is_two_cycle: bool8 = operation_tag == OP_MADD_UBSW_I16X8 || operation_tag == OP_ABSDIFF_I16X8;
                 match is_two_cycle {
-                    true -> arith_spec(op_tag, keys.has_add_f32x8, 5u32, 2u16, false),
+                    true -> arith_spec(operation_tag, keys.has_add_f32x8, 5u32, 2u16, false),
                     false -> {
-                        let is_copy_key_shift: bool8 = op_tag == OP_SLL_I16X8 || op_tag == OP_SRL_I16X8 || op_tag == OP_SRA_I16X8 || op_tag == OP_SLL_U32X4
-                            || op_tag == OP_SRL_U32X4 || op_tag == OP_SRA_I32X4 || op_tag == OP_CVT_I32X4_F32X4;
+                        let is_copy_key_shift: bool8 = operation_tag == OP_SLL_I16X8 || operation_tag == OP_SRL_I16X8 || operation_tag == OP_SRA_I16X8
+                            || operation_tag == OP_SLL_U32X4 || operation_tag == OP_SRL_U32X4 || operation_tag == OP_SRA_I32X4 || operation_tag == OP_CVT_I32X4_F32X4;
                         match is_copy_key_shift {
-                            true -> arith_spec(op_tag, keys.has_copy256, 3u32, 2u16, false),
+                            true -> arith_spec(operation_tag, keys.has_copy256, 3u32, 2u16, false),
                             false -> {
-                                let is_abs: bool8 = op_tag == OP_ABS_I16X8 || op_tag == OP_ABS_I32X4;
+                                let is_abs: bool8 = operation_tag == OP_ABS_I16X8 || operation_tag == OP_ABS_I32X4;
                                 match is_abs {
-                                    true -> arith_spec(op_tag, keys.has_copy256, 3u32, 1u16, false),
+                                    true -> arith_spec(operation_tag, keys.has_copy256, 3u32, 1u16, false),
                                     false ->
-                                        match op_tag == OP_WIDEN_LOW_U8_I16 || op_tag == OP_WIDEN_HIGH_U8_I16 {
-                                            true -> arith_spec(op_tag, keys.has_copy256, 3u32, 2u16, true),
+                                        match operation_tag == OP_WIDEN_LOW_U8_I16 || operation_tag == OP_WIDEN_HIGH_U8_I16 {
+                                            true -> arith_spec(operation_tag, keys.has_copy256, 3u32, 2u16, true),
                                             false -> invalid_spec()
                                         }
                                 }
@@ -699,7 +700,7 @@ machine invalid_plan(
 }
 
 public machine build_widening_plan(
-    topology: |cl|::LoopAccessTopology,
+    topology: |counted_loop|::LoopAccessTopology,
     step: u64,
     is_runtime_bound: bool8,
     step_offset: u64,
@@ -716,9 +717,9 @@ public machine build_widening_plan(
     reaches none
 {
     let is_ymm: bool8 = match topology {
-        |cl|::LoopAccessTopology::Contiguous64 -> true,
-        |cl|::LoopAccessTopology::Contiguous32 -> false,
-        |cl|::LoopAccessTopology::Independent16 -> false
+        |counted_loop|::LoopAccessTopology::Contiguous64 -> true,
+        |counted_loop|::LoopAccessTopology::Contiguous32 -> false,
+        |counted_loop|::LoopAccessTopology::Independent16 -> false
     };
     scan(
         is_ymm,
@@ -756,12 +757,12 @@ public machine build_widening_plan(
         start: u64,
         count: u64,
         defined_vecs: @[u32],
-        def_count: u64,
+        definition_count: u64,
         base_gprs: @mutable [u32],
         base_count: u64,
         offset: u64
     ) -> u64
-        requires operand_total <= operands.length && def_count <= defined_vecs.length && base_count <= base_gprs.length && offset <= count
+        requires operand_total <= operands.length && definition_count <= defined_vecs.length && base_count <= base_gprs.length && offset <= count
         reaches none
         terminates by count - offset
     {
@@ -771,8 +772,21 @@ public machine build_widening_plan(
                 match start <= operand_total && offset < operand_total - start {
                     false -> base_count,
                     true -> {
-                        let op: WidenOperandRow = operands[start + offset];
-                        check_one_operand(role, memory_role, operands, operand_total, start, count, defined_vecs, def_count, base_gprs, base_count, offset, op)
+                        let operand: WidenOperandRow = operands[start + offset];
+                        check_one_operand(
+                            role,
+                            memory_role,
+                            operands,
+                            operand_total,
+                            start,
+                            count,
+                            defined_vecs,
+                            definition_count,
+                            base_gprs,
+                            base_count,
+                            offset,
+                            operand
+                        )
                     }
                 }
         };
@@ -787,33 +801,33 @@ public machine build_widening_plan(
         start: u64,
         count: u64,
         defined_vecs: @[u32],
-        def_count: u64,
+        definition_count: u64,
         base_gprs: @mutable [u32],
         base_count: u64,
         offset: u64,
-        op: WidenOperandRow
+        operand: WidenOperandRow
     ) -> u64
-        requires operand_total <= operands.length && def_count <= defined_vecs.length && base_count <= base_gprs.length && offset < count
+        requires operand_total <= operands.length && definition_count <= defined_vecs.length && base_count <= base_gprs.length && offset < count
         reaches none
     {
-        let outcome: u64 = match op.access != op.expected_access {
+        let outcome: u64 = match operand.access != operand.expected_access {
             true -> base_gprs.length +| 1u64,
             false -> {
-                let reads_op: bool8 = op.access == OP_ACCESS_USE || op.access == OP_ACCESS_USE_DEF;
+                let reads_operand: bool8 = operand.access == OP_ACCESS_USE || operand.access == OP_ACCESS_USE_DEF;
                 let frame_bad: bool8 = memory_role == VEC_MEM_FRAME_LOAD || memory_role == VEC_MEM_FRAME_STORE;
                 let reads_vec: bool8 = match memory_role == VEC_MEM_LOAD {
                     true -> false,
                     false ->
                         match memory_role == VEC_MEM_STORE {
-                            true -> reads_op && op.operand_index == 2u16,
-                            false -> reads_op
+                            true -> reads_operand && operand.operand_index == 2u16,
+                            false -> reads_operand
                         }
                 };
-                let vec_bad: bool8 = reads_vec && !u32_contains(defined_vecs, def_count, op.vreg, 0u64);
+                let vec_bad: bool8 = reads_vec && !u32_contains(defined_vecs, definition_count, operand.vreg, 0u64);
                 match frame_bad || vec_bad {
                     true -> base_gprs.length +| 1u64,
                     false -> {
-                        let is_mem_role: bool8 = match role {
+                        let is_memory_role: bool8 = match role {
                             WidenedOpRole::ContiguousLoad -> true,
                             WidenedOpRole::ContiguousStore -> true,
                             WidenedOpRole::StridedLoad -> true,
@@ -821,12 +835,17 @@ public machine build_widening_plan(
                             WidenedOpRole::Arithmetic { cycles_per_issue_q4 as _, is_shuffle as _ } -> false,
                             WidenedOpRole::CopyOrZero -> false
                         };
-                        let next_base: u64 = match is_mem_role && op.operand_index == 0u16 && !u32_contains(@base_gprs[..], base_count, op.vreg, 0u64) {
+                        let next_base: u64 = match is_memory_role && operand.operand_index == 0u16 && !u32_contains(
+                                @base_gprs[..],
+                                base_count,
+                                operand.vreg,
+                                0u64
+                            ) {
                             false -> base_count,
                             true ->
                                 match base_count < base_gprs.length {
                                     true -> {
-                                        base_gprs[base_count] = op.vreg;
+                                        base_gprs[base_count] = operand.vreg;
                                         base_count + 1u64
                                     },
                                     false -> base_gprs.length +| 1u64
@@ -843,7 +862,7 @@ public machine build_widening_plan(
                                     start,
                                     count,
                                     defined_vecs,
-                                    def_count,
+                                    definition_count,
                                     base_gprs,
                                     next_base,
                                     offset + 1u64
@@ -862,7 +881,7 @@ public machine build_widening_plan(
         start: u64,
         count: u64,
         defined_vecs: @mutable [u32],
-        def_count: u64,
+        definition_count: u64,
         offset: u64
     ) -> u64
         requires operand_total <= operands.length && offset <= count
@@ -870,20 +889,20 @@ public machine build_widening_plan(
         terminates by count - offset
     {
         let outcome: u64 = match offset < count {
-            false -> def_count,
+            false -> definition_count,
             true ->
                 match start <= operand_total && offset < operand_total - start {
-                    false -> def_count,
+                    false -> definition_count,
                     true -> {
-                        let op: WidenOperandRow = operands[start + offset];
-                        let writes: bool8 = op.access == OP_ACCESS_DEF || op.access == OP_ACCESS_USE_DEF;
+                        let operand: WidenOperandRow = operands[start + offset];
+                        let writes: bool8 = operand.access == OP_ACCESS_DEF || operand.access == OP_ACCESS_USE_DEF;
                         let next_count: u64 = match writes {
-                            false -> def_count,
+                            false -> definition_count,
                             true ->
-                                match def_count < defined_vecs.length {
+                                match definition_count < defined_vecs.length {
                                     true -> {
-                                        defined_vecs[def_count] = op.vreg;
-                                        def_count + 1u64
+                                        defined_vecs[definition_count] = operand.vreg;
+                                        definition_count + 1u64
                                     },
                                     false -> defined_vecs.length +| 1u64
                                 }
@@ -903,17 +922,17 @@ public machine build_widening_plan(
         step: u64,
         is_runtime_bound: bool8,
         step_offset: u64,
-        insts: @[WidenBodyInstRow],
-        inst_count: u64,
+        instructions: @[WidenBodyInstRow],
+        instruction_count: u64,
         operands: @[WidenOperandRow],
         operand_total: u64,
         keys: @WideningKeyAvail,
         defined_vecs: @mutable [u32],
         base_gprs: @mutable [u32],
-        out_specs: @mutable [BodySpecEntry],
-        pos: u64,
+        output_specs: @mutable [BodySpecEntry],
+        position: u64,
         spec_count: u64,
-        def_count: u64,
+        definition_count: u64,
         base_count: u64,
         loads: u32,
         ind16_loads: u32,
@@ -925,15 +944,15 @@ public machine build_widening_plan(
         all_zmm: bool8,
         needs_dq: bool8
     ) -> WideningPlan
-        requires inst_count <= insts.length
+        requires instruction_count <= instructions.length
             && operand_total <= operands.length
-            && pos <= inst_count
-            && def_count <= defined_vecs.length
+            && position <= instruction_count
+            && definition_count <= defined_vecs.length
             && base_count <= base_gprs.length
         reaches none
-        terminates by inst_count - pos
+        terminates by instruction_count - position
     {
-        let outcome: WideningPlan = match pos < inst_count {
+        let outcome: WideningPlan = match position < instruction_count {
             false -> {
                 let extra_rt: u16 = match is_runtime_bound {
                     true -> 1u16,
@@ -947,11 +966,11 @@ public machine build_widening_plan(
                     true -> base_count as u16,
                     false -> 65000u16
                 };
-                let peak_u16: u16 = match def_count == 0u64 {
+                let peak_u16: u16 = match definition_count == 0u64 {
                     true -> 1u16,
                     false ->
-                        match def_count <= 65535u64 {
-                            true -> def_count as u16,
+                        match definition_count <= 65535u64 {
+                            true -> definition_count as u16,
                             false -> 65535u16
                         }
                 };
@@ -972,24 +991,24 @@ public machine build_widening_plan(
                 }
             },
             true ->
-                match pos == step_offset {
+                match position == step_offset {
                     true ->
                         scan(
                             is_ymm,
                             step,
                             is_runtime_bound,
                             step_offset,
-                            insts,
-                            inst_count,
+                            instructions,
+                            instruction_count,
                             operands,
                             operand_total,
                             keys,
                             defined_vecs,
                             base_gprs,
-                            out_specs,
-                            pos + 1u64,
+                            output_specs,
+                            position + 1u64,
                             spec_count,
-                            def_count,
+                            definition_count,
                             base_count,
                             loads,
                             ind16_loads,
@@ -1003,22 +1022,22 @@ public machine build_widening_plan(
                         ),
                     false ->
                         step_inst(
-                            insts[pos],
+                            instructions[position],
                             is_ymm,
                             step,
                             is_runtime_bound,
                             step_offset,
-                            insts,
-                            inst_count,
+                            instructions,
+                            instruction_count,
                             operands,
                             operand_total,
                             keys,
                             defined_vecs,
                             base_gprs,
-                            out_specs,
-                            pos,
+                            output_specs,
+                            position,
                             spec_count,
-                            def_count,
+                            definition_count,
                             base_count,
                             loads,
                             ind16_loads,
@@ -1068,17 +1087,17 @@ public machine build_widening_plan(
         step: u64,
         is_runtime_bound: bool8,
         step_offset: u64,
-        insts: @[WidenBodyInstRow],
-        inst_count: u64,
+        instructions: @[WidenBodyInstRow],
+        instruction_count: u64,
         operands: @[WidenOperandRow],
         operand_total: u64,
         keys: @WideningKeyAvail,
         defined_vecs: @mutable [u32],
         base_gprs: @mutable [u32],
-        out_specs: @mutable [BodySpecEntry],
-        pos: u64,
+        output_specs: @mutable [BodySpecEntry],
+        position: u64,
         spec_count: u64,
-        def_count: u64,
+        definition_count: u64,
         base_count: u64,
         loads: u32,
         ind16_loads: u32,
@@ -1090,10 +1109,10 @@ public machine build_widening_plan(
         all_zmm: bool8,
         needs_dq: bool8
     ) -> WideningPlan
-        requires inst_count <= insts.length
+        requires instruction_count <= instructions.length
             && operand_total <= operands.length
-            && pos < inst_count
-            && def_count <= defined_vecs.length
+            && position < instruction_count
+            && definition_count <= defined_vecs.length
             && base_count <= base_gprs.length
         reaches none
     {
@@ -1136,7 +1155,7 @@ public machine build_widening_plan(
                         }
                 }
         };
-        let shape_ok: bool8 = spec.valid && row.operand_count == (row.expected_operand_count as u64) && spec_count < out_specs.length;
+        let shape_ok: bool8 = spec.valid && row.operand_count == (row.expected_operand_count as u64) && spec_count < output_specs.length;
         let outcome: WideningPlan = match shape_ok {
             false -> invalid_plan(),
             true -> {
@@ -1148,7 +1167,7 @@ public machine build_widening_plan(
                     row.operand_start,
                     row.operand_count,
                     @defined_vecs[..],
-                    def_count,
+                    definition_count,
                     base_gprs,
                     base_count,
                     0u64
@@ -1156,11 +1175,19 @@ public machine build_widening_plan(
                 match next_base > base_gprs.length {
                     true -> invalid_plan(),
                     false -> {
-                        let next_defs: u64 = push_defs(operands, operand_total, row.operand_start, row.operand_count, defined_vecs, def_count, 0u64);
-                        match next_defs > defined_vecs.length {
+                        let next_definitions: u64 = push_defs(
+                            operands,
+                            operand_total,
+                            row.operand_start,
+                            row.operand_count,
+                            defined_vecs,
+                            definition_count,
+                            0u64
+                        );
+                        match next_definitions > defined_vecs.length {
                             true -> invalid_plan(),
                             false -> {
-                                out_specs[spec_count] = BodySpecEntry { position: pos, spec: spec };
+                                output_specs[spec_count] = BodySpecEntry { position: position, spec: spec };
                                 let zmm_info: Widen512Spec = widen_lane_equivalent_256_to_512(spec.op_tag_256, row.scale, keys);
                                 let next_loads: u32 = match spec.role {
                                     WidenedOpRole::ContiguousLoad -> loads +| 1u32,
@@ -1219,17 +1246,17 @@ public machine build_widening_plan(
                                     step,
                                     is_runtime_bound,
                                     step_offset,
-                                    insts,
-                                    inst_count,
+                                    instructions,
+                                    instruction_count,
                                     operands,
                                     operand_total,
                                     keys,
                                     defined_vecs,
                                     base_gprs,
-                                    out_specs,
-                                    pos + 1u64,
+                                    output_specs,
+                                    position + 1u64,
                                     spec_count + 1u64,
-                                    next_defs,
+                                    next_definitions,
                                     next_base,
                                     next_loads,
                                     next_i16l,

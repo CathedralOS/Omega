@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Constructors, equality, ordering, lifting, and leaf collection for proof reuse.
 
 use model.omg;
@@ -152,15 +152,15 @@ public machine instantiation_state_new(
     authored_formal_count: u64,
     rigid_value_parameter_count: u64
 ) -> CreateState {
-    let outcome: CreateState = match |dyn|::allocate_zeroed::<|model|::BoundValueParameter>(rigid_value_parameter_count) {
-        |dyn|::CreateOutcome::Failed -> CreateState::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as parameters } -> {
-            match |dyn|::allocate_zeroed::<|model|::RigidTypeBinding>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|model|::BoundValueParameter>(move parameters);
+    let outcome: CreateState = match |dynamic_buffer|::allocate_zeroed::<|model|::BoundValueParameter>(rigid_value_parameter_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CreateState::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as parameters } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|model|::RigidTypeBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|model|::BoundValueParameter>(move parameters);
                     CreateState::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as bindings } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
                     CreateState::Ready {
                         state: |model|::InstantiationState {
                             owner_machine_id: owner_machine_id,
@@ -186,8 +186,8 @@ public machine release_state(
         bound_parameters,
         type_bindings
     } = move state;
-    |dyn|::release::<|model|::BoundValueParameter>(move bound_parameters);
-    |dyn|::release::<|model|::RigidTypeBinding>(move type_bindings);
+    |dynamic_buffer|::release::<|model|::BoundValueParameter>(move bound_parameters);
+    |dynamic_buffer|::release::<|model|::RigidTypeBinding>(move type_bindings);
 }
 
 machine compare_u64(
@@ -254,21 +254,21 @@ machine compare_scalar_types(
     left_type: |model|::ScalarTypeDesc,
     right_type: |model|::ScalarTypeDesc
 ) -> u8 {
-    let kind_cmp: u8 = compare_u8(left_type.kind, right_type.kind);
-    let sign_cmp: u8 = compare_u8(left_type.integer_sign, right_type.integer_sign);
-    let carrier_cmp: u8 = compare_u8(left_type.integer_carrier, right_type.integer_carrier);
-    let width_kind_cmp: u8 = compare_u8(left_type.width_kind, right_type.width_kind);
-    let bits_cmp: u8 = compare_u64(left_type.fixed_bits, right_type.fixed_bits);
-    let owner_cmp: u8 = compare_u64(left_type.width_owner_machine_id, right_type.width_owner_machine_id);
-    let param_cmp: u8 = compare_u64(left_type.width_parameter_value_id, right_type.width_parameter_value_id);
+    let kind_comparison: u8 = compare_u8(left_type.kind, right_type.kind);
+    let sign_comparison: u8 = compare_u8(left_type.integer_sign, right_type.integer_sign);
+    let carrier_comparison: u8 = compare_u8(left_type.integer_carrier, right_type.integer_carrier);
+    let width_kind_comparison: u8 = compare_u8(left_type.width_kind, right_type.width_kind);
+    let bits_comparison: u8 = compare_u64(left_type.fixed_bits, right_type.fixed_bits);
+    let owner_comparison: u8 = compare_u64(left_type.width_owner_machine_id, right_type.width_owner_machine_id);
+    let parameter_comparison: u8 = compare_u64(left_type.width_parameter_value_id, right_type.width_parameter_value_id);
     transition {
-        kind_cmp != |model|::CMP_EQUAL -> kind_cmp,
-        sign_cmp != |model|::CMP_EQUAL -> sign_cmp,
-        carrier_cmp != |model|::CMP_EQUAL -> carrier_cmp,
-        width_kind_cmp != |model|::CMP_EQUAL -> width_kind_cmp,
-        bits_cmp != |model|::CMP_EQUAL -> bits_cmp,
-        owner_cmp != |model|::CMP_EQUAL -> owner_cmp,
-        param_cmp != |model|::CMP_EQUAL -> param_cmp,
+        kind_comparison != |model|::CMP_EQUAL -> kind_comparison,
+        sign_comparison != |model|::CMP_EQUAL -> sign_comparison,
+        carrier_comparison != |model|::CMP_EQUAL -> carrier_comparison,
+        width_kind_comparison != |model|::CMP_EQUAL -> width_kind_comparison,
+        bits_comparison != |model|::CMP_EQUAL -> bits_comparison,
+        owner_comparison != |model|::CMP_EQUAL -> owner_comparison,
+        parameter_comparison != |model|::CMP_EQUAL -> parameter_comparison,
         _ -> compare_u8(left_type.float_format, right_type.float_format)
     }
 }
@@ -277,9 +277,9 @@ machine compare_integer_literals(
     left_literal: |model|::IntegerLiteralValue,
     right_literal: |model|::IntegerLiteralValue
 ) -> u8 {
-    let signed_cmp: u8 = compare_bool(left_literal.is_signed, right_literal.is_signed);
-    let outcome: u8 = match signed_cmp != |model|::CMP_EQUAL {
-        true -> signed_cmp,
+    let signed_comparison: u8 = compare_bool(left_literal.is_signed, right_literal.is_signed);
+    let outcome: u8 = match signed_comparison != |model|::CMP_EQUAL {
+        true -> signed_comparison,
         false ->
             match left_literal.is_signed {
                 true -> compare_i64(left_literal.signed_value, right_literal.signed_value),
@@ -333,57 +333,57 @@ machine compare_scalar_term_one(
         true -> {
             let left_node: |model|::ScalarTermNode = left_arena[left_id];
             let right_node: |model|::ScalarTermNode = right_arena[right_id];
-            let kind_cmp: u8 = compare_u8(left_node.kind, right_node.kind);
+            let kind_comparison: u8 = compare_u8(left_node.kind, right_node.kind);
             match {
-                kind_cmp != |model|::CMP_EQUAL -> CompareStep { done: true, cmp: kind_cmp, next_depth: top_index },
+                kind_comparison != |model|::CMP_EQUAL -> CompareStep { done: true, cmp: kind_comparison, next_depth: top_index },
                 left_node.kind == |model|::SCALAR_TERM_VALUE -> {
-                    let id_cmp: u8 = compare_u64(left_node.value_id, right_node.value_id);
-                    let cmp: u8 = match id_cmp != |model|::CMP_EQUAL {
-                        true -> id_cmp,
+                    let id_comparison: u8 = compare_u64(left_node.value_id, right_node.value_id);
+                    let comparison: u8 = match id_comparison != |model|::CMP_EQUAL {
+                        true -> id_comparison,
                         false -> compare_scalar_types(left_node.scalar_type, right_node.scalar_type)
                     };
                     CompareStep {
-                        done: cmp != |model|::CMP_EQUAL,
-                        cmp: cmp,
+                        done: comparison != |model|::CMP_EQUAL,
+                        cmp: comparison,
                         next_depth: top_index
                     }
                 },
                 left_node.kind == |model|::SCALAR_TERM_INTEGER -> {
-                    let type_cmp: u8 = compare_scalar_types(left_node.scalar_type, right_node.scalar_type);
-                    let cmp: u8 = match type_cmp != |model|::CMP_EQUAL {
-                        true -> type_cmp,
+                    let type_comparison: u8 = compare_scalar_types(left_node.scalar_type, right_node.scalar_type);
+                    let comparison: u8 = match type_comparison != |model|::CMP_EQUAL {
+                        true -> type_comparison,
                         false -> compare_integer_literals(left_node.integer_value, right_node.integer_value)
                     };
                     CompareStep {
-                        done: cmp != |model|::CMP_EQUAL,
-                        cmp: cmp,
+                        done: comparison != |model|::CMP_EQUAL,
+                        cmp: comparison,
                         next_depth: top_index
                     }
                 },
                 left_node.kind == |model|::SCALAR_TERM_BOOLEAN -> {
-                    let bool_cmp: u8 = compare_bool(left_node.boolean_value, right_node.boolean_value);
+                    let bool_comparison: u8 = compare_bool(left_node.boolean_value, right_node.boolean_value);
                     CompareStep {
-                        done: bool_cmp != |model|::CMP_EQUAL,
-                        cmp: bool_cmp,
+                        done: bool_comparison != |model|::CMP_EQUAL,
+                        cmp: bool_comparison,
                         next_depth: top_index
                     }
                 },
                 left_node.kind == |model|::SCALAR_TERM_IEEE_FLOAT_LITERAL -> {
-                    let fmt_cmp: u8 = compare_u8(left_node.float_format, right_node.float_format);
-                    let cmp: u8 = match fmt_cmp != |model|::CMP_EQUAL {
-                        true -> fmt_cmp,
+                    let fmt_comparison: u8 = compare_u8(left_node.float_format, right_node.float_format);
+                    let comparison: u8 = match fmt_comparison != |model|::CMP_EQUAL {
+                        true -> fmt_comparison,
                         false -> compare_u64(left_node.float_bits, right_node.float_bits)
                     };
                     CompareStep {
-                        done: cmp != |model|::CMP_EQUAL,
-                        cmp: cmp,
+                        done: comparison != |model|::CMP_EQUAL,
+                        cmp: comparison,
                         next_depth: top_index
                     }
                 },
                 _ -> {
-                    let type_cmp: u8 = compare_scalar_types(left_node.scalar_type, right_node.scalar_type);
-                    match type_cmp != |model|::CMP_EQUAL {
-                        true -> CompareStep { done: true, cmp: type_cmp, next_depth: top_index },
+                    let type_comparison: u8 = compare_scalar_types(left_node.scalar_type, right_node.scalar_type);
+                    match type_comparison != |model|::CMP_EQUAL {
+                        true -> CompareStep { done: true, cmp: type_comparison, next_depth: top_index },
                         false ->
                             match top_index + 1u64 < left_stack.length && top_index + 1u64 < right_stack.length {
                                 false -> CompareStep { done: true, cmp: |model|::CMP_LESS, next_depth: top_index },
@@ -475,30 +475,30 @@ public machine local_compare_scalar_terms(
     right_root: u64
 ) -> u8 {
     let slots: u64 = (left_arena.length +| right_arena.length +| 1u64) *| 3u64;
-    let selected_outcome: u8 = match |dyn|::allocate_zeroed::<u64>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |model|::CMP_LESS
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_left_stack } -> {
-            mutable left_stack: |dyn|::DynamicBuffer<u64> = move created_left_stack;
-            match |dyn|::allocate_zeroed::<u64>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move left_stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
+            mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
+            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move left_stack);
                     |model|::CMP_LESS
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_right_stack } -> {
-                    mutable right_stack: |dyn|::DynamicBuffer<u64> = move created_right_stack;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
+                    mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
                     let outcome: u8 = compare_scalar_terms_slice(
                         left_arena,
                         left_root,
                         right_arena,
                         right_root,
-                        |dyn|::as_mut_slice::<u64>(@mutable left_stack),
-                        |dyn|::as_mut_slice::<u64>(@mutable right_stack),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
                         |model|::transport_steps(slots)
                     );
-                    |dyn|::release::<u64>(move right_stack);
-                    |dyn|::release::<u64>(move left_stack);
+                    |dynamic_buffer|::release::<u64>(move right_stack);
+                    |dynamic_buffer|::release::<u64>(move left_stack);
                     outcome
                 }
             }
@@ -530,26 +530,26 @@ machine compare_math_term_one(
         true -> {
             let left_node: |model|::IntegerMathTermNode = left_arena[left_id];
             let right_node: |model|::IntegerMathTermNode = right_arena[right_id];
-            let kind_cmp: u8 = compare_u8(left_node.kind, right_node.kind);
+            let kind_comparison: u8 = compare_u8(left_node.kind, right_node.kind);
             match {
-                kind_cmp != |model|::CMP_EQUAL -> CompareStep { done: true, cmp: kind_cmp, next_depth: top_index },
+                kind_comparison != |model|::CMP_EQUAL -> CompareStep { done: true, cmp: kind_comparison, next_depth: top_index },
                 left_node.kind == |model|::MATH_TERM_LITERAL -> {
-                    let lit_cmp: u8 = compare_integer_literals(left_node.literal_value, right_node.literal_value);
+                    let literal_comparison: u8 = compare_integer_literals(left_node.literal_value, right_node.literal_value);
                     CompareStep {
-                        done: lit_cmp != |model|::CMP_EQUAL,
-                        cmp: lit_cmp,
+                        done: literal_comparison != |model|::CMP_EQUAL,
+                        cmp: literal_comparison,
                         next_depth: top_index
                     }
                 },
                 left_node.kind == |model|::MATH_TERM_VALUE -> {
-                    let type_cmp: u8 = compare_scalar_types(left_node.source_type, right_node.source_type);
-                    let cmp: u8 = match type_cmp != |model|::CMP_EQUAL {
-                        true -> type_cmp,
+                    let type_comparison: u8 = compare_scalar_types(left_node.source_type, right_node.source_type);
+                    let comparison: u8 = match type_comparison != |model|::CMP_EQUAL {
+                        true -> type_comparison,
                         false -> compare_u64(left_node.value_id, right_node.value_id)
                     };
                     CompareStep {
-                        done: cmp != |model|::CMP_EQUAL,
-                        cmp: cmp,
+                        done: comparison != |model|::CMP_EQUAL,
+                        cmp: comparison,
                         next_depth: top_index
                     }
                 },
@@ -642,30 +642,30 @@ public machine local_compare_math_terms(
     right_root: u64
 ) -> u8 {
     let slots: u64 = (left_arena.length +| right_arena.length +| 1u64) *| 3u64;
-    let selected_outcome: u8 = match |dyn|::allocate_zeroed::<u64>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |model|::CMP_LESS
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_left_stack } -> {
-            mutable left_stack: |dyn|::DynamicBuffer<u64> = move created_left_stack;
-            match |dyn|::allocate_zeroed::<u64>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move left_stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
+            mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
+            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move left_stack);
                     |model|::CMP_LESS
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_right_stack } -> {
-                    mutable right_stack: |dyn|::DynamicBuffer<u64> = move created_right_stack;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
+                    mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
                     let outcome: u8 = compare_math_terms_slice(
                         left_arena,
                         left_root,
                         right_arena,
                         right_root,
-                        |dyn|::as_mut_slice::<u64>(@mutable left_stack),
-                        |dyn|::as_mut_slice::<u64>(@mutable right_stack),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
                         |model|::transport_steps(slots)
                     );
-                    |dyn|::release::<u64>(move right_stack);
-                    |dyn|::release::<u64>(move left_stack);
+                    |dynamic_buffer|::release::<u64>(move right_stack);
+                    |dynamic_buffer|::release::<u64>(move left_stack);
                     outcome
                 }
             }
@@ -791,8 +791,8 @@ machine propositions_equal_one(
     ensures result.next_depth <= left_stack.length
     ensures result.next_depth <= right_stack.length
 {
-    let left_stack_len: u64 = left_stack.length;
-    let right_stack_len: u64 = right_stack.length;
+    let left_stack_length: u64 = left_stack.length;
+    let right_stack_length: u64 = right_stack.length;
     let left_id: u64 = left_stack[top_index];
     let right_id: u64 = right_stack[top_index];
     let outcome: PropEqStep = match left_id < left_props.length && right_id < right_props.length {
@@ -813,16 +813,16 @@ machine propositions_equal_one(
                         left_prop.left_index,
                         right_terms,
                         right_prop.left_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     ) && scalar_terms_equal_slice(
                         left_terms,
                         left_prop.right_index,
                         right_terms,
                         right_prop.right_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     );
                     PropEqStep { matched: ok, next_depth: top_index }
@@ -834,16 +834,16 @@ machine propositions_equal_one(
                         left_prop.left_index,
                         right_terms,
                         right_prop.left_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     ) && scalar_terms_equal_slice(
                         left_terms,
                         left_prop.right_index,
                         right_terms,
                         right_prop.right_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     );
                     PropEqStep { matched: ok, next_depth: top_index }
@@ -854,16 +854,16 @@ machine propositions_equal_one(
                         left_prop.left_index,
                         right_maths,
                         right_prop.left_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     ) && math_terms_equal_slice(
                         left_maths,
                         left_prop.right_index,
                         right_maths,
                         right_prop.right_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     );
                     PropEqStep { matched: ok, next_depth: top_index }
@@ -885,8 +885,8 @@ machine propositions_equal_one(
                                     right_prop.child_start,
                                     left_prop.child_count,
                                     0u64,
-                                    @mutable left_stack[top_index..left_stack_len],
-                                    @mutable right_stack[top_index..right_stack_len],
+                                    @mutable left_stack[top_index..left_stack_length],
+                                    @mutable right_stack[top_index..right_stack_length],
                                     remaining_steps
                                 ),
                                 next_depth: top_index
@@ -898,16 +898,16 @@ machine propositions_equal_one(
                         left_prop.left_index,
                         right_terms,
                         right_prop.left_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     ) && scalar_terms_equal_slice(
                         left_terms,
                         left_prop.right_index,
                         right_terms,
                         right_prop.right_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     );
                     PropEqStep { matched: ok, next_depth: top_index }
@@ -918,8 +918,8 @@ machine propositions_equal_one(
                         left_prop.left_index,
                         right_terms,
                         right_prop.left_index,
-                        @mutable left_stack[top_index..left_stack_len],
-                        @mutable right_stack[top_index..right_stack_len],
+                        @mutable left_stack[top_index..left_stack_length],
+                        @mutable right_stack[top_index..right_stack_length],
                         remaining_steps
                     );
                     PropEqStep { matched: ok, next_depth: top_index }
@@ -1078,19 +1078,19 @@ public machine local_propositions_equal(
     right_root: u64
 ) -> bool8 {
     let slots: u64 = (left_terms.length +| left_maths.length +| left_props.length +| left_children.length +| right_terms.length +| right_maths.length +| right_props.length +| right_children.length +| 1u64) *| 3u64;
-    let selected_outcome: bool8 = match |dyn|::allocate_zeroed::<u64>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             false
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_left_stack } -> {
-            mutable left_stack: |dyn|::DynamicBuffer<u64> = move created_left_stack;
-            match |dyn|::allocate_zeroed::<u64>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move left_stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
+            mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
+            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move left_stack);
                     false
                 },
-                |dyn|::CreateOutcome::Ok { buffer as created_right_stack } -> {
-                    mutable right_stack: |dyn|::DynamicBuffer<u64> = move created_right_stack;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
+                    mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
                     let outcome: bool8 = propositions_equal_slice(
                         left_terms,
                         left_maths,
@@ -1102,12 +1102,12 @@ public machine local_propositions_equal(
                         right_props,
                         right_children,
                         right_root,
-                        |dyn|::as_mut_slice::<u64>(@mutable left_stack),
-                        |dyn|::as_mut_slice::<u64>(@mutable right_stack),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
                         |model|::transport_steps(slots)
                     );
-                    |dyn|::release::<u64>(move right_stack);
-                    |dyn|::release::<u64>(move left_stack);
+                    |dynamic_buffer|::release::<u64>(move right_stack);
+                    |dynamic_buffer|::release::<u64>(move left_stack);
                     outcome
                 }
             }

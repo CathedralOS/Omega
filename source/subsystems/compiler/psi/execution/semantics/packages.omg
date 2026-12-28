@@ -30,36 +30,36 @@ public data TerminalPackageSite [copy] {
 }
 
 machine compact_sorted_unique_u64(
-    out: @mutable [u64],
+    output: @mutable [u64],
     count: u64
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
-    |slice_ordering|::sort_and_dedup_u64_prefix(out, count)
+    |slice_ordering|::sort_and_dedup_u64_prefix(output, count)
 }
 
 machine push_buffered_witness(
-    out: @mutable [u64],
+    output: @mutable [u64],
     item_count: u64,
     witness_type: u64
 ) -> u64
-    requires item_count <= out.length
-    ensures result <= out.length
+    requires item_count <= output.length
+    ensures result <= output.length
 {
-    let outcome: u64 = match item_count > 0u64 && out[item_count - 1u64] == witness_type {
+    let outcome: u64 = match item_count > 0u64 && output[item_count - 1u64] == witness_type {
         true -> item_count,
         false ->
-            match item_count < out.length {
+            match item_count < output.length {
                 true -> {
-                    out[item_count] = witness_type;
+                    output[item_count] = witness_type;
                     item_count + 1u64
                 },
                 false -> {
-                    let compacted: u64 = compact_sorted_unique_u64(out, item_count);
-                    match compacted < out.length {
+                    let compacted: u64 = compact_sorted_unique_u64(output, item_count);
+                    match compacted < output.length {
                         true -> {
-                            out[compacted] = witness_type;
+                            output[compacted] = witness_type;
                             compacted + 1u64
                         },
                         false -> compacted
@@ -74,20 +74,20 @@ machine append_witness_span(
     pool: @[u64],
     pool_index: u64,
     span_end: u64,
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_count: u64
 ) -> u64
     requires pool_index <= span_end
     requires span_end <= pool.length
-    requires out_count <= out.length
-    ensures result <= out.length
+    requires out_count <= output.length
+    ensures result <= output.length
     terminates by span_end - pool_index
 {
     let outcome: u64 = match pool_index == span_end {
         true -> out_count,
         false -> {
-            let next_count: u64 = push_buffered_witness(out, out_count, pool[pool_index]);
-            append_witness_span(pool, pool_index + 1u64, span_end, out, next_count)
+            let next_count: u64 = push_buffered_witness(output, out_count, pool[pool_index]);
+            append_witness_span(pool, pool_index + 1u64, span_end, output, next_count)
         }
     };
     outcome
@@ -98,13 +98,13 @@ machine collect_schema_witnesses_step(
     schema_index: u64,
     schemas_count: u64,
     pool: @[u64],
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_count: u64
 ) -> u64
     requires schema_index <= schemas_count
     requires schemas_count <= schemas.length
-    requires out_count <= out.length
-    ensures result <= out.length
+    requires out_count <= output.length
+    ensures result <= output.length
     terminates by schemas_count - schema_index
 {
     let outcome: u64 = match schema_index == schemas_count {
@@ -112,13 +112,13 @@ machine collect_schema_witnesses_step(
         false -> {
             let row: TerminalPackageSchema = schemas[schema_index];
             match row.witnesses_start <= pool.length {
-                false -> collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, out, out_count),
+                false -> collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, output, out_count),
                 true -> {
                     match row.witnesses_len <= pool.length - row.witnesses_start {
-                        false -> collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, out, out_count),
+                        false -> collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, output, out_count),
                         true -> {
-                            let next_count: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_count);
-                            collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, out, next_count)
+                            let next_count: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, output, out_count);
+                            collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, output, next_count)
                         }
                     }
                 }
@@ -133,13 +133,13 @@ machine collect_opening_witnesses_step(
     opening_index: u64,
     openings_count: u64,
     pool: @[u64],
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_count: u64
 ) -> u64
     requires opening_index <= openings_count
     requires openings_count <= openings.length
-    requires out_count <= out.length
-    ensures result <= out.length
+    requires out_count <= output.length
+    ensures result <= output.length
     terminates by openings_count - opening_index
 {
     let outcome: u64 = match opening_index == openings_count {
@@ -147,13 +147,13 @@ machine collect_opening_witnesses_step(
         false -> {
             let row: TerminalPackageOpening = openings[opening_index];
             match row.witnesses_start <= pool.length {
-                false -> collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, out, out_count),
+                false -> collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, output, out_count),
                 true -> {
                     match row.witnesses_len <= pool.length - row.witnesses_start {
-                        false -> collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, out, out_count),
+                        false -> collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, output, out_count),
                         true -> {
-                            let next_count: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_count);
-                            collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, out, next_count)
+                            let next_count: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, output, out_count);
+                            collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, output, next_count)
                         }
                     }
                 }
@@ -166,17 +166,17 @@ machine collect_opening_witnesses_step(
 // Mirrors `TerminalPackageCatalog::abstract_witnesses`: sorted, deduplicated witness types across schemas and openings.
 public machine collect_abstract_witnesses(
     schemas: @[TerminalPackageSchema],
-    schemas_len: u64,
+    schemas_length: u64,
     openings: @[TerminalPackageOpening],
-    openings_len: u64,
+    openings_length: u64,
     witness_pool: @[u64],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64
-    requires schemas_len <= schemas.length
-    requires openings_len <= openings.length
-    ensures result <= out.length
+    requires schemas_length <= schemas.length
+    requires openings_length <= openings.length
+    ensures result <= output.length
 {
-    let schema_witness_count: u64 = collect_schema_witnesses_step(schemas, 0u64, schemas_len, witness_pool, out, 0u64);
-    let total_count: u64 = collect_opening_witnesses_step(openings, 0u64, openings_len, witness_pool, out, schema_witness_count);
-    compact_sorted_unique_u64(out, total_count)
+    let schema_witness_count: u64 = collect_schema_witnesses_step(schemas, 0u64, schemas_length, witness_pool, output, 0u64);
+    let total_count: u64 = collect_opening_witnesses_step(openings, 0u64, openings_length, witness_pool, output, schema_witness_count);
+    compact_sorted_unique_u64(output, total_count)
 }

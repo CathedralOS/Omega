@@ -14,18 +14,18 @@
 // `logical_and_boolean_denotation`, `transport_rewrite`, and
 // `vocabulary_and_data_subjects`).
 
-use denotation/bounds_and_multiple_remainder.omg as bdc_bmr;
+use denotation/bounds_and_multiple_remainder.omg;
 use subjects/flat_set_and_tier_scan.omg as bdc_fsts;
-use denotation/ieee_and_numerals.omg as bdc_ian;
-use denotation/logical_and_boolean_denotation.omg as bdc_lbd;
-use subjects/transport_rewrite.omg as bdc_tr;
-use subjects/vocabulary_and_data_subjects.omg as bdc_vds;
+use denotation/ieee_and_numerals.omg;
+use denotation/logical_and_boolean_denotation.omg;
+use subjects/transport_rewrite.omg;
+use subjects/vocabulary_and_data_subjects.omg;
 
 public machine bdc_integer_values_equal(
-    lhs: |bdc_bmr|::SignedOrUnsigned,
-    rhs: |bdc_bmr|::SignedOrUnsigned
+    left_hand_side: |bounds_and_multiple_remainder|::SignedOrUnsigned,
+    right_hand_side: |bounds_and_multiple_remainder|::SignedOrUnsigned
 ) -> bool8 {
-    |bdc_bmr|::integer_values_equal(lhs, rhs)
+    |bounds_and_multiple_remainder|::integer_values_equal(left_hand_side, right_hand_side)
 }
 
 public machine bdc_flat_u64_pack_pair(
@@ -43,19 +43,19 @@ public machine bdc_flat_u64_set_header_empty(
 public machine bdc_flat_u64_set_contains_slices(
     keys: @[u64],
     buckets: @[u64],
-    hdr: |bdc_fsts|::FlatU64SetHeader,
+    flat_u64_set_header: |bdc_fsts|::FlatU64SetHeader,
     key: u64
 ) -> bool8 {
-    |bdc_fsts|::flat_u64_set_contains_slices(keys, buckets, hdr, key)
+    |bdc_fsts|::flat_u64_set_contains_slices(keys, buckets, flat_u64_set_header, key)
 }
 
 public machine bdc_flat_u64_set_insert_slices(
     keys: @mutable [u64],
     buckets: @mutable [u64],
-    hdr: |bdc_fsts|::FlatU64SetHeader,
+    flat_u64_set_header: |bdc_fsts|::FlatU64SetHeader,
     key: u64
 ) -> |bdc_fsts|::FlatU64InsertSliceResult {
-    |bdc_fsts|::flat_u64_set_insert_slices(keys, buckets, hdr, key)
+    |bdc_fsts|::flat_u64_set_insert_slices(keys, buckets, flat_u64_set_header, key)
 }
 
 public machine bdc_scan_proof_dag_tier_with_scratch(
@@ -63,10 +63,10 @@ public machine bdc_scan_proof_dag_tier_with_scratch(
     root: u64,
     visited_keys: @mutable [u64],
     visited_buckets: @mutable [u64],
-    visited_hdr: @mutable |bdc_fsts|::FlatU64SetHeader,
+    visited_header: @mutable |bdc_fsts|::FlatU64SetHeader,
     stack: @mutable [u64]
 ) -> |bdc_fsts|::DagScanSliceResult {
-    |bdc_fsts|::scan_proof_dag_tier_with_scratch(nodes, root, visited_keys, visited_buckets, visited_hdr, stack)
+    |bdc_fsts|::scan_proof_dag_tier_with_scratch(nodes, root, visited_keys, visited_buckets, visited_header, stack)
 }
 
 public machine bdc_identity_graph_find_path_with_scratch(
@@ -80,7 +80,7 @@ public machine bdc_identity_graph_find_path_with_scratch(
     seen_buckets: @mutable [u64],
     failed_keys: @mutable [u64],
     failed_buckets: @mutable [u64],
-    failed_hdr: @mutable |bdc_fsts|::FlatU64SetHeader
+    failed_header: @mutable |bdc_fsts|::FlatU64SetHeader
 ) -> |bdc_fsts|::PathSearchSliceResult {
     |bdc_fsts|::identity_graph_find_path_with_scratch(
         edges,
@@ -93,21 +93,21 @@ public machine bdc_identity_graph_find_path_with_scratch(
         seen_buckets,
         failed_keys,
         failed_buckets,
-        failed_hdr
+        failed_header
     )
 }
 
 public machine bdc_classify_f32_parts(
     bits: u32
-) -> |bdc_ian|::IeeeFloatParts {
-    |bdc_ian|::classify_f32_parts(bits)
+) -> |ieee_and_numerals|::IeeeFloatParts {
+    |ieee_and_numerals|::classify_f32_parts(bits)
 }
 
 public machine bdc_hash_logical(
-    kind: |bdc_lbd|::LogicalKind,
+    kind: |logical_and_boolean_denotation|::LogicalKind,
     children: @[u32]
 ) -> u64 {
-    |bdc_lbd|::hash_logical(kind, children)
+    |logical_and_boolean_denotation|::hash_logical(kind, children)
 }
 
 public machine bdc_logical_table_intern_atom_into(
@@ -115,31 +115,40 @@ public machine bdc_logical_table_intern_atom_into(
     atom_keys: @mutable [u32],
     term_present: @mutable [bool8],
     term_handles: @mutable [u32],
-    counts: @mutable |bdc_lbd|::LogicalTableCounts,
+    counts: @mutable |logical_and_boolean_denotation|::LogicalTableCounts,
     atom_id: u32
-) -> |bdc_lbd|::LogicalInternResult {
-    |bdc_lbd|::logical_table_intern_atom_into(atom_ids, atom_keys, term_present, term_handles, counts, atom_id)
+) -> |logical_and_boolean_denotation|::LogicalInternResult {
+    |logical_and_boolean_denotation|::logical_table_intern_atom_into(atom_ids, atom_keys, term_present, term_handles, counts, atom_id)
 }
 
 public machine bdc_logical_table_intern_logical_into(
     key_pool: @mutable [u32],
-    logical_entries: @mutable [|bdc_lbd|::LogicalEntry],
+    logical_entries: @mutable [|logical_and_boolean_denotation|::LogicalEntry],
     logical_buckets: @mutable [u32],
     term_present: @mutable [bool8],
     term_handles: @mutable [u32],
-    counts: @mutable |bdc_lbd|::LogicalTableCounts,
-    kind: |bdc_lbd|::LogicalKind,
+    counts: @mutable |logical_and_boolean_denotation|::LogicalTableCounts,
+    kind: |logical_and_boolean_denotation|::LogicalKind,
     children: @[u32]
-) -> |bdc_lbd|::LogicalInternResult {
-    |bdc_lbd|::logical_table_intern_logical_into(key_pool, logical_entries, logical_buckets, term_present, term_handles, counts, kind, children)
+) -> |logical_and_boolean_denotation|::LogicalInternResult {
+    |logical_and_boolean_denotation|::logical_table_intern_logical_into(
+        key_pool,
+        logical_entries,
+        logical_buckets,
+        term_present,
+        term_handles,
+        counts,
+        kind,
+        children
+    )
 }
 
 public machine bdc_logical_table_get_term_slice(
     term_present: @[bool8],
     term_handles: @[u32],
     syntax_key: u32
-) -> |bdc_lbd|::LogicalTermLookup {
-    |bdc_lbd|::logical_table_get_term_slice(term_present, term_handles, syntax_key)
+) -> |logical_and_boolean_denotation|::LogicalTermLookup {
+    |logical_and_boolean_denotation|::logical_table_get_term_slice(term_present, term_handles, syntax_key)
 }
 
 public machine bdc_logical_table_publish_term_into(
@@ -148,19 +157,19 @@ public machine bdc_logical_table_publish_term_into(
     syntax_key: u32,
     term_handle: u32
 ) -> bool8 {
-    |bdc_lbd|::logical_table_publish_term_into(term_present, term_handles, syntax_key, term_handle)
+    |logical_and_boolean_denotation|::logical_table_publish_term_into(term_present, term_handles, syntax_key, term_handle)
 }
 
 public machine bdc_denote_logical_dag_into(
     atom_ids: @mutable [u32],
     atom_keys: @mutable [u32],
     key_pool: @mutable [u32],
-    logical_entries: @mutable [|bdc_lbd|::LogicalEntry],
+    logical_entries: @mutable [|logical_and_boolean_denotation|::LogicalEntry],
     logical_buckets: @mutable [u32],
     term_present: @mutable [bool8],
     term_handles: @mutable [u32],
-    counts: @mutable |bdc_lbd|::LogicalTableCounts,
-    nodes: @[|bdc_lbd|::LogicalPropNode],
+    counts: @mutable |logical_and_boolean_denotation|::LogicalTableCounts,
+    nodes: @[|logical_and_boolean_denotation|::LogicalPropNode],
     edges: @[u32],
     root_node: u32,
     next_term_id: u32,
@@ -168,10 +177,10 @@ public machine bdc_denote_logical_dag_into(
     work_is_close: @mutable [bool8],
     work_arg0: @mutable [u32],
     work_arg1: @mutable [u32],
-    val_keys: @mutable [u32],
-    val_terms: @mutable [u32]
-) -> |bdc_lbd|::LogicalDenoteResult {
-    |bdc_lbd|::denote_logical_dag_into(
+    value_keys: @mutable [u32],
+    value_terms: @mutable [u32]
+) -> |logical_and_boolean_denotation|::LogicalDenoteResult {
+    |logical_and_boolean_denotation|::denote_logical_dag_into(
         atom_ids,
         atom_keys,
         key_pool,
@@ -188,27 +197,27 @@ public machine bdc_denote_logical_dag_into(
         work_is_close,
         work_arg0,
         work_arg1,
-        val_keys,
-        val_terms
+        value_keys,
+        value_terms
     )
 }
 
 public machine bdc_boolean_eval_into(
-    nodes: @[|bdc_lbd|::BoolTermNode],
-    decls: @[|bdc_lbd|::BoolDeclSpec],
+    nodes: @[|logical_and_boolean_denotation|::BoolTermNode],
+    declarations: @[|logical_and_boolean_denotation|::BoolDeclSpec],
     two_handle: u32,
     term: u32,
     budget: u64,
     cont_kind: @mutable [u8],
     cont_a: @mutable [u32],
     cont_b: @mutable [u32]
-) -> |bdc_lbd|::BooleanEvalResult {
-    |bdc_lbd|::boolean_eval_into(nodes, decls, two_handle, term, budget, cont_kind, cont_a, cont_b)
+) -> |logical_and_boolean_denotation|::BooleanEvalResult {
+    |logical_and_boolean_denotation|::boolean_eval_into(nodes, declarations, two_handle, term, budget, cont_kind, cont_a, cont_b)
 }
 
 public machine bdc_first_boolean_atom_into(
-    nodes: @[|bdc_lbd|::BoolTermNode],
-    decls: @[|bdc_lbd|::BoolDeclSpec],
+    nodes: @[|logical_and_boolean_denotation|::BoolTermNode],
+    declarations: @[|logical_and_boolean_denotation|::BoolDeclSpec],
     two_handle: u32,
     term: u32,
     budget: u64,
@@ -216,29 +225,29 @@ public machine bdc_first_boolean_atom_into(
     cont_kind: @mutable [u8],
     cont_a: @mutable [u32],
     cont_b: @mutable [u32]
-) -> |bdc_lbd|::FirstAtomResult {
-    |bdc_lbd|::first_boolean_atom_into(nodes, decls, two_handle, term, budget, stack, cont_kind, cont_a, cont_b)
+) -> |logical_and_boolean_denotation|::FirstAtomResult {
+    |logical_and_boolean_denotation|::first_boolean_atom_into(nodes, declarations, two_handle, term, budget, stack, cont_kind, cont_a, cont_b)
 }
 
 public machine bdc_pick_two_split_atom(
-    context: @[|bdc_tr|::CtxBoolEq],
+    context: @[|transport_rewrite|::CtxBoolEq],
     goal_atom: u64,
     has_goal_atom: bool8
-) -> |bdc_tr|::SplitAtomResult {
-    |bdc_tr|::pick_two_split_atom(context, goal_atom, has_goal_atom)
+) -> |transport_rewrite|::SplitAtomResult {
+    |transport_rewrite|::pick_two_split_atom(context, goal_atom, has_goal_atom)
 }
 
 public machine bdc_binary_op_slot(
-    operation: |bdc_vds|::BinaryOp
+    operation: |vocabulary_and_data_subjects|::BinaryOp
 ) -> u64 {
-    |bdc_vds|::binary_op_slot(operation)
+    |vocabulary_and_data_subjects|::binary_op_slot(operation)
 }
 
 public machine bdc_plan_divisor_refinement(
     premise_divisor: i64,
     goal_divisor: i64
-) -> |bdc_bmr|::DivisorRefinementPlan {
-    |bdc_bmr|::plan_divisor_refinement(premise_divisor, goal_divisor)
+) -> |bounds_and_multiple_remainder|::DivisorRefinementPlan {
+    |bounds_and_multiple_remainder|::plan_divisor_refinement(premise_divisor, goal_divisor)
 }
 
 public machine bdc_plan_math_remainder_zero_evidence(
@@ -250,9 +259,19 @@ public machine bdc_plan_math_remainder_zero_evidence(
     var_counts: @[u32],
     var_types: @[u32],
     var_ids: @[u32],
-    known: @|bdc_bmr|::KnownDivisible
-) -> |bdc_bmr|::MathRemainderEvidencePlan {
-    |bdc_bmr|::plan_math_remainder_zero_evidence(goal_divisor, has_divisor_eq_slot, zero_on_left, coeffs, var_starts, var_counts, var_types, var_ids, known)
+    known: @|bounds_and_multiple_remainder|::KnownDivisible
+) -> |bounds_and_multiple_remainder|::MathRemainderEvidencePlan {
+    |bounds_and_multiple_remainder|::plan_math_remainder_zero_evidence(
+        goal_divisor,
+        has_divisor_eq_slot,
+        zero_on_left,
+        coeffs,
+        var_starts,
+        var_counts,
+        var_types,
+        var_ids,
+        known
+    )
 }
 
 public machine bdc_math_remainder_zero_required_tier(

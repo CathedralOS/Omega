@@ -11,13 +11,13 @@ use read/proofs/parameter_bounds/ensures_and_linear.omg as bounds;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as names;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const LESS: u8 = 1;
 const EQUAL: u8 = 2;
@@ -25,7 +25,7 @@ const GREATER: u8 = 4;
 const ALL: u8 = 7;
 
 public data Obligation [copy] {
-    span: |rel|::SyntaxSpan;
+    span: |relocation|::SyntaxSpan;
     left: u32;
     right: u32;
     carrier: u32;
@@ -41,14 +41,14 @@ public machine check_final_row(
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: |rows|::Dispatch,
     finite: bool8,
-    span: |rel|::SyntaxSpan,
-    pending: @mutable |dyn|::DynamicBuffer<Obligation>
+    span: |relocation|::SyntaxSpan,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Obligation>
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let status: u8 = match finite {
         true -> |rows|::check_coverage(tables, resolved, typed, dispatch),
-        false -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
+        false -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION
     };
     let start: u64 = dispatch.arms.start.arena_index as u64;
     let count: u32 = dispatch.arms.count;
@@ -58,8 +58,9 @@ public machine check_final_row(
         false -> end <= tables.expressions.arms.length && end <= tables.expressions.arm_count as u64
     };
     let outcome: u8 = match {
-        status != |ir|::LOWER_REFUSAL_INVALID_TRANSITION || dispatch.subjects.count != 0 -> status,
-        start == 0 || count == 0 || dispatch.arms.start.generation != tables.text.sources[0].generation || !in_bounds -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        status != |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION || dispatch.subjects.count != 0 -> status,
+        start == 0 || count == 0 || dispatch.arms.start.generation != tables.text.sources[0].generation || !in_bounds ->
+            |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             let last: u32 = count - 1;
             let final_test: OrderTest = read_test(tables, resolved, typed, dispatch, last);
@@ -78,9 +79,9 @@ public machine check_final_row(
                         covered: covered,
                         dispatch: dispatch
                     };
-                    match |dyn|::push_in_place::<Obligation>(pending, obligation) {
-                        true -> |ir|::LOWER_REFUSAL_NONE,
-                        false -> |ir|::LOWER_REFUSAL_CAPACITY
+                    match |dynamic_buffer|::push_in_place::<Obligation>(pending, obligation) {
+                        true -> |lowered_program|::LOWER_REFUSAL_NONE,
+                        false -> |lowered_program|::LOWER_REFUSAL_CAPACITY
                     }
                 }
             }
@@ -129,7 +130,7 @@ machine read_test(
     dispatch: |rows|::Dispatch,
     offset: u32
 ) -> OrderTest {
-    let guard: |rel|::PageHandle = |rows|::patternless_guard(tables, dispatch, offset);
+    let guard: |relocation|::PageHandle = |rows|::patternless_guard(tables, dispatch, offset);
     let slot: u64 = |exprs|::expression_slot(@tables.expressions, guard, dispatch.arms.start.generation);
     transition slot < tables.expressions.nodes.length {
         true -> comparison(tables, resolved, typed, slot),
@@ -252,57 +253,64 @@ public machine discharge(
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
     page: @|machines|::ClausePage,
-    clauses: |rel|::PageHandleSpan,
+    clauses: |relocation|::PageHandleSpan,
     pending: @[Obligation],
     index: u64,
     owner: u64,
     first_comparison: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 )
     requires index <= pending.length
     terminates by pending.length - index
 {
     match {
-        index == pending.length || !|ir|::is_ok(program) -> {},
+        index == pending.length || !|lowered_program|::is_ok(program) -> {},
         owner >= program.machine_count as u64 || owner >= program.machines.length || first_comparison > program.comparison_count || program.comparison_count > program.comparisons.length ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
             let obligation: Obligation = pending[index];
-            let target: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
+            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
             let proved: bool8 = match obligation.right == 0 {
                 true -> {
-                    let local: u32 = |ir|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
+                    let local: u32 = |lowered_program|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
                     interval_covered(tables, resolved, typed, prepared, program, local, obligation) || (immutable(program, local, obligation.carrier)
                         && entry_covers(tables, resolved, typed, prepared, page, clauses, obligation, clauses.count, program))
                 },
                 false -> {
-                    let left: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
-                    let right: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
+                    let left: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
+                    let right: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
                     let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
                     immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
                 }
             };
             match proved {
                 true -> discharge(tables, resolved, typed, prepared, page, clauses, pending, index + 1, owner, first_comparison, program),
-                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_TRANSITION, obligation.span.start as u64, obligation.span.end as u64, 0)
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+                        obligation.span.start as u64,
+                        obligation.span.end as u64,
+                        0
+                    )
             }
         }
     };
 
     machine immutable(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         local: u32,
         carrier: u32
     ) -> bool8 {
-        let id: u64 = local as u64;
-        id > 0 && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param && !|ir|::locals_at(program, id - 1).is_mutable && |ir|::locals_at(
+        let local_id: u64 = local as u64;
+        local_id > 0 && local_id <= program.locals.length && |lowered_program|::locals_at(program, local_id - 1).is_param && !|lowered_program|::locals_at(
             program,
-            id - 1
-        ).type_id == carrier
+            local_id - 1
+        ).is_mutable && |lowered_program|::locals_at(program, local_id - 1).type_id == carrier
     }
 
     machine entry_orders(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         owner: u64,
         first: u64,
         end: u64,
@@ -316,11 +324,11 @@ public machine discharge(
         let outcome: u8 = match end <= first {
             true -> admitted,
             false -> {
-                let fact: |ir|::ParameterComparison = |ir|::comparisons_at(program, end - 1);
+                let fact: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, end - 1);
                 let outcomes: u8 = match fact.relation {
-                    |ir|::ParameterRelation::Equal -> EQUAL,
-                    |ir|::ParameterRelation::Less -> LESS,
-                    |ir|::ParameterRelation::LessOrEqual -> LESS | EQUAL
+                    |lowered_program|::ParameterRelation::Equal -> EQUAL,
+                    |lowered_program|::ParameterRelation::Less -> LESS,
+                    |lowered_program|::ParameterRelation::LessOrEqual -> LESS | EQUAL
                 };
                 let allowed: u8 = match {
                     fact.owner != owner || fact.carrier != carrier || fact.left_length || fact.right_length -> ALL,
@@ -350,28 +358,28 @@ machine interval_covered(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     local: u32,
     obligation: Obligation
 ) -> bool8 {
-    let id: u64 = local as u64;
+    let local_id: u64 = local as u64;
     let carrier: u32 = obligation.carrier;
     let outcome: bool8 = match {
-        id == 0 || id > program.locals.length || local > program.local_count -> false,
-        |ir|::locals_at(program, id - 1).is_mutable || |ir|::locals_at(program, id - 1).type_id != carrier -> false,
+        local_id == 0 || local_id > program.locals.length || local > program.local_count -> false,
+        |lowered_program|::locals_at(program, local_id - 1).is_mutable || |lowered_program|::locals_at(program, local_id - 1).type_id != carrier -> false,
         _ -> {
-            let prior: |ir|::EntryRange = match |ir|::locals_at(program, id - 1).is_param {
-                true -> |ir|::local_entry_range_at(program, id - 1),
-                false -> |ir|::EntryRange::Unrestricted
+            let prior: |lowered_program|::EntryRange = match |lowered_program|::locals_at(program, local_id - 1).is_param {
+                true -> |lowered_program|::local_entry_range_at(program, local_id - 1),
+                false -> |lowered_program|::EntryRange::Unrestricted
             };
             let width: u64 = |intervals|::integer_bit_width(typed, carrier);
             let signed: bool8 = |types|::type_data_a(@typed.pool, carrier) == 1;
             let biased: bool8 = width == 128 && !signed;
-            let domain: |ir|::EntryRange = match {
+            let domain: |lowered_program|::EntryRange = match {
                 // Unsigned 128-bit values use signed order keys with the top
                 // bit flipped. An i128 range alone would lose the upper half.
                 biased ->
-                    |ir|::EntryRange::Bounded {
+                    |lowered_program|::EntryRange::Bounded {
                         minimum: -170141183460469231731687303715884105727i128 -% 1i128,
                         maximum: 170141183460469231731687303715884105727i128
                     },
@@ -381,7 +389,7 @@ machine interval_covered(
                 // the same comparison outcomes, so retain one representative
                 // of each nonempty tail. i65 ends exactly at the u64 maximum.
                 _ ->
-                    |ir|::EntryRange::Bounded {
+                    |lowered_program|::EntryRange::Bounded {
                         minimum: match signed {
                             true -> -9223372036854775809i128,
                             false -> 0
@@ -393,8 +401,8 @@ machine interval_covered(
                     }
             };
             match domain {
-                |ir|::EntryRange::Unrestricted -> false,
-                |ir|::EntryRange::Bounded { minimum, maximum } ->
+                |lowered_program|::EntryRange::Unrestricted -> false,
+                |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
                     sweep(tables, resolved, typed, prepared, obligation, biased, Gap { low: minimum, high: maximum,.. }, obligation.dispatch.arms.count)
             }
         }
@@ -525,17 +533,17 @@ machine entry_covers(
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
     page: @|machines|::ClausePage,
-    clauses: |rel|::PageHandleSpan,
+    clauses: |relocation|::PageHandleSpan,
     obligation: Obligation,
     remaining: u32,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
     terminates by remaining
 {
     let first: u64 = clauses.start.arena_index as u64;
     let end: u64 = first + (remaining as u64) -| 1;
     let outcome: bool8 = match remaining == 0 || first == 0 || clauses.start.generation != tables.text.sources[0].generation || end == 0 || end > page.items.length
-            || end > page.used as u64 || !|ir|::is_ok(program) {
+            || end > page.used as u64 || !|lowered_program|::is_ok(program) {
         true -> false,
         false -> {
             let clause: |machines|::OperationalClause = |machines|::clause_items_get(page, end - 1);
@@ -563,21 +571,21 @@ machine entry_covers(
         typed: @|types|::TypedSyntaxSideTable,
         prepared: @|preparation|::PreparedSyntaxSideTable,
         page: @|machines|::ClausePage,
-        facts: |rel|::PageHandleSpan,
+        facts: |relocation|::PageHandleSpan,
         obligation: Obligation,
         remaining: u32,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8
         terminates by remaining
     {
         let first: u64 = facts.start.arena_index as u64;
         let end: u64 = first + (remaining as u64) -| 1;
         let outcome: bool8 = match remaining == 0 || first == 0 || facts.start.generation != tables.text.sources[0].generation || end == 0 || end > page.facts.length
-                || end > page.fact_count as u64 || end > typed.fact_values.length || !|ir|::is_ok(program) {
+                || end > page.fact_count as u64 || end > typed.fact_values.length || !|lowered_program|::is_ok(program) {
             true -> false,
             false -> {
                 let fact: |machines|::ProofFact = |machines|::clause_facts_get(page, end - 1);
-                let term: |rel|::PageHandle = |types|::fact_values_get(typed, end - 1);
+                let term: |relocation|::PageHandle = |types|::fact_values_get(typed, end - 1);
                 let covered: bool8 = match fact {
                     |machines|::ProofFact::Membership { .. } -> false,
                     |machines|::ProofFact::Expression { value } ->
@@ -621,20 +629,26 @@ machine fact_covers(
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
     obligation: Obligation,
-    term: |rel|::PageHandle,
-    program: @mutable |ir|::LoweredProgram
+    term: |relocation|::PageHandle,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let root: u64 = |exprs|::expression_slot(@tables.expressions, term, tables.text.sources[0].generation);
     let outcome: bool8 = match root >= tables.expressions.nodes.length {
         true -> false,
         false ->
-            match |dyn|::allocate::<PendingBranch>(0) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, obligation.span.start as u64, obligation.span.end as u64, obligation.left);
+            match |dynamic_buffer|::allocate::<PendingBranch>(0) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_CAPACITY,
+                        obligation.span.start as u64,
+                        obligation.span.end as u64,
+                        obligation.left
+                    );
                     false
                 },
-                |dyn|::CreateOutcome::Ok { buffer } -> {
-                    mutable pending: |dyn|::DynamicBuffer<PendingBranch> = move buffer;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable pending: |dynamic_buffer|::DynamicBuffer<PendingBranch> = move buffer;
                     // Each syntax node is visited once, with one return per fork.
                     let covered: bool8 = visit(
                         tables,
@@ -647,7 +661,7 @@ machine fact_covers(
                         (term.arena_index as u64) * 2,
                         program
                     );
-                    |dyn|::release::<PendingBranch>(move pending);
+                    |dynamic_buffer|::release::<PendingBranch>(move pending);
                     covered
                 }
             }
@@ -660,10 +674,10 @@ machine fact_covers(
         typed: @|types|::TypedSyntaxSideTable,
         prepared: @|preparation|::PreparedSyntaxSideTable,
         obligation: Obligation,
-        pending: @mutable |dyn|::DynamicBuffer<PendingBranch>,
+        pending: @mutable |dynamic_buffer|::DynamicBuffer<PendingBranch>,
         step: ProofStep,
         remaining: u64,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8
         terminates by remaining
     {
@@ -676,8 +690,8 @@ machine fact_covers(
                         match depth == 0 {
                             true -> covered,
                             false -> {
-                                let branch: PendingBranch = |dyn|::as_slice::<PendingBranch>(pending)[depth - 1];
-                                |dyn|::truncate::<PendingBranch>(pending, depth - 1);
+                                let branch: PendingBranch = |dynamic_buffer|::as_slice::<PendingBranch>(pending)[depth - 1];
+                                |dynamic_buffer|::truncate::<PendingBranch>(pending, depth - 1);
                                 let next: ProofStep = match branch.disjunction == covered {
                                     true -> ProofStep::Check { slot: branch.left },
                                     false -> step
@@ -694,7 +708,7 @@ machine fact_covers(
                         match split {
                             true -> {
                                 let branch: PendingBranch = PendingBranch { left: pair.left, disjunction: disjunction };
-                                match |dyn|::push_in_place::<PendingBranch>(pending, branch) {
+                                match |dynamic_buffer|::push_in_place::<PendingBranch>(pending, branch) {
                                     true ->
                                         visit(
                                             tables,
@@ -708,9 +722,9 @@ machine fact_covers(
                                             program
                                         ),
                                     false -> {
-                                        |ir|::record_refusal(
+                                        |lowered_program|::record_refusal(
                                             program,
-                                            |ir|::LOWER_REFUSAL_CAPACITY,
+                                            |lowered_program|::LOWER_REFUSAL_CAPACITY,
                                             obligation.span.start as u64,
                                             obligation.span.end as u64,
                                             obligation.left

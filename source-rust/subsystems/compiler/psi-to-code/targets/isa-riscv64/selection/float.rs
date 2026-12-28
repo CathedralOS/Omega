@@ -654,10 +654,10 @@ impl Selector<'_> {
                 );
                 if bits < 64 {
                     if is_signed {
-                        let min_val = -(1i64 << (bits - 1));
-                        let max_val = (1i64 << (bits - 1)) - 1;
+                        let minimum_value = -(1i64 << (bits - 1));
+                        let maximum_value = (1i64 << (bits - 1)) - 1;
                         let check_max = self.label();
-                        self.constant(SECOND, min_val);
+                        self.constant(SECOND, minimum_value);
                         self.emit(
                             Operation::Branch(Condition::GreaterEqual, check_max),
                             NONE,
@@ -667,7 +667,7 @@ impl Selector<'_> {
                         self.copy(TEMP, SECOND);
                         self.simple(Operation::Jump(done));
                         self.simple(Operation::Label(check_max));
-                        self.constant(SECOND, max_val);
+                        self.constant(SECOND, maximum_value);
                         let in_range = self.label();
                         self.emit(
                             Operation::Branch(Condition::GreaterEqual, in_range),
@@ -678,8 +678,8 @@ impl Selector<'_> {
                         self.copy(TEMP, SECOND);
                         self.simple(Operation::Label(in_range));
                     } else {
-                        let max_val = ((1u64 << bits) - 1) as i64;
-                        self.constant(SECOND, max_val);
+                        let maximum_value = ((1u64 << bits) - 1) as i64;
+                        self.constant(SECOND, maximum_value);
                         let in_range = self.label();
                         self.emit(
                             Operation::Branch(Condition::GreaterEqualUnsigned, in_range),
@@ -917,7 +917,7 @@ mod tests {
         code: &[Selected],
         init_ints: &[(Register, u64)],
         init_floats: &[(Register, u64)],
-        out_reg: Register,
+        out_register: Register,
     ) -> Result<u64, ()> {
         let mut ints = std::collections::HashMap::<usize, u64>::new();
         let mut floats = std::collections::HashMap::<usize, u64>::new();
@@ -948,9 +948,9 @@ mod tests {
                           register: Register|
          -> u64 { *floats.get(&key(register)).unwrap_or(&0) };
         let mut labels = std::collections::BTreeMap::<Label, usize>::new();
-        for (inst_index, inst) in code.iter().enumerate() {
+        for (instruction_index, inst) in code.iter().enumerate() {
             if let Operation::Label(label) = inst.operation {
-                labels.insert(label, inst_index);
+                labels.insert(label, instruction_index);
             }
         }
         let mut pc = 0usize;
@@ -1187,16 +1187,17 @@ mod tests {
                 | other @ Operation::Ecall => panic!("unhandled op {other:?}"),
             }
         }
-        Ok(match out_reg {
-            Register::FixedFloat(_) => read_float(&floats, out_reg),
+        Ok(match out_register {
+            Register::FixedFloat(_) => read_float(&floats, out_register),
             Register::Fixed(_)
             | Register::FixedVector(_)
             | Register::Value(_)
             | Register::Parameter(_) => {
-                if floats.contains_key(&key(out_reg)) && !ints.contains_key(&key(out_reg)) {
-                    read_float(&floats, out_reg)
+                if floats.contains_key(&key(out_register)) && !ints.contains_key(&key(out_register))
+                {
+                    read_float(&floats, out_register)
                 } else {
-                    read_int(&ints, out_reg)
+                    read_int(&ints, out_register)
                 }
             }
         })
@@ -1204,21 +1205,21 @@ mod tests {
 
     #[test]
     fn branchless_classify_word_and_predicates_match_ieee754() {
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let source = Value(v1);
-        let destination = Value(v2);
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let source = Value(value_1);
+        let destination = Value(value_2);
         let mut data = Vec::new();
-        let mut sel = make_selector(&mut data);
-        sel.emit_float_classify_word(IeeeFloatFormat::Binary64, source, TEMP);
+        let mut selector = make_selector(&mut data);
+        selector.emit_float_classify_word(IeeeFloatFormat::Binary64, source, TEMP);
         assert!(
-            sel.code.iter().all(|inst| !matches!(
+            selector.code.iter().all(|inst| !matches!(
                 inst.operation,
                 Operation::Branch(..) | Operation::Jump(_) | Operation::Label(_)
             )),
             "emit_float_classify_word must be branchless"
         );
-        assert_eq!(sel.code.len(), 19);
+        assert_eq!(selector.code.len(), 19);
 
         let f64_cases: &[(f64, u64)] = &[
             (f64::NEG_INFINITY, (1u64 << 32) | 1),
@@ -1235,7 +1236,7 @@ mod tests {
         ];
         for &(val, expected) in f64_cases {
             let actual =
-                sim_selected_float(&sel.code, &[], &[(source, val.to_bits())], TEMP).unwrap();
+                sim_selected_float(&selector.code, &[], &[(source, val.to_bits())], TEMP).unwrap();
             assert_eq!(actual, expected, "classify word mismatch for {val:?}");
         }
 
@@ -1248,23 +1249,28 @@ mod tests {
         ];
         for (operation, expected_fn) in preds {
             let mut data = Vec::new();
-            let mut sel = make_selector(&mut data);
+            let mut selector = make_selector(&mut data);
             let realization = NearestIeeeFloatArithmeticRealization {
                 format: IeeeFloatFormat::Binary64,
                 operation,
                 x86_scalar_fma: None,
             };
-            sel.nearest_float_arithmetic_to(realization, &[v1], destination)
+            selector
+                .nearest_float_arithmetic_to(realization, &[value_1], destination)
                 .unwrap();
             assert_eq!(
-                sel.code.len(),
+                selector.code.len(),
                 4,
                 "predicate {operation:?} must be 4 branchless ops"
             );
             for &(val, _) in f64_cases {
-                let actual =
-                    sim_selected_float(&sel.code, &[], &[(source, val.to_bits())], destination)
-                        .unwrap();
+                let actual = sim_selected_float(
+                    &selector.code,
+                    &[],
+                    &[(source, val.to_bits())],
+                    destination,
+                )
+                .unwrap();
                 assert_eq!(
                     actual,
                     u64::from(expected_fn(val)),
@@ -1276,31 +1282,33 @@ mod tests {
 
     #[test]
     fn optimized_minmax_and_saturating_trapping_truncates_match_semantics() {
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let v3 = ValueId::new(3).unwrap();
-        let left = Value(v1);
-        let right = Value(v2);
-        let destination = Value(v3);
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let value_3 = ValueId::new(3).unwrap();
+        let left = Value(value_1);
+        let right = Value(value_2);
+        let destination = Value(value_3);
 
         for (operation, is_min) in [
             (IeeeFloatArithmeticOperation::Minimum, true),
             (IeeeFloatArithmeticOperation::Maximum, false),
         ] {
             let mut data = Vec::new();
-            let mut sel = make_selector(&mut data);
-            sel.nearest_float_arithmetic_to(
-                NearestIeeeFloatArithmeticRealization {
-                    format: IeeeFloatFormat::Binary64,
-                    operation,
-                    x86_scalar_fma: None,
-                },
-                &[v1, v2],
-                destination,
-            )
-            .unwrap();
+            let mut selector = make_selector(&mut data);
+            selector
+                .nearest_float_arithmetic_to(
+                    NearestIeeeFloatArithmeticRealization {
+                        format: IeeeFloatFormat::Binary64,
+                        operation,
+                        x86_scalar_fma: None,
+                    },
+                    &[value_1, value_2],
+                    destination,
+                )
+                .unwrap();
             assert!(
-                sel.code
+                selector
+                    .code
                     .iter()
                     .all(|inst| !matches!(inst.operation, Operation::Jump(_))),
                 "min/max should not emit unconditional jumps"
@@ -1319,7 +1327,7 @@ mod tests {
                 };
                 let expected = if pick_left { first } else { second }.to_bits();
                 let actual = sim_selected_float(
-                    &sel.code,
+                    &selector.code,
                     &[],
                     &[(left, first.to_bits()), (right, second.to_bits())],
                     destination,
@@ -1331,8 +1339,8 @@ mod tests {
 
         // Trapping float-to-int must emit a single Trap and no FloatClassify.
         let mut data = Vec::new();
-        let mut sel = make_selector(&mut data);
-        sel.truncate_float_to_integer(
+        let mut selector = make_selector(&mut data);
+        selector.truncate_float_to_integer(
             destination,
             IeeeFloatFormat::Binary64,
             IeeeFloatIntegerCarrier::I8,
@@ -1340,14 +1348,16 @@ mod tests {
             left,
         );
         assert_eq!(
-            sel.code
+            selector
+                .code
                 .iter()
                 .filter(|inst| matches!(inst.operation, Operation::Trap))
                 .count(),
             1
         );
         assert!(
-            sel.code
+            selector
+                .code
                 .iter()
                 .all(|inst| !matches!(inst.operation, Operation::FloatClassify(_)))
         );
@@ -1362,14 +1372,14 @@ mod tests {
             (f64::INFINITY, Err(())),
         ] {
             let actual =
-                sim_selected_float(&sel.code, &[], &[(left, input.to_bits())], destination);
+                sim_selected_float(&selector.code, &[], &[(left, input.to_bits())], destination);
             assert_eq!(actual, expected, "trapping f64->i8({input})");
         }
 
         // Saturating f64 -> u64 / i8: NaN saturates to 0, out-of-range clamps cleanly.
         let mut data = Vec::new();
-        let mut sel = make_selector(&mut data);
-        sel.truncate_float_to_integer(
+        let mut selector = make_selector(&mut data);
+        selector.truncate_float_to_integer(
             destination,
             IeeeFloatFormat::Binary64,
             IeeeFloatIntegerCarrier::U64,
@@ -1377,7 +1387,8 @@ mod tests {
             left,
         );
         assert!(
-            sel.code
+            selector
+                .code
                 .iter()
                 .all(|inst| !matches!(inst.operation, Operation::Jump(_))),
             "64-bit saturating truncate should be jump-free"
@@ -1390,14 +1401,14 @@ mod tests {
             (f64::INFINITY, u64::MAX),
         ] {
             let actual =
-                sim_selected_float(&sel.code, &[], &[(left, input.to_bits())], destination)
+                sim_selected_float(&selector.code, &[], &[(left, input.to_bits())], destination)
                     .unwrap();
             assert_eq!(actual, expected, "saturating f64->u64({input})");
         }
 
         let mut data = Vec::new();
-        let mut sel = make_selector(&mut data);
-        sel.truncate_float_to_integer(
+        let mut selector = make_selector(&mut data);
+        selector.truncate_float_to_integer(
             destination,
             IeeeFloatFormat::Binary64,
             IeeeFloatIntegerCarrier::I8,
@@ -1411,7 +1422,7 @@ mod tests {
             (-42.7, (-42i64) as u64),
         ] {
             let actual =
-                sim_selected_float(&sel.code, &[], &[(left, input.to_bits())], destination)
+                sim_selected_float(&selector.code, &[], &[(left, input.to_bits())], destination)
                     .unwrap();
             assert_eq!(actual, expected, "saturating f64->i8({input})");
         }

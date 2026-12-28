@@ -282,29 +282,29 @@ machine contains_sorted_u64(
 
     machine bsearch(
         left_slice: @[u64],
-        lo: u64,
-        hi: u64,
+        lower_bound: u64,
+        upper_bound: u64,
         target: u64
     ) -> bool8
-        requires lo <= hi && hi <= left_slice.length
-        terminates by hi - lo
+        requires lower_bound <= upper_bound && upper_bound <= left_slice.length
+        terminates by upper_bound - lower_bound
     {
-        let outcome: bool8 = match lo < hi {
+        let outcome: bool8 = match lower_bound < upper_bound {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let current: u64 = left_slice[mid];
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let current: u64 = left_slice[midpoint];
                 match {
                     current == target -> true,
                     current < target -> {
-                        let next_lo: u64 = mid + 1u64;
-                        match next_lo <= hi && hi - next_lo < hi - lo {
-                            true -> bsearch(left_slice, next_lo, hi, target),
+                        let next_lo: u64 = midpoint + 1u64;
+                        match next_lo <= upper_bound && upper_bound - next_lo < upper_bound - lower_bound {
+                            true -> bsearch(left_slice, next_lo, upper_bound, target),
                             _ -> false
                         }
                     },
                     _ -> {
-                        match mid >= lo && mid - lo < hi - lo {
-                            true -> bsearch(left_slice, lo, mid, target),
+                        match midpoint >= lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
+                            true -> bsearch(left_slice, lower_bound, midpoint, target),
                             _ -> false
                         }
                     }
@@ -327,29 +327,29 @@ machine contains_sorted_call_key(
 
     machine bsearch(
         left_slice: @[BoundaryCallKey],
-        lo: u64,
-        hi: u64,
+        lower_bound: u64,
+        upper_bound: u64,
         target: BoundaryCallKey
     ) -> bool8
-        requires lo <= hi && hi <= left_slice.length
-        terminates by hi - lo
+        requires lower_bound <= upper_bound && upper_bound <= left_slice.length
+        terminates by upper_bound - lower_bound
     {
-        let outcome: bool8 = match lo < hi {
+        let outcome: bool8 = match lower_bound < upper_bound {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let current: BoundaryCallKey = left_slice[mid];
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let current: BoundaryCallKey = left_slice[midpoint];
                 match {
                     call_key_eq(current, target) -> true,
                     call_key_lt(current, target) -> {
-                        let next_lo: u64 = mid + 1u64;
-                        match next_lo <= hi && hi - next_lo < hi - lo {
-                            true -> bsearch(left_slice, next_lo, hi, target),
+                        let next_lo: u64 = midpoint + 1u64;
+                        match next_lo <= upper_bound && upper_bound - next_lo < upper_bound - lower_bound {
+                            true -> bsearch(left_slice, next_lo, upper_bound, target),
                             _ -> false
                         }
                     },
                     _ -> {
-                        match mid >= lo && mid - lo < hi - lo {
-                            true -> bsearch(left_slice, lo, mid, target),
+                        match midpoint >= lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
+                            true -> bsearch(left_slice, lower_bound, midpoint, target),
                             _ -> false
                         }
                     }
@@ -539,15 +539,15 @@ public machine validate_settlement_roster(
             },
         _ -> {
             // Fast path when there are no installed provider calls: skip overlap & partial checks.
-            let inst_bound_count: u64 = collect_installed_bounds(sorted_installed_calls, installed_count, scratch_installed_bounds);
-            let overlap: SettlementOutcome = check_overlap(sorted_settlements, settlement_count, @scratch_installed_bounds[..], inst_bound_count, 0u64);
+            let instruction_bound_count: u64 = collect_installed_bounds(sorted_installed_calls, installed_count, scratch_installed_bounds);
+            let overlap: SettlementOutcome = check_overlap(sorted_settlements, settlement_count, @scratch_installed_bounds[..], instruction_bound_count, 0u64);
             match overlap.status != SR_OK {
                 true -> overlap,
                 _ -> {
                     let partial: SettlementOutcome = check_partial(
                         boundary_calls,
                         @scratch_installed_bounds[..],
-                        inst_bound_count,
+                        instruction_bound_count,
                         sorted_installed_calls,
                         installed_count,
                         0u64
@@ -812,11 +812,11 @@ public machine validate_installed_call_evidence(
         _ -> {
             let exact_res: bool8 = spec.actual_result_kind == spec.installed_result_kind && (spec.actual_result_kind == BRES_UNIT || (spec.actual_result_val_or_type == spec.installed_result_val_or_type
                 && spec.actual_result_meta_hash == spec.installed_result_meta_hash));
-            let decl_res: bool8 = spec.boundary_exists && spec.actual_result_kind == spec.declared_result_kind && (spec.actual_result_kind == BRES_UNIT
+            let matches_declared_result: bool8 = spec.boundary_exists && spec.actual_result_kind == spec.declared_result_kind && (spec.actual_result_kind == BRES_UNIT
                 || (spec.actual_result_kind == BRES_SCALAR && spec.actual_result_val_or_type == spec.declared_result_type) || (spec.actual_result_kind == BRES_STRUCTURAL
                 && spec.actual_result_val_or_type == spec.declared_result_type && spec.actual_result_meta_hash == spec.declared_result_meta_hash));
-            let ok: bool8 = exact_res && decl_res && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_match && spec.completion_receipts_match
-                && spec.provider_boundary_id == spec.boundary_id && spec.provider_is_candidate;
+            let ok: bool8 = exact_res && matches_declared_result && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_match
+                && spec.completion_receipts_match && spec.provider_boundary_id == spec.boundary_id && spec.provider_is_candidate;
             match ok {
                 true -> IPC_OK,
                 _ -> IPC_ERR_EVIDENCE_MISMATCH
@@ -947,30 +947,30 @@ public machine lookup_borrowed_layout(
 
     machine bsearch(
         left_slice: @[BorrowedLayoutRow],
-        lo: u64,
-        hi: u64,
+        lower_bound: u64,
+        upper_bound: u64,
         target: u64
     ) -> u64
-        requires lo <= hi && hi <= left_slice.length
+        requires lower_bound <= upper_bound && upper_bound <= left_slice.length
         ensures result <= left_slice.length
-        terminates by hi - lo
+        terminates by upper_bound - lower_bound
     {
-        let outcome: u64 = match lo < hi {
+        let outcome: u64 = match lower_bound < upper_bound {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let current: u64 = left_slice[mid].structural_type;
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let current: u64 = left_slice[midpoint].structural_type;
                 match {
-                    current == target -> mid,
+                    current == target -> midpoint,
                     current < target -> {
-                        let next_lo: u64 = mid + 1u64;
-                        match next_lo <= hi && hi - next_lo < hi - lo {
-                            true -> bsearch(left_slice, next_lo, hi, target),
+                        let next_lo: u64 = midpoint + 1u64;
+                        match next_lo <= upper_bound && upper_bound - next_lo < upper_bound - lower_bound {
+                            true -> bsearch(left_slice, next_lo, upper_bound, target),
                             _ -> left_slice.length
                         }
                     },
                     _ -> {
-                        match mid >= lo && mid - lo < hi - lo {
-                            true -> bsearch(left_slice, lo, mid, target),
+                        match midpoint >= lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
+                            true -> bsearch(left_slice, lower_bound, midpoint, target),
                             _ -> left_slice.length
                         }
                     }

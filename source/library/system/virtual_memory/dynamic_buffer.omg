@@ -1,6 +1,6 @@
 use virtual_memory/pages.omg;
-use virtual_memory/virtual_memory.omg as vm;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use virtual_memory/virtual_memory.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {omega}/language/core/memory/each.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/resident.omg;
@@ -231,7 +231,7 @@ machine round_capacity_to_page(
         false -> {
             let total_bytes: u64 = requested *% stride;
             let rounded_bytes: u64 = match total_bytes <= PAGE_BYTES || total_bytes > MAX_U64 - (GROWTH_UNIT_BYTES - 1u64) {
-                true -> |vm|::page_round_up_4k(total_bytes),
+                true -> |virtual_memory|::page_round_up_4k(total_bytes),
                 false -> (total_bytes + (GROWTH_UNIT_BYTES - 1u64)) & ~(GROWTH_UNIT_BYTES - 1u64)
             };
             match rounded_bytes == 0u64 || rounded_bytes < total_bytes {
@@ -276,14 +276,14 @@ machine compute_growth_capacity(
             match current_capacity == 0u64 {
                 true -> compute_initial_capacity(required_capacity, stride),
                 false -> {
-                    let max_elements: u64 = MAX_PAGE_ROUNDED_BYTES / stride;
-                    match required_capacity > max_elements {
+                    let maximum_elements: u64 = MAX_PAGE_ROUNDED_BYTES / stride;
+                    match required_capacity > maximum_elements {
                         true -> 0u64,
                         false -> {
-                            let half_limit: u64 = max_elements / 2u64;
+                            let half_limit: u64 = maximum_elements / 2u64;
                             let doubled: u64 = match current_capacity <= half_limit && current_capacity <= 9223372036854773760u64 {
                                 true -> current_capacity + current_capacity,
-                                false -> max_elements
+                                false -> maximum_elements
                             };
                             // Double from at least one growth unit on the first spill.
                             // Subsequent growth keeps the same geometric bound.
@@ -310,7 +310,7 @@ public machine copy_bytes_range(
 ) -> bool8
     reaches none
 {
-    |slice_ops|::copy_bytes_range(input, output, input_offset, output_offset, byte_count)
+    |slice_operations|::copy_bytes_range(input, output, input_offset, output_offset, byte_count)
 }
 
 // Allocates a growable buffer. `initial_capacity == 0` starts unmapped with
@@ -321,7 +321,7 @@ public machine allocate<T [copy]>(
     initial_capacity: u64
 ) -> CreateOutcome<T>
     ensures result in CreateOutcome::Failed || result.buffer.length == 0u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let target_capacity: u64 = match initial_capacity == 0u64 {
         true -> 0u64,
@@ -340,7 +340,7 @@ public machine allocate_zeroed<T [copy]>(
     initial_length: u64
 ) -> CreateOutcome<T>
     ensures result in CreateOutcome::Failed || result.buffer.length == initial_length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let target_capacity: u64 = match initial_length == 0u64 {
         true -> 0u64,
@@ -365,7 +365,7 @@ public machine allocate_zeroed<T [copy]>(
 machine empty_buffer<T [copy]>(
 ) -> CreateOutcome<T>
     ensures result in CreateOutcome::Failed || result.buffer.length == 0u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let allocated: |pages|::ZeroedAllocation<T> = |pages|::allocate_empty_zeroed::<T>();
     transition allocated {
@@ -382,7 +382,7 @@ machine allocate_run<T [copy]>(
     initial_length: u64
 ) -> CreateOutcome<T>
     ensures result in CreateOutcome::Failed || result.buffer.length == initial_length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let allocated: |pages|::ZeroedAllocation<T> = |pages|::allocate_zeroed::<T>(target_capacity);
     transition allocated {
@@ -403,7 +403,7 @@ machine reject_short_run<T [copy]>(
     storage: |pages|::PageBuffer<T>
 ) -> CreateOutcome<T>
     ensures result in CreateOutcome::Failed
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |pages|::release_plain::<T>(move storage);
     CreateOutcome::<T>::Failed
@@ -420,7 +420,7 @@ machine copy_slice_into_buffer<T [copy]>(
     reaches none
 {
     let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable destination.run);
-    count == 0u64 || |slice_ops|::copy_range::<T>(source, destination_slice, 0u64, 0u64, count)
+    count == 0u64 || |slice_operations|::copy_range::<T>(source, destination_slice, 0u64, 0u64, count)
 }
 
 machine copy_bytes_into_buffer(
@@ -438,7 +438,7 @@ public machine ensure_capacity<T [copy]>(
     buffer: DynamicBuffer<T>,
     required_capacity: u64
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let next_capacity: u64 = match required_capacity > buffer.run.count {
         true -> compute_growth_capacity(buffer.run.count, required_capacity, size_of::<T>()),
@@ -455,7 +455,7 @@ machine grow_buffer<T [copy]>(
     buffer: DynamicBuffer<T>,
     next_capacity: u64
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let allocated: |pages|::ZeroedAllocation<T> = |pages|::allocate_zeroed::<T>(next_capacity);
     transition allocated {
@@ -469,7 +469,7 @@ public machine ensure_capacity_bytes(
     buffer: DynamicBuffer<u8>,
     required_capacity: u64
 ) -> GrowOutcome<u8>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let next_capacity: u64 = match required_capacity > buffer.run.count {
         true -> compute_growth_capacity(buffer.run.count, required_capacity, 1u64),
@@ -486,7 +486,7 @@ machine grow_bytes(
     buffer: DynamicBuffer<u8>,
     next_capacity: u64
 ) -> GrowOutcome<u8>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let allocated: |pages|::ZeroedAllocation<u8> = |pages|::allocate_zeroed::<u8>(next_capacity);
     transition allocated {
@@ -500,7 +500,7 @@ public machine push<T [copy]>(
     buffer: DynamicBuffer<T>,
     value: T
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let length: u64 = buffer.length;
     transition length == MAX_U64 {
@@ -514,7 +514,7 @@ machine push_checked<T [copy]>(
     value: T,
     needed_length: u64
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let growth: GrowOutcome<T> = ensure_capacity::<T>(move buffer, needed_length);
     transition growth {
@@ -583,7 +583,7 @@ public machine extend_from_slice<T [copy]>(
     buffer: DynamicBuffer<T>,
     items: @[T]
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let previous: u64 = buffer.length;
     transition {
@@ -598,7 +598,7 @@ machine extend_items_checked<T [copy]>(
     items: @[T],
     needed_length: u64
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let growth: GrowOutcome<T> = ensure_capacity::<T>(move buffer, needed_length);
     transition growth {
@@ -612,7 +612,7 @@ public machine extend_bytes(
     buffer: DynamicBuffer<u8>,
     bytes: @[u8]
 ) -> GrowOutcome<u8>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let previous: u64 = buffer.length;
     transition {
@@ -627,7 +627,7 @@ machine extend_bytes_checked(
     bytes: @[u8],
     needed_length: u64
 ) -> GrowOutcome<u8>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let growth: GrowOutcome<u8> = ensure_capacity_bytes(move buffer, needed_length);
     transition growth {
@@ -642,7 +642,7 @@ public machine reserve_zeroed<T [copy]>(
     buffer: DynamicBuffer<T>,
     additional: u64
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let previous: u64 = buffer.length;
     transition additional > MAX_U64 - previous {
@@ -845,7 +845,7 @@ public machine resize_zeroed<T [copy]>(
     buffer: DynamicBuffer<T>,
     new_length: u64
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition new_length <= buffer.length {
         true -> shrink::<T>(move buffer, new_length),
@@ -869,7 +869,7 @@ machine grow_zeroed<T [copy]>(
     buffer: DynamicBuffer<T>,
     new_length: u64
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let growth: GrowOutcome<T> = ensure_capacity::<T>(move buffer, new_length);
     transition growth {
@@ -920,7 +920,7 @@ public machine resize_fill<T [copy]>(
     new_length: u64,
     fill_value: T
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition new_length <= buffer.length {
         true -> shrink::<T>(move buffer, new_length),
@@ -933,7 +933,7 @@ machine grow_filled<T [copy]>(
     new_length: u64,
     fill_value: T
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let growth: GrowOutcome<T> = ensure_capacity::<T>(move buffer, new_length);
     transition growth {
@@ -1055,7 +1055,7 @@ public machine as_mut_slice<'view, T [copy]>(
 public machine release<T [copy]>(
     buffer: DynamicBuffer<T>
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { run, length as _, high_water as _ } = move buffer;
     |pages|::release_plain::<T>(move run);
@@ -1084,7 +1084,7 @@ machine grow_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     required_capacity: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     let next_capacity: u64 = match required_capacity <= slot.run.count {
@@ -1103,7 +1103,7 @@ machine allocate_in_place<T [copy]>(
     required_capacity: u64,
     next_capacity: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     let allocation: |pages|::ZeroedAllocation<T> = |pages|::allocate_zeroed::<T>(next_capacity);
@@ -1117,7 +1117,7 @@ public machine ensure_capacity_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     required_capacity: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     grow_in_place::<T>(slot, required_capacity)
@@ -1127,7 +1127,7 @@ public machine ensure_capacity_bytes_in_place(
     slot: @mutable DynamicBuffer<u8>,
     required_capacity: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     let next_capacity: u64 = match required_capacity <= slot.run.count {
@@ -1146,7 +1146,7 @@ machine allocate_bytes_in_place(
     required_capacity: u64,
     next_capacity: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     let allocation: |pages|::ZeroedAllocation<u8> = |pages|::allocate_zeroed::<u8>(next_capacity);
@@ -1160,7 +1160,7 @@ public machine push_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     value: T
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot.length == MAX_U64 {
         true -> false,
@@ -1198,7 +1198,7 @@ public machine extend_from_slice_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     items: @[T]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match items.length == 0u64 {
         true -> true,
@@ -1212,7 +1212,7 @@ public machine extend_from_slice_in_place<T [copy]>(
                         true -> {
                             let write_offset: u64 = slot.length;
                             let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable slot.run);
-                            let copied: bool8 = |slice_ops|::copy_range::<T>(items, destination_slice, 0u64, write_offset, items.length);
+                            let copied: bool8 = |slice_operations|::copy_range::<T>(items, destination_slice, 0u64, write_offset, items.length);
                             match copied {
                                 false -> false,
                                 true -> {
@@ -1240,7 +1240,7 @@ public machine extend_bytes_in_place(
     slot: @mutable DynamicBuffer<u8>,
     bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match bytes.length == 0u64 {
         true -> true,
@@ -1282,7 +1282,7 @@ public machine resize_zeroed_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     new_length: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.length == new_length
 {
     transition new_length <= slot.length {
@@ -1307,7 +1307,7 @@ machine grow_zeroed_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     new_length: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.length == new_length
 {
     let ready: bool8 = ensure_capacity_in_place::<T>(slot, new_length);
@@ -1360,7 +1360,7 @@ public machine resize_fill_in_place<T [copy]>(
     new_length: u64,
     fill_value: T
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.length == new_length
 {
     transition new_length <= slot.length {
@@ -1374,7 +1374,7 @@ machine grow_filled_in_place<T [copy]>(
     new_length: u64,
     fill_value: T
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.length == new_length
 {
     let ready: bool8 = ensure_capacity_in_place::<T>(slot, new_length);
@@ -1421,7 +1421,7 @@ public machine ensure_len_zeroed_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     min_length: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.length >= min_length
 {
     transition min_length <= slot.length {
@@ -1434,7 +1434,7 @@ machine migrate_into_fresh_run<T [copy]>(
     buffer: DynamicBuffer<T>,
     fresh_run: |pages|::PageBuffer<T>
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let replacement: DynamicBuffer<T> = DynamicBuffer::<T> { run: move fresh_run, length: 0u64, high_water: 0u64 };
     transition buffer.length <= replacement.run.count {
@@ -1447,7 +1447,7 @@ machine copy_live_elements<T [copy]>(
     buffer: DynamicBuffer<T>,
     replacement: DynamicBuffer<T>
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable next_buffer: DynamicBuffer<T> = move replacement;
     let source_slice: @[T] = |pages|::as_slice::<T>(@buffer.run);
@@ -1462,7 +1462,7 @@ machine migrate_bytes_into_fresh_run(
     buffer: DynamicBuffer<u8>,
     fresh_run: |pages|::PageBuffer<u8>
 ) -> GrowOutcome<u8>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let replacement: DynamicBuffer<u8> = DynamicBuffer::<u8> { run: move fresh_run, length: 0u64, high_water: 0u64 };
     transition buffer.length <= replacement.run.count {
@@ -1475,7 +1475,7 @@ machine copy_live_bytes(
     buffer: DynamicBuffer<u8>,
     replacement: DynamicBuffer<u8>
 ) -> GrowOutcome<u8>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable next_buffer: DynamicBuffer<u8> = move replacement;
     let source_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
@@ -1493,7 +1493,7 @@ machine commit_growth<T [copy]>(
     replacement: DynamicBuffer<T>
 ) -> GrowOutcome<T>
     requires buffer.length <= replacement.run.count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { run as next_run, length as _, high_water as _ } = move replacement;
     let { run as old_run, length as old_length, high_water as _ } = move buffer;
@@ -1511,7 +1511,7 @@ machine cancel_growth<T [copy]>(
     buffer: DynamicBuffer<T>,
     replacement: DynamicBuffer<T>
 ) -> GrowOutcome<T>
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     release::<T>(move replacement);
     GrowOutcome::<T>::Failed { buffer: move buffer }
@@ -1527,7 +1527,7 @@ machine append_into_grown<T [copy]>(
     mutable working: DynamicBuffer<T> = move grown;
     let write_offset: u64 = working.length;
     let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable working.run);
-    let copied: bool8 = |slice_ops|::copy_range::<T>(items, destination_slice, 0u64, write_offset, items.length);
+    let copied: bool8 = |slice_operations|::copy_range::<T>(items, destination_slice, 0u64, write_offset, items.length);
     transition copied {
         false -> GrowOutcome::<T>::Failed { buffer: move working },
         true -> finish_append::<T>(move working, needed_length)
@@ -1578,7 +1578,7 @@ machine install_fresh_run_in_place<T [copy]>(
     fresh_run: |pages|::PageBuffer<T>,
     required_capacity: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     let live_count: u64 = slot.length;
@@ -1596,7 +1596,7 @@ machine copy_fresh_run<T [copy]>(
     required_capacity: u64
 ) -> bool8
     requires live_count == slot.length, live_count <= fresh.run.count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     mutable next_buffer: DynamicBuffer<T> = move fresh;
@@ -1610,7 +1610,7 @@ machine install_fresh_bytes_run_in_place(
     fresh_run: |pages|::PageBuffer<u8>,
     required_capacity: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     let live_count: u64 = slot.length;
@@ -1628,7 +1628,7 @@ machine copy_fresh_bytes(
     required_capacity: u64
 ) -> bool8
     requires live_count == slot.length, live_count <= fresh.run.count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     mutable next_buffer: DynamicBuffer<u8> = move fresh;
@@ -1644,7 +1644,7 @@ machine install_copy<T [copy]>(
     required_capacity: u64,
     copied: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || slot.run.count >= required_capacity
 {
     transition copied && live_count <= next_buffer.run.count && next_buffer.run.count >= required_capacity {
@@ -1656,7 +1656,7 @@ machine install_copy<T [copy]>(
 machine discard_copy<T [copy]>(
     next_buffer: DynamicBuffer<T>
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result
 {
     release::<T>(move next_buffer);
@@ -1670,7 +1670,7 @@ machine replace_buffer<T [copy]>(
     required_capacity: u64
 ) -> bool8
     requires live_count <= next_buffer.run.count, required_capacity <= next_buffer.run.count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures slot.run.count >= required_capacity
 {
     let { run as next_run, length as _, high_water as _ } = move next_buffer;

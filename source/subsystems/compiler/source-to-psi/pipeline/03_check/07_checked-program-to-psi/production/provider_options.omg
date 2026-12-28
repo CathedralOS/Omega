@@ -59,12 +59,14 @@ public machine shape(
     let outcome: Shape = match {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> Shape { .. },
         _ -> {
-            let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            let first: u64 = ty.first_case;
-            let end: u64 = first +| ty.case_count;
+            let published_structural_type_specification: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            let first: u64 = published_structural_type_specification.first_case;
+            let end: u64 = first +| published_structural_type_specification.case_count;
             match {
-                ty.id != storage || ty.shape_tag != |wire|::TAG_SUM || ty.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> Shape { .. },
-                ty.case_count != expected || first >= end || end > input.structural_case_count || end > input.structural_cases.length -> Shape { .. },
+                published_structural_type_specification.id != storage || published_structural_type_specification.shape_tag != |wire|::TAG_SUM || published_structural_type_specification.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED ->
+                    Shape { .. },
+                published_structural_type_specification.case_count != expected || first >= end || end > input.structural_case_count || end > input.structural_cases.length ->
+                    Shape { .. },
                 _ -> {
                     mutable result: Shape = Shape { target: target, storage: storage, .. };
                     match collect(input, first, end, expected, @mutable result) {

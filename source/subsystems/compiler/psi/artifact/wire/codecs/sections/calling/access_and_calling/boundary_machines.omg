@@ -389,12 +389,12 @@ machine skip_boundary_operational_dependency_axes(
         true -> |codec|::CODEC_OK,
         false -> {
             let concrete: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            let params_status: u8 = match concrete.status == |codec|::CODEC_OK {
+            let parameters_status: u8 = match concrete.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u32_list_count(reader, bytes).status,
                 false -> concrete.status
             };
-            match params_status != |codec|::CODEC_OK {
-                true -> params_status,
+            match parameters_status != |codec|::CODEC_OK {
+                true -> parameters_status,
                 false -> skip_boundary_operational_dependency_axes(reader, bytes, remaining - 1u64)
             }
         }
@@ -1190,13 +1190,13 @@ machine skip_retained_borrow_custody(
         true -> |ac_wire|::read_multiplicity(reader, bytes).status,
         false -> lifetime_header_status
     };
-    let arg_counts_status: u8 = match multiplicity_status == |codec|::CODEC_OK {
+    let argument_counts_status: u8 = match multiplicity_status == |codec|::CODEC_OK {
         true -> |ac_wire|::skip_fixed_bytes(reader, bytes, 8u64),
         false -> multiplicity_status
     };
-    let erased_status: u8 = match arg_counts_status == |codec|::CODEC_OK {
+    let erased_status: u8 = match argument_counts_status == |codec|::CODEC_OK {
         true -> |wire|::read_bool(reader, bytes).status,
-        false -> arg_counts_status
+        false -> argument_counts_status
     };
     let domain_status: u8 = match erased_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,

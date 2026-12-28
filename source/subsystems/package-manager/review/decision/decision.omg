@@ -8,12 +8,12 @@
 // - `policy-decisions-and-bindings/`, `policy-report-summary/` — child review subpackages
 
 use {pm_policy_decisions_and_bindings}/decisions_and_bindings.omg as dec_bind;
-use {pm_policy_report_summary}/policy_report_summary.omg as dec_rep;
-use diff/compare.omg as cmp;
-use model/decision_model.omg as dec;
-use document/document.omg as doc;
+use {pm_policy_report_summary}/policy_report_summary.omg;
+use diff/compare.omg;
+use model/decision_model.omg;
+use document/document.omg;
 use document/render.omg as doc_render;
-use diff/paths.omg as pth;
+use diff/paths.omg;
 
 public machine dec_candidate_permission_action(
     is_root: bool8,
@@ -49,7 +49,7 @@ public machine dec_classify_native_execution(
     loads_native_image: bool8,
     executes_foreign_code: bool8
 ) -> u8 {
-    |dec_rep|::classify_native_execution(loads_native_image, executes_foreign_code)
+    |policy_report_summary|::classify_native_execution(loads_native_image, executes_foreign_code)
 }
 
 public machine dec_render_build_lineage(
@@ -57,10 +57,11 @@ public machine dec_render_build_lineage(
     lineage: |doc_render|::ReviewLineage,
     git_fields_mode: u8,
     maximum_bytes: u64,
-    out_buf: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> |doc_render|::RenderDocumentResult
-    reaches none {
-    |doc_render|::render_build_lineage(pool, lineage, git_fields_mode, maximum_bytes, out_buf)
+    reaches none
+{
+    |doc_render|::render_build_lineage(pool, lineage, git_fields_mode, maximum_bytes, output_buffer)
 }
 
 public machine dec_render_build_request(
@@ -69,10 +70,11 @@ public machine dec_render_build_request(
     grants: @[|doc_render|::ReviewBuildGrant],
     request: |doc_render|::ReviewBuildRequest,
     maximum_bytes: u64,
-    out_buf: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> |doc_render|::RenderDocumentResult
-    reaches none {
-    |doc_render|::render_build_request(pool, path_spans, grants, request, maximum_bytes, out_buf)
+    reaches none
+{
+    |doc_render|::render_build_request(pool, path_spans, grants, request, maximum_bytes, output_buffer)
 }
 
 public machine dec_render_package_policy_review(
@@ -87,9 +89,10 @@ public machine dec_render_package_policy_review(
     policy_rows: @[|doc_render|::ReviewPolicyRowChange],
     packages: @[|doc_render|::ReviewPackageChange],
     maximum_bytes: u64,
-    out_buf: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> |doc_render|::RenderDocumentResult
-    reaches none {
+    reaches none
+{
     |doc_render|::render_package_policy_review(
         header,
         pool,
@@ -102,7 +105,7 @@ public machine dec_render_package_policy_review(
         policy_rows,
         packages,
         maximum_bytes,
-        out_buf
+        output_buffer
     )
 }
 
@@ -117,14 +120,15 @@ public machine dec_recover_package_policy_review_from_changes(
     build_requests: @[|doc_render|::ReviewBuildRequest],
     policy_rows: @[|doc_render|::ReviewPolicyRowChange],
     packages: @[|doc_render|::ReviewPackageChange],
-    subjects: @[|dec|::PackagePolicyChangeSubjectSpec],
+    subjects: @[|decision_model|::PackagePolicyChangeSubjectSpec],
     actual_text: @[u8],
     maximum_bytes: u64,
-    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
-    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
-    out_decisions: @mutable [|dec|::PackagePolicyDecision]
-) -> |doc|::DocumentRecoverySliceResult
-    reaches none {
+    scanned_decisions: @mutable [|decision_model|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|decision_model|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|decision_model|::PackagePolicyDecision]
+) -> |document|::DocumentRecoverySliceResult
+    reaches none
+{
     |doc_render|::recover_package_policy_review_from_changes(
         header,
         pool,
@@ -146,85 +150,93 @@ public machine dec_recover_package_policy_review_from_changes(
 }
 
 public machine dec_default_change_limits(
-) -> |cmp|::PackagePolicyChangeLimits
-    reaches none {
-    |cmp|::default_change_limits()
+) -> |compare|::PackagePolicyChangeLimits
+    reaches none
+{
+    |compare|::default_change_limits()
 }
 
 public machine dec_new_change_budget(
-    limits: |cmp|::PackagePolicyChangeLimits
-) -> |cmp|::ChangeBudget
-    reaches none {
-    |cmp|::new_change_budget(limits)
+    limits: |compare|::PackagePolicyChangeLimits
+) -> |compare|::ChangeBudget
+    reaches none
+{
+    |compare|::new_change_budget(limits)
 }
 
 public machine dec_budget_charge_context(
-    budget: @mutable |cmp|::ChangeBudget,
+    budget: @mutable |compare|::ChangeBudget,
     amount: u64
 ) -> u8
-    reaches none {
-    |cmp|::budget_charge_context(budget, amount)
+    reaches none
+{
+    |compare|::budget_charge_context(budget, amount)
 }
 
 public machine dec_build_shortest_path_tree_into(
-    pkg_count: u64,
-    root_idx: u32,
-    edges: @[|pth|::DependencyEdge],
-    budget: @mutable |cmp|::ChangeBudget,
-    parents: @mutable [|pth|::ParentLink],
+    package_count: u64,
+    root_index: u32,
+    edges: @[|paths|::DependencyEdge],
+    budget: @mutable |compare|::ChangeBudget,
+    parents: @mutable [|paths|::ParentLink],
     queue_items: @mutable [u32]
 ) -> u8
-    reaches none {
-    |pth|::build_shortest_path_tree_into(pkg_count, root_idx, edges, budget, parents, queue_items)
+    reaches none
+{
+    |paths|::build_shortest_path_tree_into(package_count, root_index, edges, budget, parents, queue_items)
 }
 
 public machine dec_extract_dependency_path_into(
-    root_idx: u32,
-    pkg_count: u64,
-    parents: @[|pth|::ParentLink],
-    edges: @[|pth|::DependencyEdge],
-    target_idx: u32,
-    budget: @mutable |cmp|::ChangeBudget,
-    steps_out: @mutable [|pth|::DependencyPathStep]
-) -> |pth|::ExtractedPathSliceResult
-    reaches none {
-    |pth|::extract_dependency_path_into(root_idx, pkg_count, parents, edges, target_idx, budget, steps_out)
+    root_index: u32,
+    package_count: u64,
+    parents: @[|paths|::ParentLink],
+    edges: @[|paths|::DependencyEdge],
+    target_index: u32,
+    budget: @mutable |compare|::ChangeBudget,
+    steps_out: @mutable [|paths|::DependencyPathStep]
+) -> |paths|::ExtractedPathSliceResult
+    reaches none
+{
+    |paths|::extract_dependency_path_into(root_index, package_count, parents, edges, target_index, budget, steps_out)
 }
 
 public machine dec_resolve_package_policy_decisions_into(
     changes_fingerprint: [u8; 32],
-    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
+    subjects_in: @[|decision_model|::PackagePolicyChangeSubjectSpec],
     comparison: [u8; 32],
-    decisions_in: @[|dec|::PackagePolicyDecision],
-    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
-    out_decisions: @mutable [|dec|::PackagePolicyDecision]
-) -> |dec|::PackagePolicySliceResolution
-    reaches none {
-    |dec|::resolve_package_policy_decisions_into(changes_fingerprint, subjects_in, comparison, decisions_in, sorted_subjects, out_decisions)
+    decisions_in: @[|decision_model|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|decision_model|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|decision_model|::PackagePolicyDecision]
+) -> |decision_model|::PackagePolicySliceResolution
+    reaches none
+{
+    |decision_model|::resolve_package_policy_decisions_into(changes_fingerprint, subjects_in, comparison, decisions_in, sorted_subjects, out_decisions)
 }
 
 public machine dec_all_decisions_accepted(
     error: u8,
-    decisions: @[|dec|::PackagePolicyDecision],
-    decisions_len: u64
+    decisions: @[|decision_model|::PackagePolicyDecision],
+    decisions_length: u64
 ) -> bool8
-    reaches none {
-    |dec|::all_decisions_accepted(error, decisions, decisions_len)
+    reaches none
+{
+    |decision_model|::all_decisions_accepted(error, decisions, decisions_length)
 }
 
 public machine dec_merge_acceptance_rows_into(
-    baseline: @[|cmp|::AcceptanceRowSummary],
-    candidate: @[|cmp|::AcceptanceRowSummary],
+    baseline: @[|compare|::AcceptanceRowSummary],
+    candidate: @[|compare|::AcceptanceRowSummary],
     existing_package: bool8,
     has_baseline_context: bool8,
     baseline_context: u64,
     has_candidate_context: bool8,
     candidate_context: u64,
-    budget: @mutable |cmp|::ChangeBudget,
-    out: @mutable [|cmp|::PackagePolicyRowChange]
-) -> |cmp|::MergeRowsSliceResult
-    reaches none {
-    |cmp|::merge_acceptance_rows_into(
+    budget: @mutable |compare|::ChangeBudget,
+    output: @mutable [|compare|::PackagePolicyRowChange]
+) -> |compare|::MergeRowsSliceResult
+    reaches none
+{
+    |compare|::merge_acceptance_rows_into(
         baseline,
         candidate,
         existing_package,
@@ -233,7 +245,7 @@ public machine dec_merge_acceptance_rows_into(
         has_candidate_context,
         candidate_context,
         budget,
-        out
+        output
     )
 }
 
@@ -241,28 +253,30 @@ public machine dec_compare_source_replacements_into(
     has_baseline: bool8,
     old_root: u64,
     new_root: u64,
-    old_bindings: @[|cmp|::BindingSelection],
-    new_bindings: @[|cmp|::BindingSelection],
-    budget: @mutable |cmp|::ChangeBudget,
-    out: @mutable [|cmp|::SourceReplacement]
-) -> |cmp|::ReplacementsSliceResult
-    reaches none {
-    |cmp|::compare_source_replacements_into(has_baseline, old_root, new_root, old_bindings, new_bindings, budget, out)
+    old_bindings: @[|compare|::BindingSelection],
+    new_bindings: @[|compare|::BindingSelection],
+    budget: @mutable |compare|::ChangeBudget,
+    output: @mutable [|compare|::SourceReplacement]
+) -> |compare|::ReplacementsSliceResult
+    reaches none
+{
+    |compare|::compare_source_replacements_into(has_baseline, old_root, new_root, old_bindings, new_bindings, budget, output)
 }
 
 public machine dec_recover_package_policy_review_into(
     changes_fingerprint: [u8; 32],
-    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
+    subjects_in: @[|decision_model|::PackagePolicyChangeSubjectSpec],
     template_text: @[u8],
-    template_subjects: @[|dec|::PackagePolicyDecisionSubject],
+    template_subjects: @[|decision_model|::PackagePolicyDecisionSubject],
     actual_text: @[u8],
     maximum_bytes: u64,
-    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
-    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
-    out_decisions: @mutable [|dec|::PackagePolicyDecision]
-) -> |doc|::DocumentRecoverySliceResult
-    reaches none {
-    |doc|::recover_package_policy_review_into(
+    scanned_decisions: @mutable [|decision_model|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|decision_model|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|decision_model|::PackagePolicyDecision]
+) -> |document|::DocumentRecoverySliceResult
+    reaches none
+{
+    |document|::recover_package_policy_review_into(
         changes_fingerprint,
         subjects_in,
         template_text,
@@ -278,40 +292,44 @@ public machine dec_recover_package_policy_review_into(
 public machine dec_begin_streaming_recovery_header(
     actual_text: @[u8],
     maximum_bytes: u64
-) -> |doc|::StreamingRecoveryVerifierHeader
-    reaches none {
-    |doc|::begin_streaming_recovery_header(actual_text, maximum_bytes)
+) -> |document|::StreamingRecoveryVerifierHeader
+    reaches none
+{
+    |document|::begin_streaming_recovery_header(actual_text, maximum_bytes)
 }
 
 public machine dec_verify_streaming_line_header(
-    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     expected_line: @[u8]
 )
-    reaches none {
-    |doc|::verify_streaming_line_header(verifier, actual_text, expected_line);
+    reaches none
+{
+    |document|::verify_streaming_line_header(verifier, actual_text, expected_line);
 }
 
 public machine dec_verify_streaming_choice_into(
-    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
-    decisions: @mutable [|dec|::PackagePolicyDecision],
+    verifier: @mutable |document|::StreamingRecoveryVerifierHeader,
+    decisions: @mutable [|decision_model|::PackagePolicyDecision],
     actual_text: @[u8],
     choice_prefix: @[u8],
-    subject: |dec|::PackagePolicyDecisionSubject
+    subject: |decision_model|::PackagePolicyDecisionSubject
 )
-    reaches none {
-    |doc|::verify_streaming_choice_into(verifier, decisions, actual_text, choice_prefix, subject);
+    reaches none
+{
+    |document|::verify_streaming_choice_into(verifier, decisions, actual_text, choice_prefix, subject);
 }
 
 public machine dec_finish_streaming_recovery_into(
-    verifier: @|doc|::StreamingRecoveryVerifierHeader,
-    decisions: @[|dec|::PackagePolicyDecision],
+    verifier: @|document|::StreamingRecoveryVerifierHeader,
+    decisions: @[|decision_model|::PackagePolicyDecision],
     actual_text: @[u8],
     changes_fingerprint: [u8; 32],
-    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
-    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
-    out_decisions: @mutable [|dec|::PackagePolicyDecision]
-) -> |doc|::DocumentRecoverySliceResult
-    reaches none {
-    |doc|::finish_streaming_recovery_into(verifier, decisions, actual_text, changes_fingerprint, subjects_in, sorted_subjects, out_decisions)
+    subjects_in: @[|decision_model|::PackagePolicyChangeSubjectSpec],
+    sorted_subjects: @mutable [|decision_model|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|decision_model|::PackagePolicyDecision]
+) -> |document|::DocumentRecoverySliceResult
+    reaches none
+{
+    |document|::finish_streaming_recovery_into(verifier, decisions, actual_text, changes_fingerprint, subjects_in, sorted_subjects, out_decisions)
 }

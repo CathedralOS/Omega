@@ -9,7 +9,7 @@ use std::{fs, process::Command};
 
 #[test]
 fn online_threads_on_the_same_core_are_counted_once() {
-    let dir = project::stage(
+    let directory = project::stage(
         "linux-core-topology",
         &[
             (
@@ -68,8 +68,8 @@ int __open_2(const char *path, int flags) {
             ("cpu12/topology/thread_siblings_list", "2,12\n"),
         ],
     );
-    let dir = dir.path();
-    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
+    let directory = directory.path();
+    let built = project::omega(directory, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
@@ -78,9 +78,9 @@ int __open_2(const char *path, int flags) {
     // We compile a tiny `LD_PRELOAD` shim that intercepts `sysconf` and
     // `__open_2` under `/sys/devices/system/cpu/` so we can feed synthetic
     // sparse/truncated sibling topologies regardless of the host machine's cores.
-    let shim = dir.join("host.so");
+    let shim = directory.join("host.so");
     let compiled = Command::new("cc")
-        .current_dir(dir)
+        .current_dir(directory)
         .args(["-fPIC", "-shared", "host.c", "-o"])
         .arg(&shim)
         .output()
@@ -91,8 +91,8 @@ int __open_2(const char *path, int flags) {
         String::from_utf8_lossy(&compiled.stderr)
     );
     let query = || {
-        Command::new(dir.join("out/topology"))
-            .current_dir(dir)
+        Command::new(directory.join("out/topology"))
+            .current_dir(directory)
             .env("LD_PRELOAD", &shim)
             .status()
             .unwrap()
@@ -103,14 +103,18 @@ int __open_2(const char *path, int flags) {
     // thread is the only online member of the other core.
     for cpu in [1, 2, 8] {
         fs::write(
-            dir.join(format!("cpu{cpu}/topology/thread_siblings_list")),
+            directory.join(format!("cpu{cpu}/topology/thread_siblings_list")),
             "0-2,8\n",
         )
         .unwrap();
     }
-    fs::write(dir.join("cpu12/topology/thread_siblings_list"), "12\n").unwrap();
+    fs::write(
+        directory.join("cpu12/topology/thread_siblings_list"),
+        "12\n",
+    )
+    .unwrap();
     assert_eq!(query(), Some(2));
-    let siblings = dir.join("cpu8/topology/thread_siblings_list");
+    let siblings = directory.join("cpu8/topology/thread_siblings_list");
     fs::write(&siblings, "0-2,8").unwrap();
     assert_eq!(
         query(),
@@ -127,7 +131,7 @@ int __open_2(const char *path, int flags) {
 
 #[test]
 fn linux_topology_requires_filesystem_content_read_in_the_package_ceiling() {
-    let dir = project::stage(
+    let directory = project::stage(
         "topology-reach",
         &[
             (
@@ -155,7 +159,7 @@ public machine main() reaches |wait|::WaitWake + |filesystem|::FilesystemContent
         ],
     );
     let output = project::omega(
-        dir.path(),
+        directory.path(),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     );
     let reason = String::from_utf8_lossy(&output.stderr);

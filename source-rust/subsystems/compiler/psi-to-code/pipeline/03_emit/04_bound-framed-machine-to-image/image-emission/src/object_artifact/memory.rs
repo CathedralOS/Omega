@@ -268,8 +268,8 @@ mod tests {
 
     #[test]
     fn attribution_sites_supports_direct_sorted_and_unsorted_range_queries() {
-        let m1 = MachineId::new(1).unwrap();
-        let m2 = MachineId::new(2).unwrap();
+        let machine_1 = MachineId::new(1).unwrap();
+        let machine_2 = MachineId::new(2).unwrap();
         let sorted = [
             make_attr(1, 0, 4, 10),
             make_attr(1, 4, 0, 11),
@@ -279,7 +279,7 @@ mod tests {
         let direct = AttributionSites::new(&sorted);
         assert!(matches!(direct, AttributionSites::Direct(_)));
         let mut ops = Vec::new();
-        direct.for_each_in_range((m1, 0), (m1, 12), |row| {
+        direct.for_each_in_range((machine_1, 0), (machine_1, 12), |row| {
             if let SemanticCodeSite::Operation(id) = row.attribution.site {
                 ops.push(id.get());
             }
@@ -295,7 +295,7 @@ mod tests {
         let indexed = AttributionSites::new(&unsorted);
         assert!(matches!(indexed, AttributionSites::Sorted(_)));
         let mut ops_unsorted = Vec::new();
-        indexed.for_each_in_range((m1, 0), (m1, 12), |row| {
+        indexed.for_each_in_range((machine_1, 0), (machine_1, 12), |row| {
             if let SemanticCodeSite::Operation(id) = row.attribution.site {
                 ops_unsorted.push(id.get());
             }
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(ops_unsorted, vec![10, 12]);
 
         let mut ops_m2 = Vec::new();
-        indexed.for_each_in_range((m2, 0), (m2, 4), |row| {
+        indexed.for_each_in_range((machine_2, 0), (machine_2, 4), |row| {
             if let SemanticCodeSite::Operation(id) = row.attribution.site {
                 ops_m2.push(id.get());
             }

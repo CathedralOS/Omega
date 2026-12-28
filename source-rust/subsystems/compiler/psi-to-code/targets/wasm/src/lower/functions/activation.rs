@@ -60,75 +60,75 @@ pub fn emit_establish_activation_claim_unchecked(
     out_len_local: u32,
     out_ok_local: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
-    emit_addr_const(15, is_memory64, out);
-    emit_addr_add(is_memory64, out);
-    emit_addr_const(!15i64 as u64, is_memory64, out);
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
+    emit_addr_const(15, is_memory64, output_instructions);
+    emit_addr_add(is_memory64, output_instructions);
+    emit_addr_const(!15i64 as u64, is_memory64, output_instructions);
+    output_instructions.push(if is_memory64 {
         Instruction::I64And
     } else {
         Instruction::I32And
     });
-    out.push(Instruction::LocalTee(out_ptr_local));
-    out.push(Instruction::LocalGet(requested_local));
-    emit_addr_add(is_memory64, out);
+    output_instructions.push(Instruction::LocalTee(out_ptr_local));
+    output_instructions.push(Instruction::LocalGet(requested_local));
+    emit_addr_add(is_memory64, output_instructions);
     // Grow linear memory on demand if new cursor exceeds `memory.size * 65536`.
-    out.push(Instruction::GlobalSet(GLOBAL_HEAP_CURSOR));
-    out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
-    out.push(Instruction::MemorySize(0));
-    emit_addr_const(16, is_memory64, out);
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::GlobalSet(GLOBAL_HEAP_CURSOR));
+    output_instructions.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
+    output_instructions.push(Instruction::MemorySize(0));
+    emit_addr_const(16, is_memory64, output_instructions);
+    output_instructions.push(if is_memory64 {
         Instruction::I64Shl
     } else {
         Instruction::I32Shl
     });
-    out.push(if is_memory64 {
+    output_instructions.push(if is_memory64 {
         Instruction::I64GtU
     } else {
         Instruction::I32GtU
     });
-    out.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::If(BlockType::Empty));
     {
-        out.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
-        out.push(Instruction::MemorySize(0));
-        emit_addr_const(16, is_memory64, out);
-        out.push(if is_memory64 {
+        output_instructions.push(Instruction::GlobalGet(GLOBAL_HEAP_CURSOR));
+        output_instructions.push(Instruction::MemorySize(0));
+        emit_addr_const(16, is_memory64, output_instructions);
+        output_instructions.push(if is_memory64 {
             Instruction::I64Shl
         } else {
             Instruction::I32Shl
         });
-        out.push(if is_memory64 {
+        output_instructions.push(if is_memory64 {
             Instruction::I64Sub
         } else {
             Instruction::I32Sub
         });
-        emit_addr_const(65_535, is_memory64, out);
-        emit_addr_add(is_memory64, out);
-        emit_addr_const(16, is_memory64, out);
-        out.push(if is_memory64 {
+        emit_addr_const(65_535, is_memory64, output_instructions);
+        emit_addr_add(is_memory64, output_instructions);
+        emit_addr_const(16, is_memory64, output_instructions);
+        output_instructions.push(if is_memory64 {
             Instruction::I64ShrU
         } else {
             Instruction::I32ShrU
         });
-        out.push(Instruction::MemoryGrow(0));
-        emit_addr_const((-1i64) as u64, is_memory64, out);
-        out.push(if is_memory64 {
+        output_instructions.push(Instruction::MemoryGrow(0));
+        emit_addr_const((-1i64) as u64, is_memory64, output_instructions);
+        output_instructions.push(if is_memory64 {
             Instruction::I64Eq
         } else {
             Instruction::I32Eq
         });
-        out.push(Instruction::If(BlockType::Empty));
-        out.push(Instruction::Unreachable);
-        out.push(Instruction::End);
+        output_instructions.push(Instruction::If(BlockType::Empty));
+        output_instructions.push(Instruction::Unreachable);
+        output_instructions.push(Instruction::End);
     }
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::End);
 
-    out.push(Instruction::LocalGet(requested_local));
-    out.push(Instruction::LocalSet(out_len_local));
-    out.push(Instruction::I32Const(1));
-    out.push(Instruction::LocalSet(out_ok_local));
+    output_instructions.push(Instruction::LocalGet(requested_local));
+    output_instructions.push(Instruction::LocalSet(out_len_local));
+    output_instructions.push(Instruction::I32Const(1));
+    output_instructions.push(Instruction::LocalSet(out_ok_local));
 }
 
 pub fn emit_establish_activation_claim(
@@ -138,7 +138,7 @@ pub fn emit_establish_activation_claim(
     out_len_local: u32,
     out_ok_local: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     // On wasm32 every `u32` address is <= `u32::MAX`, so elide the bound guard
     // (which would otherwise wrap `bound` modulo 2^32 when `bound > u32::MAX`).
@@ -149,27 +149,27 @@ pub fn emit_establish_activation_claim(
             out_len_local,
             out_ok_local,
             false,
-            out,
+            output_instructions,
         );
         return;
     }
-    out.push(Instruction::LocalGet(requested_local));
-    emit_addr_const(bound, is_memory64, out);
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::LocalGet(requested_local));
+    emit_addr_const(bound, is_memory64, output_instructions);
+    output_instructions.push(if is_memory64 {
         Instruction::I64GtU
     } else {
         Instruction::I32GtU
     });
-    out.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::If(BlockType::Empty));
     {
-        emit_addr_const(0, is_memory64, out);
-        out.push(Instruction::LocalSet(out_ptr_local));
-        emit_addr_const(0, is_memory64, out);
-        out.push(Instruction::LocalSet(out_len_local));
-        out.push(Instruction::I32Const(0));
-        out.push(Instruction::LocalSet(out_ok_local));
+        emit_addr_const(0, is_memory64, output_instructions);
+        output_instructions.push(Instruction::LocalSet(out_ptr_local));
+        emit_addr_const(0, is_memory64, output_instructions);
+        output_instructions.push(Instruction::LocalSet(out_len_local));
+        output_instructions.push(Instruction::I32Const(0));
+        output_instructions.push(Instruction::LocalSet(out_ok_local));
     }
-    out.push(Instruction::Else);
+    output_instructions.push(Instruction::Else);
     {
         emit_establish_activation_claim_unchecked(
             requested_local,
@@ -177,10 +177,10 @@ pub fn emit_establish_activation_claim(
             out_len_local,
             out_ok_local,
             is_memory64,
-            out,
+            output_instructions,
         );
     }
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::End);
 }
 
 /// Pair of Wasm local indices holding a slice's `(ptr, len)` descriptor.
@@ -197,26 +197,26 @@ pub fn emit_split_activation_claim_unchecked(
     left: SliceLocals,
     right: SliceLocals,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(source.ptr));
-    out.push(Instruction::LocalSet(left.ptr));
-    out.push(Instruction::LocalGet(split_at_local));
-    out.push(Instruction::LocalSet(left.len));
+    output_instructions.push(Instruction::LocalGet(source.ptr));
+    output_instructions.push(Instruction::LocalSet(left.ptr));
+    output_instructions.push(Instruction::LocalGet(split_at_local));
+    output_instructions.push(Instruction::LocalSet(left.len));
 
-    out.push(Instruction::LocalGet(source.ptr));
-    out.push(Instruction::LocalGet(split_at_local));
-    emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalSet(right.ptr));
+    output_instructions.push(Instruction::LocalGet(source.ptr));
+    output_instructions.push(Instruction::LocalGet(split_at_local));
+    emit_addr_add(is_memory64, output_instructions);
+    output_instructions.push(Instruction::LocalSet(right.ptr));
 
-    out.push(Instruction::LocalGet(source.len));
-    out.push(Instruction::LocalGet(split_at_local));
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::LocalGet(source.len));
+    output_instructions.push(Instruction::LocalGet(split_at_local));
+    output_instructions.push(if is_memory64 {
         Instruction::I64Sub
     } else {
         Instruction::I32Sub
     });
-    out.push(Instruction::LocalSet(right.len));
+    output_instructions.push(Instruction::LocalSet(right.len));
 }
 
 pub fn emit_split_activation_claim(
@@ -225,20 +225,27 @@ pub fn emit_split_activation_claim(
     left: SliceLocals,
     right: SliceLocals,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(split_at_local));
-    out.push(Instruction::LocalGet(source.len));
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::LocalGet(split_at_local));
+    output_instructions.push(Instruction::LocalGet(source.len));
+    output_instructions.push(if is_memory64 {
         Instruction::I64GtU
     } else {
         Instruction::I32GtU
     });
-    out.push(Instruction::If(BlockType::Empty));
-    out.push(Instruction::Unreachable);
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::Unreachable);
+    output_instructions.push(Instruction::End);
 
-    emit_split_activation_claim_unchecked(source, split_at_local, left, right, is_memory64, out);
+    emit_split_activation_claim_unchecked(
+        source,
+        split_at_local,
+        left,
+        right,
+        is_memory64,
+        output_instructions,
+    );
 }
 
 /// Emits the merged slice descriptor when `left.ptr + left.len == right.ptr` is already guaranteed.
@@ -247,14 +254,14 @@ pub fn emit_merge_activation_claim_unchecked(
     right_len_local: u32,
     merged: SliceLocals,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(left.ptr));
-    out.push(Instruction::LocalSet(merged.ptr));
-    out.push(Instruction::LocalGet(left.len));
-    out.push(Instruction::LocalGet(right_len_local));
-    emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalSet(merged.len));
+    output_instructions.push(Instruction::LocalGet(left.ptr));
+    output_instructions.push(Instruction::LocalSet(merged.ptr));
+    output_instructions.push(Instruction::LocalGet(left.len));
+    output_instructions.push(Instruction::LocalGet(right_len_local));
+    emit_addr_add(is_memory64, output_instructions);
+    output_instructions.push(Instruction::LocalSet(merged.len));
 }
 
 pub fn emit_merge_activation_claim(
@@ -262,287 +269,298 @@ pub fn emit_merge_activation_claim(
     right: SliceLocals,
     merged: SliceLocals,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(left.ptr));
-    out.push(Instruction::LocalGet(left.len));
-    emit_addr_add(is_memory64, out);
-    out.push(Instruction::LocalGet(right.ptr));
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::LocalGet(left.ptr));
+    output_instructions.push(Instruction::LocalGet(left.len));
+    emit_addr_add(is_memory64, output_instructions);
+    output_instructions.push(Instruction::LocalGet(right.ptr));
+    output_instructions.push(if is_memory64 {
         Instruction::I64Ne
     } else {
         Instruction::I32Ne
     });
-    out.push(Instruction::If(BlockType::Empty));
-    out.push(Instruction::Unreachable);
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::Unreachable);
+    output_instructions.push(Instruction::End);
 
-    emit_merge_activation_claim_unchecked(left, right.len, merged, is_memory64, out);
+    emit_merge_activation_claim_unchecked(
+        left,
+        right.len,
+        merged,
+        is_memory64,
+        output_instructions,
+    );
 }
 
 fn emit_with_capacity_check<F: FnOnce(&mut Vec<Instruction>)>(
-    buf_len_local: u32,
+    buffer_length_local: u32,
     out_tag_local: u32,
     out_val_local: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
     body: F,
 ) {
-    out.push(Instruction::LocalGet(buf_len_local));
-    emit_addr_const(MINIMUM_STATE_BUFFER_BYTES, is_memory64, out);
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::LocalGet(buffer_length_local));
+    emit_addr_const(MINIMUM_STATE_BUFFER_BYTES, is_memory64, output_instructions);
+    output_instructions.push(if is_memory64 {
         Instruction::I64LtU
     } else {
         Instruction::I32LtU
     });
-    out.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::If(BlockType::Empty));
     {
-        out.push(Instruction::I32Const(OUTCOME_REJECTED));
-        out.push(Instruction::LocalSet(out_tag_local));
-        out.push(Instruction::I64Const(0));
-        out.push(Instruction::LocalSet(out_val_local));
+        output_instructions.push(Instruction::I32Const(OUTCOME_REJECTED));
+        output_instructions.push(Instruction::LocalSet(out_tag_local));
+        output_instructions.push(Instruction::I64Const(0));
+        output_instructions.push(Instruction::LocalSet(out_val_local));
     }
-    out.push(Instruction::Else);
+    output_instructions.push(Instruction::Else);
     {
-        body(out);
+        body(output_instructions);
     }
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::End);
 }
 
 /// Emits any `FixedActivationAction` call against state buffer `(buf_ptr, buf_len)`.
 pub fn emit_fixed_activation_call(
     call: &FixedActivationCall,
-    buf_ptr_local: u32,
-    buf_len_local: u32,
-    arg_locals: &[u32],
-    worker_func_idx: Option<u32>,
+    buffer_pointer_local: u32,
+    buffer_length_local: u32,
+    argument_locals: &[u32],
+    worker_function_index: Option<u32>,
     out_tag_local: u32,
     out_val_local: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     match &call.action {
         FixedActivationAction::Prepare { .. } => {
             emit_with_capacity_check(
-                buf_len_local,
+                buffer_length_local,
                 out_tag_local,
                 out_val_local,
                 is_memory64,
-                out,
-                |out| {
+                output_instructions,
+                |output_instructions| {
                     // All 40 bytes of the initial state header (`STATE_INITIAL == 0`,
                     // `OUTCOME_RETURNED == 0`, and four zeroed u64 slots) zero in one fill.
-                    emit_zero_struct(buf_ptr_local, MINIMUM_STATE_BUFFER_BYTES, is_memory64, out);
-                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                    out.push(Instruction::LocalSet(out_tag_local));
-                    out.push(Instruction::I64Const(1));
-                    out.push(Instruction::LocalSet(out_val_local));
+                    emit_zero_struct(
+                        buffer_pointer_local,
+                        MINIMUM_STATE_BUFFER_BYTES,
+                        is_memory64,
+                        output_instructions,
+                    );
+                    output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    output_instructions.push(Instruction::LocalSet(out_tag_local));
+                    output_instructions.push(Instruction::I64Const(1));
+                    output_instructions.push(Instruction::LocalSet(out_val_local));
                 },
             );
         }
         FixedActivationAction::StepSplit { .. } => {
             emit_with_capacity_check(
-                buf_len_local,
+                buffer_length_local,
                 out_tag_local,
                 out_val_local,
                 is_memory64,
-                out,
-                |out| {
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Load(MemArg {
+                output_instructions,
+                |output_instructions| {
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    output_instructions.push(Instruction::I32Load(MemArg {
                         align: 0,
                         offset: STATE_TAG_OFFSET,
                     }));
-                    out.push(Instruction::I32Const(STATE_DONE));
-                    out.push(Instruction::I32Eq);
-                    out.push(Instruction::If(BlockType::Empty));
+                    output_instructions.push(Instruction::I32Const(STATE_DONE));
+                    output_instructions.push(Instruction::I32Eq);
+                    output_instructions.push(Instruction::If(BlockType::Empty));
                     {
-                        out.push(Instruction::I32Const(OUTCOME_REJECTED));
-                        out.push(Instruction::LocalSet(out_tag_local));
-                        out.push(Instruction::I64Const(0));
-                        out.push(Instruction::LocalSet(out_val_local));
+                        output_instructions.push(Instruction::I32Const(OUTCOME_REJECTED));
+                        output_instructions.push(Instruction::LocalSet(out_tag_local));
+                        output_instructions.push(Instruction::I64Const(0));
+                        output_instructions.push(Instruction::LocalSet(out_val_local));
                     }
-                    out.push(Instruction::Else);
+                    output_instructions.push(Instruction::Else);
                     {
-                        if let Some(worker) = worker_func_idx {
-                            out.push(Instruction::LocalGet(buf_ptr_local));
-                            for &argument_local in arg_locals {
-                                out.push(Instruction::LocalGet(argument_local));
+                        if let Some(worker) = worker_function_index {
+                            output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                            for &argument_local in argument_locals {
+                                output_instructions.push(Instruction::LocalGet(argument_local));
                             }
-                            out.push(Instruction::Call(worker));
-                            out.push(Instruction::Drop);
+                            output_instructions.push(Instruction::Call(worker));
+                            output_instructions.push(Instruction::Drop);
                         }
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::I32Load(MemArg {
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::I32Load(MemArg {
                             align: 0,
                             offset: OUTCOME_TAG_OFFSET,
                         }));
-                        out.push(Instruction::LocalSet(out_tag_local));
+                        output_instructions.push(Instruction::LocalSet(out_tag_local));
 
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::I64Load(MemArg {
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::I64Load(MemArg {
                             align: 0,
                             offset: ANCHOR_OFFSET,
                         }));
-                        out.push(Instruction::LocalSet(out_val_local));
+                        output_instructions.push(Instruction::LocalSet(out_val_local));
                     }
-                    out.push(Instruction::End);
+                    output_instructions.push(Instruction::End);
                 },
             );
         }
         FixedActivationAction::Park { .. } => {
             emit_with_capacity_check(
-                buf_len_local,
+                buffer_length_local,
                 out_tag_local,
                 out_val_local,
                 is_memory64,
-                out,
-                |out| {
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Load(MemArg {
+                output_instructions,
+                |output_instructions| {
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    output_instructions.push(Instruction::I32Load(MemArg {
                         align: 0,
                         offset: STATE_TAG_OFFSET,
                     }));
-                    out.push(Instruction::I32Const(1));
-                    out.push(Instruction::I32Add);
-                    out.push(Instruction::I32Store(MemArg {
+                    output_instructions.push(Instruction::I32Const(1));
+                    output_instructions.push(Instruction::I32Add);
+                    output_instructions.push(Instruction::I32Store(MemArg {
                         align: 0,
                         offset: STATE_TAG_OFFSET,
                     }));
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Const(OUTCOME_PARKED));
-                    out.push(Instruction::I32Store(MemArg {
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    output_instructions.push(Instruction::I32Const(OUTCOME_PARKED));
+                    output_instructions.push(Instruction::I32Store(MemArg {
                         align: 0,
                         offset: OUTCOME_TAG_OFFSET,
                     }));
-                    if let Some(&anchor) = arg_locals.first() {
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::LocalGet(anchor));
-                        out.push(Instruction::I64Store(MemArg {
+                    if let Some(&anchor) = argument_locals.first() {
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::LocalGet(anchor));
+                        output_instructions.push(Instruction::I64Store(MemArg {
                             align: 0,
                             offset: ANCHOR_OFFSET,
                         }));
-                        out.push(Instruction::I32Const(OUTCOME_PARKED));
-                        out.push(Instruction::LocalSet(out_tag_local));
-                        out.push(Instruction::LocalGet(anchor));
-                        out.push(Instruction::LocalSet(out_val_local));
+                        output_instructions.push(Instruction::I32Const(OUTCOME_PARKED));
+                        output_instructions.push(Instruction::LocalSet(out_tag_local));
+                        output_instructions.push(Instruction::LocalGet(anchor));
+                        output_instructions.push(Instruction::LocalSet(out_val_local));
                     } else {
-                        out.push(Instruction::I32Const(OUTCOME_PARKED));
-                        out.push(Instruction::LocalSet(out_tag_local));
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::I64Load(MemArg {
+                        output_instructions.push(Instruction::I32Const(OUTCOME_PARKED));
+                        output_instructions.push(Instruction::LocalSet(out_tag_local));
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::I64Load(MemArg {
                             align: 0,
                             offset: ANCHOR_OFFSET,
                         }));
-                        out.push(Instruction::LocalSet(out_val_local));
+                        output_instructions.push(Instruction::LocalSet(out_val_local));
                     }
                 },
             );
         }
         FixedActivationAction::Resume { .. } | FixedActivationAction::ResumeLease { .. } => {
             emit_with_capacity_check(
-                buf_len_local,
+                buffer_length_local,
                 out_tag_local,
                 out_val_local,
                 is_memory64,
-                out,
-                |out| {
-                    if let Some(&reply) = arg_locals.first() {
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::LocalGet(reply));
-                        out.push(Instruction::I64Store(MemArg {
+                output_instructions,
+                |output_instructions| {
+                    if let Some(&reply) = argument_locals.first() {
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::LocalGet(reply));
+                        output_instructions.push(Instruction::I64Store(MemArg {
                             align: 0,
                             offset: REPLY_SLOT_OFFSET,
                         }));
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                        out.push(Instruction::I32Store(MemArg {
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        output_instructions.push(Instruction::I32Store(MemArg {
                             align: 0,
                             offset: OUTCOME_TAG_OFFSET,
                         }));
-                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                        out.push(Instruction::LocalSet(out_tag_local));
-                        out.push(Instruction::LocalGet(reply));
-                        out.push(Instruction::LocalSet(out_val_local));
+                        output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        output_instructions.push(Instruction::LocalSet(out_tag_local));
+                        output_instructions.push(Instruction::LocalGet(reply));
+                        output_instructions.push(Instruction::LocalSet(out_val_local));
                     } else {
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                        out.push(Instruction::I32Store(MemArg {
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        output_instructions.push(Instruction::I32Store(MemArg {
                             align: 0,
                             offset: OUTCOME_TAG_OFFSET,
                         }));
-                        out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                        out.push(Instruction::LocalSet(out_tag_local));
-                        out.push(Instruction::LocalGet(buf_ptr_local));
-                        out.push(Instruction::I64Load(MemArg {
+                        output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
+                        output_instructions.push(Instruction::LocalSet(out_tag_local));
+                        output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                        output_instructions.push(Instruction::I64Load(MemArg {
                             align: 0,
                             offset: REPLY_SLOT_OFFSET,
                         }));
-                        out.push(Instruction::LocalSet(out_val_local));
+                        output_instructions.push(Instruction::LocalSet(out_val_local));
                     }
                 },
             );
         }
         FixedActivationAction::OpenLease { .. } => {
             emit_with_capacity_check(
-                buf_len_local,
+                buffer_length_local,
                 out_tag_local,
                 out_val_local,
                 is_memory64,
-                out,
-                |out| {
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    emit_addr_load(LEASE_PTR_OFFSET, is_memory64, out);
+                output_instructions,
+                |output_instructions| {
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    emit_addr_load(LEASE_PTR_OFFSET, is_memory64, output_instructions);
                     if !is_memory64 {
-                        out.push(Instruction::I64ExtendI32U);
+                        output_instructions.push(Instruction::I64ExtendI32U);
                     }
-                    out.push(Instruction::LocalSet(out_val_local));
-                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                    out.push(Instruction::LocalSet(out_tag_local));
+                    output_instructions.push(Instruction::LocalSet(out_val_local));
+                    output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    output_instructions.push(Instruction::LocalSet(out_tag_local));
                 },
             );
         }
         FixedActivationAction::LeaseGet { .. } => {
             emit_with_capacity_check(
-                buf_len_local,
+                buffer_length_local,
                 out_tag_local,
                 out_val_local,
                 is_memory64,
-                out,
-                |out| {
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I64Load(MemArg {
+                output_instructions,
+                |output_instructions| {
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    output_instructions.push(Instruction::I64Load(MemArg {
                         align: 0,
                         offset: LEASE_PTR_OFFSET,
                     }));
-                    out.push(Instruction::LocalSet(out_val_local));
-                    out.push(Instruction::I32Const(OUTCOME_RETURNED));
-                    out.push(Instruction::LocalSet(out_tag_local));
+                    output_instructions.push(Instruction::LocalSet(out_val_local));
+                    output_instructions.push(Instruction::I32Const(OUTCOME_RETURNED));
+                    output_instructions.push(Instruction::LocalSet(out_tag_local));
                 },
             );
         }
         FixedActivationAction::Step { .. } | FixedActivationAction::ParkLease { .. } => {
             // Handle any additional FixedActivationAction variants (e.g., StepFixed / ParkShared / ParkMutable)
             emit_with_capacity_check(
-                buf_len_local,
+                buffer_length_local,
                 out_tag_local,
                 out_val_local,
                 is_memory64,
-                out,
-                |out| {
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I32Load(MemArg {
+                output_instructions,
+                |output_instructions| {
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    output_instructions.push(Instruction::I32Load(MemArg {
                         align: 0,
                         offset: OUTCOME_TAG_OFFSET,
                     }));
-                    out.push(Instruction::LocalSet(out_tag_local));
-                    out.push(Instruction::LocalGet(buf_ptr_local));
-                    out.push(Instruction::I64Load(MemArg {
+                    output_instructions.push(Instruction::LocalSet(out_tag_local));
+                    output_instructions.push(Instruction::LocalGet(buffer_pointer_local));
+                    output_instructions.push(Instruction::I64Load(MemArg {
                         align: 0,
                         offset: ANCHOR_OFFSET,
                     }));
-                    out.push(Instruction::LocalSet(out_val_local));
+                    output_instructions.push(Instruction::LocalSet(out_val_local));
                 },
             );
         }
@@ -550,23 +568,28 @@ pub fn emit_fixed_activation_call(
 }
 
 /// Loads `bytes` (1, 2, 4, or 8) unsigned little-endian bytes from `[ptr_loc + offset]` as `i64`.
-pub fn emit_load_uint_to_i64(ptr_loc: u32, offset: u64, bytes: u32, out: &mut Vec<Instruction>) {
-    out.push(Instruction::LocalGet(ptr_loc));
+pub fn emit_load_uint_to_i64(
+    ptr_loc: u32,
+    offset: u64,
+    bytes: u32,
+    output_instructions: &mut Vec<Instruction>,
+) {
+    output_instructions.push(Instruction::LocalGet(ptr_loc));
     match bytes {
         1 => {
-            out.push(Instruction::I32Load8U(MemArg { align: 0, offset }));
-            out.push(Instruction::I64ExtendI32U);
+            output_instructions.push(Instruction::I32Load8U(MemArg { align: 0, offset }));
+            output_instructions.push(Instruction::I64ExtendI32U);
         }
         2 => {
-            out.push(Instruction::I32Load16U(MemArg { align: 0, offset }));
-            out.push(Instruction::I64ExtendI32U);
+            output_instructions.push(Instruction::I32Load16U(MemArg { align: 0, offset }));
+            output_instructions.push(Instruction::I64ExtendI32U);
         }
         4 => {
-            out.push(Instruction::I32Load(MemArg { align: 0, offset }));
-            out.push(Instruction::I64ExtendI32U);
+            output_instructions.push(Instruction::I32Load(MemArg { align: 0, offset }));
+            output_instructions.push(Instruction::I64ExtendI32U);
         }
         _ => {
-            out.push(Instruction::I64Load(MemArg { align: 0, offset }));
+            output_instructions.push(Instruction::I64Load(MemArg { align: 0, offset }));
         }
     }
 }
@@ -574,71 +597,75 @@ pub fn emit_load_uint_to_i64(ptr_loc: u32, offset: u64, bytes: u32, out: &mut Ve
 /// Emits `[sret_ptr + dst_offset] = addr_val` (4 or 8 bytes depending on target address width).
 pub fn emit_store_addr_field(
     sret_ptr_loc: u32,
-    dst_offset: u64,
-    addr_val_loc: u32,
+    destination_offset: u64,
+    address_val_location: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(sret_ptr_loc));
-    out.push(Instruction::LocalGet(addr_val_loc));
-    emit_addr_store(dst_offset, is_memory64, out);
+    output_instructions.push(Instruction::LocalGet(sret_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(address_val_location));
+    emit_addr_store(destination_offset, is_memory64, output_instructions);
 }
 
 /// Emits `[sret_ptr + dst_offset] = (ptr, len)` fat slice descriptor.
 pub fn emit_store_slice_field(
     sret_ptr_loc: u32,
-    dst_offset: u64,
+    destination_offset: u64,
     ptr_loc: u32,
     len_loc: u32,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     let ptr_sz = if is_memory64 { 8 } else { 4 };
-    out.push(Instruction::LocalGet(sret_ptr_loc));
-    out.push(Instruction::LocalGet(ptr_loc));
-    emit_addr_store(dst_offset, is_memory64, out);
-    out.push(Instruction::LocalGet(sret_ptr_loc));
-    out.push(Instruction::LocalGet(len_loc));
-    emit_addr_store(dst_offset + ptr_sz, is_memory64, out);
+    output_instructions.push(Instruction::LocalGet(sret_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(ptr_loc));
+    emit_addr_store(destination_offset, is_memory64, output_instructions);
+    output_instructions.push(Instruction::LocalGet(sret_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(len_loc));
+    emit_addr_store(
+        destination_offset + ptr_sz,
+        is_memory64,
+        output_instructions,
+    );
 }
 
 /// Zeroes `size` bytes at `dst_ptr_loc` when `size > 0`.
 pub fn emit_zero_struct(
-    dst_ptr_loc: u32,
+    destination_pointer_location: u32,
     size: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     if size > 0 {
-        out.push(Instruction::LocalGet(dst_ptr_loc));
-        emit_memory_zero_const_len(size, is_memory64, out);
+        output_instructions.push(Instruction::LocalGet(destination_pointer_location));
+        emit_memory_zero_const_len(size, is_memory64, output_instructions);
     }
 }
 
 /// Copies `bytes` from `[src_ptr_loc + src_off]` to `[dst_ptr_loc + dst_off]`.
 pub fn emit_copy_bytes(
-    dst_ptr_loc: u32,
-    dst_off: u64,
-    src_ptr_loc: u32,
-    src_off: u64,
+    destination_pointer_location: u32,
+    destination_off: u64,
+    source_pointer_location: u32,
+    source_off: u64,
     bytes: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     if bytes == 0 {
         return;
     }
-    out.push(Instruction::LocalGet(dst_ptr_loc));
-    if dst_off > 0 {
-        emit_addr_const(dst_off, is_memory64, out);
-        emit_addr_add(is_memory64, out);
+    output_instructions.push(Instruction::LocalGet(destination_pointer_location));
+    if destination_off > 0 {
+        emit_addr_const(destination_off, is_memory64, output_instructions);
+        emit_addr_add(is_memory64, output_instructions);
     }
-    out.push(Instruction::LocalGet(src_ptr_loc));
-    if src_off > 0 {
-        emit_addr_const(src_off, is_memory64, out);
-        emit_addr_add(is_memory64, out);
+    output_instructions.push(Instruction::LocalGet(source_pointer_location));
+    if source_off > 0 {
+        emit_addr_const(source_off, is_memory64, output_instructions);
+        emit_addr_add(is_memory64, output_instructions);
     }
-    emit_memory_copy_const_len(bytes, is_memory64, out);
+    emit_memory_copy_const_len(bytes, is_memory64, output_instructions);
 }
 
 /// Initializes a coroutine control block header for a fresh worker execution.
@@ -648,41 +675,46 @@ pub fn emit_init_coro_header(
     retained_len_loc: u32,
     reply_offset: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     // Zero the entire 96-byte control block header in one `memory.fill` pass
     // (`STATE_INITIAL == 0`, `OUTCOME_RETURNED == 0`, plus all zeroed u64 slots).
-    emit_zero_struct(ctrl_ptr_loc, CORO_HEADER_BYTES, is_memory64, out);
+    emit_zero_struct(
+        ctrl_ptr_loc,
+        CORO_HEADER_BYTES,
+        is_memory64,
+        output_instructions,
+    );
     // Store reply_slot = ctrl_ptr + reply_offset.
-    out.push(Instruction::LocalGet(ctrl_ptr_loc));
-    out.push(Instruction::LocalGet(ctrl_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(ctrl_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(ctrl_ptr_loc));
     if reply_offset > 0 {
-        emit_addr_const(reply_offset, is_memory64, out);
-        emit_addr_add(is_memory64, out);
+        emit_addr_const(reply_offset, is_memory64, output_instructions);
+        emit_addr_add(is_memory64, output_instructions);
     }
     if !is_memory64 {
-        out.push(Instruction::I64ExtendI32U);
+        output_instructions.push(Instruction::I64ExtendI32U);
     }
-    out.push(Instruction::I64Store(MemArg {
+    output_instructions.push(Instruction::I64Store(MemArg {
         align: 0,
         offset: REPLY_SLOT_OFFSET,
     }));
     // Store original retained slice descriptor.
-    out.push(Instruction::LocalGet(ctrl_ptr_loc));
-    out.push(Instruction::LocalGet(retained_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(ctrl_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(retained_ptr_loc));
     if !is_memory64 {
-        out.push(Instruction::I64ExtendI32U);
+        output_instructions.push(Instruction::I64ExtendI32U);
     }
-    out.push(Instruction::I64Store(MemArg {
+    output_instructions.push(Instruction::I64Store(MemArg {
         align: 0,
         offset: CORO_RETAINED_PTR_OFFSET,
     }));
-    out.push(Instruction::LocalGet(ctrl_ptr_loc));
-    out.push(Instruction::LocalGet(retained_len_loc));
+    output_instructions.push(Instruction::LocalGet(ctrl_ptr_loc));
+    output_instructions.push(Instruction::LocalGet(retained_len_loc));
     if !is_memory64 {
-        out.push(Instruction::I64ExtendI32U);
+        output_instructions.push(Instruction::I64ExtendI32U);
     }
-    out.push(Instruction::I64Store(MemArg {
+    output_instructions.push(Instruction::I64Store(MemArg {
         align: 0,
         offset: CORO_RETAINED_LEN_OFFSET,
     }));
@@ -690,16 +722,16 @@ pub fn emit_init_coro_header(
 
 /// Stores a scalar reply value into `[dst_ptr_loc + dst_off]` (when `scalar_arg` is used).
 pub fn emit_store_scalar_to_mem(
-    dst_ptr_loc: u32,
-    dst_off: u64,
+    destination_pointer_location: u32,
+    destination_off: u64,
     val_loc: u32,
     sc: ScalarType,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
-    out.push(Instruction::LocalGet(dst_ptr_loc));
-    out.push(Instruction::LocalGet(val_loc));
-    emit_scalar_store(sc, dst_off, is_memory64, out);
+    output_instructions.push(Instruction::LocalGet(destination_pointer_location));
+    output_instructions.push(Instruction::LocalGet(val_loc));
+    emit_scalar_store(sc, destination_off, is_memory64, output_instructions);
 }
 
 #[cfg(test)]

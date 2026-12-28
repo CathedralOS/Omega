@@ -11,7 +11,7 @@ identity_and_unoptimized.omg:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 
 public const CARRIER_FIXED: u8 = 0u8;
 public const CARRIER_ADDRESS: u8 = 1u8;
@@ -141,7 +141,7 @@ public machine validate_unoptimized_publication(
 
 // Byte-for-byte mirror of `construction.rs` scalar_values_digest (`omega.native-scalar-application-values.v1\0`).
 public machine scalar_application_values_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scalar_value_bytes: @[u8],
     out_digest: @mutable [u8]
 )
@@ -149,9 +149,9 @@ public machine scalar_application_values_digest(
     reaches none
 {
     let domain: [u8; 42] = "omega.native-scalar-application-values.v1\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_raw(encoder, scalar_value_bytes);
-    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_raw(encoder, scalar_value_bytes);
+    let finished: [u8; 32] = |digest_encoder|::dde_finish(encoder);
     copy_digest_bytes(@finished[..], out_digest, 0u64);
 
     machine copy_digest_bytes(
@@ -176,7 +176,7 @@ public machine scalar_application_values_digest(
 // Byte-for-byte mirror of the canonical unit-identity header prefix in `unit_encoding.rs`
 // (`omega.psi-optimization-unit-content.v64\0`).
 public machine optimization_unit_header_digest(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     header: UnitIdentityHeader,
     program_fingerprint: @[u8],
     scope_closure: @[u8],
@@ -193,35 +193,35 @@ public machine optimization_unit_header_digest(
     reaches none
 {
     let domain: [u8; 40] = "omega.psi-optimization-unit-content.v64\0";
-    |de|::dde_init(encoder, @domain[..]);
-    |de|::dde_u16(encoder, header.vocabulary_marker);
-    |de|::dde_raw(encoder, program_fingerprint);
-    |de|::dde_u32(encoder, header.work_schedule_marker);
-    |de|::dde_u64(encoder, header.entry_machine_id);
+    |digest_encoder|::dde_init(encoder, @domain[..]);
+    |digest_encoder|::dde_u16(encoder, header.vocabulary_marker);
+    |digest_encoder|::dde_raw(encoder, program_fingerprint);
+    |digest_encoder|::dde_u32(encoder, header.work_schedule_marker);
+    |digest_encoder|::dde_u64(encoder, header.entry_machine_id);
     match header.has_scope_provider_closure {
-        false -> |de|::dde_byte(encoder, 0u8),
+        false -> |digest_encoder|::dde_byte(encoder, 0u8),
         true -> {
-            |de|::dde_byte(encoder, 1u8);
-            |de|::dde_raw(encoder, scope_closure);
+            |digest_encoder|::dde_byte(encoder, 1u8);
+            |digest_encoder|::dde_raw(encoder, scope_closure);
         }
     };
     match header.has_lowering_target {
-        false -> |de|::dde_byte(encoder, 0u8),
+        false -> |digest_encoder|::dde_byte(encoder, 0u8),
         true -> {
-            |de|::dde_byte(encoder, 1u8);
-            |de|::dde_u64(encoder, lowering_target.length);
-            |de|::dde_raw(encoder, lowering_target);
+            |digest_encoder|::dde_byte(encoder, 1u8);
+            |digest_encoder|::dde_u64(encoder, lowering_target.length);
+            |digest_encoder|::dde_raw(encoder, lowering_target);
         }
     };
     match header.has_scalar_values_digest {
-        false -> |de|::dde_byte(encoder, 0u8),
+        false -> |digest_encoder|::dde_byte(encoder, 0u8),
         true -> {
-            |de|::dde_byte(encoder, 1u8);
-            |de|::dde_raw(encoder, scalar_values_digest);
+            |digest_encoder|::dde_byte(encoder, 1u8);
+            |digest_encoder|::dde_raw(encoder, scalar_values_digest);
         }
     };
-    |de|::dde_raw(encoder, functions_digest);
-    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    |digest_encoder|::dde_raw(encoder, functions_digest);
+    let finished: [u8; 32] = |digest_encoder|::dde_finish(encoder);
     copy_digest_bytes(@finished[..], out_digest, 0u64);
 
     machine copy_digest_bytes(

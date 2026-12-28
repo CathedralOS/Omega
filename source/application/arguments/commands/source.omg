@@ -10,7 +10,7 @@ use {cli_options}/subcommands.omg as tokens;
 
 // Keep the path in the caller's buffer while checking for trailing arguments.
 machine finish_parse(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     literal: bool8,
     request: |request|::Invocation
 ) -> |request|::Invocation
@@ -18,7 +18,7 @@ machine finish_parse(
     terminates?
 {
     mutable extra: [u8; 9];
-    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, @mutable extra[..], literal);
+    let next: |argv|::ArgumentRead = |cursor|::next_argument(arguments, @mutable extra[..], literal);
     transition next {
         |argv|::ArgumentRead::End -> request,
         _ -> |request|::Invocation::ParseUsage
@@ -26,14 +26,14 @@ machine finish_parse(
 }
 
 machine parse_file(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     literal: bool8
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates?
 {
-    let first: |argv|::ArgumentRead = |cursor|::next_argument(args, output, literal);
+    let first: |argv|::ArgumentRead = |cursor|::next_argument(arguments, output, literal);
     let outcome: |request|::Invocation = match first {
         |argv|::ArgumentRead::End -> |request|::Invocation::ParseUsage,
         |argv|::ArgumentRead::Ok { length } -> {
@@ -42,11 +42,11 @@ machine parse_file(
                 true -> {
                     let token: @[u8] = @output[0..length];
                     match {
-                        literal -> finish_parse(args, true, |request|::Invocation::ParseSource { length: length }),
-                        |tokens|::bytes_equal(token, "--") -> parse_file(args, output, true),
-                        |tokens|::bytes_equal(token, "--help") -> finish_parse(args, false, |request|::Invocation::ParseHelp),
+                        literal -> finish_parse(arguments, true, |request|::Invocation::ParseSource { length: length }),
+                        |tokens|::bytes_equal(token, "--") -> parse_file(arguments, output, true),
+                        |tokens|::bytes_equal(token, "--help") -> finish_parse(arguments, false, |request|::Invocation::ParseHelp),
                         length > 0 && token[0] == 45 -> |request|::Invocation::ParseUsage,
-                        _ -> finish_parse(args, false, |request|::Invocation::ParseSource { length: length })
+                        _ -> finish_parse(arguments, false, |request|::Invocation::ParseSource { length: length })
                     }
                 }
             }
@@ -57,7 +57,7 @@ machine parse_file(
 }
 
 machine parse_format(
-    args: @mutable |cursor|::Arguments,
+    arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     start_index: u64,
     options: @mutable |format|::Options
@@ -65,7 +65,7 @@ machine parse_format(
     reaches |process|::ProcessArguments
     terminates?
 {
-    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, options.literal) {
+    let outcome: |request|::Invocation = match |cursor|::next_argument(arguments, output, options.literal) {
         |argv|::ArgumentRead::End ->
             match options.selection {
                 |format|::Selection::Missing -> |request|::Invocation::FormatUsage,
@@ -81,7 +81,7 @@ machine parse_format(
             match {
                 length > output.length -> |request|::Invocation::ReadError,
                 !|format|::take(options, @output[..length]) -> |request|::Invocation::FormatUsage,
-                _ -> parse_format(args, output, start_index, options)
+                _ -> parse_format(arguments, output, start_index, options)
             }
         },
         _ -> |request|::Invocation::ReadError

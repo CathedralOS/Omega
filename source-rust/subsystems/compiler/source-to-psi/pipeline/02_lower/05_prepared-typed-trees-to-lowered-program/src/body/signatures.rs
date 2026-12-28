@@ -508,8 +508,8 @@ fn formal_descriptors(
 }
 
 /// A shared erased reference denotes proof scalars instead of a place.
-pub(crate) fn formal_is_place(ty: ValueType, borrowed: bool, erased: bool) -> bool {
-    !erased && (borrowed || matches!(ty, ValueType::Record(..)))
+pub(crate) fn formal_is_place(value_type: ValueType, borrowed: bool, erased: bool) -> bool {
+    !erased && (borrowed || matches!(value_type, ValueType::Record(..)))
 }
 
 /// The checker numbers every scalar observation of an erased reference as a

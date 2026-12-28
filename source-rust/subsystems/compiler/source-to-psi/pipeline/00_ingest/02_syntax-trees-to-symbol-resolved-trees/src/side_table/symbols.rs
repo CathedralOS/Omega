@@ -199,65 +199,68 @@ pub(crate) fn hash_and_check_sep(bytes: &[u8]) -> (u32, bool) {
 
 #[inline(always)]
 fn name_bytes_equal(left: &[u8], right: &[u8]) -> bool {
-    let len = left.len();
-    if len != right.len() {
+    let left_count = left.len();
+    if left_count != right.len() {
         return false;
     }
-    if len <= 8 {
-        if len == 0 {
+    if left_count <= 8 {
+        if left_count == 0 {
             return true;
         }
-        if len >= 4 {
+        if left_count >= 4 {
             let head = u32::from_ne_bytes([left[0], left[1], left[2], left[3]])
                 == u32::from_ne_bytes([right[0], right[1], right[2], right[3]]);
-            let tail =
-                u32::from_ne_bytes([left[len - 4], left[len - 3], left[len - 2], left[len - 1]])
-                    == u32::from_ne_bytes([
-                        right[len - 4],
-                        right[len - 3],
-                        right[len - 2],
-                        right[len - 1],
-                    ]);
+            let tail = u32::from_ne_bytes([
+                left[left_count - 4],
+                left[left_count - 3],
+                left[left_count - 2],
+                left[left_count - 1],
+            ]) == u32::from_ne_bytes([
+                right[left_count - 4],
+                right[left_count - 3],
+                right[left_count - 2],
+                right[left_count - 1],
+            ]);
             return head & tail;
         }
         if left[0] != right[0] {
             return false;
         }
-        if len >= 2 && left[1] != right[1] {
+        if left_count >= 2 && left[1] != right[1] {
             return false;
         }
-        return len < 3 || left[2] == right[2];
+        return left_count < 3 || left[2] == right[2];
     }
-    if len <= 16 {
+    if left_count <= 16 {
         let head = u64::from_ne_bytes([
             left[0], left[1], left[2], left[3], left[4], left[5], left[6], left[7],
         ]) == u64::from_ne_bytes([
             right[0], right[1], right[2], right[3], right[4], right[5], right[6], right[7],
         ]);
         let tail = u64::from_ne_bytes([
-            left[len - 8],
-            left[len - 7],
-            left[len - 6],
-            left[len - 5],
-            left[len - 4],
-            left[len - 3],
-            left[len - 2],
-            left[len - 1],
+            left[left_count - 8],
+            left[left_count - 7],
+            left[left_count - 6],
+            left[left_count - 5],
+            left[left_count - 4],
+            left[left_count - 3],
+            left[left_count - 2],
+            left[left_count - 1],
         ]) == u64::from_ne_bytes([
-            right[len - 8],
-            right[len - 7],
-            right[len - 6],
-            right[len - 5],
-            right[len - 4],
-            right[len - 3],
-            right[len - 2],
-            right[len - 1],
+            right[left_count - 8],
+            right[left_count - 7],
+            right[left_count - 6],
+            right[left_count - 5],
+            right[left_count - 4],
+            right[left_count - 3],
+            right[left_count - 2],
+            right[left_count - 1],
         ]);
         return head & tail;
     }
-    if len <= 64 {
+    if left_count <= 64 {
         let mut offset = 0usize;
-        while offset + 8 < len {
+        while offset + 8 < left_count {
             let lw = u64::from_ne_bytes([
                 left[offset],
                 left[offset + 1],
@@ -283,7 +286,7 @@ fn name_bytes_equal(left: &[u8], right: &[u8]) -> bool {
             }
             offset += 8;
         }
-        let tail = len - 8;
+        let tail = left_count - 8;
         return u64::from_ne_bytes([
             left[tail],
             left[tail + 1],
@@ -1112,12 +1115,12 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
-    pub(super) fn transient_decl_bloom(&self, decl_slot: usize) -> u64 {
+    pub(super) fn transient_decl_bloom(&self, declaration_slot: usize) -> u64 {
         if !self.transient_active || self.transient_decl_blooms.is_empty() {
             return 0;
         }
         for &(slot, mask) in &self.transient_decl_blooms {
-            if slot == decl_slot {
+            if slot == declaration_slot {
                 return mask;
             }
         }
@@ -1269,11 +1272,11 @@ impl SideTableSymbolIndex {
         parent: SymbolId,
         parent_slot: usize,
         parent_bloom: u64,
-        decl_count: usize,
+        declaration_count: usize,
         name_id: u32,
         bloom_mask: u64,
     ) -> u32 {
-        if parent_slot >= decl_count {
+        if parent_slot >= declaration_count {
             if (parent_bloom & bloom_mask) != bloom_mask || self.transient_key_count == 0 {
                 return 0;
             }

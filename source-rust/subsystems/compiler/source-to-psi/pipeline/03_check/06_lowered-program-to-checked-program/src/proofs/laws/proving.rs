@@ -396,10 +396,14 @@ impl Proving<'_> {
         {
             return Ok(None);
         }
-        let expected_1 = proof_admission::shift(self.arena, prop, 0, 1);
-        let expected_2 = proof_admission::shift(self.arena, prop, 0, 2);
-        if !self.arena.structurally_equal(prop_1, expected_1)
-            || !self.arena.structurally_equal(prop_2, expected_2)
+        let expected_under_one_binder = proof_admission::shift(self.arena, prop, 0, 1);
+        let expected_under_two_binders = proof_admission::shift(self.arena, prop, 0, 2);
+        if !self
+            .arena
+            .structurally_equal(prop_1, expected_under_one_binder)
+            || !self
+                .arena
+                .structurally_equal(prop_2, expected_under_two_binders)
         {
             return Ok(None);
         }

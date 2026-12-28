@@ -50,8 +50,8 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
         )
     };
 
-    let insts = vec![
-        inst_prov(
+    let instructions = vec![
+        instruction_with_provenance(
             SelectedInstructionId(0),
             SelectedInstructionKind::ExactAddI64Immediate {
                 immediate: IntegerValue::Unsigned(48),
@@ -66,7 +66,7 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
             .into(),
             mk_prov(ob1),
         ),
-        inst_prov(
+        instruction_with_provenance(
             SelectedInstructionId(1),
             SelectedInstructionKind::ExactAddI64Immediate {
                 immediate: IntegerValue::Unsigned(96),
@@ -81,7 +81,7 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
             .into(),
             mk_prov(ob2),
         ),
-        inst_prov(
+        instruction_with_provenance(
             SelectedInstructionId(2),
             SelectedInstructionKind::ExactSubtractI64 {
                 obligation: ob3,
@@ -96,7 +96,7 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
             .into(),
             mk_prov(ob3),
         ),
-        inst_prov(
+        instruction_with_provenance(
             SelectedInstructionId(3),
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(LocalStorageSlotId::Inlined {
@@ -109,7 +109,7 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
             (vec![op_from(fa_row, 0, dead_fa)]).into(),
             mk_prov(ob1),
         ),
-        inst_prov(
+        instruction_with_provenance(
             SelectedInstructionId(4),
             SelectedInstructionKind::CopyI64,
             keys.copy_i64,
@@ -122,9 +122,9 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
         ),
     ];
 
-    let vregs: Vec<VirtualRegister> = (0..=5_u32)
+    let virtual_registers: Vec<VirtualRegister> = (0..=5_u32)
         .map(|i| {
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(i),
                 gpr_class,
                 u64_type,
@@ -137,7 +137,13 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
         })
         .collect();
 
-    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(5), ret_key);
+    let mut func = base_function(
+        vec![],
+        virtual_registers,
+        instructions,
+        SelectedInstructionId(5),
+        ret_key,
+    );
 
     super::cleanup::dce_and_copy_prop(
         &mut func,
@@ -185,7 +191,7 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
     let ret_key = keys.return_unit;
     let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
-    let entry_param = VirtualRegisterId(0);
+    let entry_parameter = VirtualRegisterId(0);
     let dead_exact = VirtualRegisterId(1);
     let live_val = VirtualRegisterId(2);
     let true_val = VirtualRegisterId(3);
@@ -197,11 +203,11 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
     let mut dead_prov = SelectedInstructionProvenance::default();
     dead_prov.push_inlined_obligation(inlined_machine, ob_inlined);
 
-    let block0 = blk(
+    let block0 = block_from_raw_ids(
         0,
         1,
         vec![
-            inst_prov(
+            instruction_with_provenance(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::ExactAddI64Immediate {
                     immediate: IntegerValue::Unsigned(1),
@@ -210,23 +216,23 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
                 },
                 keys.add_i64_immediate,
                 vec![
-                    op_from(add_imm_row, 0, entry_param),
+                    op_from(add_imm_row, 0, entry_parameter),
                     op_from(add_imm_row, 1, dead_exact),
                 ]
                 .into(),
                 dead_prov,
             ),
-            plain_inst(
+            plain_instruction(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::BitwiseAndI64Immediate { mask: 255 },
                 keys.extend_integer_word,
                 vec![
-                    op_from(ext_row, 0, entry_param),
+                    op_from(ext_row, 0, entry_parameter),
                     op_from(ext_row, 1, live_val),
                 ]
                 .into(),
             ),
-            imp_inst(
+            instruction_with_implicit_effects(
                 SelectedInstructionId(2),
                 SelectedInstructionKind::CompareI64Zero,
                 keys.compare_i64_zero,
@@ -237,7 +243,7 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
             ),
         ],
         SelectedTerminator::ConditionalBranchZero {
-            instruction: imp_inst(
+            instruction: instruction_with_implicit_effects(
                 SelectedInstructionId(3),
                 SelectedInstructionKind::ConditionalBranchZero,
                 keys.conditional_branch,
@@ -246,15 +252,15 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
                 br_zero_row.implicit_defs.clone().into(),
                 br_zero_row.clobbers.clone().into(),
             ),
-            when_zero: succ(1, 2, 1),
-            when_nonzero: succ(2, 3, 2),
+            when_zero: successor_from_raw_ids(1, 2, 1),
+            when_nonzero: successor_from_raw_ids(2, 3, 2),
         },
     );
     let make_ret_block = |bid: u32, src_bid: u64, mat_id: u32, ret_id: u32, dst, val, edge| {
-        blk(
+        block_from_raw_ids(
             bid,
             src_bid,
-            vec![plain_inst(
+            vec![plain_instruction(
                 SelectedInstructionId(mat_id),
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(val),
@@ -262,26 +268,26 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
                 keys.materialize_i64,
                 vec![op_from(mat_row, 0, dst)].into(),
             )],
-            ret_unit(ret_id, ret_key, edge),
+            return_unit_terminator(ret_id, ret_key, edge),
         )
     };
-    let vregs = vec![
-        entry_vreg(
-            entry_param,
+    let virtual_registers = vec![
+        entry_virtual_register(
+            entry_parameter,
             gpr_class,
             u64_type,
             ValueId::new(1).unwrap(),
             0,
         ),
-        scratch_vreg(dead_exact, gpr_class, u64_type, SelectedInstructionId(0), 1),
-        scratch_vreg(live_val, gpr_class, u64_type, SelectedInstructionId(1), 1),
-        scratch_vreg(true_val, gpr_class, u64_type, SelectedInstructionId(4), 0),
-        scratch_vreg(false_val, gpr_class, u64_type, SelectedInstructionId(6), 0),
+        scratch_virtual_register(dead_exact, gpr_class, u64_type, SelectedInstructionId(0), 1),
+        scratch_virtual_register(live_val, gpr_class, u64_type, SelectedInstructionId(1), 1),
+        scratch_virtual_register(true_val, gpr_class, u64_type, SelectedInstructionId(4), 0),
+        scratch_virtual_register(false_val, gpr_class, u64_type, SelectedInstructionId(6), 0),
     ];
     let mut func = SelectedFunction {
         contracts: std::sync::Arc::new(empty_contracts(
             semantic_vocabulary::MachineId::new(1).unwrap(),
-            vregs,
+            virtual_registers,
         )),
         entry_block: SelectedBlockId(0),
         blocks: vec![
@@ -334,9 +340,9 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
     let br_zero_row = env.constraint(keys.conditional_branch).unwrap();
     let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
-    let entry_param = VirtualRegisterId(0);
+    let entry_parameter = VirtualRegisterId(0);
     let dead_exact = VirtualRegisterId(1);
-    let addr_reg = VirtualRegisterId(2);
+    let address_register = VirtualRegisterId(2);
     let slot = LocalStorageSlotId::StructuralBlockParameter {
         block: BlockId::new(1).unwrap(),
         place: semantic_vocabulary::PlaceId::new(2).unwrap(),
@@ -349,11 +355,11 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
     dead_prov.operations.push(op_dead);
     dead_prov.obligations.push(ob_dead);
 
-    let block0 = blk(
+    let block0 = block_from_raw_ids(
         0,
         1,
         vec![
-            inst_prov(
+            instruction_with_provenance(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::ExactAddI64Immediate {
                     immediate: IntegerValue::Unsigned(1),
@@ -362,27 +368,27 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
                 },
                 keys.add_i64_immediate,
                 vec![
-                    op_from(add_imm_row, 0, entry_param),
+                    op_from(add_imm_row, 0, entry_parameter),
                     op_from(add_imm_row, 1, dead_exact),
                 ]
                 .into(),
                 dead_prov,
             ),
-            imp_inst(
+            instruction_with_implicit_effects(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
                 },
                 frame_addr_key,
-                vec![op_from(frame_addr_row, 0, addr_reg)].into(),
+                vec![op_from(frame_addr_row, 0, address_register)].into(),
                 frame_addr_row.implicit_uses.clone().into(),
                 Default::default(),
                 Default::default(),
             ),
         ],
         SelectedTerminator::ConditionalBranchZero {
-            instruction: imp_inst(
+            instruction: instruction_with_implicit_effects(
                 SelectedInstructionId(2),
                 SelectedInstructionKind::ConditionalBranchZero,
                 keys.conditional_branch,
@@ -391,35 +397,41 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
                 br_zero_row.implicit_defs.clone().into(),
                 br_zero_row.clobbers.clone().into(),
             ),
-            when_zero: succ(1, 2, 1),
-            when_nonzero: succ(1, 2, 2),
+            when_zero: successor_from_raw_ids(1, 2, 1),
+            when_nonzero: successor_from_raw_ids(1, 2, 2),
         },
     );
-    let ret_block = blk(
+    let ret_block = block_from_raw_ids(
         1,
         2,
         Vec::new(),
-        ret_term(
-            plain_inst(
+        return_terminator(
+            plain_instruction(
                 SelectedInstructionId(3),
                 SelectedInstructionKind::ReturnUnit,
                 keys.return_unit,
-                vec![plain_op(0, addr_reg, RegisterOperandAccess::Use, gpr_class)].into(),
+                vec![plain_register_operand(
+                    0,
+                    address_register,
+                    RegisterOperandAccess::Use,
+                    gpr_class,
+                )]
+                .into(),
             ),
             3,
         ),
     );
-    let vregs = vec![
-        entry_vreg(
-            entry_param,
+    let virtual_registers = vec![
+        entry_virtual_register(
+            entry_parameter,
             gpr_class,
             u64_type,
             ValueId::new(1).unwrap(),
             0,
         ),
-        scratch_vreg(dead_exact, gpr_class, u64_type, SelectedInstructionId(0), 1),
-        plain_vreg(
-            addr_reg,
+        scratch_virtual_register(dead_exact, gpr_class, u64_type, SelectedInstructionId(0), 1),
+        plain_virtual_register(
+            address_register,
             gpr_class,
             u64_type,
             VirtualRegisterOrigin::AbiTransport {
@@ -432,7 +444,7 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
     let mut func = SelectedFunction {
         contracts: std::sync::Arc::new(empty_contracts(
             semantic_vocabulary::MachineId::new(1).unwrap(),
-            vregs,
+            virtual_registers,
         )),
         entry_block: SelectedBlockId(0),
         blocks: vec![block0, ret_block].into(),
@@ -447,13 +459,13 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
         |_| false,
     );
 
-    let frame_addr = func.blocks[0]
+    let frame_address = func.blocks[0]
         .instructions
         .iter()
         .find(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }))
         .expect("FrameAddress anchor must survive DCE");
     assert_eq!(
-        frame_addr.provenance,
+        frame_address.provenance,
         SelectedInstructionProvenance::default(),
         "DCE must never attach dead-instruction provenance onto a FrameAddress custody anchor"
     );
@@ -493,9 +505,9 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
     // - v8 = sshr(v0, 9), v9 = narrow_u8x8(v8) -> count > 8, must NOT fuse.
     // - v10 = sshr(v0, 5), v11 = sshr(v1, 6), v12 = narrow_pair(v10, v11) -> mismatched count, must NOT fuse.
     // - v13 = sshr(v2, 5) used by both v14 = narrow_u8x8(v13) and v15 = narrow_u8x8(v13) -> multi-use, must NOT fuse.
-    let vregs: Vec<VirtualRegister> = (0..=15_u32)
+    let virtual_registers: Vec<VirtualRegister> = (0..=15_u32)
         .map(|i| {
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(i),
                 vec_class,
                 u128_type,
@@ -512,7 +524,7 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
         .collect();
 
     let mk_sshr = |id: u32, src: u32, dst: u32, count: u8| {
-        plain_inst(
+        plain_instruction(
             SelectedInstructionId(id),
             SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count },
             packed_keys.shift_right_reg,
@@ -524,7 +536,7 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
         )
     };
     let mk_narrow_pair = |id: u32, lo: u32, hi: u32, dst: u32| {
-        imp_inst(
+        instruction_with_implicit_effects(
             SelectedInstructionId(id),
             SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg,
             narrow_pair_key,
@@ -540,7 +552,7 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
         )
     };
     let mk_narrow_u8x8 = |id: u32, src: u32, dst: u32| {
-        plain_inst(
+        plain_instruction(
             SelectedInstructionId(id),
             SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg,
             narrow_u8x8_key,
@@ -552,7 +564,7 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
         )
     };
 
-    let insts = vec![
+    let instructions = vec![
         mk_sshr(0, 0, 3, 5),
         mk_sshr(1, 1, 4, 5),
         mk_narrow_pair(2, 3, 4, 5),
@@ -571,7 +583,13 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
         mk_narrow_u8x8(12, 13, 15),
     ];
 
-    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(13), ret_key);
+    let mut func = base_function(
+        vec![],
+        virtual_registers,
+        instructions,
+        SelectedInstructionId(13),
+        ret_key,
+    );
 
     let changed = super::cleanup::fuse_packed_reg_ops(&mut func, &env, &packed_keys, |_| false);
     assert!(
@@ -651,9 +669,9 @@ fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
     let concat_row = env.constraint(concat_key).unwrap();
     let vec_class = narrow_u8x8_row.operands[0].class;
     let u128_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
-    let vregs: Vec<VirtualRegister> = (0..=11_u32)
+    let virtual_registers: Vec<VirtualRegister> = (0..=11_u32)
         .map(|i| {
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(i),
                 vec_class,
                 u128_type,
@@ -669,7 +687,7 @@ fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
         })
         .collect();
     let mk_sqrshrun = |id: u32, src: u32, dst: u32, count: u8| {
-        imp_inst(SelectedInstructionId(id), SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+        instruction_with_implicit_effects(SelectedInstructionId(id), SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
             count,
         }, narrow_u8x8_key, vec![
             op_from(narrow_u8x8_row, 0, VirtualRegisterId(src)),
@@ -678,7 +696,7 @@ fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
         .into(), Default::default(), Default::default(), (narrow_u8x8_row.clobbers.as_slice()).into())
     };
     let mk_concat = |id: u32, lo: u32, hi: u32, dst: u32| {
-        imp_inst(
+        instruction_with_implicit_effects(
             SelectedInstructionId(id),
             SelectedInstructionKind::PackedConcatU8x8Reg,
             concat_key,
@@ -693,7 +711,7 @@ fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
             (concat_row.clobbers.as_slice()).into(),
         )
     };
-    let insts = vec![
+    let instructions = vec![
         // Positive: matching count 5 fuses to paired sqrshrun.8b + sqrshrun2.16b.
         mk_sqrshrun(0, 0, 2, 5),
         mk_sqrshrun(1, 1, 3, 5),
@@ -712,8 +730,8 @@ fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
     ];
     let mut func = base_function(
         vec![],
-        vregs,
-        insts,
+        virtual_registers,
+        instructions,
         SelectedInstructionId(11),
         keys.return_unit,
     );
@@ -772,7 +790,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-        plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+        plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
     };
 
     let mk_binding = |arg: u32, param: u32| SelectedValueBinding {
@@ -786,10 +804,13 @@ fn check_scalar_diamonds(target: NativeTarget) {
             parameter: VirtualRegisterId(param),
         },
     };
-    let succ =
-        |blk: u32, src: u64, edge: u64, bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
+    let successor_with_bindings =
+        |block_index: u32,
+         source_block_id: u64,
+         edge_id: u64,
+         bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
             bindings,
-            ..succ(blk, src, edge)
+            ..successor_from_raw_ids(block_index, source_block_id, edge_id)
         };
 
     // Header (b0): cmp x, y; b.lt Then (b1) else Else (b2)
@@ -817,7 +838,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
         keys.return_unit,
     );
     func.blocks = SelectedBlocks::from(vec![
-        blk(
+        block_from_raw_ids(
             0,
             1,
             vec![register_instruction(
@@ -835,11 +856,11 @@ fn check_scalar_diamonds(target: NativeTarget) {
                     br_row,
                     &[],
                 ),
-                when_less: succ(1, 2, 1, vec![]),
-                when_not_less: succ(2, 3, 2, vec![]),
+                when_less: successor_with_bindings(1, 2, 1, vec![]),
+                when_not_less: successor_with_bindings(2, 3, 2, vec![]),
             },
         ),
-        blk(
+        block_from_raw_ids(
             1,
             2,
             vec![register_instruction(
@@ -861,10 +882,10 @@ fn check_scalar_diamonds(target: NativeTarget) {
                     jmp_row,
                     &[],
                 ),
-                successor: succ(3, 4, 3, vec![mk_binding(2, 4)]),
+                successor: successor_with_bindings(3, 4, 3, vec![mk_binding(2, 4)]),
             },
         ),
-        blk(
+        block_from_raw_ids(
             2,
             3,
             vec![register_instruction(
@@ -884,10 +905,10 @@ fn check_scalar_diamonds(target: NativeTarget) {
                     jmp_row,
                     &[],
                 ),
-                successor: succ(3, 4, 4, vec![mk_binding(3, 4)]),
+                successor: successor_with_bindings(3, 4, 4, vec![mk_binding(3, 4)]),
             },
         ),
-        blk(
+        block_from_raw_ids(
             3,
             4,
             vec![],
@@ -933,7 +954,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
     else {
         unreachable!()
     };
-    *when_not_less = succ(3, 4, 2, vec![mk_binding(0, 4)]);
+    *when_not_less = successor_with_bindings(3, 4, 2, vec![mk_binding(0, 4)]);
     let mut subtract = update.blocks[1].clone();
     subtract.instructions[0].kind = SelectedInstructionKind::WrappingSubtractI64;
     update.blocks = SelectedBlocks::from(vec![header.clone(), subtract, func.blocks[3].clone()]);
@@ -978,7 +999,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
                 .bindings
                 .push(mk_binding(count % 2, parameter));
         } else {
-            *when_less = succ(3, 4, 1, vec![mk_binding(0, 4)]);
+            *when_less = successor_with_bindings(3, 4, 1, vec![mk_binding(0, 4)]);
             when_not_less.bindings[0] = mk_binding(1, 4);
         }
         let mut candidate = direct.clone();
@@ -1113,7 +1134,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-        plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+        plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
     };
 
     let mk_binding = |arg: u32, param: u32| SelectedValueBinding {
@@ -1127,15 +1148,18 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
             parameter: VirtualRegisterId(param),
         },
     };
-    let succ =
-        |blk: u32, src: u64, edge: u64, bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
+    let successor_with_bindings =
+        |block_index: u32,
+         source_block_id: u64,
+         edge_id: u64,
+         bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
             bindings,
-            ..succ(blk, src, edge)
+            ..successor_from_raw_ids(block_index, source_block_id, edge_id)
         };
 
     let store = keys.store.unwrap();
     let call = keys.call_unit[0];
-    for (label, impure_inst) in [
+    for (label, impure_instruction) in [
         (
             "store",
             register_instruction(
@@ -1204,7 +1228,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
         ),
     ] {
         let needs_copy = matches!(
-            impure_inst.kind,
+            impure_instruction.kind,
             SelectedInstructionKind::Store { .. } | SelectedInstructionKind::CallUnit { .. }
         );
         let mut func = base_function(
@@ -1217,7 +1241,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
                     VirtualRegisterOrigin::InstructionScratch {
                         instruction: SelectedInstructionId(if needs_copy { 12 } else { 10 }),
                         operand: if matches!(
-                            impure_inst.kind,
+                            impure_instruction.kind,
                             SelectedInstructionKind::ExactDivideU64 { .. }
                         ) {
                             2
@@ -1240,7 +1264,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
             keys.return_unit,
         );
         func.blocks = SelectedBlocks::from(vec![
-            blk(
+            block_from_raw_ids(
                 0,
                 1,
                 vec![register_instruction(
@@ -1258,16 +1282,16 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
                         br_row,
                         &[],
                     ),
-                    when_nonzero: succ(1, 2, 1, vec![]),
-                    when_zero: succ(2, 3, 2, vec![mk_binding(1, 3)]),
+                    when_nonzero: successor_with_bindings(1, 2, 1, vec![]),
+                    when_zero: successor_with_bindings(2, 3, 2, vec![mk_binding(1, 3)]),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 1,
                 2,
                 if needs_copy {
                     vec![
-                        impure_inst,
+                        impure_instruction,
                         register_instruction(
                             12,
                             SelectedInstructionKind::CopyI64,
@@ -1277,7 +1301,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
                         ),
                     ]
                 } else {
-                    vec![impure_inst]
+                    vec![impure_instruction]
                 },
                 SelectedTerminator::Jump {
                     instruction: register_instruction(
@@ -1287,10 +1311,10 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
                         jmp_row,
                         &[],
                     ),
-                    successor: succ(2, 3, 3, vec![mk_binding(2, 3)]),
+                    successor: successor_with_bindings(2, 3, 3, vec![mk_binding(2, 3)]),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 2,
                 3,
                 vec![],
@@ -1328,8 +1352,8 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
         .unwrap()
         .operands[2]
         .class;
-    let addr_key = keys.address_offset.unwrap();
-    let addr_row = env.constraint(addr_key).unwrap();
+    let address_key = keys.address_offset.unwrap();
+    let address_row = env.constraint(address_key).unwrap();
     let add_row = env.constraint(keys.add_i64).unwrap();
     let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
     let br_row = env.constraint(keys.conditional_branch).unwrap();
@@ -1340,7 +1364,7 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
     let build_loop_func = |live_gpr_count: u32| -> SelectedFunction {
         let mut vregs: Vec<VirtualRegister> = (0..live_gpr_count)
             .map(|i| {
-                entry_vreg(
+                entry_virtual_register(
                     VirtualRegisterId(i),
                     gpr_class,
                     u64_ty,
@@ -1351,14 +1375,14 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
             .collect();
         let v_off = VirtualRegisterId(live_gpr_count);
         let v_sum = VirtualRegisterId(live_gpr_count + 1);
-        vregs.push(scratch_vreg(
+        vregs.push(scratch_virtual_register(
             v_off,
             gpr_class,
             u64_ty,
             SelectedInstructionId(10),
             1,
         ));
-        vregs.push(scratch_vreg(
+        vregs.push(scratch_virtual_register(
             v_sum,
             gpr_class,
             u64_ty,
@@ -1369,8 +1393,8 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
         let mut loop_insts = vec![register_instruction(
             10,
             SelectedInstructionKind::AddressOffset { byte_offset: 32 },
-            addr_key,
-            addr_row,
+            address_key,
+            address_row,
             &[VirtualRegisterId(0), v_off],
         )];
         let mut acc = v_off;
@@ -1380,7 +1404,7 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
                 v_sum
             } else {
                 let d = VirtualRegisterId(live_gpr_count + 1 + i);
-                vregs.push(scratch_vreg(
+                vregs.push(scratch_virtual_register(
                     d,
                     gpr_class,
                     u64_ty,
@@ -1407,15 +1431,15 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
             &[acc],
         ));
 
-        let mut func = base_function(
+        let mut function = base_function(
             vec![],
             vregs,
             vec![],
             SelectedInstructionId(201),
             keys.return_unit,
         );
-        func.blocks = SelectedBlocks::from(vec![
-            blk(
+        function.blocks = SelectedBlocks::from(vec![
+            block_from_raw_ids(
                 0,
                 1,
                 vec![],
@@ -1427,10 +1451,10 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
                         jmp_row,
                         &[],
                     ),
-                    successor: succ(1, 2, 1),
+                    successor: successor_from_raw_ids(1, 2, 1),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 1,
                 2,
                 loop_insts,
@@ -1442,15 +1466,15 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
                         br_row,
                         &[],
                     ),
-                    when_nonzero: succ(1, 2, 2),
-                    when_zero: succ(2, 3, 3),
+                    when_nonzero: successor_from_raw_ids(1, 2, 2),
+                    when_zero: successor_from_raw_ids(2, 3, 3),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 2,
                 3,
                 vec![],
-                ret_term(
+                return_terminator(
                     register_instruction(
                         201,
                         SelectedInstructionKind::ReturnUnit,
@@ -1462,7 +1486,7 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
                 ),
             ),
         ]);
-        func
+        function
     };
 
     let empty_slots: std::collections::HashMap<LocalStorageSlotId, usize> =
@@ -1542,7 +1566,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
                      key: RegisterConstraintKey,
                      vregs: &[VirtualRegisterId]| {
         let row = env.constraint(key).unwrap();
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             kind,
             key,
@@ -1551,7 +1575,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
         )
     };
 
-    let insts = vec![
+    let instructions = vec![
         // 1. FrameAddress + Store(8) & Store(4) & Load64 & PackedLoad128 & PackedStore128 -> direct frame forms
         make_inst(
             0,
@@ -1713,7 +1737,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
     let vregs: Vec<VirtualRegister> = (0..=18)
         .map(|id| {
             let is_vec = id == 5;
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(id),
                 if is_vec { vec128 } else { gpr },
                 if is_vec { u128_ty } else { u64_ty },
@@ -1740,7 +1764,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
             reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         }],
         vregs,
-        insts,
+        instructions,
         SelectedInstructionId(20),
         keys.return_unit,
     );
@@ -1835,10 +1859,10 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
     let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
     let base_v = VirtualRegisterId(0);
     let idx_v = VirtualRegisterId(1);
-    let add_shifted_ptr = VirtualRegisterId(2);
+    let add_shifted_pointer = VirtualRegisterId(2);
     let loaded_slice_i32 = VirtualRegisterId(3);
     let sh_exact = VirtualRegisterId(4);
-    let exact_ptr = VirtualRegisterId(5);
+    let exact_pointer = VirtualRegisterId(5);
     let loaded_exact_i32 = VirtualRegisterId(6);
     let sh_f32 = VirtualRegisterId(7);
     let bva_f32_ptr = VirtualRegisterId(8);
@@ -1846,11 +1870,11 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
     let wrap_f32_ptr = VirtualRegisterId(10);
 
     let mk_vreg = |id: VirtualRegisterId, ty, class| {
-        scratch_vreg(id, class, ty, SelectedInstructionId(id.0), 0)
+        scratch_virtual_register(id, class, ty, SelectedInstructionId(id.0), 0)
     };
     let mk_inst = |id, kind, key, ops: &[VirtualRegisterId]| {
         let row = env.constraint(key).unwrap();
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             kind,
             key,
@@ -1858,13 +1882,13 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
             row,
         )
     };
-    let vregs = vec![
+    let virtual_registers = vec![
         mk_vreg(base_v, u64_ty, gpr64),
         mk_vreg(idx_v, u64_ty, gpr64),
-        mk_vreg(add_shifted_ptr, u64_ty, gpr64),
+        mk_vreg(add_shifted_pointer, u64_ty, gpr64),
         mk_vreg(loaded_slice_i32, u64_ty, gpr64),
         mk_vreg(sh_exact, u64_ty, gpr64),
-        mk_vreg(exact_ptr, u64_ty, gpr64),
+        mk_vreg(exact_pointer, u64_ty, gpr64),
         mk_vreg(loaded_exact_i32, u64_ty, gpr64),
         mk_vreg(sh_f32, u64_ty, gpr64),
         mk_vreg(bva_f32_ptr, u64_ty, gpr64),
@@ -1874,19 +1898,19 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
 
     let ob = semantic_vocabulary::ObligationId::new(1).unwrap();
     let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
-    let insts = vec![
+    let instructions = vec![
         // 1. AddShiftedLeftI64(2) + Load32(0) -> Load32Indexed
         mk_inst(
             0,
             SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 },
             keys.add_i64,
-            &[base_v, idx_v, add_shifted_ptr],
+            &[base_v, idx_v, add_shifted_pointer],
         ),
         mk_inst(
             1,
             SelectedInstructionKind::Load32 { byte_offset: 0 },
             keys.load32.unwrap(),
-            &[add_shifted_ptr, loaded_slice_i32],
+            &[add_shifted_pointer, loaded_slice_i32],
         ),
         // 2. ShiftLeftI64Immediate(2) + ExactAddI64 + Load32(0) -> Load32Indexed
         mk_inst(
@@ -1902,13 +1926,13 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
                 accepted_fact: fact,
             },
             keys.add_i64,
-            &[base_v, sh_exact, exact_ptr],
+            &[base_v, sh_exact, exact_pointer],
         ),
         mk_inst(
             4,
             SelectedInstructionKind::Load32 { byte_offset: 0 },
             keys.load32.unwrap(),
-            &[exact_ptr, loaded_exact_i32],
+            &[exact_pointer, loaded_exact_i32],
         ),
         // 3. ShiftLeftI64Immediate(2) + ByteViewAddress + PackedLoad32ZeroExtend(0) -> PackedLoad32ZeroExtendIndexed
         mk_inst(
@@ -1945,7 +1969,13 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
     ];
 
     let ret_key = keys.return_unit;
-    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(10), ret_key);
+    let mut func = base_function(
+        vec![],
+        virtual_registers,
+        instructions,
+        SelectedInstructionId(10),
+        ret_key,
+    );
     let multi = super::collect_multi_def_vregs(&func);
     let folded = super::address_mode_fold::fold_load_store_addressing_modes(
         &mut func,
@@ -1998,7 +2028,7 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-        plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+        plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
     };
 
     let v_off = VirtualRegisterId(0);
@@ -2055,7 +2085,7 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
     // Header(0) -> Then(1) -> Tramp(2) -> Join(4), Header(0) -> Else(3) -> Join(4),
     // with unit-payload bool `structural_case` on the branch arms.
     func.blocks = SelectedBlocks::from(vec![
-        blk(
+        block_from_raw_ids(
             0,
             1,
             vec![register_instruction(
@@ -2075,15 +2105,15 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
                 ),
                 when_not_less: SelectedSuccessor {
                     structural_case: empty_bool_case(1),
-                    ..succ(1, 2, 1)
+                    ..successor_from_raw_ids(1, 2, 1)
                 },
                 when_less: SelectedSuccessor {
                     structural_case: empty_bool_case(0),
-                    ..succ(3, 4, 2)
+                    ..successor_from_raw_ids(3, 4, 2)
                 },
             },
         ),
-        blk(
+        block_from_raw_ids(
             1,
             2,
             vec![register_instruction(
@@ -2101,10 +2131,10 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
                     jump_row,
                     &[],
                 ),
-                successor: succ(2, 3, 3),
+                successor: successor_from_raw_ids(2, 3, 3),
             },
         ),
-        blk(
+        block_from_raw_ids(
             2,
             3,
             Vec::new(),
@@ -2118,11 +2148,11 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
                 ),
                 successor: SelectedSuccessor {
                     bindings: join_binding(v_sub),
-                    ..succ(4, 5, 4)
+                    ..successor_from_raw_ids(4, 5, 4)
                 },
             },
         ),
-        blk(
+        block_from_raw_ids(
             3,
             4,
             Vec::new(),
@@ -2136,11 +2166,11 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
                 ),
                 successor: SelectedSuccessor {
                     bindings: join_binding(v_off),
-                    ..succ(4, 5, 5)
+                    ..successor_from_raw_ids(4, 5, 5)
                 },
             },
         ),
-        blk(
+        block_from_raw_ids(
             4,
             5,
             Vec::new(),
@@ -2206,7 +2236,7 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
         vec![],
         (0..9)
             .map(|i| {
-                plain_vreg(
+                plain_virtual_register(
                     VirtualRegisterId(i),
                     gpr_class,
                     u64_ty,
@@ -2237,7 +2267,7 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
     // cmp v_bool, #0
     // csel v_sel2, v_neg, v_pos, eq   (v_bool == 0 -> U64GreaterOrEqual)
     // add v_out, v_sel1, v_sel2
-    func.blocks = SelectedBlocks::from(vec![blk(
+    func.blocks = SelectedBlocks::from(vec![block_from_raw_ids(
         0,
         1,
         vec![
@@ -2344,8 +2374,8 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
 
     let build = |redefine_cmp_operand: bool| {
         let v0 = VirtualRegisterId(0);
-        let v1 = VirtualRegisterId(1);
-        let v2 = VirtualRegisterId(2);
+        let virtual_register_1 = VirtualRegisterId(1);
+        let virtual_register_2 = VirtualRegisterId(2);
         let v_bool = VirtualRegisterId(3);
         let v_alu = if redefine_cmp_operand {
             v0
@@ -2353,11 +2383,11 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
             VirtualRegisterId(4)
         };
         let v_out = VirtualRegisterId(5);
-        let mut func = base_function(
+        let mut function = base_function(
             vec![],
             (0..6)
                 .map(|i| {
-                    plain_vreg(
+                    plain_virtual_register(
                         VirtualRegisterId(i),
                         gpr_class,
                         u64_ty,
@@ -2376,7 +2406,7 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
             SelectedInstructionId(6),
             keys.return_i64,
         );
-        func.blocks = SelectedBlocks::from(vec![blk(
+        function.blocks = SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             vec![
@@ -2401,7 +2431,7 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
                     SelectedInstructionKind::WrappingSubtractI64,
                     keys.subtract_i64,
                     sub_row,
-                    &[v1, v2, v_alu],
+                    &[virtual_register_1, virtual_register_2, v_alu],
                 ),
                 register_instruction(
                     4,
@@ -2417,12 +2447,12 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
                     },
                     sel_key,
                     sel_row,
-                    &[v_alu, v2, v_out],
+                    &[v_alu, virtual_register_2, v_out],
                 ),
             ],
             scalar_return(6, keys.return_i64, ret_row, v_out, 1),
         )]);
-        func
+        function
     };
 
     // Positive: x86-64 WrappingSubtractI64 clobbers RFLAGS, but v0 is unchanged -> sink compare & drop setcc/test.
@@ -2466,14 +2496,14 @@ fn fold_select_flag_reuse_collapses_double_materialize_equal_to_not_equal() {
         let ret_row = env.constraint(keys.return_i64).unwrap();
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
-        let v0 = VirtualRegisterId(0);
-        let v1 = VirtualRegisterId(1);
-        let v2 = VirtualRegisterId(2);
+        let virtual_register_0 = VirtualRegisterId(0);
+        let virtual_register_1 = VirtualRegisterId(1);
+        let virtual_register_2 = VirtualRegisterId(2);
         let mut func = base_function(
             vec![],
             (0..3)
                 .map(|i| {
-                    plain_vreg(
+                    plain_virtual_register(
                         VirtualRegisterId(i),
                         gpr_class,
                         u64_ty,
@@ -2489,7 +2519,7 @@ fn fold_select_flag_reuse_collapses_double_materialize_equal_to_not_equal() {
             SelectedInstructionId(5),
             keys.return_i64,
         );
-        func.blocks = SelectedBlocks::from(vec![blk(
+        func.blocks = SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             vec![
@@ -2498,31 +2528,31 @@ fn fold_select_flag_reuse_collapses_double_materialize_equal_to_not_equal() {
                     SelectedInstructionKind::CompareI64Zero,
                     keys.compare_i64_zero,
                     cmp0_row,
-                    &[v0],
+                    &[virtual_register_0],
                 ),
                 register_instruction(
                     2,
                     SelectedInstructionKind::MaterializeBooleanEqual,
                     keys.materialize_boolean,
                     mat_row,
-                    &[v1],
+                    &[virtual_register_1],
                 ),
                 register_instruction(
                     3,
                     SelectedInstructionKind::CompareI64Zero,
                     keys.compare_i64_zero,
                     cmp0_row,
-                    &[v1],
+                    &[virtual_register_1],
                 ),
                 register_instruction(
                     4,
                     SelectedInstructionKind::MaterializeBooleanEqual,
                     keys.materialize_boolean,
                     mat_row,
-                    &[v2],
+                    &[virtual_register_2],
                 ),
             ],
-            scalar_return(5, keys.return_i64, ret_row, v2, 1),
+            scalar_return(5, keys.return_i64, ret_row, virtual_register_2, 1),
         )]);
 
         assert!(
@@ -2555,20 +2585,28 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
     let cond_row = env.constraint(keys.conditional_branch).unwrap();
     let ret_row = env.constraint(keys.return_i64).unwrap();
 
-    let v0 = VirtualRegisterId(0);
+    let virtual_register_0 = VirtualRegisterId(0);
     let u64_ty = ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .unwrap(),
     );
-    let make_vregs = || vec![entry_vreg(v0, gpr, u64_ty, ValueId::new(1).unwrap(), 0)];
+    let make_vregs = || {
+        vec![entry_virtual_register(
+            virtual_register_0,
+            gpr,
+            u64_ty,
+            ValueId::new(1).unwrap(),
+            0,
+        )]
+    };
     let make_cmp = |id: u32,
                     kind: SelectedInstructionKind,
                     key: RegisterConstraintKey,
                     row: &RegisterInstructionConstraint| {
-        register_instruction(id, kind, key, row, &[v0])
+        register_instruction(id, kind, key, row, &[virtual_register_0])
     };
     let make_term_inst = |id: u32, kind: SelectedInstructionKind| {
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             kind,
             keys.conditional_branch,
@@ -2577,7 +2615,7 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         )
     };
     let make_ret_block = |block_id: u32, inst_id: u32| {
-        mk_block(
+        selected_block(
             SelectedBlockId(block_id),
             SelectedBlockOrigin::Source(BlockId::new(u64::from(block_id) + 1).unwrap()),
             Vec::new(),
@@ -2587,14 +2625,14 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
                     SelectedInstructionKind::ReturnScalar,
                     keys.return_i64,
                     ret_row,
-                    &[v0],
+                    &[virtual_register_0],
                 ),
                 psi_return_edge: EdgeId::new(u64::from(block_id) + 10).unwrap(),
             },
         )
     };
     let edge = |b: u32| {
-        sem_succ(
+        semantic_successor(
             SelectedBlockId(b),
             BlockId::new(u64::from(b) + 1).unwrap(),
             Some(EdgeId::new(u64::from(b) + 1).unwrap()),
@@ -2610,7 +2648,7 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         keys.return_i64,
     );
     f_cbnz.blocks = SelectedBlocks::from(vec![
-        blk(
+        block_from_raw_ids(
             0,
             1,
             vec![make_cmp(
@@ -2645,7 +2683,7 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         SelectedInstructionKind::BranchIfNonZeroI64
     );
     assert_eq!(instruction.operands.len(), 1);
-    assert_eq!(instruction.operands[0].virtual_register, v0);
+    assert_eq!(instruction.operands[0].virtual_register, virtual_register_0);
 
     // Case 2: CompareI64Immediate(0) + ConditionalBranchZero (b.eq) -> BranchIfZeroI64 (cbz)
     let mut f_cbz = f_cbnz.clone();
@@ -2766,7 +2804,7 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
         let v_in = VirtualRegisterId(0);
         let v_ptr = VirtualRegisterId(1);
         let v_val = VirtualRegisterId(2);
-        let mut insts = vec![
+        let mut instructions = vec![
             register_instruction(
                 1,
                 SelectedInstructionKind::FrameAddress {
@@ -2789,7 +2827,7 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
             ),
         ];
         if flags_live_across_load {
-            insts.push(register_instruction(
+            instructions.push(register_instruction(
                 3,
                 SelectedInstructionKind::CompareI64Zero,
                 keys.compare_i64_zero,
@@ -2797,14 +2835,14 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
                 &[v_in],
             ));
         }
-        insts.push(register_instruction(
+        instructions.push(register_instruction(
             4,
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load64_key,
             load64_row,
             &[v_ptr, v_val],
         ));
-        let mut func = base_function(
+        let mut function = base_function(
             vec![selected_instructions::SelectedLocalStorageSlot {
                 id: local_id,
                 byte_size: 16,
@@ -2812,9 +2850,9 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
                 reason: selected_instructions::StackSlotReason::for_test_slot(local_id),
             }],
             vec![
-                entry_vreg(v_in, gpr_class, u64_ty, ValueId::new(1).unwrap(), 0),
-                scratch_vreg(v_ptr, gpr_class, u64_ty, SelectedInstructionId(1), 0),
-                scratch_vreg(v_val, gpr_class, u64_ty, SelectedInstructionId(4), 1),
+                entry_virtual_register(v_in, gpr_class, u64_ty, ValueId::new(1).unwrap(), 0),
+                scratch_virtual_register(v_ptr, gpr_class, u64_ty, SelectedInstructionId(1), 0),
+                scratch_virtual_register(v_val, gpr_class, u64_ty, SelectedInstructionId(4), 1),
             ],
             vec![],
             SelectedInstructionId(99),
@@ -2829,23 +2867,23 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
                     br_row,
                     &[],
                 ),
-                when_nonzero: succ(1, 2, 1),
-                when_zero: succ(1, 2, 2),
+                when_nonzero: successor_from_raw_ids(1, 2, 1),
+                when_zero: successor_from_raw_ids(1, 2, 2),
             }
         } else {
             scalar_return(5, keys.return_i64, ret_row, v_val, 1)
         };
-        let mut blocks = vec![blk(0, 1, insts, terminator)];
+        let mut blocks = vec![block_from_raw_ids(0, 1, instructions, terminator)];
         if flags_live_across_load {
-            blocks.push(blk(
+            blocks.push(block_from_raw_ids(
                 1,
                 2,
                 vec![],
                 scalar_return(6, keys.return_i64, ret_row, v_val, 3),
             ));
         }
-        func.blocks = SelectedBlocks::from(blocks);
-        func
+        function.blocks = SelectedBlocks::from(blocks);
+        function
     };
 
     let empty_multi_def: std::collections::HashSet<VirtualRegisterId> =
@@ -2947,12 +2985,12 @@ fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compacti
         keys.return_unit,
     );
     func.virtual_registers = vec![
-        entry_vreg(v_a, gpr_class, u64_ty, ValueId::new(1).unwrap(), 0),
-        entry_vreg(v_b, gpr_class, u64_ty, ValueId::new(2).unwrap(), 1),
-        plain_vreg(v_shared, gpr_class, u64_ty, result_origin(10, 3)),
+        entry_virtual_register(v_a, gpr_class, u64_ty, ValueId::new(1).unwrap(), 0),
+        entry_virtual_register(v_b, gpr_class, u64_ty, ValueId::new(2).unwrap(), 1),
+        plain_virtual_register(v_shared, gpr_class, u64_ty, result_origin(10, 3)),
     ];
     func.blocks = SelectedBlocks::from(vec![
-        blk(
+        block_from_raw_ids(
             0,
             1,
             vec![register_instruction(
@@ -2970,11 +3008,11 @@ fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compacti
                     br_row,
                     &[],
                 ),
-                when_less: succ(1, 2, 1),
-                when_not_less: succ(2, 3, 2),
+                when_less: successor_from_raw_ids(1, 2, 1),
+                when_not_less: successor_from_raw_ids(2, 3, 2),
             },
         ),
-        blk(
+        block_from_raw_ids(
             1,
             2,
             vec![register_instruction(
@@ -2992,10 +3030,10 @@ fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compacti
                     jump_row,
                     &[],
                 ),
-                successor: succ(3, 4, 3),
+                successor: successor_from_raw_ids(3, 4, 3),
             },
         ),
-        blk(
+        block_from_raw_ids(
             2,
             3,
             vec![register_instruction(
@@ -3013,10 +3051,10 @@ fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compacti
                     jump_row,
                     &[],
                 ),
-                successor: succ(3, 4, 4),
+                successor: successor_from_raw_ids(3, 4, 4),
             },
         ),
-        blk(
+        block_from_raw_ids(
             3,
             4,
             Vec::new(),
@@ -3090,8 +3128,8 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
         keys.return_unit,
     );
     func.virtual_registers = vec![
-        entry_vreg(v_a, gpr_class, u64_ty, sv_a, 0),
-        entry_vreg(v_b, gpr_class, u64_ty, sv_b, 1),
+        entry_virtual_register(v_a, gpr_class, u64_ty, sv_a, 0),
+        entry_virtual_register(v_b, gpr_class, u64_ty, sv_b, 1),
         VirtualRegister {
             id: v_join,
             scalar_type: u64_ty,
@@ -3109,7 +3147,7 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
         },
     ];
     func.blocks = SelectedBlocks::from(vec![
-        blk(
+        block_from_raw_ids(
             0,
             1,
             vec![register_instruction(
@@ -3127,10 +3165,10 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
                     br_row,
                     &[],
                 ),
-                when_less: succ(1, 2, 1),
+                when_less: successor_from_raw_ids(1, 2, 1),
                 when_not_less: SelectedSuccessor {
                     bindings: vec![mk_binding(v_a, sv_a)],
-                    ..sem_succ(
+                    ..semantic_successor(
                         SelectedBlockId(4),
                         join_source_block,
                         Some(EdgeId::new(2).unwrap()),
@@ -3138,7 +3176,7 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
                 },
             },
         ),
-        blk(
+        block_from_raw_ids(
             1,
             2,
             vec![register_instruction(
@@ -3156,15 +3194,15 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
                     br_row,
                     &[],
                 ),
-                when_less: sem_succ(
+                when_less: semantic_successor(
                     SelectedBlockId(2),
                     join_source_block,
                     Some(EdgeId::new(3).unwrap()),
                 ),
-                when_not_less: succ(3, 4, 4),
+                when_not_less: successor_from_raw_ids(3, 4, 4),
             },
         ),
-        mk_block(
+        selected_block(
             SelectedBlockId(2),
             SelectedBlockOrigin::EdgeTransfer {
                 edge: EdgeId::new(3).unwrap(),
@@ -3191,7 +3229,7 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
                 },
             },
         ),
-        blk(
+        block_from_raw_ids(
             3,
             4,
             Vec::new(),
@@ -3205,7 +3243,7 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
                 ),
                 successor: SelectedSuccessor {
                     bindings: vec![mk_binding(v_b, sv_b)],
-                    ..sem_succ(
+                    ..semantic_successor(
                         SelectedBlockId(4),
                         join_source_block,
                         Some(EdgeId::new(5).unwrap()),
@@ -3213,7 +3251,7 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
                 },
             },
         ),
-        mk_block(
+        selected_block(
             SelectedBlockId(4),
             SelectedBlockOrigin::Source(join_source_block),
             Vec::new(),
@@ -3238,19 +3276,19 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
     let SelectedValueTransport::Registers { argument, .. } = successor.bindings[0].transport else {
         panic!("multi-pred join binding must remain Registers");
     };
-    let arg_reg = func
+    let argument_register = func
         .virtual_registers
         .iter()
         .find(|r| r.id == argument)
         .expect("select argument register must exist");
     assert!(
         matches!(
-            arg_reg.origin,
+            argument_register.origin,
             VirtualRegisterOrigin::InstructionResult { source_value, .. }
                 if source_value == successor.bindings[0].semantic.argument
         ),
         "SelectI64 binding argument must carry InstructionResult matching semantic.argument, got {:?}",
-        arg_reg.origin
+        argument_register.origin
     );
 }
 
@@ -3292,8 +3330,8 @@ fn address_mode_fold_preserves_structural_observation_loads() {
         reason: selected_instructions::StackSlotReason::for_test_slot(slot_id),
     }];
     func.virtual_registers = vec![
-        scratch_vreg(v_addr, gpr_class, u64_ty, SelectedInstructionId(0), 0),
-        plain_vreg(
+        scratch_virtual_register(v_addr, gpr_class, u64_ty, SelectedInstructionId(0), 0),
+        plain_virtual_register(
             v_obs,
             gpr_class,
             i32_ty,
@@ -3304,7 +3342,7 @@ fn address_mode_fold_preserves_structural_observation_loads() {
             },
         ),
     ];
-    func.blocks = SelectedBlocks::from(vec![mk_block(
+    func.blocks = SelectedBlocks::from(vec![selected_block(
         SelectedBlockId(0),
         SelectedBlockOrigin::EdgeTransfer {
             edge: EdgeId::new(1).unwrap(),
@@ -3374,7 +3412,7 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
                    key: RegisterConstraintKey,
                    row: &RegisterInstructionConstraint,
                    regs: &[VirtualRegisterId]| {
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             kind,
             key,
@@ -3399,7 +3437,7 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     // Sub-case A: BranchIfNonZeroI64 (cbnz) diamond reconverging at an Operation join block.
     let v_cond = VirtualRegisterId(0);
     let v_out = VirtualRegisterId(1);
-    let src_block = BlockId::new(1).unwrap();
+    let source_block = BlockId::new(1).unwrap();
     let op_id = OperationId::new(1).unwrap();
     let op_prov = SelectedInstructionProvenance::from_data(
         selected_instructions::SelectedInstructionProvenanceData {
@@ -3411,21 +3449,21 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
         role: SelectedSuccessorRole::OperationContinuation { operation: op_id },
         psi_edge: None,
         block: SelectedBlockId(target_block),
-        source_target: src_block,
+        source_target: source_block,
         bindings: Vec::new(),
         structural_bindings: Vec::new(),
         structural_case: None,
         work: Vec::new(),
     };
 
-    let mut branch_inst = mk_inst(
+    let mut branch_instruction = mk_inst(
         0,
         SelectedInstructionKind::BranchIfNonZeroI64,
         cbz_key,
         cbz_row,
         &[v_cond],
     );
-    branch_inst.provenance = op_prov.clone();
+    branch_instruction.provenance = op_prov.clone();
     let mut then_jump = mk_inst(2, SelectedInstructionKind::Jump, keys.jump, jump_row, &[]);
     then_jump.provenance = op_prov.clone();
     let mut else_jump = mk_inst(4, SelectedInstructionKind::Jump, keys.jump, jump_row, &[]);
@@ -3434,28 +3472,28 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     let mut func = base_function(
         vec![],
         vec![
-            plain_vreg(v_cond, gpr_class, u64_ty, entry_origin(0, 1)),
-            scratch_vreg(v_out, gpr_class, u64_ty, SelectedInstructionId(1), 0),
+            plain_virtual_register(v_cond, gpr_class, u64_ty, entry_origin(0, 1)),
+            scratch_virtual_register(v_out, gpr_class, u64_ty, SelectedInstructionId(1), 0),
         ],
         vec![],
         SelectedInstructionId(99),
         keys.return_i64,
     );
     func.blocks = SelectedBlocks::from(vec![
-        mk_block(
+        selected_block(
             SelectedBlockId(0),
-            SelectedBlockOrigin::Source(src_block),
+            SelectedBlockOrigin::Source(source_block),
             Vec::new(),
             SelectedTerminator::ConditionalBranch {
-                instruction: branch_inst,
+                instruction: branch_instruction,
                 when_nonzero: op_edge(1),
                 when_zero: op_edge(2),
             },
         ),
-        mk_block(
+        selected_block(
             SelectedBlockId(1),
             SelectedBlockOrigin::Operation {
-                source: src_block,
+                source: source_block,
                 operation: op_id,
             },
             vec![mk_inst(
@@ -3472,10 +3510,10 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
                 successor: op_edge(3),
             },
         ),
-        mk_block(
+        selected_block(
             SelectedBlockId(2),
             SelectedBlockOrigin::Operation {
-                source: src_block,
+                source: source_block,
                 operation: op_id,
             },
             vec![mk_inst(
@@ -3492,14 +3530,14 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
                 successor: op_edge(3),
             },
         ),
-        mk_block(
+        selected_block(
             SelectedBlockId(3),
             SelectedBlockOrigin::Operation {
-                source: src_block,
+                source: source_block,
                 operation: op_id,
             },
             Vec::new(),
-            ret_term(
+            return_terminator(
                 mk_inst(
                     5,
                     SelectedInstructionKind::ReturnScalar,
@@ -3545,7 +3583,7 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     let v_b = VirtualRegisterId(1);
     let v_flag = VirtualRegisterId(2);
     let sem_edge = |target: u32| {
-        sem_succ(
+        semantic_successor(
             SelectedBlockId(target),
             BlockId::new(u64::from(target) + 1).unwrap(),
             Some(EdgeId::new(u64::from(target) + 1).unwrap()),
@@ -3554,16 +3592,16 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     let mut f_fold = base_function(
         vec![],
         vec![
-            plain_vreg(v_a, gpr_class, u64_ty, entry_origin(0, 1)),
-            plain_vreg(v_b, gpr_class, u64_ty, entry_origin(1, 2)),
-            scratch_vreg(v_flag, gpr_class, u64_ty, SelectedInstructionId(1), 0),
+            plain_virtual_register(v_a, gpr_class, u64_ty, entry_origin(0, 1)),
+            plain_virtual_register(v_b, gpr_class, u64_ty, entry_origin(1, 2)),
+            scratch_virtual_register(v_flag, gpr_class, u64_ty, SelectedInstructionId(1), 0),
         ],
         vec![],
         SelectedInstructionId(99),
         keys.return_i64,
     );
     f_fold.blocks = SelectedBlocks::from(vec![
-        blk(
+        block_from_raw_ids(
             0,
             1,
             vec![
@@ -3594,11 +3632,11 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
                 when_zero: sem_edge(2),
             },
         ),
-        blk(
+        block_from_raw_ids(
             1,
             2,
             Vec::new(),
-            ret_term(
+            return_terminator(
                 mk_inst(
                     3,
                     SelectedInstructionKind::ReturnScalar,
@@ -3609,11 +3647,11 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
                 10,
             ),
         ),
-        blk(
+        block_from_raw_ids(
             2,
             3,
             Vec::new(),
-            ret_term(
+            return_terminator(
                 mk_inst(
                     4,
                     SelectedInstructionKind::ReturnScalar,
@@ -3654,7 +3692,7 @@ fn common_base_fixture(
     let gpr_class = env.constraint(keys.add_i64).unwrap().operands[0].class;
     let inst = |id, kind, key, regs: &[u32]| {
         let row = env.constraint(key).unwrap();
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             kind,
             key,
@@ -3668,9 +3706,9 @@ fn common_base_fixture(
         )
     };
     let mut instructions = Vec::new();
-    let mut vregs: Vec<_> = (0..2)
+    let mut virtual_registers: Vec<_> = (0..2)
         .map(|id| {
-            entry_vreg(
+            entry_virtual_register(
                 VirtualRegisterId(id),
                 gpr_class,
                 i64_ty(),
@@ -3702,7 +3740,7 @@ fn common_base_fixture(
             )
         };
         instructions.push(inst(id, add, add_key, &[1, index]));
-        vregs.push(make_vreg(
+        virtual_registers.push(make_vreg(
             VirtualRegisterId(index),
             gpr_class,
             SelectedInstructionId(id),
@@ -3720,14 +3758,20 @@ fn common_base_fixture(
         };
         let access = inst(id + 1, kind, key, &[0, index, value]);
         if access.operands[2].access == RegisterOperandAccess::Def {
-            vregs.push(make_vreg(VirtualRegisterId(value), gpr_class, access.id, 2));
+            virtual_registers.push(make_vreg(VirtualRegisterId(value), gpr_class, access.id, 2));
         }
         instructions.push(access);
     }
     let term_id = SelectedInstructionId(instructions.len() as u32);
-    let mut function = base_function(vec![], vregs, instructions, term_id, keys.return_unit);
+    let mut function = base_function(
+        vec![],
+        virtual_registers,
+        instructions,
+        term_id,
+        keys.return_unit,
+    );
     if return_first_index {
-        function.blocks[0].terminator = ret_term(
+        function.blocks[0].terminator = return_terminator(
             inst(
                 term_id.0,
                 SelectedInstructionKind::ReturnScalar,
@@ -3887,7 +3931,7 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
     );
     func.virtual_registers = (0..=6)
         .map(|i| {
-            scratch_vreg(
+            scratch_virtual_register(
                 VirtualRegisterId(i),
                 gpr_class,
                 u64_ty,
@@ -3896,7 +3940,7 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
             )
         })
         .collect();
-    func.blocks = SelectedBlocks::from(vec![blk(
+    func.blocks = SelectedBlocks::from(vec![block_from_raw_ids(
         0,
         1,
         vec![
@@ -3993,9 +4037,9 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
         |_| false,
     );
     assert!(changed);
-    let insts = &func.blocks[0].instructions;
+    let instructions = &func.blocks[0].instructions;
     assert_eq!(
-        insts[3].kind,
+        instructions[3].kind,
         SelectedInstructionKind::StoreIndexed {
             byte_offset: 0,
             byte_size: 1,
@@ -4003,7 +4047,7 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
         }
     );
     assert_eq!(
-        insts[4].kind,
+        instructions[4].kind,
         SelectedInstructionKind::StoreIndexed {
             byte_offset: 0,
             byte_size: 8,
@@ -4011,7 +4055,7 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
         }
     );
     assert_eq!(
-        insts[5].kind,
+        instructions[5].kind,
         SelectedInstructionKind::LoadIndexed {
             byte_offset: 0,
             byte_size: 8,
@@ -4020,14 +4064,14 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
         }
     );
     assert_eq!(
-        insts[6].kind,
+        instructions[6].kind,
         SelectedInstructionKind::Store {
             byte_offset: 8,
             byte_size: 8,
         }
     );
     assert_eq!(
-        insts[7].kind,
+        instructions[7].kind,
         SelectedInstructionKind::Store {
             byte_offset: 0,
             byte_size: 8,
@@ -4059,7 +4103,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
                        prov| {
             SelectedInstruction {
                 provenance: prov,
-                ..row_inst(
+                ..instruction_from_constraint_row(
                     SelectedInstructionId(id),
                     kind,
                     constraint,
@@ -4110,9 +4154,9 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
                 Some(EdgeId::new(1).unwrap()),
             )
         };
-        let mut func = base_function(
+        let mut function = base_function(
             vec![],
-            vec![entry_vreg(
+            vec![entry_virtual_register(
                 v_arg,
                 gpr_class,
                 u64_type,
@@ -4123,8 +4167,8 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
             SelectedInstructionId(4),
             keys.return_unit,
         );
-        func.blocks = vec![
-            blk(
+        function.blocks = vec![
+            block_from_raw_ids(
                 0,
                 1,
                 vec![mk_inst(
@@ -4166,7 +4210,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
                     },
                 },
             ),
-            mk_block(
+            selected_block(
                 SelectedBlockId(1),
                 if op_continuation {
                     SelectedBlockOrigin::Operation {
@@ -4177,7 +4221,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
                     SelectedBlockOrigin::Source(BlockId::new(2).unwrap())
                 },
                 vec![],
-                ret_term(
+                return_terminator(
                     mk_inst(
                         2,
                         SelectedInstructionKind::ReturnUnit,
@@ -4191,7 +4235,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
             ),
         ]
         .into();
-        func
+        function
     };
 
     // Negative twin: OperationContinuation terminator must never absorb work provenance.
@@ -4238,21 +4282,21 @@ fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
         let mut func = base_function(
             vec![],
             vec![
-                entry_vreg(
+                entry_virtual_register(
                     VirtualRegisterId(0),
                     gpr_class,
                     u64_ty,
                     ValueId::new(1).unwrap(),
                     0,
                 ),
-                scratch_vreg(
+                scratch_virtual_register(
                     VirtualRegisterId(1),
                     gpr_class,
                     u64_ty,
                     SelectedInstructionId(0),
                     0,
                 ),
-                scratch_vreg(
+                scratch_virtual_register(
                     VirtualRegisterId(2),
                     gpr_class,
                     u64_ty,
@@ -4358,28 +4402,28 @@ fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
         let mut func = base_function(
             vec![],
             vec![
-                entry_vreg(
+                entry_virtual_register(
                     VirtualRegisterId(0),
                     gpr_class,
                     u64_ty,
                     ValueId::new(1).unwrap(),
                     0,
                 ),
-                entry_vreg(
+                entry_virtual_register(
                     VirtualRegisterId(1),
                     gpr_class,
                     u64_ty,
                     ValueId::new(2).unwrap(),
                     1,
                 ),
-                scratch_vreg(
+                scratch_virtual_register(
                     VirtualRegisterId(2),
                     gpr_class,
                     u64_ty,
                     SelectedInstructionId(0),
                     1,
                 ),
-                scratch_vreg(
+                scratch_virtual_register(
                     VirtualRegisterId(3),
                     gpr_class,
                     u64_ty,
@@ -4430,13 +4474,13 @@ fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
                 .any(|i| matches!(i.kind, SelectedInstructionKind::BitwiseAndI64Mask { .. })),
             "redundant & 63 mask before {shift_kind:?} must be eliminated"
         );
-        let shift_inst = func.blocks[0]
+        let shift_instruction = func.blocks[0]
             .instructions
             .iter()
             .find(|i| i.kind == shift_kind)
             .expect("shift instruction must remain");
         assert_eq!(
-            shift_inst.operands[1].virtual_register,
+            shift_instruction.operands[1].virtual_register,
             VirtualRegisterId(1),
             "shift count must bypass & 63 mask directly to original count vreg"
         );
@@ -4505,14 +4549,14 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
 
     let build_loop = |mutate_incoming: bool, external_unrostered_store: bool| {
         let base_st = VirtualRegisterId(0);
-        let inc_ptr = VirtualRegisterId(1);
-        let hdr_ptr = VirtualRegisterId(2);
+        let inc_pointer = VirtualRegisterId(1);
+        let hdr_pointer = VirtualRegisterId(2);
         let hdr_len = VirtualRegisterId(3);
         let ctx_a = VirtualRegisterId(4);
         let ctx_b = VirtualRegisterId(5);
         let sum = VirtualRegisterId(6);
         let mk_scratch = |id: VirtualRegisterId, inst_id: u32, operand: u16| {
-            plain_vreg(id, gpr_class, u64_ty, scratch_origin(inst_id, operand))
+            plain_virtual_register(id, gpr_class, u64_ty, scratch_origin(inst_id, operand))
         };
         let base_origin = if external_unrostered_store {
             entry_origin(0, 1)
@@ -4522,10 +4566,10 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                 parameter_index: 1,
             }
         };
-        let vregs = vec![
-            plain_vreg(base_st, gpr_class, u64_ty, base_origin),
-            mk_scratch(inc_ptr, 0, 0),
-            mk_scratch(hdr_ptr, 2, 1),
+        let virtual_registers = vec![
+            plain_virtual_register(base_st, gpr_class, u64_ty, base_origin),
+            mk_scratch(inc_pointer, 0, 0),
+            mk_scratch(hdr_pointer, 2, 1),
             mk_scratch(hdr_len, 3, 1),
             mk_scratch(ctx_a, 4, 1),
             mk_scratch(ctx_b, 5, 1),
@@ -4538,14 +4582,14 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
                 load64_key,
                 load64_row,
-                &[inc_ptr, hdr_ptr],
+                &[inc_pointer, hdr_pointer],
             ),
             register_instruction(
                 3,
                 SelectedInstructionKind::Load64 { byte_offset: 8 },
                 load64_key,
                 load64_row,
-                &[inc_ptr, hdr_len],
+                &[inc_pointer, hdr_len],
             ),
             register_instruction(
                 4,
@@ -4566,7 +4610,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                 SelectedInstructionKind::WrappingAddI64,
                 keys.add_i64,
                 add_row,
-                &[hdr_ptr, hdr_len, sum],
+                &[hdr_pointer, hdr_len, sum],
             ),
             // Store to an unrelated buffer (`ctx_a`) — proves incoming loads hoist even
             // when the loop mutates other memory.
@@ -4600,7 +4644,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                 },
                 store_key,
                 store_row,
-                &[inc_ptr, sum],
+                &[inc_pointer, sum],
             ));
         }
         loop_insts.push(register_instruction(
@@ -4613,7 +4657,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
 
         let mut func = base_function(
             vec![],
-            vregs,
+            virtual_registers,
             vec![],
             SelectedInstructionId(12),
             keys.return_unit,
@@ -4653,7 +4697,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
             });
         }
         func.blocks = SelectedBlocks::from(vec![
-            blk(
+            block_from_raw_ids(
                 0,
                 1,
                 vec![register_instruction(
@@ -4664,7 +4708,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                     },
                     fa_key,
                     fa_row,
-                    &[inc_ptr],
+                    &[inc_pointer],
                 )],
                 SelectedTerminator::Jump {
                     instruction: register_instruction(
@@ -4674,10 +4718,10 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                         jmp_row,
                         &[],
                     ),
-                    successor: succ(1, 2, 1),
+                    successor: successor_from_raw_ids(1, 2, 1),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 1,
                 2,
                 loop_insts,
@@ -4689,15 +4733,15 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                         br_row,
                         &[],
                     ),
-                    when_nonzero: succ(1, 2, 2),
-                    when_zero: succ(2, 3, 3),
+                    when_nonzero: successor_from_raw_ids(1, 2, 2),
+                    when_zero: successor_from_raw_ids(2, 3, 3),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 2,
                 3,
                 vec![],
-                ret_term(
+                return_terminator(
                     register_instruction(
                         12,
                         SelectedInstructionKind::ReturnUnit,
@@ -4855,7 +4899,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         // 1. Chained return diamond (`b == 13 || b == 9`) with a self-contained
@@ -4909,7 +4953,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             )),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![register_instruction(
@@ -4934,18 +4978,18 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                                 site: PsiProvenance::Edge(edge_t),
                                 units: 1,
                             }],
-                            ..succ_e(1, 2, edge_t)
+                            ..successor_with_edge_id(1, 2, edge_t)
                         },
                         when_nonzero: SelectedSuccessor {
                             work: vec![WorkSettlement {
                                 site: PsiProvenance::Edge(edge_e),
                                 units: 1,
                             }],
-                            ..succ_e(2, 3, edge_e)
+                            ..successor_with_edge_id(2, 3, edge_e)
                         },
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![register_instruction(
@@ -4962,7 +5006,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                         psi_return_edge: ret_edge_t,
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![
@@ -5062,7 +5106,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                 )),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![
-                    blk(
+                    block_from_raw_ids(
                         0,
                         1,
                         vec![register_instruction(
@@ -5082,11 +5126,11 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                                 br_row,
                                 &[],
                             ),
-                            when_zero: succ_e(1, 2, edge_t),
-                            when_nonzero: succ_e(2, 3, edge_e),
+                            when_zero: successor_with_edge_id(1, 2, edge_t),
+                            when_nonzero: successor_with_edge_id(2, 3, edge_e),
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         1,
                         2,
                         vec![arm_inst],
@@ -5101,7 +5145,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                             psi_return_edge: ret_edge_t,
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         2,
                         3,
                         Vec::new(),
@@ -5333,12 +5377,12 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
         let gpr_class = mat_i64_row.operands[0].class;
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         // `b == 32 || b == 10 || b == 13 || b == 9`:
         // tests both Case A (13, 10 <= 31) and Case B (hoisting 32 > 31 before 9).
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: std::sync::Arc::new(empty_contracts(
                 MachineId::new(201).unwrap(),
                 vec![
@@ -5353,7 +5397,7 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
                 ],
             )),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -5479,7 +5523,7 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
                 },
             )]),
         };
-        (func, env, keys)
+        (function, env, keys)
     };
 
     // Positive (AArch64): folds into `cmp #32; ccmp #9; ccmp #13; ccmp #10; cset eq`,
@@ -5591,8 +5635,8 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
     let build_fn = |target: NativeTarget, off_a: u32, off_b: u32, insert_call_between: bool| {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         let keys = env.selected_keys();
-        let addr_key = keys.address_offset.unwrap();
-        let addr_row = env.constraint(addr_key).unwrap();
+        let address_key = keys.address_offset.unwrap();
+        let address_row = env.constraint(address_key).unwrap();
         let load64_key = keys.load64.unwrap();
         let load64_row = env.constraint(load64_key).unwrap();
         let store_key = keys.store.unwrap();
@@ -5604,15 +5648,15 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
         let gpr_class = mat_row.operands[0].class;
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         let mut instructions = vec![
             full_row_instruction(
                 1,
                 SelectedInstructionKind::AddressOffset { byte_offset: off_a },
-                addr_key,
-                addr_row,
+                address_key,
+                address_row,
                 &[VirtualRegisterId(0), VirtualRegisterId(1)],
             ),
             full_row_instruction(
@@ -5649,8 +5693,8 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
             full_row_instruction(
                 5,
                 SelectedInstructionKind::AddressOffset { byte_offset: off_b },
-                addr_key,
-                addr_row,
+                address_key,
+                address_row,
                 &[VirtualRegisterId(0), VirtualRegisterId(4)],
             ),
             full_row_instruction(
@@ -5674,7 +5718,7 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
             ),
         ]);
 
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: std::sync::Arc::new(empty_contracts(
                 MachineId::new(202).unwrap(),
                 vec![
@@ -5688,7 +5732,7 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
                 ],
             )),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 instructions,
@@ -5704,7 +5748,7 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
                 },
             )]),
         };
-        (func, env)
+        (function, env)
     };
 
     // Positive (AArch64): `0x18008` (Load64) and `0x18010` (Store 1) both split to page
@@ -5822,14 +5866,14 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
         };
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
         let mk_inst = |id: u32,
                        kind: SelectedInstructionKind,
                        key: register_model::RegisterConstraintKey,
                        row: &register_model::RegisterInstructionConstraint,
                        ops: &[VirtualRegisterId]| {
-            row_inst(
+            instruction_from_constraint_row(
                 SelectedInstructionId(id),
                 kind,
                 key,
@@ -5951,7 +5995,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                 }),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![
-                    blk(
+                    block_from_raw_ids(
                         0,
                         1,
                         entry_insts,
@@ -5963,11 +6007,11 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                                 br_row,
                                 &[],
                             ),
-                            when_zero: succ(1, 2, 1),
-                            when_nonzero: succ(2, 3, 2),
+                            when_zero: successor_from_raw_ids(1, 2, 1),
+                            when_nonzero: successor_from_raw_ids(2, 3, 2),
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         1,
                         2,
                         Vec::new(),
@@ -5986,11 +6030,11 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                             psi_return_edge: EdgeId::new(3).unwrap(),
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         2,
                         3,
                         dead_insts,
-                        ret_term(
+                        return_terminator(
                             mk_inst(
                                 6,
                                 SelectedInstructionKind::ReturnUnit,
@@ -6105,7 +6149,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
         let ret_edge = EdgeId::new(5).unwrap();
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         let mk_store = |id: u32,
@@ -6121,7 +6165,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             };
             register_instruction(id, kind, key, row, &ops)
         };
-        let mk_succ = |edge: EdgeId, block: u32, src: u64| succ_e(block, src, edge);
+        let mk_succ = |edge: EdgeId, block: u32, src: u64| successor_with_edge_id(block, src, edge);
         let mk_mem = |inst_id: u32, slot: LocalStorageSlotId, write: bool, byte_count: u32| {
             SelectedMemoryAccess {
                 instruction: SelectedInstructionId(inst_id),
@@ -6194,7 +6238,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![register_instruction(
@@ -6216,7 +6260,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         when_not_less: mk_succ(edge_e, 2, 3),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![
@@ -6252,7 +6296,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j1, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![
@@ -6288,7 +6332,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j2, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     3,
                     4,
                     vec![register_instruction(
@@ -6371,7 +6415,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![register_instruction(
@@ -6395,7 +6439,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         when_less: mk_succ(edge_e, 2, 3),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![mk_store(
@@ -6420,7 +6464,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j1, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![mk_store(
@@ -6445,7 +6489,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j2, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     3,
                     4,
                     vec![register_instruction(
@@ -6529,7 +6573,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![register_instruction(
@@ -6551,7 +6595,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         when_not_less: mk_succ(edge_e, 2, 3),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![mk_store(
@@ -6576,7 +6620,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j1, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![mk_store(
@@ -6601,7 +6645,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j2, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     3,
                     4,
                     vec![register_instruction(
@@ -6684,7 +6728,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                 }),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![
-                    blk(
+                    block_from_raw_ids(
                         0,
                         1,
                         vec![register_instruction(
@@ -6706,7 +6750,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                             when_not_less: mk_succ(edge_e, 2, 3),
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         1,
                         2,
                         vec![mk_store(
@@ -6731,7 +6775,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                             successor: mk_succ(edge_j1, 3, 4),
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         2,
                         3,
                         vec![mk_store(
@@ -6756,7 +6800,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                             successor: mk_succ(edge_j2, 3, 4),
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         3,
                         4,
                         Vec::new(),
@@ -6825,7 +6869,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![register_instruction(
@@ -6847,7 +6891,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         when_not_less: mk_succ(edge_e, 2, 3),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![
@@ -6875,7 +6919,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j1, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![mk_store(
@@ -6900,7 +6944,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                         successor: mk_succ(edge_j2, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     3,
                     4,
                     Vec::new(),
@@ -6959,7 +7003,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
             place: PlaceId::new(11).unwrap(),
         };
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         let mk_store = |id: u32,
@@ -6982,7 +7026,8 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                 &ops,
             )
         };
-        let mk_succ = |edge_id: u64, block: u32, src: u64| succ(block, src, edge_id);
+        let mk_succ =
+            |edge_id: u64, block: u32, src: u64| successor_from_raw_ids(block, src, edge_id);
         let mk_mem = |inst_id: u32, slot: LocalStorageSlotId, write: bool| SelectedMemoryAccess {
             instruction: SelectedInstructionId(inst_id),
             origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(10).unwrap()),
@@ -7105,7 +7150,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                                     f_blk: u32,
                                     e_t: u64,
                                     e_f: u64| {
-                blk(
+                block_from_raw_ids(
                     blk_id,
                     src_blk,
                     vec![register_instruction(
@@ -7138,7 +7183,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                                         dst_v: u32,
                                         scratch_v: u32,
                                         edge_id: u64| {
-                mk_block(
+                selected_block(
                     SelectedBlockId(blk_id),
                     SelectedBlockOrigin::Source(BlockId::new((blk_id + 1) as u64).unwrap()),
                     vec![
@@ -7201,7 +7246,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                     mk_store_const_block(6, 14, 15, 32, 1, 4, 102, 11),
                     mk_store_const_block(7, 16, 17, 33, 1, 5, 103, 12),
                     mk_store_const_block(8, 18, 19, 34, 0, 6, 104, 13),
-                    blk(
+                    block_from_raw_ids(
                         9,
                         10,
                         join_insts,
@@ -7301,13 +7346,13 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
             selected_instructions::verify_selected_function_invariants(&clobber_fn),
             Ok(())
         );
-        let add_inst = clobber_fn.blocks[0]
+        let add_instruction = clobber_fn.blocks[0]
             .instructions
             .iter()
             .find(|i| matches!(i.kind, SelectedInstructionKind::WrappingAddI64))
             .expect("WrappingAddI64 must remain");
         assert_eq!(
-            add_inst.operands[0].virtual_register,
+            add_instruction.operands[0].virtual_register,
             VirtualRegisterId(1),
             "{target:?}: Load64Frame(slot_a) after Store64(slot_a, v1) must forward to v1, never the diamond cset/csel value"
         );
@@ -7333,7 +7378,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                 )),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![
-                    blk(
+                    block_from_raw_ids(
                         0,
                         1,
                         vec![
@@ -7373,13 +7418,13 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                             when_nonzero: mk_succ(2, 2, 3),
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         1,
                         2,
                         Vec::new(),
                         scalar_return(4, keys.return_i64, ret_row, VirtualRegisterId(0), 3),
                     ),
-                    blk(
+                    block_from_raw_ids(
                         2,
                         3,
                         Vec::new(),
@@ -7433,7 +7478,7 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
         let ret_row = env.constraint(keys.return_i64).unwrap();
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         if let Some(madd_key) = keys.multiply_add_i64 {
@@ -7450,7 +7495,7 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
                         ],
                     )),
                     entry_block: SelectedBlockId(0),
-                    blocks: SelectedBlocks::from(vec![blk(
+                    blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                         0,
                         1,
                         vec![
@@ -7540,7 +7585,7 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
                 ],
             )),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -7739,7 +7784,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
         let ret_row = env.constraint(keys.return_i64).unwrap();
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         let build_branch_range = |lo: u64, hi_excl: u64, mismatch_binding: bool| {
@@ -7792,7 +7837,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                 )),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![
-                    blk(
+                    block_from_raw_ids(
                         0,
                         1,
                         vec![full_row_instruction(
@@ -7818,18 +7863,18 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                                     site: PsiProvenance::Edge(e_fail1),
                                     units: 1,
                                 }],
-                                ..succ_e(2, 3, e_fail1)
+                                ..successor_with_edge_id(2, 3, e_fail1)
                             },
                             when_not_less: SelectedSuccessor {
                                 work: vec![WorkSettlement {
                                     site: PsiProvenance::Edge(e_fall1),
                                     units: 1,
                                 }],
-                                ..succ_e(1, 2, e_fall1)
+                                ..successor_with_edge_id(1, 2, e_fall1)
                             },
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         1,
                         2,
                         vec![full_row_instruction(
@@ -7855,24 +7900,24 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                                     site: PsiProvenance::Edge(e_fail2),
                                     units: 1,
                                 }],
-                                ..succ_e(2, 3, e_fail2)
+                                ..successor_with_edge_id(2, 3, e_fail2)
                             },
                             when_less: SelectedSuccessor {
                                 work: vec![WorkSettlement {
                                     site: PsiProvenance::Edge(e_ok),
                                     units: 1,
                                 }],
-                                ..succ_e(3, 4, e_ok)
+                                ..successor_with_edge_id(3, 4, e_ok)
                             },
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         2,
                         3,
                         Vec::new(),
                         full_row_return(4, keys.return_i64, ret_row, VirtualRegisterId(1), 5),
                     ),
-                    blk(
+                    block_from_raw_ids(
                         3,
                         4,
                         Vec::new(),
@@ -8010,7 +8055,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                     ],
                 )),
                 entry_block: SelectedBlockId(0),
-                blocks: SelectedBlocks::from(vec![blk(
+                blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                     0,
                     1,
                     insts,
@@ -8070,7 +8115,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                 .ok()
                 .map(|pos| positions[pos].1)
         };
-        let entry_idx = pos_of(func.entry_block).expect("entry block must exist");
+        let entry_index = pos_of(func.entry_block).expect("entry block must exist");
         let mut following = vec![None; count];
         let mut preceding = vec![None; count];
         for (src, block) in func.blocks.iter().enumerate() {
@@ -8105,22 +8150,22 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                 | SelectedTerminator::TailCall { .. } => None,
             };
             if let Some(ft_block) = ft {
-                let dst = pos_of(ft_block).expect("fallthrough target must exist");
+                let destination = pos_of(ft_block).expect("fallthrough target must exist");
                 assert_ne!(
-                    dst, src,
+                    destination, src,
                     "{context}: self-fallthrough on block {:?}",
                     block.id
                 );
                 assert!(
-                    preceding[dst].replace(src).is_none(),
+                    preceding[destination].replace(src).is_none(),
                     "{context}: duplicate fallthrough predecessor into block {:?}",
                     ft_block
                 );
-                following[src] = Some(dst);
+                following[src] = Some(destination);
             }
         }
         assert!(
-            preceding[entry_idx].is_none(),
+            preceding[entry_index].is_none(),
             "{context}: conditional branch falls through into entry block"
         );
         let mut visited = vec![false; count];
@@ -8152,11 +8197,11 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
         let br_row = env.constraint(keys.conditional_branch).unwrap();
         let ret_row = env.constraint(keys.return_i64).unwrap();
 
-        let mk_succ = |block: u32, src: u64, edge: u64| succ(block, src, edge);
+        let mk_succ = |block: u32, src: u64, edge: u64| successor_from_raw_ids(block, src, edge);
         let mk_contracts = |machine: u64| {
             std::sync::Arc::new(empty_contracts(
                 MachineId::new(machine).unwrap(),
-                vec![plain_vreg(
+                vec![plain_virtual_register(
                     VirtualRegisterId(0),
                     gpr_class,
                     u64_ty,
@@ -8174,7 +8219,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
             contracts: mk_contracts(30),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![full_row_instruction(
@@ -8198,7 +8243,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_less: mk_succ(4, 5, 2),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![full_row_instruction(
@@ -8222,7 +8267,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_not_less: mk_succ(2, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![full_row_instruction(
@@ -8246,13 +8291,13 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_not_less: mk_succ(3, 4, 6),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     3,
                     4,
                     Vec::new(),
                     full_row_return(6, keys.return_i64, ret_row, VirtualRegisterId(0), 7),
                 ),
-                blk(
+                block_from_raw_ids(
                     4,
                     5,
                     Vec::new(),
@@ -8287,7 +8332,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
             contracts: mk_contracts(31),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![full_row_instruction(
@@ -8311,7 +8356,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_not_less: mk_succ(1, 2, 2),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![full_row_instruction(
@@ -8335,7 +8380,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_not_less: mk_succ(2, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![full_row_instruction(
@@ -8359,7 +8404,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_not_less: mk_succ(3, 4, 6),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     3,
                     4,
                     Vec::new(),
@@ -8397,7 +8442,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
             contracts: mk_contracts(32),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![full_row_instruction(
@@ -8421,7 +8466,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_less: mk_succ(3, 4, 2),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     1,
                     2,
                     vec![full_row_instruction(
@@ -8445,7 +8490,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_not_less: mk_succ(2, 3, 4),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     2,
                     3,
                     vec![full_row_instruction(
@@ -8469,7 +8514,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
                         when_less: mk_succ(0, 1, 6),
                     },
                 ),
-                blk(
+                block_from_raw_ids(
                     3,
                     4,
                     Vec::new(),
@@ -8509,7 +8554,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
         let ret_row = env.constraint(keys.return_i64).unwrap();
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         let build_fn = |is_rem: bool, divisor: u64| -> SelectedFunction {
@@ -8532,7 +8577,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                     &[VirtualRegisterId(1), VirtualRegisterId(2)],
                 ),
             ];
-            let mut vregs = vec![
+            let mut virtual_registers = vec![
                 mk_vreg(0, entry_origin(0, 1)),
                 mk_vreg(1, scratch_origin(0, 0)),
                 mk_vreg(2, scratch_origin(1, 1)),
@@ -8560,7 +8605,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                 )
             };
             if is_x86 {
-                vregs.push(mk_vreg(4, scratch_origin(2, 0)));
+                virtual_registers.push(mk_vreg(4, scratch_origin(2, 0)));
                 if !is_rem {
                     insts.push(full_row_instruction(
                         2,
@@ -8598,9 +8643,12 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                 ));
             }
             SelectedFunction {
-                contracts: std::sync::Arc::new(empty_contracts(MachineId::new(1).unwrap(), vregs)),
+                contracts: std::sync::Arc::new(empty_contracts(
+                    MachineId::new(1).unwrap(),
+                    virtual_registers,
+                )),
                 entry_block: SelectedBlockId(0),
-                blocks: SelectedBlocks::from(vec![blk(
+                blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                     0,
                     1,
                     insts,
@@ -9052,7 +9100,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
         let ret_row = env.constraint(keys.return_i64).unwrap();
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         let build_pair = |sh_kind: SelectedInstructionKind,
@@ -9107,7 +9155,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     ],
                 )),
                 entry_block: SelectedBlockId(0),
-                blocks: SelectedBlocks::from(vec![blk(
+                blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                     0,
                     1,
                     insts,
@@ -9374,12 +9422,12 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                             env.constraint(keys.jump).unwrap(),
                             &[],
                         ),
-                        successor: succ(1, 2, 2),
+                        successor: successor_from_raw_ids(1, 2, 2),
                     },
                 );
                 cross_block
                     .blocks
-                    .push(blk(1, 2, vec![reader], return_term));
+                    .push(block_from_raw_ids(1, 2, vec![reader], return_term));
                 assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
                     &mut cross_block,
                     &env,
@@ -9671,7 +9719,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     ],
                 )),
                 entry_block: SelectedBlockId(0),
-                blocks: SelectedBlocks::from(vec![blk(
+                blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                     0,
                     1,
                     insts,
@@ -9808,7 +9856,7 @@ fn logical_immediates_fold_across_aarch64_and_x86_64() {
         let gpr_class = mat_row.operands[0].class;
 
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+            plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
         };
 
         let run_case = |op: SelectedInstructionKind, mask: u64| -> SelectedInstructionKind {
@@ -9822,7 +9870,7 @@ fn logical_immediates_fold_across_aarch64_and_x86_64() {
                     ],
                 )),
                 entry_block: SelectedBlockId(0),
-                blocks: SelectedBlocks::from(vec![blk(
+                blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                     0,
                     1,
                     vec![
@@ -9925,7 +9973,7 @@ fn fold_packed_128_indexed_across_targets() {
                 MachineId::new(1).unwrap(),
                 (0..num_gpr)
                     .map(|id| {
-                        plain_vreg(
+                        plain_virtual_register(
                             VirtualRegisterId(id),
                             gpr_class,
                             u64_ty,
@@ -9935,7 +9983,7 @@ fn fold_packed_128_indexed_across_targets() {
                             },
                         )
                     })
-                    .chain(std::iter::once(scratch_vreg(
+                    .chain(std::iter::once(scratch_virtual_register(
                         VirtualRegisterId(10),
                         vec_class,
                         u128_ty,
@@ -9945,11 +9993,11 @@ fn fold_packed_128_indexed_across_targets() {
                     .collect(),
             )),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 insts,
-                ret_term(
+                return_terminator(
                     full_row_instruction(
                         99,
                         SelectedInstructionKind::ReturnUnit,
@@ -10048,19 +10096,25 @@ fn fold_packed_128_indexed_across_targets() {
             |_| false,
         ));
         let expected_scale = if is_aarch64 { 16 } else { 1 };
-        let load_inst = &func.blocks[0].instructions[2];
-        let store_inst = &func.blocks[0].instructions[3];
+        let load_instruction = &func.blocks[0].instructions[2];
+        let store_instruction = &func.blocks[0].instructions[3];
         assert_eq!(
-            load_inst.kind,
+            load_instruction.kind,
             SelectedInstructionKind::PackedLoad128Indexed {
                 byte_offset: 0,
                 scale: expected_scale,
             }
         );
-        assert_eq!(load_inst.operands[0].virtual_register, VirtualRegisterId(0));
-        assert_eq!(load_inst.operands[2].access, RegisterOperandAccess::Def);
         assert_eq!(
-            store_inst.kind,
+            load_instruction.operands[0].virtual_register,
+            VirtualRegisterId(0)
+        );
+        assert_eq!(
+            load_instruction.operands[2].access,
+            RegisterOperandAccess::Def
+        );
+        assert_eq!(
+            store_instruction.kind,
             SelectedInstructionKind::PackedStore128Indexed {
                 byte_offset: 0,
                 scale: expected_scale,
@@ -10130,26 +10184,33 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
 
-    let entry_vreg = |id: u32, class: RegisterClassId, scalar_type: ScalarType, idx: usize| {
-        plain_vreg(
-            VirtualRegisterId(id),
-            class,
-            scalar_type,
-            VirtualRegisterOrigin::EntryParameter {
-                parameter_index: idx,
-                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-            },
-        )
-    };
-    let scratch_vreg =
-        |id: u32, class: RegisterClassId, scalar_type: ScalarType, inst: u32, operand: u16| {
-            plain_vreg(
-                VirtualRegisterId(id),
+    let entry_register_for_pairing =
+        |register_index: u32,
+         class: RegisterClassId,
+         scalar_type: ScalarType,
+         parameter_number: usize| {
+            plain_virtual_register(
+                VirtualRegisterId(register_index),
                 class,
                 scalar_type,
-                scratch_origin(inst, operand),
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: parameter_number,
+                    source_value: ValueId::new(u64::from(register_index) + 1).unwrap(),
+                },
             )
         };
+    let scratch_register_for_pairing = |register_index: u32,
+                                        class: RegisterClassId,
+                                        scalar_type: ScalarType,
+                                        instruction_index: u32,
+                                        operand: u16| {
+        plain_virtual_register(
+            VirtualRegisterId(register_index),
+            class,
+            scalar_type,
+            scratch_origin(instruction_index, operand),
+        )
+    };
 
     // Positive AArch64 case:
     // - Descending Load64(base, 16) + Load64(base, 8) -> Load64Pair(base, 8) with [base, dst_8, dst_16]
@@ -10200,23 +10261,23 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
                 ..empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        entry_vreg(0, gpr_class, u64_ty, 0),        // 0: base_in
-                        entry_vreg(1, gpr_class, u64_ty, 1),        // 1: out_ext
-                        entry_vreg(2, gpr_class, u64_ty, 2),        // 2: src_vec
-                        entry_vreg(3, gpr_class, u64_ty, 3),        // 3: alias_ptr
-                        scratch_vreg(4, gpr_class, u64_ty, 0, 1),   // 4: dst_16
-                        scratch_vreg(5, gpr_class, u64_ty, 1, 1),   // 5: dst_8
-                        scratch_vreg(6, gpr_class, u64_ty, 3, 2),   // 6: diff = dst_16 - dst_8
-                        scratch_vreg(7, gpr_class, u64_ty, 5, 0),   // 7: local_slot_ptr
-                        scratch_vreg(8, vec_class, u128_ty, 6, 1),  // 8: q0
-                        scratch_vreg(9, vec_class, u128_ty, 8, 1),  // 9: q1
-                        scratch_vreg(10, gpr_class, u64_ty, 10, 1), // 10: blocked_a
-                        scratch_vreg(11, gpr_class, u64_ty, 12, 1), // 11: blocked_b
+                        entry_register_for_pairing(0, gpr_class, u64_ty, 0), // 0: base_in
+                        entry_register_for_pairing(1, gpr_class, u64_ty, 1), // 1: out_ext
+                        entry_register_for_pairing(2, gpr_class, u64_ty, 2), // 2: src_vec
+                        entry_register_for_pairing(3, gpr_class, u64_ty, 3), // 3: alias_ptr
+                        scratch_register_for_pairing(4, gpr_class, u64_ty, 0, 1), // 4: dst_16
+                        scratch_register_for_pairing(5, gpr_class, u64_ty, 1, 1), // 5: dst_8
+                        scratch_register_for_pairing(6, gpr_class, u64_ty, 3, 2), // 6: diff = dst_16 - dst_8
+                        scratch_register_for_pairing(7, gpr_class, u64_ty, 5, 0), // 7: local_slot_ptr
+                        scratch_register_for_pairing(8, vec_class, u128_ty, 6, 1), // 8: q0
+                        scratch_register_for_pairing(9, vec_class, u128_ty, 8, 1), // 9: q1
+                        scratch_register_for_pairing(10, gpr_class, u64_ty, 10, 1), // 10: blocked_a
+                        scratch_register_for_pairing(11, gpr_class, u64_ty, 12, 1), // 11: blocked_b
                     ],
                 )
             }),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -10332,7 +10393,7 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
                         &[VirtualRegisterId(0), VirtualRegisterId(11)],
                     ),
                 ],
-                ret_term(
+                return_terminator(
                     full_row_instruction(
                         13,
                         SelectedInstructionKind::ReturnUnit,
@@ -10348,14 +10409,14 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
         let changed = super::pair_memory::pair_aarch64_loads_and_stores(&mut func, &env, &keys);
         if target.architecture == target::Architecture::Aarch64 {
             assert!(changed);
-            let insts = &func.blocks[0].instructions;
+            let instructions = &func.blocks[0].instructions;
             // 1. Descending Load64(16) + Load64(8) -> Load64Pair(8) with [base_in, dst_8(5), dst_16(4)]
             assert_eq!(
-                insts[0].kind,
+                instructions[0].kind,
                 SelectedInstructionKind::Load64Pair { byte_offset: 8 }
             );
             assert_eq!(
-                insts[0]
+                instructions[0]
                     .operands
                     .iter()
                     .map(|o| o.virtual_register)
@@ -10367,13 +10428,16 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
                 ]
             );
             // 2. Pure sub stays before Store64Pair(out_ext, 8) with [out_ext, dst_8(5), diff(6)]
-            assert_eq!(insts[1].kind, SelectedInstructionKind::WrappingSubtractI64);
             assert_eq!(
-                insts[2].kind,
+                instructions[1].kind,
+                SelectedInstructionKind::WrappingSubtractI64
+            );
+            assert_eq!(
+                instructions[2].kind,
                 SelectedInstructionKind::Store64Pair { byte_offset: 8 }
             );
             assert_eq!(
-                insts[2]
+                instructions[2]
                     .operands
                     .iter()
                     .map(|o| o.virtual_register)
@@ -10386,15 +10450,15 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
             );
             // 3. Disjoint 32-byte copy collapsed to FrameAddress + PackedLoad128Pair + PackedStore128Pair
             assert!(matches!(
-                insts[3].kind,
+                instructions[3].kind,
                 SelectedInstructionKind::FrameAddress { .. }
             ));
             assert_eq!(
-                insts[4].kind,
+                instructions[4].kind,
                 SelectedInstructionKind::PackedLoad128Pair { byte_offset: 0 }
             );
             assert_eq!(
-                insts[5].kind,
+                instructions[5].kind,
                 SelectedInstructionKind::PackedStore128Pair {
                     byte_offset: 0,
                     streaming: false
@@ -10402,18 +10466,18 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
             );
             // 4. Aliasing external store prevented pairing of Load64(24) and Load64(32)
             assert_eq!(
-                insts[6].kind,
+                instructions[6].kind,
                 SelectedInstructionKind::Load64 { byte_offset: 24 }
             );
             assert_eq!(
-                insts[7].kind,
+                instructions[7].kind,
                 SelectedInstructionKind::Store {
                     byte_offset: 0,
                     byte_size: 8
                 }
             );
             assert_eq!(
-                insts[8].kind,
+                instructions[8].kind,
                 SelectedInstructionKind::Load64 { byte_offset: 32 }
             );
             // All surviving virtual register origins remain valid after compaction.
@@ -10448,10 +10512,10 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
     let gpr_class = ld_row.operands[0].class;
     let vec_class = ld_row.operands[1].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let vec_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let vec_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
 
     let mk_vreg = |id: u32, class, scalar_type| {
-        entry_vreg(
+        entry_virtual_register(
             VirtualRegisterId(id),
             class,
             scalar_type,
@@ -10476,16 +10540,16 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
             MachineId::new(1).unwrap(),
             vec![
                 mk_vreg(0, gpr_class, u64_ty),
-                mk_vreg(1, vec_class, vec_ty),
-                mk_vreg(2, vec_class, vec_ty),
-                mk_vreg(3, vec_class, vec_ty),
-                mk_vreg(4, vec_class, vec_ty),
+                mk_vreg(1, vec_class, vec_type),
+                mk_vreg(2, vec_class, vec_type),
+                mk_vreg(3, vec_class, vec_type),
+                mk_vreg(4, vec_class, vec_type),
                 mk_vreg(5, gpr_class, u64_ty),
                 mk_vreg(6, gpr_class, u64_ty),
             ],
         )),
         entry_block: SelectedBlockId(0),
-        blocks: SelectedBlocks::from(vec![blk(
+        blocks: SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             vec![
@@ -10572,7 +10636,7 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
                     &[VirtualRegisterId(4), VirtualRegisterId(6)],
                 ),
             ],
-            ret_term(
+            return_terminator(
                 full_row_instruction(
                     10,
                     SelectedInstructionKind::ReturnUnit,
@@ -10645,7 +10709,7 @@ fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
     let mk_vreg = |id: u32, scalar_type: ScalarType, class: register_model::RegisterClassId| {
-        entry_vreg(
+        entry_virtual_register(
             VirtualRegisterId(id),
             class,
             scalar_type,
@@ -10654,7 +10718,7 @@ fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
         )
     };
     let mk_stream = |id: u32, byte_offset: u32, val: VirtualRegisterId| {
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             SelectedInstructionKind::PackedStore128Streaming { byte_offset },
             stream_key,
@@ -10686,7 +10750,7 @@ fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
             ],
         )),
         entry_block: SelectedBlockId(0),
-        blocks: SelectedBlocks::from(vec![blk(
+        blocks: SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             vec![
@@ -10695,8 +10759,8 @@ fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
                 // Unpaired 16-byte streaming store at offset 64 stays streaming-single.
                 mk_stream(2, 64, VirtualRegisterId(1)),
             ],
-            ret_term(
-                row_inst(
+            return_terminator(
+                instruction_from_constraint_row(
                     SelectedInstructionId(3),
                     SelectedInstructionKind::ReturnUnit,
                     keys.return_unit,
@@ -10762,14 +10826,14 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
     let ret_row = env.constraint(keys.return_i64).unwrap();
 
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-        plain_vreg(VirtualRegisterId(id), gpr, u64_ty, origin)
+        plain_virtual_register(VirtualRegisterId(id), gpr, u64_ty, origin)
     };
     let mk_inst = |id: u32,
                    kind: SelectedInstructionKind,
                    key: register_model::RegisterConstraintKey,
                    row: &register_model::RegisterInstructionConstraint,
                    ops: &[VirtualRegisterId]| {
-        row_inst(
+        instruction_from_constraint_row(
             SelectedInstructionId(id),
             kind,
             key,
@@ -10801,8 +10865,8 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
         let b_then = SelectedBlockId(1);
         let b_join = SelectedBlockId(2);
         let src0 = BlockId::new(1).unwrap();
-        let src_then = BlockId::new(2).unwrap();
-        let src_join = BlockId::new(3).unwrap();
+        let source_then = BlockId::new(2).unwrap();
+        let source_join = BlockId::new(3).unwrap();
         let binding_for = |arg: VirtualRegisterId| {
             vec![SelectedValueBinding {
                 semantic: ValueBinding {
@@ -10836,7 +10900,7 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
                 ],
             )),
             blocks: SelectedBlocks::from(vec![
-                mk_block(
+                selected_block(
                     b0,
                     SelectedBlockOrigin::Source(src0),
                     vec![
@@ -10863,20 +10927,20 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
                             br_row,
                             &[],
                         ),
-                        when_less_or_equal: sem_succ(
+                        when_less_or_equal: semantic_successor(
                             b_then,
-                            src_then,
+                            source_then,
                             Some(EdgeId::new(1).unwrap()),
                         ),
                         when_greater: SelectedSuccessor {
                             bindings: binding_for(VirtualRegisterId(0)),
-                            ..sem_succ(b_join, src_join, Some(EdgeId::new(2).unwrap()))
+                            ..semantic_successor(b_join, source_join, Some(EdgeId::new(2).unwrap()))
                         },
                     },
                 ),
-                mk_block(
+                selected_block(
                     b_then,
-                    SelectedBlockOrigin::Source(src_then),
+                    SelectedBlockOrigin::Source(source_then),
                     vec![mk_inst(
                         3,
                         SelectedInstructionKind::WrappingSubtractI64,
@@ -10894,15 +10958,15 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
                         ),
                         successor: SelectedSuccessor {
                             bindings: binding_for(VirtualRegisterId(3)),
-                            ..sem_succ(b_join, src_join, Some(EdgeId::new(3).unwrap()))
+                            ..semantic_successor(b_join, source_join, Some(EdgeId::new(3).unwrap()))
                         },
                     },
                 ),
-                mk_block(
+                selected_block(
                     b_join,
-                    SelectedBlockOrigin::Source(src_join),
+                    SelectedBlockOrigin::Source(source_join),
                     Vec::new(),
-                    ret_term(
+                    return_terminator(
                         mk_inst(
                             5,
                             SelectedInstructionKind::ReturnScalar,
@@ -10975,7 +11039,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
     let ret_row = env.constraint(keys.return_unit).unwrap();
 
     let mk_entry = |id: u32| {
-        entry_vreg(
+        entry_virtual_register(
             VirtualRegisterId(id),
             gpr,
             i64_ty(),
@@ -10984,7 +11048,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
         )
     };
     let mk_tmp = |id: u32, def_inst: u32| {
-        plain_vreg(
+        plain_virtual_register(
             VirtualRegisterId(id),
             gpr,
             i64_ty(),
@@ -11060,7 +11124,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                 mk_tmp(4, 3),
             ],
             vec![
-                mk_block(
+                selected_block(
                     b0,
                     SelectedBlockOrigin::Source(src0),
                     vec![
@@ -11119,15 +11183,15 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                         ),
                         successor: SelectedSuccessor {
                             structural_bindings,
-                            ..sem_succ(b1, src1, Some(EdgeId::new(1).unwrap()))
+                            ..semantic_successor(b1, src1, Some(EdgeId::new(1).unwrap()))
                         },
                     },
                 ),
-                mk_block(
+                selected_block(
                     b1,
                     SelectedBlockOrigin::Source(src1),
                     Vec::new(),
-                    ret_term(
+                    return_terminator(
                         full_row_instruction(
                             6,
                             SelectedInstructionKind::ReturnUnit,
@@ -11158,7 +11222,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
     let build_deep_escape_fn = |escape_leaf: bool| {
         let b0 = SelectedBlockId(0);
         let src0 = BlockId::new(1).unwrap();
-        let mut insts = vec![
+        let mut instructions = vec![
             full_row_instruction(
                 0,
                 SelectedInstructionKind::FrameAddress {
@@ -11206,7 +11270,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
             ),
         ];
         if escape_leaf {
-            insts.push(full_row_instruction(
+            instructions.push(full_row_instruction(
                 6,
                 SelectedInstructionKind::Store {
                     byte_offset: 0,
@@ -11217,7 +11281,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                 &[VirtualRegisterId(0), VirtualRegisterId(7)], // escapes p5 into [ext_ptr]
             ));
         }
-        insts.extend([
+        instructions.extend([
             full_row_instruction(
                 7,
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
@@ -11274,11 +11338,11 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                 mk_tmp(8, 7),
                 mk_tmp(9, 9),
             ],
-            vec![mk_block(
+            vec![selected_block(
                 b0,
                 SelectedBlockOrigin::Source(src0),
-                insts,
-                ret_term(
+                instructions,
+                return_terminator(
                     full_row_instruction(
                         11,
                         SelectedInstructionKind::ReturnUnit,
@@ -11325,7 +11389,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
             }],
             vec![mk_entry(0), mk_tmp(1, 0), mk_tmp(2, 2), mk_tmp(3, 4)],
             vec![
-                mk_block(
+                selected_block(
                     b0,
                     SelectedBlockOrigin::Source(src0),
                     vec![
@@ -11387,15 +11451,15 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                         ),
                         successor: SelectedSuccessor {
                             structural_bindings,
-                            ..sem_succ(b1, src1, Some(EdgeId::new(1).unwrap()))
+                            ..semantic_successor(b1, src1, Some(EdgeId::new(1).unwrap()))
                         },
                     },
                 ),
-                mk_block(
+                selected_block(
                     b1,
                     SelectedBlockOrigin::Source(src1),
                     Vec::new(),
-                    ret_term(
+                    return_terminator(
                         full_row_instruction(
                             7,
                             SelectedInstructionKind::ReturnUnit,
@@ -11446,7 +11510,7 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
     let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-        plain_vreg(VirtualRegisterId(id), gpr_class, i64_ty, origin)
+        plain_virtual_register(VirtualRegisterId(id), gpr_class, i64_ty, origin)
     };
 
     let mk_binding = |arg: u32, param: u32| SelectedValueBinding {
@@ -11460,10 +11524,13 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
             parameter: VirtualRegisterId(param),
         },
     };
-    let succ =
-        |blk: u32, src: u64, edge: u64, bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
+    let successor_with_bindings =
+        |block_index: u32,
+         source_block_id: u64,
+         edge_id: u64,
+         bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
             bindings,
-            ..succ(blk, src, edge)
+            ..successor_from_raw_ids(block_index, source_block_id, edge_id)
         };
 
     let mut func = base_function(
@@ -11488,7 +11555,7 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
         keys.return_i64,
     );
     func.blocks = SelectedBlocks::from(vec![
-        blk(
+        block_from_raw_ids(
             0,
             1,
             vec![register_instruction(
@@ -11508,11 +11575,11 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
                     br_row,
                     &[],
                 ),
-                when_not_less: succ(1, 2, 1, Vec::new()),
-                when_less: succ(2, 3, 2, Vec::new()),
+                when_not_less: successor_with_bindings(1, 2, 1, Vec::new()),
+                when_less: successor_with_bindings(2, 3, 2, Vec::new()),
             },
         ),
-        blk(
+        block_from_raw_ids(
             1,
             2,
             vec![register_instruction(
@@ -11532,10 +11599,10 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
                     jmp_row,
                     &[],
                 ),
-                successor: succ(3, 4, 3, vec![mk_binding(1, 5)]),
+                successor: successor_with_bindings(3, 4, 3, vec![mk_binding(1, 5)]),
             },
         ),
-        blk(
+        block_from_raw_ids(
             2,
             3,
             vec![
@@ -11586,10 +11653,10 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
                     jmp_row,
                     &[],
                 ),
-                successor: succ(3, 4, 4, vec![mk_binding(4, 5)]),
+                successor: successor_with_bindings(3, 4, 4, vec![mk_binding(4, 5)]),
             },
         ),
-        blk(
+        block_from_raw_ids(
             3,
             4,
             Vec::new(),
@@ -11659,7 +11726,7 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-        plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+        plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
     };
 
     let mk_binding = |arg: u32, param: u32| SelectedValueBinding {
@@ -11673,10 +11740,13 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
             parameter: VirtualRegisterId(param),
         },
     };
-    let succ =
-        |blk: u32, src: u64, edge: u64, bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
+    let successor_with_bindings =
+        |block_index: u32,
+         source_block_id: u64,
+         edge_id: u64,
+         bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
             bindings,
-            ..succ(blk, src, edge)
+            ..successor_from_raw_ids(block_index, source_block_id, edge_id)
         };
 
     let build_loop_fn = |limit: u64| -> SelectedFunction {
@@ -11710,7 +11780,7 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
             keys.return_i64,
         );
         func.blocks = SelectedBlocks::from(vec![
-            blk(
+            block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -11741,10 +11811,15 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
                         jmp_row,
                         &[],
                     ),
-                    successor: succ(1, 2, 1, vec![mk_binding(1, 2), mk_binding(0, 3)]),
+                    successor: successor_with_bindings(
+                        1,
+                        2,
+                        1,
+                        vec![mk_binding(1, 2), mk_binding(0, 3)],
+                    ),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 1,
                 2,
                 vec![register_instruction(
@@ -11764,11 +11839,11 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
                         br_row,
                         &[],
                     ),
-                    when_less: succ(2, 3, 2, Vec::new()),
-                    when_not_less: succ(3, 4, 3, Vec::new()),
+                    when_less: successor_with_bindings(2, 3, 2, Vec::new()),
+                    when_not_less: successor_with_bindings(3, 4, 3, Vec::new()),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 2,
                 3,
                 vec![
@@ -11803,10 +11878,15 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
                         jmp_row,
                         &[],
                     ),
-                    successor: succ(1, 2, 4, vec![mk_binding(5, 2), mk_binding(4, 3)]),
+                    successor: successor_with_bindings(
+                        1,
+                        2,
+                        4,
+                        vec![mk_binding(5, 2), mk_binding(4, 3)],
+                    ),
                 },
             ),
-            blk(
+            block_from_raw_ids(
                 3,
                 4,
                 Vec::new(),
@@ -11885,8 +11965,8 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
 
     let build_function = || {
         let addr_first = VirtualRegisterId(0);
-        let addr_second = VirtualRegisterId(1);
-        let sum_reg = VirtualRegisterId(2);
+        let address_second = VirtualRegisterId(1);
+        let sum_register = VirtualRegisterId(2);
         let mut prov_first = SelectedInstructionProvenance::default();
         prov_first.operations.push(op_first);
         let mut prov_second = SelectedInstructionProvenance::default();
@@ -11896,23 +11976,35 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
             contracts: Arc::new(empty_contracts(
                 machine_id,
                 vec![
-                    scratch_vreg(addr_first, gpr_class, i64_ty(), SelectedInstructionId(0), 0),
-                    scratch_vreg(
-                        addr_second,
+                    scratch_virtual_register(
+                        addr_first,
+                        gpr_class,
+                        i64_ty(),
+                        SelectedInstructionId(0),
+                        0,
+                    ),
+                    scratch_virtual_register(
+                        address_second,
                         gpr_class,
                         i64_ty(),
                         SelectedInstructionId(1),
                         0,
                     ),
-                    scratch_vreg(sum_reg, gpr_class, i64_ty(), SelectedInstructionId(2), 2),
+                    scratch_virtual_register(
+                        sum_register,
+                        gpr_class,
+                        i64_ty(),
+                        SelectedInstructionId(2),
+                        2,
+                    ),
                 ],
             )),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
-                    inst_prov(
+                    instruction_with_provenance(
                         SelectedInstructionId(0),
                         SelectedInstructionKind::ImageAddress {
                             reference: SelectedImageAddressReference::ByteLiteral {
@@ -11924,7 +12016,7 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
                         vec![make_operand(image_address_row, 0, addr_first)].into(),
                         prov_first,
                     ),
-                    inst_prov(
+                    instruction_with_provenance(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::ImageAddress {
                             reference: SelectedImageAddressReference::ByteLiteral {
@@ -11933,27 +12025,27 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
                             },
                         },
                         image_address_key,
-                        vec![make_operand(image_address_row, 0, addr_second)].into(),
+                        vec![make_operand(image_address_row, 0, address_second)].into(),
                         prov_second,
                     ),
-                    plain_inst(
+                    plain_instruction(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::WrappingAddI64,
                         add_key,
                         vec![
                             make_operand(add_row, 0, addr_first),
-                            make_operand(add_row, 1, addr_second),
-                            make_operand(add_row, 2, sum_reg),
+                            make_operand(add_row, 1, address_second),
+                            make_operand(add_row, 2, sum_register),
                         ]
                         .into(),
                     ),
                 ],
-                ret_term(
-                    plain_inst(
+                return_terminator(
+                    plain_instruction(
                         SelectedInstructionId(3),
                         SelectedInstructionKind::ReturnScalar,
                         return_key,
-                        vec![make_operand(return_row, 0, sum_reg)].into(),
+                        vec![make_operand(return_row, 0, sum_register)].into(),
                     ),
                     1,
                 ),
@@ -12079,14 +12171,14 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
     let build_mla_mls_function = |redefine_splat_midway: bool, pin_q28_view: bool| {
         let input_reg = VirtualRegisterId(0);
         let shared_splat = VirtualRegisterId(1);
-        let acc_reg = VirtualRegisterId(2);
+        let acc_register = VirtualRegisterId(2);
         let prod_add = VirtualRegisterId(3);
         let mla_out = VirtualRegisterId(4);
         let prod_sub = VirtualRegisterId(5);
         let mls_out = VirtualRegisterId(6);
-        let pinned_reg = VirtualRegisterId(7);
+        let pinned_register = VirtualRegisterId(7);
 
-        let mut instructions = vec![imp_inst(
+        let mut instructions = vec![instruction_with_implicit_effects(
             SelectedInstructionId(0),
             SelectedInstructionKind::PackedMulI16x8Reg,
             mul16_key,
@@ -12101,7 +12193,7 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
             (mul16_row.clobbers.as_slice()).into(),
         )];
         if redefine_splat_midway {
-            instructions.push(plain_inst(
+            instructions.push(plain_instruction(
                 SelectedInstructionId(10),
                 SelectedInstructionKind::PackedCopy128Reg,
                 copy128_key,
@@ -12112,12 +12204,12 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
                 .into(),
             ));
         }
-        instructions.push(imp_inst(
+        instructions.push(instruction_with_implicit_effects(
             SelectedInstructionId(1),
             SelectedInstructionKind::PackedAddI16x8Reg,
             add16_key,
             vec![
-                make_operand(add16_row, 0, acc_reg),
+                make_operand(add16_row, 0, acc_register),
                 make_operand(add16_row, 1, prod_add),
                 make_operand(add16_row, 2, mla_out),
             ]
@@ -12126,7 +12218,7 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
             Default::default(),
             (add16_row.clobbers.as_slice()).into(),
         ));
-        instructions.push(imp_inst(
+        instructions.push(instruction_with_implicit_effects(
             SelectedInstructionId(2),
             SelectedInstructionKind::PackedMulI16x8Reg,
             mul16_key,
@@ -12141,18 +12233,18 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
             (mul16_row.clobbers.as_slice()).into(),
         ));
         if redefine_splat_midway {
-            instructions.push(plain_inst(
+            instructions.push(plain_instruction(
                 SelectedInstructionId(11),
                 SelectedInstructionKind::PackedCopy128Reg,
                 copy128_key,
                 vec![
-                    make_operand(copy128_row, 0, acc_reg),
+                    make_operand(copy128_row, 0, acc_register),
                     make_operand(copy128_row, 1, shared_splat),
                 ]
                 .into(),
             ));
         }
-        instructions.push(imp_inst(
+        instructions.push(instruction_with_implicit_effects(
             SelectedInstructionId(3),
             SelectedInstructionKind::PackedSubI16x8Reg,
             sub16_key,
@@ -12169,7 +12261,7 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
 
         let mut virtual_registers: Vec<VirtualRegister> = (0u32..7)
             .map(|reg_index| {
-                plain_vreg(
+                plain_virtual_register(
                     VirtualRegisterId(reg_index),
                     vec_class,
                     ScalarType::Integer(
@@ -12189,7 +12281,7 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
         if pin_q28_view {
             let q28_view = environment.physical().model().view_named("q28").unwrap().id;
             virtual_registers.push(VirtualRegister {
-                id: pinned_reg,
+                id: pinned_register,
                 class: vec_class,
                 scalar_type: ScalarType::Integer(
                     semantic_vocabulary::IntegerType::new(
@@ -12210,7 +12302,12 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
                 virtual_registers,
             )),
             entry_block: SelectedBlockId(0),
-            blocks: SelectedBlocks::from(vec![blk(0, 1, instructions, ret_unit(4, return_key, 1))]),
+            blocks: SelectedBlocks::from(vec![block_from_raw_ids(
+                0,
+                1,
+                instructions,
+                return_unit_terminator(4, return_key, 1),
+            )]),
         }
     };
 
@@ -12301,7 +12398,7 @@ fn build_mul_sub_i32x4_function(
                        constraint: register_model::RegisterConstraintKey,
                        row: &register_model::RegisterInstructionConstraint,
                        registers: &[VirtualRegisterId]| {
-        imp_inst(
+        instruction_with_implicit_effects(
             SelectedInstructionId(id),
             kind,
             constraint,
@@ -12362,7 +12459,7 @@ fn build_mul_sub_i32x4_function(
     }
     let virtual_registers: Vec<VirtualRegister> = (0u32..6)
         .map(|register_index| {
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(register_index),
                 vector_class,
                 ScalarType::Integer(
@@ -12385,11 +12482,11 @@ fn build_mul_sub_i32x4_function(
             virtual_registers,
         )),
         entry_block: SelectedBlockId(0),
-        blocks: SelectedBlocks::from(vec![blk(
+        blocks: SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             instructions,
-            ret_unit(9, keys.return_unit, 1),
+            return_unit_terminator(9, keys.return_unit, 1),
         )]),
     }
 }

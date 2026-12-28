@@ -11,9 +11,9 @@ use {source_admission}/custody.omg;
 use {typed_trees_boundary_and_numeric_declarations}/boundary_and_numeric_declarations.omg as vocabulary;
 use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {psi_tokens}/keywords.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // These coordinates refer to the two retained syntax pages, never to a
 // terminal ABI identity. Other imports remain in LocalSurface.imports.
@@ -48,7 +48,7 @@ public machine bind(
     surface: @mutable |entry|::LocalSurface,
     page: @mutable |syntax|::ParsedText
 ) -> Binding
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let position: u64 = surface.import_count;
@@ -197,9 +197,9 @@ machine check_interface(
             // A trait requirement names the machine itself. Its single
             // path component has no explicit entry-state suffix.
             let member: u64 = plan.path.start.arena_index as u64;
-            let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
+            let name: |identifiers|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
                 true -> |parser|::root_members_get(roots, member - 1),
-                false -> |ids|::ident_missing()
+                false -> |identifiers|::ident_missing()
             };
             let slot: u64 = plan.parameters.start.arena_index as u64;
             match plan.bodyless && plan.path.count == 1 && |keywords|::lexeme_equals(|calling|::text(source, name), "plan") && slot > 0 && slot <= roots.parameters.used as u64

@@ -15,7 +15,7 @@ impl<'a> super::super::Storage<'a> {
     pub(super) fn uses_retained_loan(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
-        loan_idx: usize,
+        loan_index: usize,
         loan: &Formed,
         formed: &[Formed],
         post_loans: &PostRetentionLoanIndex<'_>,
@@ -93,7 +93,7 @@ impl<'a> super::super::Storage<'a> {
                 push_position(at, events);
             }
         }
-        for &site in cleanup_cohorts.sites_for_loan(loan_idx) {
+        for &site in cleanup_cohorts.sites_for_loan(loan_index) {
             let block_idx = site.block_idx as usize;
             let term_pos = crate::position(
                 self.lowered.blocks[block_idx].operations.len(),
@@ -490,7 +490,7 @@ impl<'a> super::super::Storage<'a> {
                 .binary_search_by_key(edge, |end| end.edge)
                 .ok()
                 .map(|position| &header_ends[position]);
-            for (loan_idx, loan) in formed.iter().enumerate() {
+            for (loan_index, loan) in formed.iter().enumerate() {
                 let Some(life) = &loan.lifetime else {
                     continue;
                 };
@@ -518,7 +518,7 @@ impl<'a> super::super::Storage<'a> {
                     let ordinal = crate::position(action_idx, self.machine)?;
                     if !surviving.is_empty() {
                         raw_by_loan.push((
-                            loan_idx as u32,
+                            loan_index as u32,
                             CleanupLoanSite {
                                 edge: *edge,
                                 block_idx: *block_idx as u32,
@@ -1351,33 +1351,33 @@ mod cohort_csr_tests {
     #[test]
     fn cleanup_cohorts_csr_preserves_loan_order_per_action_and_handles_empty() {
         let empty = CleanupCohorts::from_action_entries(0, Vec::new(), Vec::new());
-        let e2 = EdgeId::new(2).unwrap();
-        let e5 = EdgeId::new(5).unwrap();
-        let e9 = EdgeId::new(9).unwrap();
-        assert!(empty.entries_for_action((e2, 0)).is_empty());
+        let edge_2 = EdgeId::new(2).unwrap();
+        let edge_5 = EdgeId::new(5).unwrap();
+        let edge_9 = EdgeId::new(9).unwrap();
+        assert!(empty.entries_for_action((edge_2, 0)).is_empty());
 
         let cohorts = CleanupCohorts::from_action_entries(
             0,
             Vec::new(),
             vec![
-                ((e5, 1), entry(100)),
-                ((e2, 0), entry(200)),
-                ((e5, 1), entry(101)),
-                ((e2, 0), entry(201)),
+                ((edge_5, 1), entry(100)),
+                ((edge_2, 0), entry(200)),
+                ((edge_5, 1), entry(101)),
+                ((edge_2, 0), entry(201)),
             ],
         );
         let e2_obs: Vec<u64> = cohorts
-            .entries_for_action((e2, 0))
+            .entries_for_action((edge_2, 0))
             .iter()
             .map(|row| row.obligation.get())
             .collect();
         let e5_obs: Vec<u64> = cohorts
-            .entries_for_action((e5, 1))
+            .entries_for_action((edge_5, 1))
             .iter()
             .map(|row| row.obligation.get())
             .collect();
         assert_eq!(e2_obs, vec![200, 201]);
         assert_eq!(e5_obs, vec![100, 101]);
-        assert!(cohorts.entries_for_action((e9, 0)).is_empty());
+        assert!(cohorts.entries_for_action((edge_9, 0)).is_empty());
     }
 }

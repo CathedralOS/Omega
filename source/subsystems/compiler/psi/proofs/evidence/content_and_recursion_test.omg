@@ -1,4 +1,4 @@
-use content_and_recursion.omg as cr;
+use content_and_recursion.omg;
 
 public trait ContentAndRecursionTests {
     machine run()
@@ -23,41 +23,41 @@ public machine test_content_map_places_and_canonical_sort()
     satisfies ContentAndRecursionTests::run
     crashes? Trap
 {
-    mutable inputs: [|cr|::ContentClaimProjection; 2];
-    mutable outputs: [|cr|::ContentClaimProjection; 1];
-    mutable addresses: [|cr|::ContentBackingAddressTransport; 2];
-    mutable conservation: |cr|::ContentConservationPair = |cr|::ContentConservationPair {
+    mutable inputs: [|content_and_recursion|::ContentClaimProjection; 2];
+    mutable outputs: [|content_and_recursion|::ContentClaimProjection; 1];
+    mutable addresses: [|content_and_recursion|::ContentBackingAddressTransport; 2];
+    mutable conservation: |content_and_recursion|::ContentConservationPair = |content_and_recursion|::ContentConservationPair {
         algebra: 1u64,
         left_proj: 5u64,
         left_root: 10u64,
         right_proj: 5u64,
         right_root: 20u64
     };
-    inputs[0u64] = |cr|::ContentClaimProjection {
+    inputs[0u64] = |content_and_recursion|::ContentClaimProjection {
         claim: 1u64,
         projection: 2u64,
         place_root: 10u64,
         path_hash: 0u64
     };
-    inputs[1u64] = |cr|::ContentClaimProjection {
+    inputs[1u64] = |content_and_recursion|::ContentClaimProjection {
         claim: 1u64,
         projection: 2u64,
         place_root: 20u64,
         path_hash: 0u64
     };
-    outputs[0u64] = |cr|::ContentClaimProjection {
+    outputs[0u64] = |content_and_recursion|::ContentClaimProjection {
         claim: 2u64,
         projection: 2u64,
         place_root: 10u64,
         path_hash: 0u64
     };
-    addresses[0u64] = |cr|::ContentBackingAddressTransport {
+    addresses[0u64] = |content_and_recursion|::ContentBackingAddressTransport {
         in_claim: 1u64,
         in_place_root: 10u64,
         out_claim: 2u64,
         out_place_root: 20u64
     };
-    addresses[1u64] = |cr|::ContentBackingAddressTransport {
+    addresses[1u64] = |content_and_recursion|::ContentBackingAddressTransport {
         in_claim: 1u64,
         in_place_root: 20u64,
         out_claim: 2u64,
@@ -65,13 +65,13 @@ public machine test_content_map_places_and_canonical_sort()
     };
 
     // Reverse the conservation pair and the order of both row sets.
-    let mapping: [|cr|::PlaceRemap; 2] = [
-        |cr|::PlaceRemap { old_root: 10, new_root: 99 },
-        |cr|::PlaceRemap { old_root: 20, new_root: 5 }
+    let mapping: [|content_and_recursion|::PlaceRemap; 2] = [
+        |content_and_recursion|::PlaceRemap { old_root: 10, new_root: 99 },
+        |content_and_recursion|::PlaceRemap { old_root: 20, new_root: 5 }
     ];
-    |cr|::content_derivation_map_places(
+    |content_and_recursion|::content_derivation_map_places(
         @mutable conservation,
-        |cr|::Custody::Boundary,
+        |content_and_recursion|::Custody::Boundary,
         @mutable inputs[..],
         @mutable outputs[..],
         @mutable addresses[..],
@@ -84,10 +84,10 @@ public machine test_content_map_places_and_canonical_sort()
     require_true(addresses[1u64].in_place_root == 99u64 && addresses[1u64].out_place_root == 5u64);
 
     // Derived custody remaps the proof but does not own the boundary rows.
-    let partial: [|cr|::PlaceRemap; 1] = [|cr|::PlaceRemap { old_root: 99, new_root: 7 }];
-    |cr|::content_derivation_map_places(
+    let partial: [|content_and_recursion|::PlaceRemap; 1] = [|content_and_recursion|::PlaceRemap { old_root: 99, new_root: 7 }];
+    |content_and_recursion|::content_derivation_map_places(
         @mutable conservation,
-        |cr|::Custody::Derived,
+        |content_and_recursion|::Custody::Derived,
         @mutable inputs[..],
         @mutable outputs[..],
         @mutable addresses[..],
@@ -102,52 +102,52 @@ public machine test_recursion_crash_contracts_and_theorems()
     satisfies ContentAndRecursionTests::run
     crashes? Trap
 {
-    let cc: |cr|::OperationCrashContractHeader = |cr|::OperationCrashContractHeader {
+    let cc: |content_and_recursion|::OperationCrashContractHeader = |content_and_recursion|::OperationCrashContractHeader {
         machine_id: 1u64,
         operation_id: 2u64,
         published_routes_mask: 1u32,
         crash_continuations_mask: 2u32
     };
-    require_true(|cr|::crash_contract_covers_routes(cc, 3u32));
-    require_true(!|cr|::crash_contract_covers_routes(cc, 5u32));
+    require_true(|content_and_recursion|::crash_contract_covers_routes(cc, 3u32));
+    require_true(!|content_and_recursion|::crash_contract_covers_routes(cc, 5u32));
 
-    let s1: |cr|::ProofRecursiveCallSite = |cr|::ProofRecursiveCallSite {
-        kind: |cr|::SITE_TRANSITION,
+    let proof_recursive_call_site: |content_and_recursion|::ProofRecursiveCallSite = |content_and_recursion|::ProofRecursiveCallSite {
+        kind: |content_and_recursion|::SITE_TRANSITION,
         state_identity: 1u32,
         statement_index: 4u64,
         expression_ordinal: 0u64,
-        lane: |cr|::LANE_TARGET
+        lane: |content_and_recursion|::LANE_TARGET
     };
-    let s2: |cr|::ProofRecursiveCallSite = |cr|::ProofRecursiveCallSite {
-        kind: |cr|::SITE_TRANSITION,
+    let proof_recursive_call_site_2: |content_and_recursion|::ProofRecursiveCallSite = |content_and_recursion|::ProofRecursiveCallSite {
+        kind: |content_and_recursion|::SITE_TRANSITION,
         state_identity: 1u32,
         statement_index: 4u64,
         expression_ordinal: 0u64,
-        lane: |cr|::LANE_CONTINUATION
+        lane: |content_and_recursion|::LANE_CONTINUATION
     };
-    require_true(|cr|::recursive_call_site_cmp(s1, s2) < 0i8);
+    require_true(|content_and_recursion|::recursive_call_site_cmp(proof_recursive_call_site, proof_recursive_call_site_2) < 0i8);
 
-    let edge_ok: |cr|::ProofRecursiveEdgeHeader = |cr|::ProofRecursiveEdgeHeader {
+    let edge_ok: |content_and_recursion|::ProofRecursiveEdgeHeader = |content_and_recursion|::ProofRecursiveEdgeHeader {
         caller: 1u64,
         callee: 1u64,
-        site: s1,
+        site: proof_recursive_call_site,
         strict_member_depth: 1u32
     };
-    require_true(|cr|::recursive_edge_is_strictly_decreasing(|cr|::RANK_STRUCTURAL_SUBTERM, edge_ok));
+    require_true(|content_and_recursion|::recursive_edge_is_strictly_decreasing(|content_and_recursion|::RANK_STRUCTURAL_SUBTERM, edge_ok));
 
-    let tc: |cr|::TheoremContractHeader = |cr|::TheoremContractHeader {
+    let tc: |content_and_recursion|::TheoremContractHeader = |content_and_recursion|::TheoremContractHeader {
         parameter_count: 2u32,
         data_subject_count: 1u32,
         requires_count: 3u32,
         ensures_count: 1u32,
         proof_parameter_count: 1u32
     };
-    let ta_ok: |cr|::TheoremApplicationHeader = |cr|::TheoremApplicationHeader {
+    let ta_ok: |content_and_recursion|::TheoremApplicationHeader = |content_and_recursion|::TheoremApplicationHeader {
         machine_id: 7u64,
         edge_id: 8u64,
         successor_block: 9u64,
-        source: |cr|::TheoremSource {
-            kind: |cr|::THEOREM_SOURCE_FORMAL,
+        source: |content_and_recursion|::TheoremSource {
+            kind: |content_and_recursion|::THEOREM_SOURCE_FORMAL,
             machine_id: 0u64,
             formal_position: 0u32
         },
@@ -156,18 +156,18 @@ public machine test_recursion_crash_contracts_and_theorems()
         requirement_count: 3u32,
         instantiation_count: 1u32
     };
-    require_true(|cr|::theorem_application_arity_matches(tc, ta_ok));
+    require_true(|content_and_recursion|::theorem_application_arity_matches(tc, ta_ok));
 
-    mutable ta_bad: |cr|::TheoremApplicationHeader = ta_ok;
+    mutable ta_bad: |content_and_recursion|::TheoremApplicationHeader = ta_ok;
     ta_bad.instantiation_count = 0u32;
-    require_true(!|cr|::theorem_application_arity_matches(tc, ta_bad));
+    require_true(!|content_and_recursion|::theorem_application_arity_matches(tc, ta_bad));
 }
 
 machine fill_content_slices_48(
-    inputs: @mutable [|cr|::ContentClaimProjection],
-    outputs: @mutable [|cr|::ContentClaimProjection],
-    addrs: @mutable [|cr|::ContentBackingAddressTransport],
-    mapping: @mutable [|cr|::PlaceRemap],
+    inputs: @mutable [|content_and_recursion|::ContentClaimProjection],
+    outputs: @mutable [|content_and_recursion|::ContentClaimProjection],
+    addrs: @mutable [|content_and_recursion|::ContentBackingAddressTransport],
+    mapping: @mutable [|content_and_recursion|::PlaceRemap],
     index: u64
 )
     requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && mapping.length == 48u64 && index <= 48u64
@@ -178,20 +178,20 @@ machine fill_content_slices_48(
         true -> {
             let root_id: u64 = index + 1u64;
             let rev_id: u64 = 48u64 - index;
-            mapping[index] = |cr|::PlaceRemap { old_root: root_id, new_root: rev_id };
-            inputs[index] = |cr|::ContentClaimProjection {
+            mapping[index] = |content_and_recursion|::PlaceRemap { old_root: root_id, new_root: rev_id };
+            inputs[index] = |content_and_recursion|::ContentClaimProjection {
                 claim: 1u64,
                 projection: 2u64,
                 place_root: root_id,
                 path_hash: index
             };
-            outputs[index] = |cr|::ContentClaimProjection {
+            outputs[index] = |content_and_recursion|::ContentClaimProjection {
                 claim: 3u64,
                 projection: 4u64,
                 place_root: root_id,
                 path_hash: index
             };
-            addrs[index] = |cr|::ContentBackingAddressTransport {
+            addrs[index] = |content_and_recursion|::ContentBackingAddressTransport {
                 in_claim: 1u64,
                 in_place_root: root_id,
                 out_claim: 3u64,
@@ -204,9 +204,9 @@ machine fill_content_slices_48(
 }
 
 machine verify_sorted_content_slices_48(
-    inputs: @[|cr|::ContentClaimProjection],
-    outputs: @[|cr|::ContentClaimProjection],
-    addrs: @[|cr|::ContentBackingAddressTransport],
+    inputs: @[|content_and_recursion|::ContentClaimProjection],
+    outputs: @[|content_and_recursion|::ContentClaimProjection],
+    addrs: @[|content_and_recursion|::ContentBackingAddressTransport],
     index: u64
 ) -> bool8
     requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && index <= 48u64
@@ -232,23 +232,23 @@ public machine test_content_derivation_map_places_unbounded_slices()
     crashes? Trap
 {
     // 48 inputs, 48 outputs, 48 boundary addresses.
-    mutable conservation: |cr|::ContentConservationPair = |cr|::ContentConservationPair {
+    mutable conservation: |content_and_recursion|::ContentConservationPair = |content_and_recursion|::ContentConservationPair {
         algebra: 7u64,
         left_proj: 5u64,
         left_root: 1u64,
         right_proj: 5u64,
         right_root: 48u64
     };
-    mutable inputs: [|cr|::ContentClaimProjection; 48];
-    mutable outputs: [|cr|::ContentClaimProjection; 48];
-    mutable addrs: [|cr|::ContentBackingAddressTransport; 48];
-    mutable mapping: [|cr|::PlaceRemap; 48];
+    mutable inputs: [|content_and_recursion|::ContentClaimProjection; 48];
+    mutable outputs: [|content_and_recursion|::ContentClaimProjection; 48];
+    mutable addrs: [|content_and_recursion|::ContentBackingAddressTransport; 48];
+    mutable mapping: [|content_and_recursion|::PlaceRemap; 48];
     fill_content_slices_48(@mutable inputs[..], @mutable outputs[..], @mutable addrs[..], @mutable mapping[..], 0u64);
 
     // Reverse remap 1..48 -> 48..1 forces O(N log N) heapsort across all 3 slices and flips conservation roots back to (1, 48).
-    |cr|::content_derivation_map_places(
+    |content_and_recursion|::content_derivation_map_places(
         @mutable conservation,
-        |cr|::Custody::Boundary,
+        |content_and_recursion|::Custody::Boundary,
         @mutable inputs[..],
         @mutable outputs[..],
         @mutable addrs[..],
@@ -259,9 +259,9 @@ public machine test_content_derivation_map_places_unbounded_slices()
 
     // An empty map preserves the already sorted rows.
     let saved_addr0: u64 = addrs[0u64].in_place_root;
-    |cr|::content_derivation_map_places(
+    |content_and_recursion|::content_derivation_map_places(
         @mutable conservation,
-        |cr|::Custody::Derived,
+        |content_and_recursion|::Custody::Derived,
         @mutable inputs[..],
         @mutable outputs[..],
         @mutable addrs[..],

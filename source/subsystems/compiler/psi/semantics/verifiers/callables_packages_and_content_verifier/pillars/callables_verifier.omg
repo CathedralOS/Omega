@@ -130,7 +130,7 @@ public machine verify_envelope_and_reach(
     envelope_cases: @[|callable_envelopes|::StructuralCaseDecl],
     envelope_domains: @[|callable_envelopes|::StructuralDomainDecl],
     envelope_services: @[u64],
-    envelope_param_order: @[u32],
+    envelope_parameter_order: @[u32],
     envelope_scalar_kinds: @[u32],
     envelope_struct_types: @[u64],
     envelope_required_services: @[u64],
@@ -157,7 +157,7 @@ public machine verify_envelope_and_reach(
         envelope_cases,
         envelope_domains,
         envelope_services,
-        envelope_param_order,
+        envelope_parameter_order,
         envelope_scalar_kinds,
         envelope_struct_types,
         envelope_selected_services,
@@ -191,7 +191,7 @@ public machine verify_envelope_and_reach(
                     match refine_status != |callable_envelopes|::ENV_OK {
                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_REFINEMENT, refine_status as u64),
                         false -> {
-                            let reach_res: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
+                            let reach_result: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
                                 config.reachable_machine_count,
                                 reachable_sites,
                                 config.reachable_initial_roots_mask,
@@ -202,13 +202,13 @@ public machine verify_envelope_and_reach(
                                 formal_active_scratch,
                                 formal_ceiling_scratch
                             );
-                            match !reach_res.ok || reachable_sites.length > reachable_unresolved_flags.length {
+                            match !reach_result.ok || reachable_sites.length > reachable_unresolved_flags.length {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 1u64),
                                 false -> {
                                     let any_unresolved: bool8 = has_unresolved_site(@reachable_unresolved_flags[..reachable_sites.length], 0u64);
-                                    let expected_reached: bool8 = (reach_res.summary.reached_mask & config.reachable_expected_mask) == config.reachable_expected_mask;
+                                    let expected_reached: bool8 = (reach_result.summary.reached_mask & config.reachable_expected_mask) == config.reachable_expected_mask;
                                     match any_unresolved || !expected_reached {
-                                        true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED, reach_res.summary.reached_mask),
+                                        true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED, reach_result.summary.reached_mask),
                                         false -> |refusals|::Verification::Admitted
                                     }
                                 }
@@ -227,21 +227,21 @@ public machine verify_envelope_and_reach(
 // over caller-owned slices.
 public machine verify_refinement_solver_and_terminal(
     config: @CallableRefinementSolverScalarConfig,
-    refinement_req_param_order: @[u64],
-    refinement_sel_param_order: @[u64],
-    refinement_req_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_required_parameter_order: @[u64],
+    refinement_sel_parameter_order: @[u64],
+    refinement_required_scalars: @[|callable_refinement|::ScalarFormal],
     refinement_sel_scalars: @[|callable_refinement|::ScalarFormal],
-    refinement_req_erased_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_required_erased_scalars: @[|callable_refinement|::ScalarFormal],
     refinement_sel_erased_scalars: @[|callable_refinement|::ScalarFormal],
-    refinement_req_erased_proofs: @[u64],
+    refinement_required_erased_proofs: @[u64],
     refinement_sel_erased_proofs: @[u64],
-    refinement_req_structurals: @[|callable_refinement|::StructuralFormal],
+    refinement_required_structurals: @[|callable_refinement|::StructuralFormal],
     refinement_sel_structurals: @[|callable_refinement|::StructuralFormal],
     refinement_value_pairs_scratch: @mutable [|callable_refinement|::IdPair],
     refinement_place_pairs_scratch: @mutable [|callable_refinement|::IdPair],
     refinement_ensures_obligations: @[u64],
     refinement_expected_lanes: @[|callable_refinement|::ExpectedEvidenceLane],
-    refinement_prop_decls: @[|callable_refinement|::PropDeclaration],
+    refinement_prop_declarations: @[|callable_refinement|::PropDeclaration],
     refinement_prop_apps: @[|callable_refinement|::PropApplication],
     refinement_evidence_terms: @[|callable_refinement|::EvidenceTerm],
     refinement_evidence_subjects: @[|callable_refinement|::EvidenceSubject],
@@ -263,15 +263,15 @@ public machine verify_refinement_solver_and_terminal(
             let subst_result: |callable_refinement|::SubstBuildResult = |callable_refinement|::build_refinement_substitutions(
                 config.refinement_req_crash_policy,
                 config.refinement_sel_crash_policy,
-                refinement_req_param_order,
-                refinement_sel_param_order,
-                refinement_req_scalars,
+                refinement_required_parameter_order,
+                refinement_sel_parameter_order,
+                refinement_required_scalars,
                 refinement_sel_scalars,
-                refinement_req_erased_scalars,
+                refinement_required_erased_scalars,
                 refinement_sel_erased_scalars,
-                refinement_req_erased_proofs,
+                refinement_required_erased_proofs,
                 refinement_sel_erased_proofs,
-                refinement_req_structurals,
+                refinement_required_structurals,
                 refinement_sel_structurals,
                 config.refinement_req_result,
                 config.refinement_sel_result,
@@ -286,7 +286,7 @@ public machine verify_refinement_solver_and_terminal(
                         config.refinement_runtime_owner_kind,
                         refinement_ensures_obligations,
                         refinement_expected_lanes,
-                        refinement_prop_decls,
+                        refinement_prop_declarations,
                         refinement_prop_apps,
                         refinement_evidence_terms,
                         refinement_evidence_subjects,
@@ -361,10 +361,10 @@ public machine verify_refinement_solver_and_terminal(
 // presentation / layout-target snapshot checks over caller-owned slices.
 public machine verify_caller_and_layout(
     config: @CallableCallerAndLayoutScalarConfig,
-    caller_static_args: @[u64],
+    caller_static_arguments: @[u64],
     caller_telescope: @[|caller_matching|::TelescopeParamRow],
     caller_domains: @[|caller_matching|::DomainDeclRow],
-    caller_req_edges: @[u64],
+    caller_requirement_edges: @[u64],
     caller_required_seeds: @[u64],
     caller_delivered_seeds: @[u64],
     caller_required_closure_scratch: @mutable [u64],
@@ -378,13 +378,13 @@ public machine verify_caller_and_layout(
     let outcome: |refusals|::Verification = match !nominal_ok {
         true -> |refusals|::refused(|refusals|::REFUSAL_CALLER_NOMINAL_MISMATCH, 1u64),
         false -> {
-            let caller_status: u64 = |caller_matching|::caller_matches_machine(config.caller_machine_input, caller_static_args, caller_telescope);
+            let caller_status: u64 = |caller_matching|::caller_matches_machine(config.caller_machine_input, caller_static_arguments, caller_telescope);
             match caller_status != |caller_matching|::MATCH_TRUE {
                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLER_MATCH_FAILED, caller_status),
                 false -> {
                     let unauthorized: |caller_matching|::LookupU64 = |caller_matching|::find_unauthorized_routed_domain(
                         caller_domains,
-                        caller_req_edges,
+                        caller_requirement_edges,
                         caller_required_seeds,
                         caller_delivered_seeds,
                         caller_required_closure_scratch,
@@ -433,12 +433,12 @@ public machine verify_caller_and_layout(
 // outputs/frontiers/provider origins over caller-owned slices.
 public machine verify_boundary_gates(
     config: @CallableBoundaryGatesScalarConfig,
-    boundary_inline_decls: @[|boundary_access|::InlineTypeDecl],
+    boundary_inline_declarations: @[|boundary_access|::InlineTypeDecl],
     boundary_inline_scheduled_scratch: @mutable [u64],
     boundary_witness_ops: @[|boundary_access|::WitnessOpRow],
-    invocation_completion_args: @[|boundary_invocations|::CompletionArgRow],
+    invocation_completion_arguments: @[|boundary_invocations|::CompletionArgRow],
     invocation_provider_choices: @[|boundary_invocations|::ProviderChoiceRow],
-    result_param_accesses: @[u64],
+    result_parameter_accesses: @[u64],
     result_ref_outputs: @[|boundary_results|::BoundaryRefOutputRow],
     result_deps: @[|boundary_results|::BoundaryDepRow],
     result_provider_anchors: @[|boundary_results|::ProviderAnchorRow],
@@ -453,7 +453,7 @@ public machine verify_boundary_gates(
         true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_ACCESS_DENIED, config.boundary_formal_access),
         false -> {
             let inline_pure: bool8 = |boundary_access|::inline_data_with_scratch(
-                boundary_inline_decls,
+                boundary_inline_declarations,
                 config.boundary_inline_root,
                 boundary_inline_scheduled_scratch
             );
@@ -493,7 +493,7 @@ public machine verify_boundary_gates(
                                 config.invocation_plain_read_only_ok,
                                 config.invocation_allow_checked_provider,
                                 config.invocation_has_checked_provider,
-                                config.invocation_closed_provider && invocation_completion_args.length > 0u64
+                                config.invocation_closed_provider && invocation_completion_arguments.length > 0u64
                             );
                             match write_effect == |boundary_invocations|::EFFECT_OPAQUE {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_WRITE_EFFECT_DENIED, write_effect as u64),
@@ -506,7 +506,7 @@ public machine verify_boundary_gates(
                                         true,
                                         false,
                                         config.invocation_ref_outputs_empty,
-                                        invocation_completion_args
+                                        invocation_completion_arguments
                                     );
                                     match !preserves_storage {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_STORAGE_NOT_PRESERVED, 1u64),
@@ -522,7 +522,7 @@ public machine verify_boundary_gates(
                                                     let outputs_status: u64 = |boundary_results|::validate_declared_reference_outputs(
                                                         config.result_is_lease_get_mut,
                                                         config.result_covers_writable,
-                                                        result_param_accesses,
+                                                        result_parameter_accesses,
                                                         result_ref_outputs,
                                                         result_deps
                                                     );
@@ -535,7 +535,7 @@ public machine verify_boundary_gates(
                                                                 config.result_is_structural,
                                                                 config.result_has_borrowed_storage,
                                                                 config.result_group_count,
-                                                                result_param_accesses,
+                                                                result_parameter_accesses,
                                                                 result_deps
                                                             );
                                                             match frontier_status != |boundary_results|::ERR_OK {

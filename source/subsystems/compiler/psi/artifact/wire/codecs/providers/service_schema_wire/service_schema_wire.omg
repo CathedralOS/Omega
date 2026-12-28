@@ -470,10 +470,10 @@ public machine encode_progress_route(
     let outcome: WireCursor = match ok_kind {
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         true -> {
-            let first_value: WireCursor = write_u8(buffer, offset, route.kind);
-            match first_value.code == OK {
-                true -> write_u32_le(buffer, first_value.offset, route.requirement_identity),
-                false -> first_value
+            let after_route_kind: WireCursor = write_u8(buffer, offset, route.kind);
+            match after_route_kind.code == OK {
+                true -> write_u32_le(buffer, after_route_kind.offset, route.requirement_identity),
+                false -> after_route_kind
             }
         }
     };
@@ -488,26 +488,30 @@ public machine decode_progress_route(
         kind: TAG_PROGRESS_KIND_CHECKED_REQUIREMENT,
         requirement_identity: 0u32
     };
-    let first_value: ReadU8 = read_u8(buffer, offset);
-    let outcome: DecodeProgressRoute = match first_value.code == OK {
-        false -> DecodeProgressRoute { code: first_value.code, offset: offset, value: fallback },
+    let kind_read: ReadU8 = read_u8(buffer, offset);
+    let outcome: DecodeProgressRoute = match kind_read.code == OK {
+        false -> DecodeProgressRoute { code: kind_read.code, offset: offset, value: fallback },
         true -> {
-            let ok_kind: bool8 = first_value.value == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || first_value.value == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
+            let ok_kind: bool8 = kind_read.value == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || kind_read.value == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
             match ok_kind {
                 false -> DecodeProgressRoute { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                 true -> {
-                    let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-                    match second_value.code == OK {
+                    let requirement_identity_read: ReadU32 = read_u32_le(buffer, kind_read.offset);
+                    match requirement_identity_read.code == OK {
                         true ->
                             DecodeProgressRoute {
                                 code: OK,
-                                offset: second_value.offset,
+                                offset: requirement_identity_read.offset,
                                 value: ProgressRoute {
-                                    kind: first_value.value,
-                                    requirement_identity: second_value.value
+                                    kind: kind_read.value,
+                                    requirement_identity: requirement_identity_read.value
                                 }
                             },
-                        false -> DecodeProgressRoute { code: second_value.code, offset: offset, value: fallback }
+                        false -> DecodeProgressRoute {
+                                code: requirement_identity_read.code,
+                                offset: offset,
+                                value: fallback
+                            }
                     }
                 }
             }
@@ -526,10 +530,10 @@ public machine encode_membership_subject(
         false ->
             match subject.tag == TAG_MEMBERSHIP_SUBJECT_INPUT || subject.tag == TAG_MEMBERSHIP_SUBJECT_NORMAL_INPUT {
                 true -> {
-                    let first_value: WireCursor = write_u8(buffer, offset, subject.tag);
-                    match first_value.code == OK {
-                        true -> write_u32_le(buffer, first_value.offset, subject.index),
-                        false -> first_value
+                    let after_subject_tag: WireCursor = write_u8(buffer, offset, subject.tag);
+                    match after_subject_tag.code == OK {
+                        true -> write_u32_le(buffer, after_subject_tag.offset, subject.index),
+                        false -> after_subject_tag
                     }
                 },
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
@@ -543,29 +547,29 @@ public machine decode_membership_subject(
     offset: u64
 ) -> DecodeMembershipSubject {
     let fallback: MembershipSubject = MembershipSubject { tag: TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT, index: 0u32 };
-    let first_value: ReadU8 = read_u8(buffer, offset);
-    let outcome: DecodeMembershipSubject = match first_value.code == OK {
-        false -> DecodeMembershipSubject { code: first_value.code, offset: offset, value: fallback },
+    let read_u8_result: ReadU8 = read_u8(buffer, offset);
+    let outcome: DecodeMembershipSubject = match read_u8_result.code == OK {
+        false -> DecodeMembershipSubject { code: read_u8_result.code, offset: offset, value: fallback },
         true ->
-            match first_value.value == TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT {
+            match read_u8_result.value == TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT {
                 true ->
                     DecodeMembershipSubject {
                         code: OK,
-                        offset: first_value.offset,
+                        offset: read_u8_result.offset,
                         value: MembershipSubject { tag: TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT, index: 0u32 }
                     },
                 false ->
-                    match first_value.value == TAG_MEMBERSHIP_SUBJECT_INPUT || first_value.value == TAG_MEMBERSHIP_SUBJECT_NORMAL_INPUT {
+                    match read_u8_result.value == TAG_MEMBERSHIP_SUBJECT_INPUT || read_u8_result.value == TAG_MEMBERSHIP_SUBJECT_NORMAL_INPUT {
                         true -> {
-                            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-                            match second_value.code == OK {
+                            let u32_le_read: ReadU32 = read_u32_le(buffer, read_u8_result.offset);
+                            match u32_le_read.code == OK {
                                 true ->
                                     DecodeMembershipSubject {
                                         code: OK,
-                                        offset: second_value.offset,
-                                        value: MembershipSubject { tag: first_value.value, index: second_value.value }
+                                        offset: u32_le_read.offset,
+                                        value: MembershipSubject { tag: read_u8_result.value, index: u32_le_read.value }
                                     },
-                                false -> DecodeMembershipSubject { code: second_value.code, offset: offset, value: fallback }
+                                false -> DecodeMembershipSubject { code: u32_le_read.code, offset: offset, value: fallback }
                             }
                         },
                         false -> DecodeMembershipSubject { code: ERR_INVALID_TAG, offset: offset, value: fallback }
@@ -585,10 +589,10 @@ public machine encode_membership_step(
         false ->
             match step.tag == TAG_MEMBERSHIP_STEP_FIXED_INDEX {
                 true -> {
-                    let first_value: WireCursor = write_u8(buffer, offset, TAG_MEMBERSHIP_STEP_FIXED_INDEX);
-                    match first_value.code == OK {
-                        true -> write_u64_le(buffer, first_value.offset, step.fixed_index),
-                        false -> first_value
+                    let after_tag_membership_step_fixed_index: WireCursor = write_u8(buffer, offset, TAG_MEMBERSHIP_STEP_FIXED_INDEX);
+                    match after_tag_membership_step_fixed_index.code == OK {
+                        true -> write_u64_le(buffer, after_tag_membership_step_fixed_index.offset, step.fixed_index),
+                        false -> after_tag_membership_step_fixed_index
                     }
                 },
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
@@ -602,31 +606,31 @@ public machine decode_membership_step(
     offset: u64
 ) -> DecodeMembershipStep {
     let fallback: MembershipStep = MembershipStep { tag: TAG_MEMBERSHIP_STEP_FIELD, fixed_index: 0u64 };
-    let first_value: ReadU8 = read_u8(buffer, offset);
-    let outcome: DecodeMembershipStep = match first_value.code == OK {
-        false -> DecodeMembershipStep { code: first_value.code, offset: offset, value: fallback },
+    let read_u8_result: ReadU8 = read_u8(buffer, offset);
+    let outcome: DecodeMembershipStep = match read_u8_result.code == OK {
+        false -> DecodeMembershipStep { code: read_u8_result.code, offset: offset, value: fallback },
         true ->
-            match first_value.value == TAG_MEMBERSHIP_STEP_FIELD || first_value.value == TAG_MEMBERSHIP_STEP_CASE {
+            match read_u8_result.value == TAG_MEMBERSHIP_STEP_FIELD || read_u8_result.value == TAG_MEMBERSHIP_STEP_CASE {
                 true -> DecodeMembershipStep {
                         code: OK,
-                        offset: first_value.offset,
-                        value: MembershipStep { tag: first_value.value, fixed_index: 0u64 }
+                        offset: read_u8_result.offset,
+                        value: MembershipStep { tag: read_u8_result.value, fixed_index: 0u64 }
                     },
                 false ->
-                    match first_value.value == TAG_MEMBERSHIP_STEP_FIXED_INDEX {
+                    match read_u8_result.value == TAG_MEMBERSHIP_STEP_FIXED_INDEX {
                         true -> {
-                            let second_value: ReadU64 = read_u64_le(buffer, first_value.offset);
-                            match second_value.code == OK {
+                            let fixed_index_read: ReadU64 = read_u64_le(buffer, read_u8_result.offset);
+                            match fixed_index_read.code == OK {
                                 true ->
                                     DecodeMembershipStep {
                                         code: OK,
-                                        offset: second_value.offset,
+                                        offset: fixed_index_read.offset,
                                         value: MembershipStep {
                                             tag: TAG_MEMBERSHIP_STEP_FIXED_INDEX,
-                                            fixed_index: second_value.value
+                                            fixed_index: fixed_index_read.value
                                         }
                                     },
-                                false -> DecodeMembershipStep { code: second_value.code, offset: offset, value: fallback }
+                                false -> DecodeMembershipStep { code: fixed_index_read.code, offset: offset, value: fallback }
                             }
                         },
                         false -> DecodeMembershipStep { code: ERR_INVALID_TAG, offset: offset, value: fallback }
@@ -644,10 +648,10 @@ public machine encode_export_member(
     let outcome: WireCursor = match member.boundary_id == 0u64 || member.machine_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let first_value: WireCursor = write_u64_le(buffer, offset, member.boundary_id);
-            match first_value.code == OK {
-                true -> write_u64_le(buffer, first_value.offset, member.machine_id),
-                false -> first_value
+            let after_boundary_id: WireCursor = write_u64_le(buffer, offset, member.boundary_id);
+            match after_boundary_id.code == OK {
+                true -> write_u64_le(buffer, after_boundary_id.offset, member.machine_id),
+                false -> after_boundary_id
             }
         }
     };
@@ -659,26 +663,26 @@ public machine decode_export_member(
     offset: u64
 ) -> DecodeExportMember {
     let fallback: ProviderExportMember = ProviderExportMember { boundary_id: 0u64, machine_id: 0u64 };
-    let first_value: ReadU64 = read_u64_le(buffer, offset);
-    let outcome: DecodeExportMember = match first_value.code == OK {
-        false -> DecodeExportMember { code: first_value.code, offset: offset, value: fallback },
+    let boundary_id_read: ReadU64 = read_u64_le(buffer, offset);
+    let outcome: DecodeExportMember = match boundary_id_read.code == OK {
+        false -> DecodeExportMember { code: boundary_id_read.code, offset: offset, value: fallback },
         true ->
-            match first_value.value == 0u64 {
+            match boundary_id_read.value == 0u64 {
                 true -> DecodeExportMember { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
                 false -> {
-                    let second_value: ReadU64 = read_u64_le(buffer, first_value.offset);
-                    match second_value.code == OK {
-                        false -> DecodeExportMember { code: second_value.code, offset: offset, value: fallback },
+                    let machine_id_read: ReadU64 = read_u64_le(buffer, boundary_id_read.offset);
+                    match machine_id_read.code == OK {
+                        false -> DecodeExportMember { code: machine_id_read.code, offset: offset, value: fallback },
                         true ->
-                            match second_value.value == 0u64 {
+                            match machine_id_read.value == 0u64 {
                                 true -> DecodeExportMember { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
                                 false ->
                                     DecodeExportMember {
                                         code: OK,
-                                        offset: second_value.offset,
+                                        offset: machine_id_read.offset,
                                         value: ProviderExportMember {
-                                            boundary_id: first_value.value,
-                                            machine_id: second_value.value
+                                            boundary_id: boundary_id_read.value,
+                                            machine_id: machine_id_read.value
                                         }
                                     }
                             }
@@ -694,22 +698,22 @@ public machine encode_provider_export_header(
     offset: u64,
     header: ProviderExportHeader
 ) -> WireCursor {
-    let first_value: WireCursor = write_u32_le(buffer, offset, header.schema_declaration);
-    let outcome: WireCursor = match first_value.code == OK {
-        false -> first_value,
+    let after_schema_declaration: WireCursor = write_u32_le(buffer, offset, header.schema_declaration);
+    let outcome: WireCursor = match after_schema_declaration.code == OK {
+        false -> after_schema_declaration,
         true -> {
-            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, header.schema_application);
-            match second_value.code == OK {
-                false -> second_value,
+            let after_schema_application: WireCursor = write_u32_le(buffer, after_schema_declaration.offset, header.schema_application);
+            match after_schema_application.code == OK {
+                false -> after_schema_application,
                 true -> {
-                    let r2: WireCursor = write_u32_le(buffer, second_value.offset, header.provider_declaration);
-                    match r2.code == OK {
-                        false -> r2,
+                    let after_provider_declaration: WireCursor = write_u32_le(buffer, after_schema_application.offset, header.provider_declaration);
+                    match after_provider_declaration.code == OK {
+                        false -> after_provider_declaration,
                         true -> {
-                            let r3: WireCursor = write_u32_le(buffer, r2.offset, header.provider_identity);
-                            match r3.code == OK {
-                                false -> r3,
-                                true -> write_u32_le(buffer, r3.offset, header.member_count)
+                            let after_provider_identity: WireCursor = write_u32_le(buffer, after_provider_declaration.offset, header.provider_identity);
+                            match after_provider_identity.code == OK {
+                                false -> after_provider_identity,
+                                true -> write_u32_le(buffer, after_provider_identity.offset, header.member_count)
                             }
                         }
                     }
@@ -731,35 +735,55 @@ public machine decode_provider_export_header(
         provider_identity: 0u32,
         member_count: 0u32
     };
-    let first_value: ReadU32 = read_u32_le(buffer, offset);
-    let outcome: DecodeProviderExportHeader = match first_value.code == OK {
-        false -> DecodeProviderExportHeader { code: first_value.code, offset: offset, value: fallback },
+    let schema_declaration_read: ReadU32 = read_u32_le(buffer, offset);
+    let outcome: DecodeProviderExportHeader = match schema_declaration_read.code == OK {
+        false -> DecodeProviderExportHeader {
+                code: schema_declaration_read.code,
+                offset: offset,
+                value: fallback
+            },
         true -> {
-            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-            match second_value.code == OK {
-                false -> DecodeProviderExportHeader { code: second_value.code, offset: offset, value: fallback },
+            let schema_application_read: ReadU32 = read_u32_le(buffer, schema_declaration_read.offset);
+            match schema_application_read.code == OK {
+                false -> DecodeProviderExportHeader {
+                        code: schema_application_read.code,
+                        offset: offset,
+                        value: fallback
+                    },
                 true -> {
-                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
-                    match r2.code == OK {
-                        false -> DecodeProviderExportHeader { code: r2.code, offset: offset, value: fallback },
+                    let provider_declaration_read: ReadU32 = read_u32_le(buffer, schema_application_read.offset);
+                    match provider_declaration_read.code == OK {
+                        false -> DecodeProviderExportHeader {
+                                code: provider_declaration_read.code,
+                                offset: offset,
+                                value: fallback
+                            },
                         true -> {
-                            let r3: ReadU32 = read_u32_le(buffer, r2.offset);
-                            match r3.code == OK {
-                                false -> DecodeProviderExportHeader { code: r3.code, offset: offset, value: fallback },
+                            let provider_identity_read: ReadU32 = read_u32_le(buffer, provider_declaration_read.offset);
+                            match provider_identity_read.code == OK {
+                                false -> DecodeProviderExportHeader {
+                                        code: provider_identity_read.code,
+                                        offset: offset,
+                                        value: fallback
+                                    },
                                 true -> {
-                                    let r4: ReadU32 = read_u32_le(buffer, r3.offset);
-                                    match r4.code == OK {
-                                        false -> DecodeProviderExportHeader { code: r4.code, offset: offset, value: fallback },
+                                    let member_count_read: ReadU32 = read_u32_le(buffer, provider_identity_read.offset);
+                                    match member_count_read.code == OK {
+                                        false -> DecodeProviderExportHeader {
+                                                code: member_count_read.code,
+                                                offset: offset,
+                                                value: fallback
+                                            },
                                         true ->
                                             DecodeProviderExportHeader {
                                                 code: OK,
-                                                offset: r4.offset,
+                                                offset: member_count_read.offset,
                                                 value: ProviderExportHeader {
-                                                    schema_declaration: first_value.value,
-                                                    schema_application: second_value.value,
-                                                    provider_declaration: r2.value,
-                                                    provider_identity: r3.value,
-                                                    member_count: r4.value
+                                                    schema_declaration: schema_declaration_read.value,
+                                                    schema_application: schema_application_read.value,
+                                                    provider_declaration: provider_declaration_read.value,
+                                                    provider_identity: provider_identity_read.value,
+                                                    member_count: member_count_read.value
                                                 }
                                             }
                                     }
@@ -783,33 +807,41 @@ public machine encode_provider_selection_core(
     let outcome: WireCursor = match mode_ok {
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         true -> {
-            let first_value: WireCursor = write_u8(buffer, offset, core.composition_mode);
-            match first_value.code == OK {
-                false -> first_value,
+            let after_composition_mode: WireCursor = write_u8(buffer, offset, core.composition_mode);
+            match after_composition_mode.code == OK {
+                false -> after_composition_mode,
                 true -> {
-                    let second_value: WireCursor = write_u32_le(buffer, first_value.offset, core.schema_declaration);
-                    match second_value.code == OK {
-                        false -> second_value,
+                    let after_schema_declaration: WireCursor = write_u32_le(buffer, after_composition_mode.offset, core.schema_declaration);
+                    match after_schema_declaration.code == OK {
+                        false -> after_schema_declaration,
                         true -> {
-                            let r2: WireCursor = write_u32_le(buffer, second_value.offset, core.schema_application);
-                            match r2.code == OK {
-                                false -> r2,
+                            let after_schema_application: WireCursor = write_u32_le(buffer, after_schema_declaration.offset, core.schema_application);
+                            match after_schema_application.code == OK {
+                                false -> after_schema_application,
                                 true -> {
-                                    let r3: WireCursor = write_u32_le(buffer, r2.offset, core.provider_declaration);
-                                    match r3.code == OK {
-                                        false -> r3,
+                                    let after_provider_declaration: WireCursor = write_u32_le(
+                                        buffer,
+                                        after_schema_application.offset,
+                                        core.provider_declaration
+                                    );
+                                    match after_provider_declaration.code == OK {
+                                        false -> after_provider_declaration,
                                         true -> {
-                                            let r4: WireCursor = write_u32_le(buffer, r3.offset, core.provider_identity);
-                                            match r4.code == OK {
-                                                false -> r4,
+                                            let after_provider_identity: WireCursor = write_u32_le(
+                                                buffer,
+                                                after_provider_declaration.offset,
+                                                core.provider_identity
+                                            );
+                                            match after_provider_identity.code == OK {
+                                                false -> after_provider_identity,
                                                 true ->
                                                     match core.has_provider_application {
-                                                        false -> write_u8(buffer, r4.offset, 0u8),
+                                                        false -> write_u8(buffer, after_provider_identity.offset, 0u8),
                                                         true -> {
-                                                            let r5: WireCursor = write_u8(buffer, r4.offset, 1u8);
-                                                            match r5.code == OK {
-                                                                true -> write_u32_le(buffer, r5.offset, core.provider_application),
-                                                                false -> r5
+                                                            let after_byte_1: WireCursor = write_u8(buffer, after_provider_identity.offset, 1u8);
+                                                            match after_byte_1.code == OK {
+                                                                true -> write_u32_le(buffer, after_byte_1.offset, core.provider_application),
+                                                                false -> after_byte_1
                                                             }
                                                         }
                                                     }
@@ -840,72 +872,92 @@ public machine decode_provider_selection_core(
         has_provider_application: false,
         provider_application: 0u32
     };
-    let first_value: ReadU8 = read_u8(buffer, offset);
-    let outcome: DecodeProviderSelectionCore = match first_value.code == OK {
-        false -> DecodeProviderSelectionCore { code: first_value.code, offset: offset, value: fallback },
+    let composition_mode_read: ReadU8 = read_u8(buffer, offset);
+    let outcome: DecodeProviderSelectionCore = match composition_mode_read.code == OK {
+        false -> DecodeProviderSelectionCore {
+                code: composition_mode_read.code,
+                offset: offset,
+                value: fallback
+            },
         true -> {
-            let mode_ok: bool8 = first_value.value == TAG_COMPOSITION_FUSED || first_value.value == TAG_COMPOSITION_INDEPENDENT;
+            let mode_ok: bool8 = composition_mode_read.value == TAG_COMPOSITION_FUSED || composition_mode_read.value == TAG_COMPOSITION_INDEPENDENT;
             match mode_ok {
                 false -> DecodeProviderSelectionCore { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                 true -> {
-                    let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-                    match second_value.code == OK {
-                        false -> DecodeProviderSelectionCore { code: second_value.code, offset: offset, value: fallback },
+                    let schema_declaration_read: ReadU32 = read_u32_le(buffer, composition_mode_read.offset);
+                    match schema_declaration_read.code == OK {
+                        false -> DecodeProviderSelectionCore {
+                                code: schema_declaration_read.code,
+                                offset: offset,
+                                value: fallback
+                            },
                         true -> {
-                            let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
-                            match r2.code == OK {
-                                false -> DecodeProviderSelectionCore { code: r2.code, offset: offset, value: fallback },
+                            let schema_application_read: ReadU32 = read_u32_le(buffer, schema_declaration_read.offset);
+                            match schema_application_read.code == OK {
+                                false -> DecodeProviderSelectionCore {
+                                        code: schema_application_read.code,
+                                        offset: offset,
+                                        value: fallback
+                                    },
                                 true -> {
-                                    let r3: ReadU32 = read_u32_le(buffer, r2.offset);
-                                    match r3.code == OK {
-                                        false -> DecodeProviderSelectionCore { code: r3.code, offset: offset, value: fallback },
+                                    let provider_declaration_read: ReadU32 = read_u32_le(buffer, schema_application_read.offset);
+                                    match provider_declaration_read.code == OK {
+                                        false -> DecodeProviderSelectionCore {
+                                                code: provider_declaration_read.code,
+                                                offset: offset,
+                                                value: fallback
+                                            },
                                         true -> {
-                                            let r4: ReadU32 = read_u32_le(buffer, r3.offset);
-                                            match r4.code == OK {
-                                                false -> DecodeProviderSelectionCore { code: r4.code, offset: offset, value: fallback },
+                                            let provider_identity_read: ReadU32 = read_u32_le(buffer, provider_declaration_read.offset);
+                                            match provider_identity_read.code == OK {
+                                                false -> DecodeProviderSelectionCore {
+                                                        code: provider_identity_read.code,
+                                                        offset: offset,
+                                                        value: fallback
+                                                    },
                                                 true -> {
-                                                    let r5: ReadU8 = read_u8(buffer, r4.offset);
-                                                    match r5.code == OK {
-                                                        false -> DecodeProviderSelectionCore { code: r5.code, offset: offset, value: fallback },
+                                                    let read_u8_step_2: ReadU8 = read_u8(buffer, provider_identity_read.offset);
+                                                    match read_u8_step_2.code == OK {
+                                                        false -> DecodeProviderSelectionCore { code: read_u8_step_2.code, offset: offset, value: fallback },
                                                         true ->
-                                                            match r5.value == 0u8 {
+                                                            match read_u8_step_2.value == 0u8 {
                                                                 true ->
                                                                     DecodeProviderSelectionCore {
                                                                         code: OK,
-                                                                        offset: r5.offset,
+                                                                        offset: read_u8_step_2.offset,
                                                                         value: ProviderSelectionCore {
-                                                                            composition_mode: first_value.value,
-                                                                            schema_declaration: second_value.value,
-                                                                            schema_application: r2.value,
-                                                                            provider_declaration: r3.value,
-                                                                            provider_identity: r4.value,
+                                                                            composition_mode: composition_mode_read.value,
+                                                                            schema_declaration: schema_declaration_read.value,
+                                                                            schema_application: schema_application_read.value,
+                                                                            provider_declaration: provider_declaration_read.value,
+                                                                            provider_identity: provider_identity_read.value,
                                                                             has_provider_application: false,
                                                                             provider_application: 0u32
                                                                         }
                                                                     },
                                                                 false ->
-                                                                    match r5.value == 1u8 {
+                                                                    match read_u8_step_2.value == 1u8 {
                                                                         true -> {
-                                                                            let r6: ReadU32 = read_u32_le(buffer, r5.offset);
-                                                                            match r6.code == OK {
+                                                                            let provider_application_read: ReadU32 = read_u32_le(buffer, read_u8_step_2.offset);
+                                                                            match provider_application_read.code == OK {
                                                                                 false ->
                                                                                     DecodeProviderSelectionCore {
-                                                                                        code: r6.code,
+                                                                                        code: provider_application_read.code,
                                                                                         offset: offset,
                                                                                         value: fallback
                                                                                     },
                                                                                 true ->
                                                                                     DecodeProviderSelectionCore {
                                                                                         code: OK,
-                                                                                        offset: r6.offset,
+                                                                                        offset: provider_application_read.offset,
                                                                                         value: ProviderSelectionCore {
-                                                                                            composition_mode: first_value.value,
-                                                                                            schema_declaration: second_value.value,
-                                                                                            schema_application: r2.value,
-                                                                                            provider_declaration: r3.value,
-                                                                                            provider_identity: r4.value,
+                                                                                            composition_mode: composition_mode_read.value,
+                                                                                            schema_declaration: schema_declaration_read.value,
+                                                                                            schema_application: schema_application_read.value,
+                                                                                            provider_declaration: provider_declaration_read.value,
+                                                                                            provider_identity: provider_identity_read.value,
                                                                                             has_provider_application: true,
-                                                                                            provider_application: r6.value
+                                                                                            provider_application: provider_application_read.value
                                                                                         }
                                                                                     }
                                                                             }
@@ -936,7 +988,7 @@ public machine decode_provider_selection_core(
 
 public machine copy_bytes_loop(
     destination_value: @mutable [u8],
-    dst_offset: u64,
+    destination_offset: u64,
     source_value: @[u8],
     index: u64
 ) -> WireCursor
@@ -944,13 +996,13 @@ public machine copy_bytes_loop(
     terminates by source_value.length - index
 {
     let outcome: WireCursor = match {
-        index == source_value.length -> WireCursor { code: OK, offset: dst_offset },
-        dst_offset > destination_value.length || source_value.length - index > destination_value.length - dst_offset ->
-            WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: dst_offset },
+        index == source_value.length -> WireCursor { code: OK, offset: destination_offset },
+        destination_offset > destination_value.length || source_value.length - index > destination_value.length - destination_offset ->
+            WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: destination_offset },
         _ -> {
             let byte_length: u64 = source_value.length - index;
-            copy_words_loop(@mutable destination_value[dst_offset..dst_offset + byte_length], @source_value[index..source_value.length], 0u64);
-            WireCursor { code: OK, offset: dst_offset + byte_length }
+            copy_words_loop(@mutable destination_value[destination_offset..destination_offset + byte_length], @source_value[index..source_value.length], 0u64);
+            WireCursor { code: OK, offset: destination_offset + byte_length }
         }
     };
     outcome
@@ -995,11 +1047,11 @@ public machine write_wire_bytes(
     let outcome: WireCursor = match text.length > MAX_SERVICE_IDENTITY_BYTES {
         true -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
         false -> {
-            let len_u32: u32 = text.length as u32;
-            let first_value: WireCursor = write_u32_le(buffer, offset, len_u32);
-            match first_value.code == OK {
-                true -> copy_bytes_loop(buffer, first_value.offset, text, 0u64),
-                false -> first_value
+            let length_u32: u32 = text.length as u32;
+            let after_length_u32: WireCursor = write_u32_le(buffer, offset, length_u32);
+            match after_length_u32.code == OK {
+                true -> copy_bytes_loop(buffer, after_length_u32.offset, text, 0u64),
+                false -> after_length_u32
             }
         }
     };
@@ -1221,7 +1273,7 @@ public machine span_seen_before_loop(
     seen: @[ByteSpan],
     filled: u64,
     cand_start: u64,
-    cand_len: u64,
+    cand_length: u64,
     index: u64
 ) -> bool8
     requires filled <= seen.length
@@ -1231,13 +1283,13 @@ public machine span_seen_before_loop(
     let outcome: bool8 = match index == filled {
         true -> false,
         false -> {
-            let prev: ByteSpan = seen[index];
-            match prev.len == cand_len {
-                false -> span_seen_before_loop(buffer, seen, filled, cand_start, cand_len, index + 1u64),
+            let previous_byte_span: ByteSpan = seen[index];
+            match previous_byte_span.len == cand_length {
+                false -> span_seen_before_loop(buffer, seen, filled, cand_start, cand_length, index + 1u64),
                 true ->
-                    match spans_equal_loop(buffer, prev.start, cand_start, cand_len) {
+                    match spans_equal_loop(buffer, previous_byte_span.start, cand_start, cand_length) {
                         true -> true,
-                        false -> span_seen_before_loop(buffer, seen, filled, cand_start, cand_len, index + 1u64)
+                        false -> span_seen_before_loop(buffer, seen, filled, cand_start, cand_length, index + 1u64)
                     }
             }
         }
@@ -1305,8 +1357,8 @@ public machine decode_identity_table_stream(
                     match r_count.offset > buffer.length {
                         true -> DecodeIdentityTableSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
                         false -> {
-                            let rem_bytes: u64 = buffer.length - r_count.offset;
-                            match count > rem_bytes / 4u64 {
+                            let remaining_bytes: u64 = buffer.length - r_count.offset;
+                            match count > remaining_bytes / 4u64 {
                                 true -> DecodeIdentityTableSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
                                 false ->
                                     match count > seen.length {

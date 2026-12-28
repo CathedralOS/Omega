@@ -345,13 +345,13 @@ mod source_free_tests {
 
     #[test]
     fn source_free_reviewed_service_and_nominal_identity_match_and_fail_closed() {
-        let pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32])
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32])
             .expect("nonzero package key");
         let other_pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([8; 32])
             .expect("nonzero other package key");
         let binding = AcceptedSemanticBinding::new(
             AcceptedSemanticBindingRole::ConsoleIo,
-            pkg,
+            package,
             "system::Clock",
             ServiceSchemaDigest::from_digest([1; 32]),
             semantic_vocabulary::provider_identity::ProviderPlanDigest::from_digest([2; 32]),
@@ -365,7 +365,7 @@ mod source_free_tests {
                     is_boundary: true,
                     in_product_scope: true,
                     is_process_exit_service: false,
-                    package: Some(pkg),
+                    package: Some(package),
                 },
             ),
             (
@@ -391,14 +391,17 @@ mod source_free_tests {
         assert!(missing.is_err());
 
         let nominal = reviewed_nominal_identity_from(
-            PackageReviewNominalOwner::Package(pkg),
+            PackageReviewNominalOwner::Package(package),
             "system::Clock".to_owned(),
         )
         .expect("valid nominal identity");
         assert_eq!(nominal.path, "system::Clock");
         assert!(
-            reviewed_nominal_identity_from(PackageReviewNominalOwner::Package(pkg), String::new())
-                .is_err()
+            reviewed_nominal_identity_from(
+                PackageReviewNominalOwner::Package(package),
+                String::new()
+            )
+            .is_err()
         );
     }
 }

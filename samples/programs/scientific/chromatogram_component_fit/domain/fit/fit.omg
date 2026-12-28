@@ -16,7 +16,8 @@ machine moments(
     sums: @mutable Moments
 )
     crashes? Trap
-    terminates? {
+    terminates?
+{
     sums.aa = 0.0;
     sums.ab = 0.0;
     sums.bb = 0.0;
@@ -32,7 +33,8 @@ machine moments(
         index: i32 in |numeric_policy|::Wrapping
     )
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         transition index >= 0 && index < 5 {
             true -> add(chromatogram, sums, index),
             _ -> done()
@@ -46,15 +48,16 @@ machine moments(
     )
         requires index >= 0 && index < 5
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         let left: f64 = chromatogram.profile_a[index as - |numeric_policy|::Wrapping];
         let right: f64 = chromatogram.profile_b[index as - |numeric_policy|::Wrapping];
-        let second_value: f64 = chromatogram.observed[index as - |numeric_policy|::Wrapping];
+        let observed_intensity: f64 = chromatogram.observed[index as - |numeric_policy|::Wrapping];
         sums.aa = sums.aa + left * left;
         sums.ab = sums.ab + left * right;
         sums.bb = sums.bb + right * right;
-        sums.ay = sums.ay + left * second_value;
-        sums.by = sums.by + right * second_value;
+        sums.ay = sums.ay + left * observed_intensity;
+        sums.by = sums.by + right * observed_intensity;
         transition {
             _ -> scan(chromatogram, sums, index + 1)
         }
@@ -69,7 +72,8 @@ machine squared_error(
     left: f64,
     right: f64
 ) -> f64
-    terminates? {
+    terminates?
+{
     transition {
         _ -> scan(chromatogram, left, right, 0 as + |numeric_policy|::Wrapping, 0.0)
     }
@@ -81,7 +85,8 @@ machine squared_error(
         index: i32 in |numeric_policy|::Wrapping,
         sum: f64
     ) -> f64
-        terminates? {
+        terminates?
+    {
         transition index >= 0 && index < 5 {
             true -> add(chromatogram, left, right, index, sum),
             _ -> sum
@@ -96,7 +101,8 @@ machine squared_error(
         sum: f64
     ) -> f64
         requires index >= 0 && index < 5
-        terminates? {
+        terminates?
+    {
         let predicted: f64 = left * chromatogram.profile_a[index as - |numeric_policy|::Wrapping] + right * chromatogram.profile_b[index as - |numeric_policy|::Wrapping];
         let residual: f64 = chromatogram.observed[index as - |numeric_policy|::Wrapping] - predicted;
         transition {
@@ -113,7 +119,8 @@ machine consider(
     right: f64,
     eligible: bool8
 )
-    terminates? {
+    terminates?
+{
     transition eligible && left >= 0.0 && right >= 0.0 && ((mask == 1 && left > 0.0) || (mask == 2 && right > 0.0) || (mask == 3 && left > 0.0 && right > 0.0)) {
         true -> evaluate(chromatogram, fit, mask, left, right),
         _ -> done()
@@ -126,7 +133,8 @@ machine consider(
         left: f64,
         right: f64
     )
-        terminates? {
+        terminates?
+    {
         let sse: f64 = squared_error(chromatogram, left, right);
         fit.amount_a = left;
         fit.amount_b = right;
@@ -142,7 +150,8 @@ machine finish_fit(
     chromatogram: @|model|::Chromatogram,
     fit: @mutable |model|::Fit
 )
-    terminates? {
+    terminates?
+{
     fit.area_a = fit.amount_a * (0.5 * (chromatogram.profile_a[0] + chromatogram.profile_a[4]) + chromatogram.profile_a[1] + chromatogram.profile_a[2] + chromatogram.profile_a[3]);
     fit.area_b = fit.amount_b * (0.5 * (chromatogram.profile_b[0] + chromatogram.profile_b[4]) + chromatogram.profile_b[1] + chromatogram.profile_b[2] + chromatogram.profile_b[3]);
     transition {
@@ -154,7 +163,8 @@ machine finish_fit(
         fit: @mutable |model|::Fit,
         index: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index >= 0 && index < 5 {
             true -> write(chromatogram, fit, index),
             _ -> done()
@@ -167,7 +177,8 @@ machine finish_fit(
         index: i32 in |numeric_policy|::Wrapping
     )
         requires index >= 0 && index < 5
-        terminates? {
+        terminates?
+    {
         let value: f64 = fit.amount_a * chromatogram.profile_a[index as - |numeric_policy|::Wrapping] + fit.amount_b * chromatogram.profile_b[index as - |numeric_policy|::Wrapping];
         fit.reconstruction[index as - |numeric_policy|::Wrapping] = value;
         fit.residual[index as - |numeric_policy|::Wrapping] = chromatogram.observed[index as - |numeric_policy|::Wrapping] - value;
@@ -185,7 +196,8 @@ public machine fit_components(
     fit: @mutable |model|::Fit
 ) -> bool8
     crashes? Trap
-    terminates? {
+    terminates?
+{
     mutable sums: Moments;
     moments(chromatogram, @mutable sums);
     transition sums.aa > 0.0 && sums.bb > 0.0 {
@@ -199,7 +211,8 @@ public machine fit_components(
         sums: @Moments
     ) -> bool8
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         fit.amount_a = 0.0;
         fit.amount_b = 0.0;
         fit.mask = 0;
@@ -221,7 +234,8 @@ public machine fit_components(
         sums: @Moments,
         determinant: f64
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         fit.nonidentifiable = false;
         let numerator_a: f64 = sums.ay * sums.bb - sums.by * sums.ab;
         let numerator_b: f64 = sums.by * sums.aa - sums.ay * sums.ab;
@@ -238,7 +252,8 @@ public machine fit_components(
         fit: @mutable |model|::Fit
     ) -> bool8
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         // Proportional profiles span the same ray. A alone is the earliest
         // nonempty representative; avoid roundoff deciding an exact A/B tie.
         fit.nonidentifiable = true;

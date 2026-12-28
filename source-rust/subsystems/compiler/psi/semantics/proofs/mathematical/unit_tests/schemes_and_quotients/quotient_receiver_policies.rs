@@ -39,8 +39,8 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
         let left = family.project(&mut arena, a);
         let b = variable(&mut arena, 2);
         let right = family.project(&mut arena, b);
-        let ty = family.quotient(&mut arena);
-        id(&mut arena, ty, left, right)
+        let type_term = family.quotient(&mut arena);
+        id(&mut arena, type_term, left, right)
     };
     let [propositional, reflexive, symmetric, transitive] =
         equivalence_hypotheses(&mut arena, &family);
@@ -68,8 +68,8 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
         let left = family.project(&mut arena, a);
         let b = variable(&mut arena, 3);
         let right = family.project(&mut arena, b);
-        let ty = family.quotient(&mut arena);
-        id(&mut arena, ty, left, right)
+        let type_term = family.quotient(&mut arena);
+        id(&mut arena, type_term, left, right)
     };
     check_type(
         &mut arena,
@@ -186,8 +186,8 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
             let left = family.project(&mut arena, a);
             let b = variable(&mut arena, 0);
             let right = family.project(&mut arena, b);
-            let ty = family.quotient(&mut arena);
-            id(&mut arena, ty, left, right)
+            let type_term = family.quotient(&mut arena);
+            id(&mut arena, type_term, left, right)
         };
         let term = {
             let laws = equivalence_proofs(&mut arena, 3);
@@ -251,8 +251,8 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
     let self_identity = |arena: &mut TermArena, x: u32| {
         let element = variable(arena, x);
         let projected = family.project(arena, element);
-        let ty = family.quotient(arena);
-        refl(arena, ty, projected)
+        let type_term = family.quotient(arena);
+        refl(arena, type_term, projected)
     };
 
     let unhypothesized = {

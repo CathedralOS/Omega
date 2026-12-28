@@ -112,8 +112,8 @@ pub(crate) mod resource_compatibility {
             return Ok(());
         }
         let mut covered = byte_offset;
-        let start_idx = partition_point_regions(&profile.regions, byte_offset);
-        for region in &profile.regions[start_idx..] {
+        let start_index = partition_point_regions(&profile.regions, byte_offset);
+        for region in &profile.regions[start_index..] {
             if covered == end {
                 break;
             }
@@ -252,11 +252,11 @@ pub(crate) mod resource_compatibility {
                         format!("field `{}` resource interval overflows", descriptor.field).into(),
                     )
                 })?;
-            let region_idx =
+            let region_index =
                 partition_point_regions(&profile.regions, descriptor.container_byte_offset);
             let region = profile
                 .regions
-                .get(region_idx)
+                .get(region_index)
                 .filter(|region| {
                     descriptor.container_byte_offset >= region.offset
                         && region
@@ -332,7 +332,7 @@ pub(crate) mod resource_compatibility {
                         .into(),
                     )
                 })?;
-                let mut supply_idx = 0usize;
+                let mut supply_index = 0usize;
                 while offset < end {
                     let transfer_end = offset.checked_add(width).ok_or_else(|| {
                         AccessPlanDiagnostic(
@@ -343,10 +343,11 @@ pub(crate) mod resource_compatibility {
                             .into(),
                         )
                     })?;
-                    supply_idx += partition_point_regions(&profile.regions[supply_idx..], offset);
+                    supply_index +=
+                        partition_point_regions(&profile.regions[supply_index..], offset);
                     let supply = profile
                         .regions
-                        .get(supply_idx)
+                        .get(supply_index)
                         .filter(|supply| {
                             supply.offset <= offset
                                 && supply
@@ -397,7 +398,7 @@ pub(crate) mod resource_compatibility {
                         ));
                     }
                     offset = covered_end;
-                    supply_idx += 1;
+                    supply_index += 1;
                 }
             }
             require_base_congruence(
@@ -613,10 +614,10 @@ pub(crate) mod resource_profile {
                     .into(),
                 ));
             }
-            let start_idx =
+            let start_index =
                 super::resource_compatibility::partition_point_regions(&self.regions, offset);
             let mut regions = Vec::new();
-            for region in &self.regions[start_idx..] {
+            for region in &self.regions[start_index..] {
                 if region.offset >= end {
                     break;
                 }

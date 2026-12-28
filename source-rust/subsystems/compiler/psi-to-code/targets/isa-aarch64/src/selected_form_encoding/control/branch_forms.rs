@@ -153,22 +153,22 @@ pub fn encode_aarch64_selected_branch_if_zero_form(
         Fam::BranchIfNonZeroI64 => false,
         _ => return Err(Error::AlternativeMismatch),
     };
-    let reg = resolve_gpr64(physical, source)?;
+    let register = resolve_gpr64(physical, source)?;
     let bytes = match form {
         Aarch64ConditionalBranchForm::CanonicalWordV1 => {
             let words = imm19_words(byte_displacement_from_instruction)?;
             let word = if branch_on_zero {
-                enc::cbz(reg, words)
+                enc::cbz(register, words)
             } else {
-                enc::cbnz(reg, words)
+                enc::cbnz(register, words)
             };
             word.to_le_bytes().to_vec()
         }
         Aarch64ConditionalBranchForm::WidenedPairV1 => {
             let skip = if branch_on_zero {
-                enc::cbnz(reg, 2)
+                enc::cbnz(register, 2)
             } else {
-                enc::cbz(reg, 2)
+                enc::cbz(register, 2)
             };
             let words = [
                 skip,
@@ -233,7 +233,7 @@ pub fn encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
         return Err(Error::NonCanonicalPhysicalModel);
     }
-    let reg = resolve_gpr64(physical, source)?;
+    let register = resolve_gpr64(physical, source)?;
     let words = imm19_words(byte_displacement_from_instruction)?;
     let pc = aarch64_physical_register_model_ref()
         .view_named("pc")
@@ -241,7 +241,7 @@ pub fn encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
         .units
         .clone();
     Ok(Encoded {
-        bytes: enc::cbnz(reg, words).to_le_bytes().to_vec(),
+        bytes: enc::cbnz(register, words).to_le_bytes().to_vec(),
         footprint: Footprint {
             register_reads: vec![source],
             register_writes: vec![],

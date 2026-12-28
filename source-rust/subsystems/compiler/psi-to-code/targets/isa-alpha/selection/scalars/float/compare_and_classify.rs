@@ -316,10 +316,12 @@ impl Selector<'_> {
             return Err("Alpha IeeeFloatClassify layout does not match fixed 5-case ABI".into());
         }
         if let Some(resolver) = self.resolver.as_ref() {
-            let decl = resolver
+            let declaration = resolver
                 .declaration(result_type)
                 .map_err(|error| format!("unknown Alpha IeeeFloatClassify type: {error:?}"))?;
-            if target_vocabulary::conventional_float_class_layout(decl).as_ref() != Some(layout) {
+            if target_vocabulary::conventional_float_class_layout(declaration).as_ref()
+                != Some(layout)
+            {
                 return Err("Alpha IeeeFloatClassify declaration does not match FloatClass".into());
             }
         }

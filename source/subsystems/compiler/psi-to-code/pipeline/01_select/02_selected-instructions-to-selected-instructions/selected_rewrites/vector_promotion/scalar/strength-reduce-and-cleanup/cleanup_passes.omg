@@ -63,8 +63,8 @@ public machine registers_redefined_between(
         current_index: u64,
         end_index: u64,
         check_count: u8,
-        first_reg: u32,
-        second_reg: u32
+        first_register: u32,
+        second_register: u32
     ) -> bool8
         requires current_index <= end_index && end_index <= rows.length
         terminates by end_index - current_index
@@ -72,12 +72,12 @@ public machine registers_redefined_between(
         let outcome: bool8 = match current_index < end_index {
             false -> false,
             true -> {
-                let target_dst: u32 = rows[current_index].dst;
-                let hits_first: bool8 = check_count >= 1u8 && target_dst == first_reg;
-                let hits_second: bool8 = check_count >= 2u8 && target_dst == second_reg;
+                let target_destination: u32 = rows[current_index].dst;
+                let hits_first: bool8 = check_count >= 1u8 && target_destination == first_register;
+                let hits_second: bool8 = check_count >= 2u8 && target_destination == second_register;
                 match hits_first || hits_second {
                     true -> true,
-                    false -> scan_redefs(rows, current_index + 1u64, end_index, check_count, first_reg, second_reg)
+                    false -> scan_redefs(rows, current_index + 1u64, end_index, check_count, first_register, second_register)
                 }
             }
         };
@@ -154,8 +154,8 @@ public machine fuse_packed_reg_ops_in_block(
     requires gen > 0u32
 {
     let empty_units: [u32; 0] = [];
-    let empty_multi_defs: [bool8; 0] = [];
-    fuse_packed_reg_ops_in_block_checked(is_aarch64, insts, producers, gen, @empty_multi_defs[..], @empty_units[..], false, @empty_units[..])
+    let empty_multi_definitions: [bool8; 0] = [];
+    fuse_packed_reg_ops_in_block_checked(is_aarch64, insts, producers, gen, @empty_multi_definitions[..], @empty_units[..], false, @empty_units[..])
 }
 
 public machine fuse_packed_reg_ops_in_block_checked(
@@ -175,14 +175,14 @@ public machine fuse_packed_reg_ops_in_block_checked(
 
     machine dst_is_multi_def(
         row: PackedInstRow,
-        multi_defs: @[bool8]
+        multi_definitions: @[bool8]
     ) -> bool8 {
-        let outcome: bool8 = match multi_defs.length == 0u64 {
+        let outcome: bool8 = match multi_definitions.length == 0u64 {
             true -> row.multi_def_any,
             false -> {
-                let dst_slot: u64 = row.dst as u64;
-                match dst_slot < multi_defs.length {
-                    true -> multi_defs[dst_slot],
+                let destination_slot: u64 = row.dst as u64;
+                match destination_slot < multi_definitions.length {
+                    true -> multi_definitions[destination_slot],
                     false -> true
                 }
             }
@@ -192,39 +192,39 @@ public machine fuse_packed_reg_ops_in_block_checked(
 
     machine walk(
         is_aarch64: bool8,
-        insts: @mutable [PackedInstRow],
+        instructions: @mutable [PackedInstRow],
         producers: @mutable [ProducerEntry],
         gen: u32,
-        multi_defs: @[bool8],
+        multi_definitions: @[bool8],
         clobbers_ok: bool8,
         position: u64,
         fused: u32,
         transfers: u32
     ) -> PackedFusionStats
         requires gen > 0u32
-        requires position <= insts.length
-        terminates by insts.length - position
+        requires position <= instructions.length
+        terminates by instructions.length - position
     {
-        let outcome: PackedFusionStats = match position < insts.length {
+        let outcome: PackedFusionStats = match position < instructions.length {
             true -> {
-                let row: PackedInstRow = insts[position];
-                let dst_idx: u64 = row.dst as u64;
-                let op0_idx: u64 = row.op0 as u64;
-                let op1_idx: u64 = row.op1 as u64;
-                let can_record: bool8 = !row.has_edges && !dst_is_multi_def(row, multi_defs) && row.single_use_dst && dst_idx < producers.length
+                let row: PackedInstRow = instructions[position];
+                let destination_index: u64 = row.dst as u64;
+                let op0_index: u64 = row.op0 as u64;
+                let op1_index: u64 = row.op1 as u64;
+                let can_record: bool8 = !row.has_edges && !dst_is_multi_def(row, multi_definitions) && row.single_use_dst && destination_index < producers.length
                     && position <= 4294967295u64;
-                let first_param: ProducerEntry = match op0_idx < producers.length {
-                    true -> producers[op0_idx],
+                let first_param: ProducerEntry = match op0_index < producers.length {
+                    true -> producers[op0_index],
                     false -> empty_producer()
                 };
-                let second_param: ProducerEntry = match op1_idx < producers.length {
-                    true -> producers[op1_idx],
+                let second_param: ProducerEntry = match op1_index < producers.length {
+                    true -> producers[op1_index],
                     false -> empty_producer()
                 };
                 let p0_valid: bool8 = first_param.stamp == gen && (first_param.prod_idx as u64) < position;
                 let p1_valid: bool8 = second_param.stamp == gen && (second_param.prod_idx as u64) < position;
                 let p0_1_intact: bool8 = p0_valid && !registers_redefined_between(
-                    @insts[..],
+                    @instructions[..],
                     first_param.prod_idx as u64,
                     position,
                     1u8,
@@ -232,7 +232,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                     0u32
                 );
                 let p1_1_intact: bool8 = p1_valid && !registers_redefined_between(
-                    @insts[..],
+                    @instructions[..],
                     second_param.prod_idx as u64,
                     position,
                     1u8,
@@ -240,7 +240,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                     0u32
                 );
                 let p0_2_intact: bool8 = p0_valid && !registers_redefined_between(
-                    @insts[..],
+                    @instructions[..],
                     first_param.prod_idx as u64,
                     position,
                     2u8,
@@ -248,7 +248,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                     first_param.src1
                 );
                 let p1_2_intact: bool8 = p1_valid && !registers_redefined_between(
-                    @insts[..],
+                    @instructions[..],
                     second_param.prod_idx as u64,
                     position,
                     2u8,
@@ -256,9 +256,9 @@ public machine fuse_packed_reg_ops_in_block_checked(
                     second_param.src1
                 );
                 // Invalidate any stale producer entry for `dst` before recording or fusing.
-                match dst_idx < producers.length {
+                match destination_index < producers.length {
                     true -> {
-                        producers[dst_idx] = empty_producer();
+                        producers[destination_index] = empty_producer();
                     },
                     false -> {}
                 };
@@ -267,7 +267,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                     1u8 -> {
                         match is_aarch64 && can_record {
                             true -> {
-                                producers[dst_idx] = ProducerEntry {
+                                producers[destination_index] = ProducerEntry {
                                     stamp: gen,
                                     tag: 1u8,
                                     prod_idx: position as u32,
@@ -278,14 +278,14 @@ public machine fuse_packed_reg_ops_in_block_checked(
                             },
                             false -> {}
                         };
-                        walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                        walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                     },
                     2u8 ->
                         match is_aarch64 && clobbers_ok && row.op0 != row.op1 && p0_1_intact && p1_1_intact && first_param.tag == 4u8 && second_param.tag == 4u8 {
                             true -> {
                                 let l_src: u32 = first_param.src0;
                                 let r_src: u32 = second_param.src0;
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 3u8,
                                     op0: l_src,
                                     op1: r_src,
@@ -298,7 +298,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                 };
                                 match can_record {
                                     true -> {
-                                        producers[dst_idx] = ProducerEntry {
+                                        producers[destination_index] = ProducerEntry {
                                             stamp: gen,
                                             tag: 3u8,
                                             prod_idx: position as u32,
@@ -317,12 +317,12 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 2u32,
                                     false -> 4294967295u32
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
                             false -> {
                                 match is_aarch64 && can_record {
                                     true -> {
-                                        producers[dst_idx] = ProducerEntry {
+                                        producers[destination_index] = ProducerEntry {
                                             stamp: gen,
                                             tag: 2u8,
                                             prod_idx: position as u32,
@@ -333,13 +333,13 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     },
                                     false -> {}
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                             }
                         },
                     3u8 -> {
                         match is_aarch64 && can_record {
                             true -> {
-                                producers[dst_idx] = ProducerEntry {
+                                producers[destination_index] = ProducerEntry {
                                     stamp: gen,
                                     tag: 3u8,
                                     prod_idx: position as u32,
@@ -350,12 +350,12 @@ public machine fuse_packed_reg_ops_in_block_checked(
                             },
                             false -> {}
                         };
-                        walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                        walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                     },
                     4u8 ->
                         match is_aarch64 && clobbers_ok && row.op0 != row.op1 && p0_1_intact && p1_1_intact && first_param.tag == 4u8 && second_param.tag == 4u8 {
                             true -> {
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 22u8,
                                     op0: first_param.src0,
                                     op1: second_param.src0,
@@ -374,14 +374,14 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 2u32,
                                     false -> 4294967295u32
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
-                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                            false -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                         },
                     5u8 -> {
                         match is_aarch64 && can_record {
                             true -> {
-                                producers[dst_idx] = ProducerEntry {
+                                producers[destination_index] = ProducerEntry {
                                     stamp: gen,
                                     tag: 4u8,
                                     prod_idx: position as u32,
@@ -392,7 +392,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                             },
                             false -> {}
                         };
-                        walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                        walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                     },
                     6u8 -> {
                         let count_ok: bool8 = match is_aarch64 {
@@ -401,7 +401,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                         };
                         match count_ok && can_record {
                             true -> {
-                                producers[dst_idx] = ProducerEntry {
+                                producers[destination_index] = ProducerEntry {
                                     stamp: gen,
                                     tag: 5u8,
                                     prod_idx: position as u32,
@@ -412,12 +412,12 @@ public machine fuse_packed_reg_ops_in_block_checked(
                             },
                             false -> {}
                         };
-                        walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                        walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                     },
                     7u8 -> {
                         match is_aarch64 && row.shift_count >= 1u8 && row.shift_count <= 8u8 && can_record {
                             true -> {
-                                producers[dst_idx] = ProducerEntry {
+                                producers[destination_index] = ProducerEntry {
                                     stamp: gen,
                                     tag: 6u8,
                                     prod_idx: position as u32,
@@ -428,26 +428,26 @@ public machine fuse_packed_reg_ops_in_block_checked(
                             },
                             false -> {}
                         };
-                        walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                        walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                     },
                     8u8 -> {
-                        let rhs_hit: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 1u8;
-                        let lhs_hit: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && !rhs_hit && p0_2_intact && first_param.tag == 1u8;
-                        match rhs_hit || lhs_hit {
+                        let right_operand_hit: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 1u8;
+                        let left_operand_hit: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && !right_operand_hit && p0_2_intact && first_param.tag == 1u8;
+                        match right_operand_hit || left_operand_hit {
                             true -> {
-                                let left: u32 = match rhs_hit {
+                                let left: u32 = match right_operand_hit {
                                     true -> second_param.src0,
                                     false -> first_param.src0
                                 };
-                                let right: u32 = match rhs_hit {
+                                let right: u32 = match right_operand_hit {
                                     true -> second_param.src1,
                                     false -> first_param.src1
                                 };
-                                let count: u32 = match rhs_hit {
+                                let count: u32 = match right_operand_hit {
                                     true -> row.op0,
                                     false -> row.op1
                                 };
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 20u8,
                                     op0: left,
                                     op1: right,
@@ -466,15 +466,15 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 1u32,
                                     false -> transfers
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
-                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                            false -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                         }
                     },
                     9u8 ->
                         match is_aarch64 && clobbers_ok && row.op0 != row.op1 && p0_1_intact && p1_1_intact && first_param.tag == 4u8 && second_param.tag == 4u8 {
                             true -> {
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 21u8,
                                     op0: first_param.src0,
                                     op1: second_param.src0,
@@ -493,26 +493,27 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 2u32,
                                     false -> 4294967295u32
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
                             false -> {
-                                let rhs_umull: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 3u8;
-                                let lhs_umull: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && !rhs_umull && p0_2_intact && first_param.tag == 3u8;
-                                match rhs_umull || lhs_umull {
+                                let right_operand_umull: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 3u8;
+                                let left_operand_umull: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && !right_operand_umull && p0_2_intact
+                                    && first_param.tag == 3u8;
+                                match right_operand_umull || left_operand_umull {
                                     true -> {
-                                        let first: u32 = match rhs_umull {
+                                        let first: u32 = match right_operand_umull {
                                             true -> second_param.src0,
                                             false -> first_param.src0
                                         };
-                                        let second: u32 = match rhs_umull {
+                                        let second: u32 = match right_operand_umull {
                                             true -> second_param.src1,
                                             false -> first_param.src1
                                         };
-                                        let third: u32 = match rhs_umull {
+                                        let third: u32 = match right_operand_umull {
                                             true -> row.op0,
                                             false -> row.op1
                                         };
-                                        insts[position] = PackedInstRow {
+                                        instructions[position] = PackedInstRow {
                                             kind: 22u8,
                                             op0: first,
                                             op1: second,
@@ -531,26 +532,27 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                             true -> transfers + 1u32,
                                             false -> transfers
                                         };
-                                        walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                        walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                                     },
                                     false -> {
-                                        let rhs_m16: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 2u8;
-                                        let lhs_m16: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && !rhs_m16 && p0_2_intact && first_param.tag == 2u8;
-                                        match rhs_m16 || lhs_m16 {
+                                        let right_operand_m16: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 2u8;
+                                        let left_operand_m16: bool8 = is_aarch64 && clobbers_ok && row.op0 != row.op1 && !right_operand_m16 && p0_2_intact
+                                            && first_param.tag == 2u8;
+                                        match right_operand_m16 || left_operand_m16 {
                                             true -> {
-                                                let left_value: u32 = match rhs_m16 {
+                                                let left_value: u32 = match right_operand_m16 {
                                                     true -> second_param.src0,
                                                     false -> first_param.src0
                                                 };
-                                                let right_value: u32 = match rhs_m16 {
+                                                let right_value: u32 = match right_operand_m16 {
                                                     true -> second_param.src1,
                                                     false -> first_param.src1
                                                 };
-                                                let case_value: u32 = match rhs_m16 {
+                                                let case_value: u32 = match right_operand_m16 {
                                                     true -> row.op0,
                                                     false -> row.op1
                                                 };
-                                                insts[position] = PackedInstRow {
+                                                instructions[position] = PackedInstRow {
                                                     kind: 4u8,
                                                     op0: left_value,
                                                     op1: right_value,
@@ -569,9 +571,20 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                                     true -> transfers + 1u32,
                                                     false -> transfers
                                                 };
-                                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                                             },
-                                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                                            false ->
+                                                walk(
+                                                    is_aarch64,
+                                                    instructions,
+                                                    producers,
+                                                    gen,
+                                                    multi_definitions,
+                                                    clobbers_ok,
+                                                    position + 1u64,
+                                                    fused,
+                                                    transfers
+                                                )
                                         }
                                     }
                                 }
@@ -580,7 +593,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
                     10u8 ->
                         match is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 2u8 {
                             true -> {
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 24u8,
                                     op0: second_param.src0,
                                     op1: second_param.src1,
@@ -599,15 +612,15 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 1u32,
                                     false -> transfers
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
-                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                            false -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                         },
                     11u8 ->
                         match clobbers_ok && row.op0 != row.op1 && p0_1_intact && p1_1_intact && first_param.tag == 5u8 && second_param.tag == 5u8
                                 && first_param.shift_count == second_param.shift_count {
                             true -> {
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 25u8,
                                     op0: first_param.src0,
                                     op1: second_param.src0,
@@ -626,15 +639,15 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 2u32,
                                     false -> 4294967295u32
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
-                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                            false -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                         },
                     12u8 ->
                         match is_aarch64 && clobbers_ok && row.op0 != row.op1 && p0_1_intact && p1_1_intact && first_param.tag == 6u8 && second_param.tag == 6u8
                                 && first_param.shift_count == second_param.shift_count {
                             true -> {
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 26u8,
                                     op0: first_param.src0,
                                     op1: second_param.src0,
@@ -653,14 +666,14 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 2u32,
                                     false -> 4294967295u32
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
-                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                            false -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                         },
                     13u8 ->
                         match is_aarch64 && clobbers_ok && p0_1_intact && first_param.tag == 6u8 {
                             true -> {
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 32u8,
                                     op0: first_param.src0,
                                     op1: 0u32,
@@ -679,15 +692,15 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 1u32,
                                     false -> transfers
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
-                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                            false -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                         },
                     // `sub.4s(minuend, mul.4s(lhs, rhs))` -> `mls.4s` (kind 27u8). Only the subtrahend may be the product.
                     14u8 ->
                         match is_aarch64 && clobbers_ok && row.op0 != row.op1 && p1_2_intact && second_param.tag == 1u8 {
                             true -> {
-                                insts[position] = PackedInstRow {
+                                instructions[position] = PackedInstRow {
                                     kind: 27u8,
                                     op0: second_param.src0,
                                     op1: second_param.src1,
@@ -706,11 +719,11 @@ public machine fuse_packed_reg_ops_in_block_checked(
                                     true -> transfers + 1u32,
                                     false -> transfers
                                 };
-                                walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, nf, nt)
+                                walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, nf, nt)
                             },
-                            false -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                            false -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                         },
-                    _ -> walk(is_aarch64, insts, producers, gen, multi_defs, clobbers_ok, position + 1u64, fused, transfers)
+                    _ -> walk(is_aarch64, instructions, producers, gen, multi_definitions, clobbers_ok, position + 1u64, fused, transfers)
                 }
             },
             _ -> PackedFusionStats { fused_count: fused, provenance_transfers: transfers }

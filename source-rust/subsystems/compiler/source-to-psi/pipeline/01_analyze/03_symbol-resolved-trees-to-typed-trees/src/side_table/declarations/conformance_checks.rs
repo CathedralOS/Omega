@@ -18,7 +18,7 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn collect_simple_param_bounds(
         &self,
         contracts: arena::HandleSpan<CapabilityContract>,
-        param_names: &[String],
+        parameter_names: &[String],
     ) -> Vec<(usize, bool, u64)> {
         // Returns `(param_index, is_upper_bound, bound_value)` for `param <= K` / `param >= K`.
         let mut out = Vec::new();
@@ -51,7 +51,7 @@ impl<'input> SideTableTyper<'input> {
                     if let ExpressionNode::Name { members, .. } =
                         self.ast.expressions.expression(bin.left)
                         && let [ident] = self.ast.expressions.identifier_path_members(*members)
-                        && let Some(param_position) = param_names
+                        && let Some(param_position) = parameter_names
                             .iter()
                             .position(|name| name == ident.as_str(self.ast))
                         && let ExpressionNode::Integer(lit) =
@@ -96,19 +96,19 @@ impl<'input> SideTableTyper<'input> {
         member_machine: &Machine,
         trait_bindings: &[(u32, TypeId)],
     ) -> bool {
-        let trait_sig = self.ast.items.state_signature(trait_sig_handle);
+        let trait_signature = self.ast.items.state_signature(trait_sig_handle);
         let Some(&first_state_handle) = self.ast.items.state_handles(member_machine.states).first()
         else {
             return true;
         };
         let first_state = self.ast.items.state(first_state_handle);
-        let exp_params = self.ast.items.state_parameters(trait_sig.parameters);
-        let act_params = self.ast.items.state_parameters(first_state.parameters);
-        if exp_params.len() != act_params.len() {
+        let exp_parameters = self.ast.items.state_parameters(trait_signature.parameters);
+        let act_parameters = self.ast.items.state_parameters(first_state.parameters);
+        if exp_parameters.len() != act_parameters.len() {
             return true;
         }
         let span = member_machine.name.source_span();
-        for (&exp_param, &act_param) in exp_params.iter().zip(act_params.iter()) {
+        for (&exp_param, &act_param) in exp_parameters.iter().zip(act_parameters.iter()) {
             let exp_ref = self.ast.items.state_parameter(exp_param).type_reference;
             let act_ref = self.ast.items.state_parameter(act_param).type_reference;
             if !self.type_ref_domains_compatible(exp_ref, act_ref, trait_bindings, span, 0) {
@@ -116,7 +116,7 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         self.type_ref_domains_compatible(
-            trait_sig.return_type,
+            trait_signature.return_type,
             first_state.return_type,
             trait_bindings,
             span,
@@ -170,28 +170,28 @@ impl<'input> SideTableTyper<'input> {
                     if expected_domain.is_none() || expected_domain != actual_domain {
                         return false;
                     }
-                    let exp_args: Vec<TypeReferenceHandle> = self
+                    let exp_arguments: Vec<TypeReferenceHandle> = self
                         .ast
                         .type_references
                         .type_reference_handles(exp_c.arguments)
                         .to_vec();
-                    let act_args: Vec<TypeReferenceHandle> = self
+                    let act_arguments: Vec<TypeReferenceHandle> = self
                         .ast
                         .type_references
                         .type_reference_handles(act_c.arguments)
                         .to_vec();
-                    if exp_args.len() != act_args.len() {
+                    if exp_arguments.len() != act_arguments.len() {
                         return false;
                     }
-                    for (ea, aa) in exp_args.into_iter().zip(act_args) {
-                        let exp_ty = self.lower_type_reference(ea, fallback_span).map(|ty| {
+                    for (ea, aa) in exp_arguments.into_iter().zip(act_arguments) {
+                        let exp_type = self.lower_type_reference(ea, fallback_span).map(|ty| {
                             substitute_type(&mut self.typed.type_pool, ty, trait_bindings)
                         });
-                        let act_ty = self.lower_type_reference(aa, fallback_span);
-                        let Some(expected_type) = exp_ty else {
+                        let act_type = self.lower_type_reference(aa, fallback_span);
+                        let Some(expected_type) = exp_type else {
                             return false;
                         };
-                        let Some(actual_type) = act_ty else {
+                        let Some(actual_type) = act_type else {
                             return false;
                         };
                         if !self.types_compatible_for_conformance(expected_type, actual_type, 0) {
@@ -211,23 +211,23 @@ impl<'input> SideTableTyper<'input> {
             | (_, TypeReferenceNode::Constrained { .. }) => false,
             (
                 TypeReferenceNode::Generic {
-                    arguments: exp_args,
+                    arguments: exp_arguments,
                     ..
                 },
                 TypeReferenceNode::Generic {
-                    arguments: act_args,
+                    arguments: act_arguments,
                     ..
                 },
             ) => {
                 let exp_vec: Vec<TypeReferenceHandle> = self
                     .ast
                     .type_references
-                    .type_reference_handles(*exp_args)
+                    .type_reference_handles(*exp_arguments)
                     .to_vec();
                 let act_vec: Vec<TypeReferenceHandle> = self
                     .ast
                     .type_references
-                    .type_reference_handles(*act_args)
+                    .type_reference_handles(*act_arguments)
                     .to_vec();
                 if exp_vec.len() != act_vec.len() {
                     return false;
@@ -348,7 +348,7 @@ impl<'input> SideTableTyper<'input> {
                 .any(|&arg| self.type_ref_has_domain_constraint(arg, depth + 1)),
             TypeReferenceNode::Callable { signature } => {
                 let sig = self.ast.items.state_signature(*signature);
-                let param_has_constraint = self
+                let parameter_has_constraint = self
                     .ast
                     .items
                     .state_parameters(sig.parameters)
@@ -357,7 +357,7 @@ impl<'input> SideTableTyper<'input> {
                         let parameter = self.ast.items.state_parameter(param);
                         self.type_ref_has_domain_constraint(parameter.type_reference, depth + 1)
                     });
-                param_has_constraint
+                parameter_has_constraint
                     || (sig.return_type.is_valid()
                         && self.type_ref_has_domain_constraint(sig.return_type, depth + 1))
             }
@@ -375,11 +375,11 @@ impl<'input> SideTableTyper<'input> {
         trait_sig_handle: syntax_trees::item::StateSignatureHandle,
         member_machine: &Machine,
     ) -> Option<String> {
-        let trait_sig = self.ast.items.state_signature(trait_sig_handle);
-        let trait_params: Vec<String> = self
+        let trait_signature = self.ast.items.state_signature(trait_sig_handle);
+        let trait_parameters: Vec<String> = self
             .ast
             .items
-            .state_parameters(trait_sig.parameters)
+            .state_parameters(trait_signature.parameters)
             .iter()
             .map(|&parameter_handle| {
                 self.ast
@@ -390,14 +390,15 @@ impl<'input> SideTableTyper<'input> {
                     .to_owned()
             })
             .collect();
-        let trait_bounds = self.collect_simple_param_bounds(trait_sig.contracts, &trait_params);
+        let trait_bounds =
+            self.collect_simple_param_bounds(trait_signature.contracts, &trait_parameters);
         let &first_state_handle = self
             .ast
             .items
             .state_handles(member_machine.states)
             .first()?;
         let first_state = self.ast.items.state(first_state_handle);
-        let member_params: Vec<String> = self
+        let member_parameters: Vec<String> = self
             .ast
             .items
             .state_parameters(first_state.parameters)
@@ -412,9 +413,9 @@ impl<'input> SideTableTyper<'input> {
             })
             .collect();
         let mut member_bounds =
-            self.collect_simple_param_bounds(member_machine.contracts, &member_params);
+            self.collect_simple_param_bounds(member_machine.contracts, &member_parameters);
         member_bounds
-            .extend(self.collect_simple_param_bounds(first_state.contracts, &member_params));
+            .extend(self.collect_simple_param_bounds(first_state.contracts, &member_parameters));
         for &(parameter_index, is_upper, member_bound) in &member_bounds {
             if let Some(&(_, _, trait_bound)) =
                 trait_bounds.iter().find(|&&(trait_index, trait_upper, _)| {
@@ -422,14 +423,14 @@ impl<'input> SideTableTyper<'input> {
                 })
             {
                 if is_upper && member_bound < trait_bound {
-                    let parameter_name = member_params
+                    let parameter_name = member_parameters
                         .get(parameter_index)
                         .map(String::as_str)
                         .unwrap_or("parameter");
                     return Some(format!("{parameter_name} <= {member_bound}"));
                 }
                 if !is_upper && member_bound > trait_bound {
-                    let parameter_name = member_params
+                    let parameter_name = member_parameters
                         .get(parameter_index)
                         .map(String::as_str)
                         .unwrap_or("parameter");
@@ -450,18 +451,18 @@ impl<'input> SideTableTyper<'input> {
         substituted_expected: TypeId,
         member_signature_type: TypeId,
     ) {
-        let trait_sig = self.ast.items.state_signature(trait_sig_handle);
-        let trait_outer_lifetimes: Vec<&str> = trait_sig
+        let trait_signature = self.ast.items.state_signature(trait_sig_handle);
+        let trait_outer_lifetimes: Vec<&str> = trait_signature
             .lifetime_parameters
             .iter()
             .map(|lifetime| lifetime.as_str(self.ast))
             .collect();
-        let trait_type_params: Vec<_> = self
+        let trait_type_parameters: Vec<_> = self
             .ast
             .items
-            .type_parameters(trait_sig.type_parameters)
+            .type_parameters(trait_signature.type_parameters)
             .to_vec();
-        let trait_outer_types: Vec<&str> = trait_type_params
+        let trait_outer_types: Vec<&str> = trait_type_parameters
             .iter()
             .map(|parameter| parameter.name.as_str(self.ast))
             .collect();
@@ -471,18 +472,19 @@ impl<'input> SideTableTyper<'input> {
             .iter()
             .map(|lifetime| lifetime.as_str(self.ast))
             .collect();
-        let member_type_params: Vec<_> = self
+        let member_type_parameters: Vec<_> = self
             .ast
             .items
             .type_parameters(member_machine.type_parameters)
             .to_vec();
-        let member_outer_types: Vec<&str> = member_type_params
+        let member_outer_types: Vec<&str> = member_type_parameters
             .iter()
             .map(|parameter| parameter.name.as_str(self.ast))
             .collect();
 
-        for (trait_parameter, member_parameter) in
-            trait_type_params.iter().zip(member_type_params.iter())
+        for (trait_parameter, member_parameter) in trait_type_parameters
+            .iter()
+            .zip(member_type_parameters.iter())
         {
             let (
                 TypeParameterKind::Const {
@@ -607,18 +609,18 @@ impl<'input> SideTableTyper<'input> {
                             (alias_lifetime.as_str(self.ast).to_owned(), canonical)
                         })
                         .collect();
-                    let alias_type_params: Vec<_> = self
+                    let alias_type_parameters: Vec<_> = self
                         .ast
                         .items
                         .type_parameters(alias.type_parameters)
                         .to_vec();
                     let supplied_args_vec: Vec<TypeReferenceHandle> = supplied_arguments.to_vec();
                     let mut type_subst: Vec<(String, CanonicalBinderType)> = Vec::new();
-                    for (alias_param, supplied_arg) in
-                        alias_type_params.iter().zip(supplied_args_vec.iter())
+                    for (alias_parameter, supplied_argument) in
+                        alias_type_parameters.iter().zip(supplied_args_vec.iter())
                     {
                         let canonical = self.canonicalize_binder_type(
-                            *supplied_arg,
+                            *supplied_argument,
                             outer_lifetimes,
                             outer_types,
                             &[],
@@ -628,7 +630,8 @@ impl<'input> SideTableTyper<'input> {
                             fallback_span,
                             0,
                         );
-                        type_subst.push((alias_param.name.as_str(self.ast).to_owned(), canonical));
+                        type_subst
+                            .push((alias_parameter.name.as_str(self.ast).to_owned(), canonical));
                     }
                     (*signature, lifetime_subst, type_subst)
                 }
@@ -643,8 +646,8 @@ impl<'input> SideTableTyper<'input> {
                 | TypeReferenceNode::Unit => return None,
             };
 
-        let callable_sig = self.ast.items.state_signature(callable_sig_handle);
-        let binder_lifetimes: Vec<&str> = callable_sig
+        let callable_signature = self.ast.items.state_signature(callable_sig_handle);
+        let binder_lifetimes: Vec<&str> = callable_signature
             .lifetime_parameters
             .iter()
             .map(|lifetime| lifetime.as_str(self.ast))
@@ -652,7 +655,7 @@ impl<'input> SideTableTyper<'input> {
         let parameter_handles: Vec<_> = self
             .ast
             .items
-            .state_parameters(callable_sig.parameters)
+            .state_parameters(callable_signature.parameters)
             .to_vec();
         let mut parameters = Vec::with_capacity(parameter_handles.len());
         for parameter_handle in parameter_handles {
@@ -673,9 +676,9 @@ impl<'input> SideTableTyper<'input> {
                 0,
             ));
         }
-        let return_type = if callable_sig.return_type.is_valid() {
+        let return_type = if callable_signature.return_type.is_valid() {
             self.canonicalize_binder_type(
-                callable_sig.return_type,
+                callable_signature.return_type,
                 outer_lifetimes,
                 outer_types,
                 &binder_lifetimes,
@@ -987,17 +990,17 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn check_const_callable_ensures_for_signature(
         &mut self,
-        sig_handle: syntax_trees::item::StateSignatureHandle,
-        static_args: &[StaticMachineArgument],
+        signature_handle: syntax_trees::item::StateSignatureHandle,
+        static_arguments: &[StaticMachineArgument],
         span: SourceSpan,
     ) {
-        let sig = self.ast.items.state_signature(sig_handle);
-        let type_params = self.ast.items.type_parameters(sig.type_parameters).to_vec();
-        for (param_index, tp) in type_params.iter().enumerate() {
+        let sig = self.ast.items.state_signature(signature_handle);
+        let type_parameters = self.ast.items.type_parameters(sig.type_parameters).to_vec();
+        for (parameter_index, tp) in type_parameters.iter().enumerate() {
             let syntax_trees::item::TypeParameterKind::Const { type_reference } = tp.kind else {
                 continue;
             };
-            let Some(static_arg) = static_args.get(param_index) else {
+            let Some(static_arg) = static_arguments.get(parameter_index) else {
                 continue;
             };
             let Some(supplied) = self
@@ -1010,7 +1013,7 @@ impl<'input> SideTableTyper<'input> {
             else {
                 continue;
             };
-            let expected_callable_sig = if let Some(Item::TypeAlias(alias)) =
+            let expected_callable_signature = if let Some(Item::TypeAlias(alias)) =
                 self.root_declaration(alias_symbol)
                 && alias.expansion.is_valid()
                 && let TypeReferenceNode::Callable { signature } =
@@ -1020,14 +1023,14 @@ impl<'input> SideTableTyper<'input> {
             } else {
                 None
             };
-            let Some(expected_sig_handle) = expected_callable_sig else {
+            let Some(expected_sig_handle) = expected_callable_signature else {
                 continue;
             };
-            let expected_sig = self.ast.items.state_signature(expected_sig_handle);
-            let expected_params: Vec<String> = self
+            let expected_signature = self.ast.items.state_signature(expected_sig_handle);
+            let expected_parameters: Vec<String> = self
                 .ast
                 .items
-                .state_parameters(expected_sig.parameters)
+                .state_parameters(expected_signature.parameters)
                 .iter()
                 .map(|&param_handle| {
                     self.ast
@@ -1038,8 +1041,10 @@ impl<'input> SideTableTyper<'input> {
                         .to_owned()
                 })
                 .collect();
-            let expected_conjuncts =
-                self.collect_normalized_ensures_conjuncts(expected_sig.contracts, &expected_params);
+            let expected_conjuncts = self.collect_normalized_ensures_conjuncts(
+                expected_signature.contracts,
+                &expected_parameters,
+            );
             if expected_conjuncts.is_empty() {
                 continue;
             }
@@ -1051,7 +1056,7 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             };
             let first_state = self.ast.items.state(first_state_handle);
-            let supplied_params: Vec<String> = self
+            let supplied_parameters: Vec<String> = self
                 .ast
                 .items
                 .state_parameters(first_state.parameters)
@@ -1066,9 +1071,12 @@ impl<'input> SideTableTyper<'input> {
                 })
                 .collect();
             let mut supplied_conjuncts =
-                self.collect_normalized_ensures_conjuncts(machine.contracts, &supplied_params);
+                self.collect_normalized_ensures_conjuncts(machine.contracts, &supplied_parameters);
             supplied_conjuncts.extend(
-                self.collect_normalized_ensures_conjuncts(first_state.contracts, &supplied_params),
+                self.collect_normalized_ensures_conjuncts(
+                    first_state.contracts,
+                    &supplied_parameters,
+                ),
             );
             if expected_conjuncts
                 .iter()

@@ -116,22 +116,22 @@ public machine is_untied_row(
     machine check_loop(
         operands: @[EmitOperandSpec],
         arity: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires operands.length == arity && arity >= 1u64 && idx <= arity
-        terminates by arity - idx
+        requires operands.length == arity && arity >= 1u64 && index <= arity
+        terminates by arity - index
     {
-        let outcome: bool8 = match idx >= arity {
+        let outcome: bool8 = match index >= arity {
             true -> true,
             false -> {
-                let spec: EmitOperandSpec = operands[idx];
+                let spec: EmitOperandSpec = operands[index];
                 let flags_ok: bool8 = !spec.has_tied_to && !spec.has_fixed_view && !spec.early_clobber;
-                let expected_access: u8 = match idx == arity - 1u64 {
+                let expected_access: u8 = match index == arity - 1u64 {
                     true -> OP_ACCESS_DEF,
                     false -> OP_ACCESS_USE
                 };
                 match flags_ok && spec.access == expected_access {
-                    true -> check_loop(operands, arity, idx + 1u64),
+                    true -> check_loop(operands, arity, index + 1u64),
                     false -> false
                 }
             }
@@ -306,8 +306,8 @@ public machine alloc_scratch_vreg(
     out_records: @mutable [ScratchVregRecord],
     out_len: @mutable u64
 ) -> bool8 {
-    let cur_len: u64 = $out_len;
-    let outcome: bool8 = match cur_len >= out_records.length {
+    let current_length: u64 = $out_len;
+    let outcome: bool8 = match current_length >= out_records.length {
         true -> false,
         false -> {
             let id: u32 = $next_vreg_id;
@@ -316,14 +316,14 @@ public machine alloc_scratch_vreg(
                 true -> 128u16,
                 false -> 64u16
             };
-            out_records[cur_len] = ScratchVregRecord {
+            out_records[current_length] = ScratchVregRecord {
                 vreg_id: id,
                 reg_class: reg_class,
                 bit_width: bits,
                 defining_inst: defining_inst,
                 operand_index: 0u8
             };
-            $out_len = cur_len +| 1u64;
+            $out_len = current_length +| 1u64;
             true
         }
     };
@@ -343,48 +343,48 @@ public machine merge_unique_u64_into(
     }
 
     machine contains_u64(
-        buf: @[u64],
+        buffer: @[u64],
         count: u64,
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= buf.length && idx <= count
-        terminates by count - idx
+        requires count <= buffer.length && index <= count
+        terminates by count - index
     {
-        let outcome: bool8 = match idx >= count {
+        let outcome: bool8 = match index >= count {
             true -> false,
             false ->
-                match buf[idx] == needle {
+                match buffer[index] == needle {
                     true -> true,
-                    false -> contains_u64(buf, count, needle, idx + 1u64)
+                    false -> contains_u64(buffer, count, needle, index + 1u64)
                 }
         };
         outcome
     }
 
     machine merge_loop(
-        dst: @mutable [u64],
-        dst_len: @mutable u64,
+        destination: @mutable [u64],
+        destination_length: @mutable u64,
         src: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires $dst_len <= dst.length && idx <= src.length
-        terminates by src.length - idx
+        requires $destination_length <= destination.length && index <= src.length
+        terminates by src.length - index
     {
-        let outcome: bool8 = match idx >= src.length {
+        let outcome: bool8 = match index >= src.length {
             true -> true,
             false -> {
-                let item: u64 = src[idx];
-                let cur_len: u64 = $dst_len;
-                match contains_u64(@dst[..], cur_len, item, 0u64) {
-                    true -> merge_loop(dst, dst_len, src, idx + 1u64),
+                let item: u64 = src[index];
+                let current_length: u64 = $destination_length;
+                match contains_u64(@destination[..], current_length, item, 0u64) {
+                    true -> merge_loop(destination, destination_length, src, index + 1u64),
                     false ->
-                        match cur_len >= dst.length {
+                        match current_length >= destination.length {
                             true -> false,
                             false -> {
-                                dst[cur_len] = item;
-                                $dst_len = cur_len + 1u64;
-                                merge_loop(dst, dst_len, src, idx + 1u64)
+                                destination[current_length] = item;
+                                $destination_length = current_length + 1u64;
+                                merge_loop(destination, destination_length, src, index + 1u64)
                             }
                         }
                 }
@@ -405,52 +405,55 @@ public machine merge_work_entries_into(
     }
 
     machine find_site(
-        buf: @[WorkEntry],
+        buffer: @[WorkEntry],
         count: u64,
         site: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires count <= buf.length && idx <= count
-        terminates by count - idx
+        requires count <= buffer.length && index <= count
+        terminates by count - index
     {
-        let outcome: u64 = match idx >= count {
+        let outcome: u64 = match index >= count {
             true -> count,
             false ->
-                match buf[idx].site == site {
-                    true -> idx,
-                    false -> find_site(buf, count, site, idx + 1u64)
+                match buffer[index].site == site {
+                    true -> index,
+                    false -> find_site(buffer, count, site, index + 1u64)
                 }
         };
         outcome
     }
 
     machine merge_loop(
-        dst: @mutable [WorkEntry],
-        dst_len: @mutable u64,
+        destination: @mutable [WorkEntry],
+        destination_length: @mutable u64,
         src: @[WorkEntry],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires $dst_len <= dst.length && idx <= src.length
-        terminates by src.length - idx
+        requires $destination_length <= destination.length && index <= src.length
+        terminates by src.length - index
     {
-        let outcome: bool8 = match idx >= src.length {
+        let outcome: bool8 = match index >= src.length {
             true -> true,
             false -> {
-                let entry: WorkEntry = src[idx];
-                let cur_len: u64 = $dst_len;
-                let hit: u64 = find_site(@dst[..], cur_len, entry.site, 0u64);
-                match hit < cur_len {
+                let entry: WorkEntry = src[index];
+                let current_length: u64 = $destination_length;
+                let hit: u64 = find_site(@destination[..], current_length, entry.site, 0u64);
+                match hit < current_length {
                     true -> {
-                        dst[hit] = WorkEntry { site: entry.site, units: dst[hit].units +| entry.units };
-                        merge_loop(dst, dst_len, src, idx + 1u64)
+                        destination[hit] = WorkEntry {
+                            site: entry.site,
+                            units: destination[hit].units +| entry.units
+                        };
+                        merge_loop(destination, destination_length, src, index + 1u64)
                     },
                     false ->
-                        match cur_len >= dst.length {
+                        match current_length >= destination.length {
                             true -> false,
                             false -> {
-                                dst[cur_len] = entry;
-                                $dst_len = cur_len + 1u64;
-                                merge_loop(dst, dst_len, src, idx + 1u64)
+                                destination[current_length] = entry;
+                                $destination_length = current_length + 1u64;
+                                merge_loop(destination, destination_length, src, index + 1u64)
                             }
                         }
                 }

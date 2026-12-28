@@ -1,11 +1,11 @@
-use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
-use activation/returned_optimizations.omg as opts;
+use {compiler_build_inputs_build_value}/optimization.omg;
+use activation/returned_optimizations.omg;
 use activation/returned_settings.omg as settings_read;
 // Application bridge for build/evaluation/activation/activation.rs::instantiate.
 // The caller selects and authorizes a compiled Build before supplying its
 // bound machine and fingerprint. The saved program path stays separate.
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {build_evaluation_activation}/arguments.omg;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_evaluation_activation}/proof_policy.omg as policy;
@@ -25,7 +25,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as bytes;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use activation/returned_product.omg as product;
 use activation/returned_tests.omg as tests;
 use activation/returned_native.omg as native;
@@ -52,7 +52,7 @@ public data Invocation [copy] {
         proof: ProofLimit,
         destination: |product|::Destination,
         tests_disabled: bool8,
-        optimization_slots: |build_opt|::OptimizationSlots,
+        optimization_slots: |optimization|::OptimizationSlots,
         settings: |settings_read|::Settings
     );
 }
@@ -70,12 +70,12 @@ data InitialRecord [copy] {
 // A field ID selects a declaration during initialization. Only the full
 // identity path can locate the final value after the machine returns.
 machine finish(
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     receiver: u64,
     result: |engine|::RecordInvocation,
     proof_path: |storage|::PathKey,
     selection: |tests|::Selection,
-    optimizations: |opts|::Selection,
+    optimizations: |returned_optimizations|::Selection,
     settings_selection: |settings_read|::Selection,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -86,16 +86,28 @@ machine finish(
         !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
         result.root_id == 0 -> Invocation::InvalidReceiver,
         proof_path.len == 0 ->
-            completed(vm, receiver, result.root_id, ProofLimit::Absent, selection, optimizations, settings_selection, semantic, identities, types, product_text),
+            completed(
+                interpreter,
+                receiver,
+                result.root_id,
+                ProofLimit::Absent,
+                selection,
+                optimizations,
+                settings_selection,
+                semantic,
+                identities,
+                types,
+                product_text
+            ),
         _ -> {
-            let terms: |storage|::ScalarLookupResult = |storage|::cell_get(vm, result.root_id, proof_path);
+            let terms: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, result.root_id, proof_path);
             match {
                 !terms.found || terms.val.tag != |values|::VAL_INT || terms.val.sign != |places|::INT_WIRE_UNSIGNED || terms.val.width_bits != 64 || terms.val.hi != 0 ->
                     Invocation::InvalidReceiver,
                 terms.val.lo == 0 -> Invocation::ZeroProofLimit,
                 _ ->
                     completed(
-                        vm,
+                        interpreter,
                         receiver,
                         result.root_id,
                         ProofLimit::Terms { value: terms.val.lo },
@@ -114,24 +126,24 @@ machine finish(
 }
 
 machine completed(
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     receiver: u64,
     root: u64,
     proof: ProofLimit,
     selection: |tests|::Selection,
-    optimizations: |opts|::Selection,
+    optimizations: |returned_optimizations|::Selection,
     settings_selection: |settings_read|::Selection,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
     product_text: @mutable [u8]
 ) -> Invocation {
-    let setting: |tests|::Setting = |tests|::read(vm, root, selection);
-    mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
-    let outcome: Invocation = match setting in |tests|::Setting::Invalid || !|opts|::read(vm, root, optimizations, @mutable slots) {
+    let setting: |tests|::Setting = |tests|::read(interpreter, root, selection);
+    mutable slots: |optimization|::OptimizationSlots = |optimization|::initial_optimization_slots();
+    let outcome: Invocation = match setting in |tests|::Setting::Invalid || !|returned_optimizations|::read(interpreter, root, optimizations, @mutable slots) {
         true -> Invocation::InvalidReceiver,
         false -> {
-            let destination: |product|::Destination = |product|::complete_closed(semantic, identities, types, vm, receiver, root, product_text);
+            let destination: |product|::Destination = |product|::complete_closed(semantic, identities, types, interpreter, receiver, root, product_text);
             let product_used: u64 = match destination {
                 |product|::Destination::Named { length,.. } -> length,
                 |product|::Destination::Successor { length } -> length,
@@ -140,7 +152,7 @@ machine completed(
             };
             mutable read_settings: |settings_read|::Settings = |settings_read|::defaults();
             let settings_status: u8 = |settings_read|::read(
-                vm,
+                interpreter,
                 semantic,
                 identities,
                 types,
@@ -272,7 +284,7 @@ public machine invoke_compiled_build(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session, buffers);
@@ -316,10 +328,10 @@ machine launch(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let outcome: Invocation = match |engine|::prepare_bound_record(
@@ -331,7 +343,7 @@ machine launch(
             metadata,
             tables,
             @mutable buffers.catalog_bufs,
-            vm
+            interpreter
         ) {
         |engine|::RecordPreparation::Stopped { event } ->
             match event {
@@ -391,7 +403,7 @@ machine launch(
                                         work_budget,
                                         tables,
                                         @buffers.catalog_bufs,
-                                        vm,
+                                        interpreter,
                                         @mutable verified_binding
                                     );
                                     // Only the interpreter knows the receiver root, even
@@ -431,7 +443,7 @@ machine launch(
                                         summary,
                                         identities,
                                         tables,
-                                        vm,
+                                        interpreter,
                                         product_text
                                     )
                                 }
@@ -457,22 +469,29 @@ machine launch_advance(
     summary: |inspection|::ModuleSummary,
     identities: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
-    let calls_resume: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.calls);
+    let calls_resume: @[|requests|::Site] = |dynamic_buffer|::as_slice::<|requests|::Site>(@buffers.calls);
     let outcome: Invocation = match request_count > calls_resume.length {
         true -> Invocation::InvalidReceiver,
         false -> {
             let ready: |engine|::RecordStart = match started {
                 true -> step,
                 false ->
-                    |engine|::resume_record_response(artifact, @calls_resume[..request_count], |binding_response|::refuse(), tables, @buffers.catalog_bufs, vm)
+                    |engine|::resume_record_response(
+                        artifact,
+                        @calls_resume[..request_count],
+                        |binding_response|::refuse(),
+                        tables,
+                        @buffers.catalog_bufs,
+                        interpreter
+                    )
             };
-            advance(artifact, companion, session, buffers, ready, summary, identities, tables, vm, product_text)
+            advance(artifact, companion, session, buffers, ready, summary, identities, tables, interpreter, product_text)
         }
     };
     outcome
@@ -489,10 +508,10 @@ machine advance(
     summary: |inspection|::ModuleSummary,
     identities: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let count: u64 = session.call_count;
@@ -502,7 +521,7 @@ machine advance(
     let types: u64 = summary.counts.structural_type_count;
     let receiver: u64 = session.host.receiver_type;
     let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
-    let calls_view: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.calls);
+    let calls_view: @[|requests|::Site] = |dynamic_buffer|::as_slice::<|requests|::Site>(@buffers.calls);
     let outcome: Invocation = match {
         start > artifact.length || length > artifact.length - start || names > identities.length || types > st_rows.length ->
             Invocation::InvalidPublication { reason: 24u8 },
@@ -529,17 +548,17 @@ machine advance(
                 step,
                 tables,
                 @buffers.catalog_bufs,
-                vm
+                interpreter
             );
             match result {
                 |engine|::RecordStart::Finished { invocation } -> {
                     let completed: Invocation = finish(
-                        vm,
+                        interpreter,
                         receiver,
                         invocation,
                         session.proof_path,
                         |tests|::select(semantic, @identities[..names], @st_rows[..types], receiver),
-                        |opts|::select(vm, semantic, @identities[..names], @st_rows[..types], receiver),
+                        |returned_optimizations|::select(interpreter, semantic, @identities[..names], @st_rows[..types], receiver),
                         |settings_read|::select(semantic, @identities[..names], @st_rows[..types], receiver),
                         semantic,
                         @identities[..names],
@@ -564,7 +583,7 @@ machine advance(
                         semantic,
                         @identities[..names],
                         @st_rows[..types],
-                        vm,
+                        interpreter,
                         receiver,
                         call.receiver_root,
                         product_text
@@ -580,7 +599,7 @@ machine advance(
                             }
                         },
                         _ -> {
-                            vm.waiting.call.available = false;
+                            interpreter.waiting.call.available = false;
                             Invocation::MissingQueryProduct
                         }
                     }
@@ -601,7 +620,7 @@ machine same_product(
 ) -> bool8 {
     transition {
         length == 0 || length != session.query_length || length > text.length || length > session.query_name.length || variant != session.query_variant -> false,
-        _ -> |slice_ops|::bytes_equal(@session.query_name[..length], @text[..length])
+        _ -> |slice_operations|::bytes_equal(@session.query_name[..length], @text[..length])
     }
 }
 
@@ -610,7 +629,7 @@ machine retain(
     buffers: @mutable |installed|::SessionBuffers,
     result: Invocation,
     text: @[u8],
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 ) -> Invocation {
     let outcome: Invocation = match result {
         Invocation::Query { variant, length,.. } -> {
@@ -650,8 +669,8 @@ machine retain(
         Invocation::Completed { .. } -> {},
         Invocation::Query { .. } -> {},
         _ -> {
-            vm.waiting.call.available = false;
-            vm.prepared_record.machine_id = 0u64;
+            interpreter.waiting.call.available = false;
+            interpreter.prepared_record.machine_id = 0u64;
             |installed|::clear(session, buffers);
         }
     };
@@ -673,7 +692,7 @@ public machine after_query(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     let consumed: bool8 = match next {

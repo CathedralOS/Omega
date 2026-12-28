@@ -268,8 +268,8 @@ machine validate_entry_claims(
                 false ->
                     match index > start {
                         true -> {
-                            let prev: EntryClaim = claims[index - 1];
-                            match tuple3_lt(prev.position, prev.carrier_id, prev.domain_id, current.position, current.carrier_id, current.domain_id) {
+                            let previous: EntryClaim = claims[index - 1];
+                            match tuple3_lt(previous.position, previous.carrier_id, previous.domain_id, current.position, current.carrier_id, current.domain_id) {
                                 true -> validate_entry_claims(claims, total, start, end, index + 1),
                                 false -> ERR_ENTRY_CLAIM_ORDER
                             }
@@ -301,8 +301,8 @@ machine validate_result_claims(
                 false ->
                     match index > start {
                         true -> {
-                            let prev: ResultClaim = claims[index - 1];
-                            match prev.domain_id < current.domain_id {
+                            let previous: ResultClaim = claims[index - 1];
+                            match previous.domain_id < current.domain_id {
                                 true -> validate_result_claims(claims, total, start, end, index + 1),
                                 false -> ERR_RESULT_CLAIM_ORDER
                             }
@@ -352,12 +352,12 @@ machine validate_memberships(
                 false ->
                     match index > start {
                         true -> {
-                            let prev: DomainMembership = memberships[index - 1];
+                            let previous: DomainMembership = memberships[index - 1];
                             match tuple4_lt(
-                                    prev.subject_kind,
-                                    prev.subject_index,
-                                    prev.path_hash,
-                                    prev.domain_id,
+                                    previous.subject_kind,
+                                    previous.subject_index,
+                                    previous.path_hash,
+                                    previous.domain_id,
                                     current.subject_kind,
                                     current.subject_index,
                                     current.path_hash,
@@ -377,23 +377,23 @@ machine validate_memberships(
 }
 
 machine sync_invocation_lt(
-    prev: SyncInvocation,
+    previous: SyncInvocation,
     current: SyncInvocation
 ) -> bool8 {
-    let outcome: bool8 = match prev.kind < current.kind {
+    let outcome: bool8 = match previous.kind < current.kind {
         true -> true,
         false ->
-            match prev.kind > current.kind {
+            match previous.kind > current.kind {
                 true -> false,
                 false ->
                     match current.kind == INVOCATION_PARAMETER {
-                        true -> prev.parameter_index < current.parameter_index,
+                        true -> previous.parameter_index < current.parameter_index,
                         false ->
                             match current.kind == INVOCATION_SERVICE {
-                                true -> prev.service_id < current.service_id,
+                                true -> previous.service_id < current.service_id,
                                 false ->
                                     match current.kind == INVOCATION_PROJECTED_PARAMETER {
-                                        true -> tuple2_lt(prev.parameter_index, prev.path_hash, current.parameter_index, current.path_hash),
+                                        true -> tuple2_lt(previous.parameter_index, previous.path_hash, current.parameter_index, current.path_hash),
                                         false -> false
                                     }
                             }
@@ -433,8 +433,8 @@ machine validate_invocations(
                 true ->
                     match index > start {
                         true -> {
-                            let prev: SyncInvocation = invocations[index - 1];
-                            match sync_invocation_lt(prev, current) {
+                            let previous: SyncInvocation = invocations[index - 1];
+                            match sync_invocation_lt(previous, current) {
                                 true -> validate_invocations(invocations, total, start, end, parameter_count, index + 1),
                                 false -> ERR_INVOCATION_INVALID
                             }
@@ -467,11 +467,11 @@ machine validate_premises(
                 false ->
                     match index > start {
                         true -> {
-                            let prev: ProgressPremise = premises[index - 1];
+                            let previous: ProgressPremise = premises[index - 1];
                             match tuple3_lt(
-                                    prev.profile_id,
-                                    prev.parameter,
-                                    prev.projections_hash,
+                                    previous.profile_id,
+                                    previous.parameter,
+                                    previous.projections_hash,
                                     current.profile_id,
                                     current.parameter,
                                     current.projections_hash
@@ -509,11 +509,11 @@ machine validate_calling_apps(
                 false ->
                     match index > start {
                         true -> {
-                            let prev: CallingApplication = apps[index - 1];
+                            let previous: CallingApplication = apps[index - 1];
                             match tuple3_lt(
-                                    prev.actual_requirement,
-                                    prev.declaring_application,
-                                    prev.operands_hash,
+                                    previous.actual_requirement,
+                                    previous.declaring_application,
+                                    previous.operands_hash,
                                     current.actual_requirement,
                                     current.declaring_application,
                                     current.operands_hash
@@ -741,9 +741,9 @@ public data ProviderPlanSummary [copy] {
 machine fail_plan_summary(
     code: u64
 ) -> ProviderPlanSummary {
-    mutable out: ProviderPlanSummary;
-    out.status = code;
-    out
+    mutable output: ProviderPlanSummary;
+    output.status = code;
+    output
 }
 
 public machine binary_search_method_unbounded(
@@ -760,28 +760,28 @@ public machine binary_search_method_unbounded(
 
 machine rp_bsearch_method_range(
     methods: @[MethodSchema],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     count: u64,
     name_id: u64,
     requirement_id: u64
 ) -> u64
-    requires lo <= hi && hi <= count && count <= methods.length
+    requires lower_bound <= upper_bound && upper_bound <= count && count <= methods.length
     ensures result <= count
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true -> {
-                    let current: MethodSchema = methods[mid];
+                    let current: MethodSchema = methods[midpoint];
                     match current.name_id == name_id && current.requirement_id == requirement_id {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match tuple2_lt(current.name_id, current.requirement_id, name_id, requirement_id) {
-                                true -> rp_bsearch_method_range(methods, mid + 1, hi, count, name_id, requirement_id),
-                                false -> rp_bsearch_method_range(methods, lo, mid, count, name_id, requirement_id)
+                                true -> rp_bsearch_method_range(methods, midpoint + 1, upper_bound, count, name_id, requirement_id),
+                                false -> rp_bsearch_method_range(methods, lower_bound, midpoint, count, name_id, requirement_id)
                             }
                     }
                 },
@@ -849,11 +849,11 @@ machine rp_req_table_probe_insert(
                     match existing == req_id {
                         true -> false,
                         false -> {
-                            let next_pos: u64 = match position + 1 < capacity {
+                            let next_position: u64 = match position + 1 < capacity {
                                 true -> position + 1,
                                 false -> 0
                             };
-                            rp_req_table_probe_insert(slots, capacity, next_pos, steps + 1, req_id)
+                            rp_req_table_probe_insert(slots, capacity, next_position, steps + 1, req_id)
                         }
                     }
             }
@@ -881,7 +881,7 @@ machine rp_validate_methods_unbounded(
     method_count: u64,
     use_req_table: bool8,
     req_slots: @mutable [u64],
-    req_cap: u64,
+    req_capacity: u64,
     entry_claims: @[EntryClaim],
     entry_claim_total: u64,
     result_claims: @[ResultClaim],
@@ -897,7 +897,7 @@ machine rp_validate_methods_unbounded(
     index: u64
 ) -> u64
     requires method_count <= methods.length
-        && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
+        && (!use_req_table || (req_capacity > 0 && req_capacity < 9223372036854775807 && req_capacity <= req_slots.length))
         && entry_claim_total <= entry_claims.length
         && result_claim_total <= result_claims.length
         && membership_total <= memberships.length
@@ -918,7 +918,7 @@ machine rp_validate_methods_unbounded(
                         false -> true
                     };
                     let unique_req: bool8 = match use_req_table {
-                        true -> rp_req_table_insert(req_slots, req_cap, mask.requirement_id),
+                        true -> rp_req_table_insert(req_slots, req_capacity, mask.requirement_id),
                         false -> !has_method_requirement_prefix(methods, index, mask.requirement_id, 0)
                     };
                     match !order_ok || !unique_req {
@@ -947,7 +947,7 @@ machine rp_validate_methods_unbounded(
                                         method_count,
                                         use_req_table,
                                         req_slots,
-                                        req_cap,
+                                        req_capacity,
                                         entry_claims,
                                         entry_claim_total,
                                         result_claims,
@@ -1016,14 +1016,14 @@ machine rp_lookup_validated_row_method(
     row_count: u64,
     use_req_table: bool8,
     req_slots: @mutable [u64],
-    req_cap: u64,
-    out_rows: @[RetainedPlanRow],
+    req_capacity: u64,
+    output_rows: @[RetainedPlanRow],
     row_index: u64
 ) -> RowMethodLookup
     requires method_count <= methods.length
         && row_count <= raw_rows.length
-        && row_count <= out_rows.length
-        && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
+        && row_count <= output_rows.length
+        && (!use_req_table || (req_capacity > 0 && req_capacity < 9223372036854775807 && req_capacity <= req_slots.length))
         && row_index < row_count
     ensures result.status != STATUS_OK || result.method_index < method_count
 {
@@ -1046,8 +1046,8 @@ machine rp_lookup_validated_row_method(
                 false -> true
             };
             let unique_req: bool8 = match use_req_table {
-                true -> rp_req_table_insert(req_slots, req_cap, row.requirement_id),
-                false -> !has_row_requirement_prefix(out_rows, row_index, row.requirement_id, 0)
+                true -> rp_req_table_insert(req_slots, req_capacity, row.requirement_id),
+                false -> !has_row_requirement_prefix(output_rows, row_index, row.requirement_id, 0)
             };
             match !order_ok || !unique_req {
                 true -> RowMethodLookup { status: ERR_ROW_ORDER_OR_SCHEMA, method_index: 0 },
@@ -1080,8 +1080,8 @@ machine rp_validate_rows_unbounded(
     row_count: u64,
     use_req_table: bool8,
     req_slots: @mutable [u64],
-    req_cap: u64,
-    out_rows: @mutable [RetainedPlanRow],
+    req_capacity: u64,
+    output_rows: @mutable [RetainedPlanRow],
     covered: @mutable [u8],
     covered_count: u64,
     index: u64
@@ -1089,8 +1089,8 @@ machine rp_validate_rows_unbounded(
     requires method_count <= methods.length
         && method_count <= covered.length
         && row_count <= raw_rows.length
-        && row_count <= out_rows.length
-        && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
+        && row_count <= output_rows.length
+        && (!use_req_table || (req_capacity > 0 && req_capacity < 9223372036854775807 && req_capacity <= req_slots.length))
         && index <= row_count
         && covered_count <= index
     terminates by row_count - index
@@ -1109,14 +1109,14 @@ machine rp_validate_rows_unbounded(
                 row_count,
                 use_req_table,
                 req_slots,
-                req_cap,
-                @out_rows[..],
+                req_capacity,
+                @output_rows[..],
                 index
             );
             match lookup.status != STATUS_OK {
                 true -> lookup.status,
                 false -> {
-                    out_rows[index] = build_retained_plan_row(raw_rows[index]);
+                    output_rows[index] = build_retained_plan_row(raw_rows[index]);
                     let next_covered: u64 = match covered[lookup.method_index] == 0u8 {
                         true -> {
                             covered[lookup.method_index] = 1u8;
@@ -1131,8 +1131,8 @@ machine rp_validate_rows_unbounded(
                         row_count,
                         use_req_table,
                         req_slots,
-                        req_cap,
-                        out_rows,
+                        req_capacity,
+                        output_rows,
                         covered,
                         next_covered,
                         index + 1
@@ -1171,7 +1171,7 @@ machine rp_validate_plan_tables(
     methods: @[MethodSchema],
     method_count: u64,
     use_method_table: bool8,
-    method_table_cap: u64,
+    method_table_capacity: u64,
     entry_claims: @[EntryClaim],
     entry_claim_total: u64,
     result_claims: @[ResultClaim],
@@ -1187,8 +1187,8 @@ machine rp_validate_plan_tables(
     raw_rows: @[RawProviderRow],
     row_count: u64,
     use_row_table: bool8,
-    row_table_cap: u64,
-    out_rows: @mutable [RetainedPlanRow],
+    row_table_capacity: u64,
+    output_rows: @mutable [RetainedPlanRow],
     covered_scratch: @mutable [u8],
     req_slots_scratch: @mutable [u64]
 ) -> u64
@@ -1201,12 +1201,12 @@ machine rp_validate_plan_tables(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && row_count <= raw_rows.length
-        && row_count <= out_rows.length
-        && (!use_method_table || (method_table_cap > 0 && method_table_cap < 9223372036854775807 && method_table_cap <= req_slots_scratch.length))
-        && (!use_row_table || (row_table_cap > 0 && row_table_cap < 9223372036854775807 && row_table_cap <= req_slots_scratch.length))
+        && row_count <= output_rows.length
+        && (!use_method_table || (method_table_capacity > 0 && method_table_capacity < 9223372036854775807 && method_table_capacity <= req_slots_scratch.length))
+        && (!use_row_table || (row_table_capacity > 0 && row_table_capacity < 9223372036854775807 && row_table_capacity <= req_slots_scratch.length))
 {
     match use_method_table {
-        true -> rp_zero_u64(req_slots_scratch, method_table_cap, 0),
+        true -> rp_zero_u64(req_slots_scratch, method_table_capacity, 0),
         false -> {}
     };
     let method_status: u64 = rp_validate_methods_unbounded(
@@ -1214,7 +1214,7 @@ machine rp_validate_plan_tables(
         method_count,
         use_method_table,
         req_slots_scratch,
-        method_table_cap,
+        method_table_capacity,
         entry_claims,
         entry_claim_total,
         result_claims,
@@ -1234,7 +1234,7 @@ machine rp_validate_plan_tables(
         false -> {
             rp_zero_u8(covered_scratch, method_count, 0);
             match use_row_table {
-                true -> rp_zero_u64(req_slots_scratch, row_table_cap, 0),
+                true -> rp_zero_u64(req_slots_scratch, row_table_capacity, 0),
                 false -> {}
             };
             let row_status: u64 = rp_validate_rows_unbounded(
@@ -1244,8 +1244,8 @@ machine rp_validate_plan_tables(
                 row_count,
                 use_row_table,
                 req_slots_scratch,
-                row_table_cap,
-                out_rows,
+                row_table_capacity,
+                output_rows,
                 covered_scratch,
                 0,
                 0
@@ -1302,16 +1302,16 @@ public machine read_provider_plan_input_unbounded(
             fail_plan_summary(ERR_CAPACITY),
         _ -> {
             let use_method_table: bool8 = method_count > UNBOUNDED_LINEAR_REQ_LIMIT;
-            let method_table_cap: u64 = match use_method_table {
+            let method_table_capacity: u64 = match use_method_table {
                 true -> method_count * 2 + 1,
                 false -> 0
             };
             let use_row_table: bool8 = row_count > UNBOUNDED_LINEAR_REQ_LIMIT;
-            let row_table_cap: u64 = match use_row_table {
+            let row_table_capacity: u64 = match use_row_table {
                 true -> row_count * 2 + 1,
                 false -> 0
             };
-            match (use_method_table && method_table_cap > req_slots_scratch.length) || (use_row_table && row_table_cap > req_slots_scratch.length) {
+            match (use_method_table && method_table_capacity > req_slots_scratch.length) || (use_row_table && row_table_capacity > req_slots_scratch.length) {
                 true -> fail_plan_summary(ERR_CAPACITY),
                 false -> {
                     let plan_status: u64 = rp_validate_plan_tables(
@@ -1319,7 +1319,7 @@ public machine read_provider_plan_input_unbounded(
                         methods,
                         method_count,
                         use_method_table,
-                        method_table_cap,
+                        method_table_capacity,
                         entry_claims,
                         entry_claim_total,
                         result_claims,
@@ -1335,7 +1335,7 @@ public machine read_provider_plan_input_unbounded(
                         raw_rows,
                         row_count,
                         use_row_table,
-                        row_table_cap,
+                        row_table_capacity,
                         out_rows,
                         covered_scratch,
                         req_slots_scratch

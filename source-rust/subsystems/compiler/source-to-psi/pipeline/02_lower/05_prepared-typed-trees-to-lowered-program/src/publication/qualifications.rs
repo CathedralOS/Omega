@@ -1240,7 +1240,7 @@ impl Qualifications {
                                             .text(case.identity)
                                             .unwrap_or("")
                                             .into();
-                                        let case_decl = self
+                                        let case_declaration = self
                                             .identities
                                             .text(case.declaration_identity)
                                             .filter(|name| !name.is_empty())
@@ -1266,15 +1266,15 @@ impl Qualifications {
                                                 (field.identity, fname, fdecl)
                                             })
                                             .collect();
-                                        (case.id, case_name, case_decl, payload)
+                                        (case.id, case_name, case_declaration, payload)
                                     })
                                     .collect();
-                                for (case_id, case_name, case_decl, payload) in case_rows {
+                                for (case_id, case_name, case_declaration, payload) in case_rows {
                                     let case_handle =
                                         SchemaNodeHandle::from_index(nodes.len() as u32);
                                     nodes.push(SchemaNode::Case(
                                         schema_reflection::CaseDescription {
-                                            member_identity: case_decl,
+                                            member_identity: case_declaration,
                                             name: std::sync::Arc::clone(&case_name),
                                             declaration_position: position,
                                             stable_number: None,

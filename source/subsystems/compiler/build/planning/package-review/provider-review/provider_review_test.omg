@@ -6,7 +6,7 @@ use calling/inventory_and_calling.omg;
 use bindings/native_bindings_and_projection.omg;
 use calling/physical_calling.omg;
 use bindings/preparation_and_structural.omg;
-use bindings/provider_closure_and_lifetimes.omg as pcl;
+use bindings/provider_closure_and_lifetimes.omg;
 use calling/reference_outputs_and_requirements.omg;
 use provider_review.omg as prv_entry;
 
@@ -228,7 +228,7 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
     ];
     let record_fields: [u64; 2] = [1u64, 2u64];
     mutable work_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let cnt_found: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+    let count_found: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
         @shapes[..],
         4u64,
         @record_fields[..],
@@ -238,8 +238,8 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         @mutable work_stack[..],
         16u64
     );
-    require_true(cnt_found.ok && cnt_found.count == 2u64);
-    let cnt_zero: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+    require_true(count_found.ok && count_found.count == 2u64);
+    let count_zero: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
         @shapes[..],
         4u64,
         @record_fields[..],
@@ -249,9 +249,9 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         @mutable work_stack[..],
         16u64
     );
-    require_true(cnt_zero.ok && cnt_zero.count == 0u64);
+    require_true(count_zero.ok && count_zero.count == 0u64);
     // Negative twins: budget exhaustion, OOB shape index, and stack overflow fail closed.
-    let cnt_exhausted: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+    let count_exhausted: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
         @shapes[..],
         4u64,
         @record_fields[..],
@@ -261,8 +261,8 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         @mutable work_stack[..],
         1u64
     );
-    require_true(!cnt_exhausted.ok);
-    let cnt_oob: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+    require_true(!count_exhausted.ok);
+    let count_out_of_bounds: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
         @shapes[..],
         4u64,
         @record_fields[..],
@@ -272,9 +272,9 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         @mutable work_stack[..],
         16u64
     );
-    require_true(!cnt_oob.ok);
+    require_true(!count_out_of_bounds.ok);
     mutable tiny_stack: [u64; 1] = [0u64];
-    let cnt_overflow: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
+    let count_overflow: |inventory_and_calling|::OpaqueOccurrenceCountResult = |inventory_and_calling|::count_opaque_shape_occurrences(
         @shapes[..],
         4u64,
         @record_fields[..],
@@ -284,7 +284,7 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         @mutable tiny_stack[..],
         16u64
     );
-    require_true(!cnt_overflow.ok);
+    require_true(!count_overflow.ok);
 }
 
 public machine test_native_bindings_and_provider_projection()
@@ -819,7 +819,7 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
     // into sorted unique non-alias set [10, 20, 30] matching published_domains_match_declared.
     // Also exercise head/interior/tail/duplicate insertions by seeding multiple roots.
     let multi_roots: [u64; 3] = [30u64, 10u64, 50u64];
-    let ok_res: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+    let success_expand_domains_outcome: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
         4u64,
         @edges[..],
@@ -831,8 +831,8 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
         @mutable visited[..],
         @mutable declared[..]
     );
-    require_true(ok_res.ok);
-    require_true(ok_res.declared_count == 3u64);
+    require_true(success_expand_domains_outcome.ok);
+    require_true(success_expand_domains_outcome.declared_count == 3u64);
     require_true(declared[0u64] == 10u64 && declared[1u64] == 20u64 && declared[2u64] == 30u64);
     let published: [u64; 3] = [10u64, 20u64, 30u64];
     require_true(|preparation_and_structural|::published_domains_match_declared(@declared[..], 3u64, @published[..], 3u64));
@@ -869,7 +869,7 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
 
     // 4. Negative twin: missing root definition is refused.
     let missing_root: [u64; 1] = [999u64];
-    let missing_res: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+    let missing_result: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
         4u64,
         @edges[..],
@@ -881,7 +881,7 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
         @mutable visited[..],
         @mutable declared[..]
     );
-    require_true(!missing_res.ok);
+    require_true(!missing_result.ok);
 }
 
 public machine test_provider_closure_lifetimes_and_indexed_reach()
@@ -889,32 +889,97 @@ public machine test_provider_closure_lifetimes_and_indexed_reach()
     crashes? Trap
 {
     // 1. Boundary callable policy projection (`crash_and_callables.rs::boundary_callable`).
-    let install_proj: |pcl|::BoundaryCallableProjection = |pcl|::project_boundary_callable_policy(true, 4u64, true, false, 2u8);
-    require_true(install_proj.target_context == |pcl|::TARGET_CONTEXT_INDEPENDENT);
-    require_true(install_proj.role == |pcl|::CALLABLE_ROLE_BOUNDARY);
+    let install_proj: |provider_closure_and_lifetimes|::BoundaryCallableProjection = |provider_closure_and_lifetimes|::project_boundary_callable_policy(
+        true,
+        4u64,
+        true,
+        false,
+        2u8
+    );
+    require_true(install_proj.target_context == |provider_closure_and_lifetimes|::TARGET_CONTEXT_INDEPENDENT);
+    require_true(install_proj.role == |provider_closure_and_lifetimes|::CALLABLE_ROLE_BOUNDARY);
     require_true(install_proj.unresolved_installation_reach_count == 1u64 && install_proj.concrete_service_reach_count == 0u64);
     require_true(!install_proj.checked_may_suspend && install_proj.declared_may_suspend);
 
-    let direct_proj: |pcl|::BoundaryCallableProjection = |pcl|::project_boundary_callable_policy(false, 4u64, false, true, 1u8);
+    let direct_proj: |provider_closure_and_lifetimes|::BoundaryCallableProjection = |provider_closure_and_lifetimes|::project_boundary_callable_policy(
+        false,
+        4u64,
+        false,
+        true,
+        1u8
+    );
     require_true(direct_proj.unresolved_installation_reach_count == 0u64 && direct_proj.concrete_service_reach_count == 4u64);
     require_true(!direct_proj.checked_may_block && direct_proj.declared_may_block);
 
     // 2. Static shared byte-view result lifetime fallback (`crash_and_callables.rs`).
-    let static_groups: [|pcl|::DeclaredResultLifetimeRow; 1] = [|pcl|::DeclaredResultLifetimeRow { input_count: 0u64, result_count: 1u64, group_key: 11u64 }];
-    let owned_params: [|pcl|::StructuralParamSummary; 1] = [|pcl|::StructuralParamSummary { structural_access: |preparation_and_structural|::STRUCTURAL_ACCESS_OWNED, borrowed_leaf_count: 0u64 }];
-    let shared_leaves: [|pcl|::BorrowedResultLeafRow; 1] = [|pcl|::BorrowedResultLeafRow { leaf_kind: |pcl|::LEAF_KIND_VIEW, tip_shape: |pcl|::TIP_SHAPE_BORROWED_BYTE_VIEW_SHARED }];
-    let mutable_leaves: [|pcl|::BorrowedResultLeafRow; 1] = [|pcl|::BorrowedResultLeafRow { leaf_kind: |pcl|::LEAF_KIND_VIEW, tip_shape: |pcl|::TIP_SHAPE_BORROWED_BYTE_VIEW_MUTABLE }];
-    require_true(|pcl|::nominal_static_shared_byte_view_groups_match(true, true, 1u64, 1u64, 1u64, @static_groups[..], @owned_params[..], @shared_leaves[..]));
-    require_true(!|pcl|::nominal_static_shared_byte_view_groups_match(true, true, 1u64, 1u64, 1u64, @static_groups[..], @owned_params[..], @mutable_leaves[..]));
+    let static_groups: [|provider_closure_and_lifetimes|::DeclaredResultLifetimeRow; 1] = [|provider_closure_and_lifetimes|::DeclaredResultLifetimeRow { input_count: 0u64, result_count: 1u64, group_key: 11u64 }];
+    let owned_parameters: [|provider_closure_and_lifetimes|::StructuralParamSummary; 1] = [|provider_closure_and_lifetimes|::StructuralParamSummary { structural_access: |preparation_and_structural|::STRUCTURAL_ACCESS_OWNED, borrowed_leaf_count: 0u64 }];
+    let shared_leaves: [|provider_closure_and_lifetimes|::BorrowedResultLeafRow; 1] = [|provider_closure_and_lifetimes|::BorrowedResultLeafRow { leaf_kind: |provider_closure_and_lifetimes|::LEAF_KIND_VIEW, tip_shape: |provider_closure_and_lifetimes|::TIP_SHAPE_BORROWED_BYTE_VIEW_SHARED }];
+    let mutable_leaves: [|provider_closure_and_lifetimes|::BorrowedResultLeafRow; 1] = [|provider_closure_and_lifetimes|::BorrowedResultLeafRow { leaf_kind: |provider_closure_and_lifetimes|::LEAF_KIND_VIEW, tip_shape: |provider_closure_and_lifetimes|::TIP_SHAPE_BORROWED_BYTE_VIEW_MUTABLE }];
+    require_true(|provider_closure_and_lifetimes|::nominal_static_shared_byte_view_groups_match(
+        true,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        @static_groups[..],
+        @owned_parameters[..],
+        @shared_leaves[..]
+    ));
+    require_true(!|provider_closure_and_lifetimes|::nominal_static_shared_byte_view_groups_match(
+        true,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        @static_groups[..],
+        @owned_parameters[..],
+        @mutable_leaves[..]
+    ));
 
-    require_true(|pcl|::check_requirement_result_lifetimes(0u64, false, |pcl|::SIG_LIFETIME_OTHER_ERROR, false, false, false) == |pcl|::RESULT_LIFETIME_OK);
-    require_true(|pcl|::check_requirement_result_lifetimes(1u64, false, |pcl|::SIG_LIFETIME_OK, true, false, false) == |pcl|::RESULT_LIFETIME_ERR_MISSING_RESULT);
-    require_true(|pcl|::check_requirement_result_lifetimes(1u64, true, |pcl|::SIG_LIFETIME_OK, false, false, false) == |pcl|::RESULT_LIFETIME_ERR_MISMATCH);
-    require_true(|pcl|::check_requirement_result_lifetimes(1u64, true, |pcl|::SIG_LIFETIME_UNSERVED_FRONTIER, false, false, true) == |pcl|::RESULT_LIFETIME_OK);
-    require_true(|pcl|::check_requirement_result_lifetimes(1u64, true, |pcl|::SIG_LIFETIME_UNSERVED_EMBEDDED, false, false, false) == |pcl|::RESULT_LIFETIME_ERR_UNSERVED);
+    require_true(|provider_closure_and_lifetimes|::check_requirement_result_lifetimes(
+        0u64,
+        false,
+        |provider_closure_and_lifetimes|::SIG_LIFETIME_OTHER_ERROR,
+        false,
+        false,
+        false
+    ) == |provider_closure_and_lifetimes|::RESULT_LIFETIME_OK);
+    require_true(|provider_closure_and_lifetimes|::check_requirement_result_lifetimes(
+        1u64,
+        false,
+        |provider_closure_and_lifetimes|::SIG_LIFETIME_OK,
+        true,
+        false,
+        false
+    ) == |provider_closure_and_lifetimes|::RESULT_LIFETIME_ERR_MISSING_RESULT);
+    require_true(|provider_closure_and_lifetimes|::check_requirement_result_lifetimes(
+        1u64,
+        true,
+        |provider_closure_and_lifetimes|::SIG_LIFETIME_OK,
+        false,
+        false,
+        false
+    ) == |provider_closure_and_lifetimes|::RESULT_LIFETIME_ERR_MISMATCH);
+    require_true(|provider_closure_and_lifetimes|::check_requirement_result_lifetimes(
+        1u64,
+        true,
+        |provider_closure_and_lifetimes|::SIG_LIFETIME_UNSERVED_FRONTIER,
+        false,
+        false,
+        true
+    ) == |provider_closure_and_lifetimes|::RESULT_LIFETIME_OK);
+    require_true(|provider_closure_and_lifetimes|::check_requirement_result_lifetimes(
+        1u64,
+        true,
+        |provider_closure_and_lifetimes|::SIG_LIFETIME_UNSERVED_EMBEDDED,
+        false,
+        false,
+        false
+    ) == |provider_closure_and_lifetimes|::RESULT_LIFETIME_ERR_UNSERVED);
 
     // 3. Service method policy projection.
-    let svc_method: |pcl|::ServiceMethodPolicyProjection = |pcl|::project_service_method_policy(
+    let svc_method: |provider_closure_and_lifetimes|::ServiceMethodPolicyProjection = |provider_closure_and_lifetimes|::project_service_method_policy(
         1u8,
         100u64,
         200u64,
@@ -927,7 +992,7 @@ public machine test_provider_closure_lifetimes_and_indexed_reach()
         true
     );
     require_true(svc_method.has_result && svc_method.result_type_id == 300u64 && svc_method.calling_count == 0u64);
-    let void_method: |pcl|::ServiceMethodPolicyProjection = |pcl|::project_service_method_policy(
+    let void_method: |provider_closure_and_lifetimes|::ServiceMethodPolicyProjection = |provider_closure_and_lifetimes|::project_service_method_policy(
         1u8,
         100u64,
         200u64,
@@ -943,38 +1008,38 @@ public machine test_provider_closure_lifetimes_and_indexed_reach()
 
     // 4. Boundary output dependencies & structural field domains (`reference_outputs.rs`, `structural_data.rs`).
     let admitted_regions: [u64; 2] = [10u64, 20u64];
-    let good_deps: [|pcl|::OutputDependencyRow; 2] = [
-        |pcl|::OutputDependencyRow {
+    let good_deps: [|provider_closure_and_lifetimes|::OutputDependencyRow; 2] = [
+        |provider_closure_and_lifetimes|::OutputDependencyRow {
             source_region_id: 10u64,
             result_path_key: 1u64,
             reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED
         },
-        |pcl|::OutputDependencyRow {
+        |provider_closure_and_lifetimes|::OutputDependencyRow {
             source_region_id: 20u64,
             result_path_key: 2u64,
             reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_MUTABLE
         }
     ];
     mutable out_accesses: [u8; 2];
-    require_true(|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @good_deps[..], @mutable out_accesses[..]));
+    require_true(|provider_closure_and_lifetimes|::verify_boundary_output_dependencies(@admitted_regions[..], @good_deps[..], @mutable out_accesses[..]));
     require_true(out_accesses[0u64] == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_SHARED_BORROW);
     require_true(out_accesses[1u64] == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_MUTABLE_BORROW);
 
-    let bad_deps: [|pcl|::OutputDependencyRow; 1] = [|pcl|::OutputDependencyRow { source_region_id: 99u64, result_path_key: 1u64, reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED }];
-    require_true(!|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @bad_deps[..], @mutable out_accesses[..]));
+    let bad_deps: [|provider_closure_and_lifetimes|::OutputDependencyRow; 1] = [|provider_closure_and_lifetimes|::OutputDependencyRow { source_region_id: 99u64, result_path_key: 1u64, reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED }];
+    require_true(!|provider_closure_and_lifetimes|::verify_boundary_output_dependencies(@admitted_regions[..], @bad_deps[..], @mutable out_accesses[..]));
 
     let declared_pool: [u64; 3] = [5u64, 10u64, 20u64];
     let published_pool: [u64; 3] = [5u64, 10u64, 20u64];
     let bad_published_pool: [u64; 3] = [5u64, 10u64, 99u64];
-    let fields: [|pcl|::StructuralFieldDomainRow; 2] = [
-        |pcl|::StructuralFieldDomainRow {
+    let fields: [|provider_closure_and_lifetimes|::StructuralFieldDomainRow; 2] = [
+        |provider_closure_and_lifetimes|::StructuralFieldDomainRow {
             field_id: 1u64,
             declared_start: 0u64,
             declared_count: 1u64,
             published_start: 0u64,
             published_count: 1u64
         },
-        |pcl|::StructuralFieldDomainRow {
+        |provider_closure_and_lifetimes|::StructuralFieldDomainRow {
             field_id: 2u64,
             declared_start: 1u64,
             declared_count: 2u64,
@@ -982,38 +1047,50 @@ public machine test_provider_closure_lifetimes_and_indexed_reach()
             published_count: 2u64
         }
     ];
-    require_true(|pcl|::verify_structural_field_domains_retained(@fields[..], @declared_pool[..], @published_pool[..]));
-    require_true(!|pcl|::verify_structural_field_domains_retained(@fields[..], @declared_pool[..], @bad_published_pool[..]));
+    require_true(|provider_closure_and_lifetimes|::verify_structural_field_domains_retained(@fields[..], @declared_pool[..], @published_pool[..]));
+    require_true(!|provider_closure_and_lifetimes|::verify_structural_field_domains_retained(@fields[..], @declared_pool[..], @bad_published_pool[..]));
 
     // 5. Local argument retention & indexed installation reach fallback (`preparation.rs`, `projection.rs`).
-    let retained_args: [u64; 4] = [2u64, 4u64, 8u64, 16u64];
-    let good_args: [u64; 2] = [16u64, 4u64];
-    let missing_args: [u64; 2] = [4u64, 9u64];
-    require_true(|pcl|::verify_all_local_arguments_retained(@good_args[..], @retained_args[..]));
-    require_true(!|pcl|::verify_all_local_arguments_retained(@missing_args[..], @retained_args[..]));
+    let retained_arguments: [u64; 4] = [2u64, 4u64, 8u64, 16u64];
+    let good_arguments: [u64; 2] = [16u64, 4u64];
+    let missing_arguments: [u64; 2] = [4u64, 9u64];
+    require_true(|provider_closure_and_lifetimes|::verify_all_local_arguments_retained(@good_arguments[..], @retained_arguments[..]));
+    require_true(!|provider_closure_and_lifetimes|::verify_all_local_arguments_retained(@missing_arguments[..], @retained_arguments[..]));
 
-    let reach_index: [|pcl|::InstallationReachIndexRow; 3] = [
-        |pcl|::InstallationReachIndexRow {
+    let reach_index: [|provider_closure_and_lifetimes|::InstallationReachIndexRow; 3] = [
+        |provider_closure_and_lifetimes|::InstallationReachIndexRow {
             requirement_id: 10u64,
             target_context_id: 0u64,
             upper_bound_reach_id: 100u64
         },
-        |pcl|::InstallationReachIndexRow {
+        |provider_closure_and_lifetimes|::InstallationReachIndexRow {
             requirement_id: 10u64,
             target_context_id: 2u64,
             upper_bound_reach_id: 102u64
         },
-        |pcl|::InstallationReachIndexRow {
+        |provider_closure_and_lifetimes|::InstallationReachIndexRow {
             requirement_id: 20u64,
             target_context_id: 0u64,
             upper_bound_reach_id: 200u64
         }
     ];
-    let exact_hit: |pcl|::IndexedReachLookupResult = |pcl|::resolve_indexed_installation_reach(@reach_index[..], 10u64, 2u64);
+    let exact_hit: |provider_closure_and_lifetimes|::IndexedReachLookupResult = |provider_closure_and_lifetimes|::resolve_indexed_installation_reach(
+        @reach_index[..],
+        10u64,
+        2u64
+    );
     require_true(exact_hit.found && !exact_hit.used_target_independent_fallback && exact_hit.upper_bound_reach_id == 102u64);
-    let fallback_hit: |pcl|::IndexedReachLookupResult = |pcl|::resolve_indexed_installation_reach(@reach_index[..], 20u64, 3u64);
+    let fallback_hit: |provider_closure_and_lifetimes|::IndexedReachLookupResult = |provider_closure_and_lifetimes|::resolve_indexed_installation_reach(
+        @reach_index[..],
+        20u64,
+        3u64
+    );
     require_true(fallback_hit.found && fallback_hit.used_target_independent_fallback && fallback_hit.upper_bound_reach_id == 200u64);
-    let miss_hit: |pcl|::IndexedReachLookupResult = |pcl|::resolve_indexed_installation_reach(@reach_index[..], 99u64, 3u64);
+    let miss_hit: |provider_closure_and_lifetimes|::IndexedReachLookupResult = |provider_closure_and_lifetimes|::resolve_indexed_installation_reach(
+        @reach_index[..],
+        99u64,
+        3u64
+    );
     require_true(!miss_hit.found);
 }
 
@@ -1023,13 +1100,13 @@ public machine test_provider_review_fail_closed_soundness()
 {
     // 1. Unknown crash guard kind is rejected even when required has an unconditional cause.
     let bad_supplied: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: 99u8, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
-    let req_truth: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_TRUTH, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
-    require_true(!|provider_review|::crash_routes_within(true, @bad_supplied[..], 1u64, @req_truth[..], 1u64));
+    let unconditional_required_route: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_TRUTH, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
+    require_true(!|provider_review|::crash_routes_within(true, @bad_supplied[..], 1u64, @unconditional_required_route[..], 1u64));
 
     // 2. Unknown host-service name tag fails with HOST_SERVICE_STATUS_INVALID_NAME_TAG instead of aliasing Time.
     let bad_host_cand: [|provider_review|::BoundaryTraitCandidate; 1] = [|provider_review|::BoundaryTraitCandidate { name_tag: 99u8, has_owner: true, is_referenced_service: true, service_identity: 1u64, in_product_scope: true, declaration_identity: 10u64 }];
-    let host_res: |provider_review|::HostServiceSelectionResult = |provider_review|::select_host_service_roles_single_pass(true, @bad_host_cand[..], 1u64);
-    require_true(host_res.status == |provider_review|::HOST_SERVICE_STATUS_INVALID_NAME_TAG);
+    let host_result: |provider_review|::HostServiceSelectionResult = |provider_review|::select_host_service_roles_single_pass(true, @bad_host_cand[..], 1u64);
+    require_true(host_result.status == |provider_review|::HOST_SERVICE_STATUS_INVALID_NAME_TAG);
 
     // 3. Unknown reference access fails closed across structural access helpers and boundary output dependencies.
     require_true(|preparation_and_structural|::expected_structural_access_for_reference(99u8) == |preparation_and_structural|::STRUCTURAL_ACCESS_INVALID);
@@ -1041,9 +1118,9 @@ public machine test_provider_review_fail_closed_soundness()
     ));
     require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(99u8) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_INVALID);
     let admitted_regions: [u64; 1] = [1u64];
-    let bad_dep: [|pcl|::OutputDependencyRow; 1] = [|pcl|::OutputDependencyRow { source_region_id: 1u64, result_path_key: 0u64, reference_access: 99u8 }];
+    let bad_dep: [|provider_closure_and_lifetimes|::OutputDependencyRow; 1] = [|provider_closure_and_lifetimes|::OutputDependencyRow { source_region_id: 1u64, result_path_key: 0u64, reference_access: 99u8 }];
     mutable dep_out: [u8; 1] = [0u8];
-    require_true(!|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @bad_dep[..], @mutable dep_out[..]));
+    require_true(!|provider_closure_and_lifetimes|::verify_boundary_output_dependencies(@admitted_regions[..], @bad_dep[..], @mutable dep_out[..]));
 
     // 4. Unknown native value class returns POLICY_VALUE_CLASS_INVALID.
     require_true(|physical_calling|::project_value_class(99u8) == |physical_calling|::POLICY_VALUE_CLASS_INVALID);
@@ -1054,44 +1131,44 @@ public machine test_provider_review_fail_closed_soundness()
 
     // 6. Required predicate route with formal_positions_valid == false does not allow supplied predicate route.
     let sup_pred: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: true }];
-    let req_pred_invalid: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: false }];
-    require_true(!|provider_review|::crash_routes_within(true, @sup_pred[..], 1u64, @req_pred_invalid[..], 1u64));
+    let invalid_required_predicate_route: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: false }];
+    require_true(!|provider_review|::crash_routes_within(true, @sup_pred[..], 1u64, @invalid_required_predicate_route[..], 1u64));
 
     // 7. Boundary output dependencies failure leaves structural_accesses_out untouched.
-    let mixed_deps: [|pcl|::OutputDependencyRow; 2] = [
-        |pcl|::OutputDependencyRow {
+    let mixed_deps: [|provider_closure_and_lifetimes|::OutputDependencyRow; 2] = [
+        |provider_closure_and_lifetimes|::OutputDependencyRow {
             source_region_id: 1u64,
             result_path_key: 0u64,
             reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED
         },
-        |pcl|::OutputDependencyRow {
+        |provider_closure_and_lifetimes|::OutputDependencyRow {
             source_region_id: 1u64,
             result_path_key: 1u64,
             reference_access: 99u8
         }
     ];
     mutable mixed_out: [u8; 2] = [77u8, 88u8];
-    require_true(!|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @mixed_deps[..], @mutable mixed_out[..]));
+    require_true(!|provider_closure_and_lifetimes|::verify_boundary_output_dependencies(@admitted_regions[..], @mixed_deps[..], @mutable mixed_out[..]));
     require_true(mixed_out[0u64] == 77u8 && mixed_out[1u64] == 88u8);
 
     // 8. Unsorted retained table and unsorted/duplicate reach index fail closed.
     let unsorted_retained: [u64; 3] = [8u64, 2u64, 4u64];
-    let query_args: [u64; 1] = [2u64];
-    require_true(!|pcl|::verify_all_local_arguments_retained(@query_args[..], @unsorted_retained[..]));
+    let query_arguments: [u64; 1] = [2u64];
+    require_true(!|provider_closure_and_lifetimes|::verify_all_local_arguments_retained(@query_arguments[..], @unsorted_retained[..]));
 
-    let unsorted_reach: [|pcl|::InstallationReachIndexRow; 2] = [
-        |pcl|::InstallationReachIndexRow {
+    let unsorted_reach: [|provider_closure_and_lifetimes|::InstallationReachIndexRow; 2] = [
+        |provider_closure_and_lifetimes|::InstallationReachIndexRow {
             requirement_id: 20u64,
             target_context_id: 0u64,
             upper_bound_reach_id: 200u64
         },
-        |pcl|::InstallationReachIndexRow {
+        |provider_closure_and_lifetimes|::InstallationReachIndexRow {
             requirement_id: 10u64,
             target_context_id: 0u64,
             upper_bound_reach_id: 100u64
         }
     ];
-    require_true(!|pcl|::resolve_indexed_installation_reach(@unsorted_reach[..], 10u64, 0u64).found);
+    require_true(!|provider_closure_and_lifetimes|::resolve_indexed_installation_reach(@unsorted_reach[..], 10u64, 0u64).found);
 
     // 9. normalize_declared_storage_path leaves output untouched on invalid trailing segment.
     let raw_bad_path: [|reference_outputs_and_requirements|::StoragePathSegment; 2] = [
@@ -1275,9 +1352,9 @@ public machine test_wired_all_provider_review_entrypoints()
     require_true(!|prv_entry|::prv_crash_routes_within(false, @empty_routes[..], 0u64, @empty_routes[..], 0u64));
 
     // 2. inventory_and_calling
-    let empty_decl: [|inventory_and_calling|::DeclaredServiceInventoryEntry; 0] = [];
+    let empty_declaration: [|inventory_and_calling|::DeclaredServiceInventoryEntry; 0] = [];
     let empty_u64: [u64; 0] = [];
-    require_true(|prv_entry|::prv_validate_service_inventory(@empty_decl[..], 0u64, @empty_u64[..], 0u64, @empty_u64[..], 0u64));
+    require_true(|prv_entry|::prv_validate_service_inventory(@empty_declaration[..], 0u64, @empty_u64[..], 0u64, @empty_u64[..], 0u64));
 
     // 3. native_bindings_and_projection
     let closure: [u64; 2] = [10u64, 20u64];
@@ -1297,8 +1374,8 @@ public machine test_wired_all_provider_review_entrypoints()
     require_true(!|prv_entry|::prv_may_omit_unreached_generic_method(true, true, true, false));
 
     // 6. provider_closure_and_lifetimes
-    let proj: |pcl|::BoundaryCallableProjection = |prv_entry|::prv_project_boundary_callable_policy(false, 0u64, false, false, 0u8);
-    require_true(proj.role == |pcl|::CALLABLE_ROLE_BOUNDARY && proj.unresolved_installation_reach_count == 0u64);
+    let proj: |provider_closure_and_lifetimes|::BoundaryCallableProjection = |prv_entry|::prv_project_boundary_callable_policy(false, 0u64, false, false, 0u8);
+    require_true(proj.role == |provider_closure_and_lifetimes|::CALLABLE_ROLE_BOUNDARY && proj.unresolved_installation_reach_count == 0u64);
 
     // 7. reference_outputs_and_requirements
     require_true(|prv_entry|::prv_structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_SHARED_BORROW);
@@ -1565,11 +1642,11 @@ machine verify_chain_declared_sorted(
 {
     let outcome: bool8 = match index < count {
         true -> {
-            let prev_ok: bool8 = match index > 0u64 {
+            let previous_ok: bool8 = match index > 0u64 {
                 true -> declared[index - 1u64] < declared[index],
                 false -> true
             };
-            match prev_ok {
+            match previous_ok {
                 true -> verify_chain_declared_sorted(declared, count, index + 1u64),
                 false -> false
             }
@@ -1613,7 +1690,7 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     // Duplicate root 400 plus mid-chain root 200 tests deduplication and reverse-order heapsort.
     let roots: [u64; 3] = [400u64, 200u64, 400u64];
 
-    let out: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
+    let output_expand_domains_outcome: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
         @defs[..],
         40u64,
         @edges[..],
@@ -1626,8 +1703,8 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
         @mutable declared_sorted[..]
     );
     // Out of 40 nodes (idx 0..39), aliases are idx 4,8,12,16,20,24,28,32,36 -> 9 aliases, 31 non-aliases.
-    require_true(out.ok);
-    require_true(out.declared_count == 31u64);
+    require_true(output_expand_domains_outcome.ok);
+    require_true(output_expand_domains_outcome.declared_count == 31u64);
     require_true(verify_chain_declared_sorted(@declared_sorted[..], 31u64, 0u64));
     require_true(declared_sorted[0u64] == 10u64);
     require_true(declared_sorted[30u64] == 400u64);
@@ -1649,7 +1726,7 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
         @mutable legacy_declared[..]
     );
     require_true(legacy_out.ok);
-    require_true(legacy_out.declared_count == out.declared_count);
+    require_true(legacy_out.declared_count == output_expand_domains_outcome.declared_count);
     require_true(legacy_declared[0u64] == declared_sorted[0u64]);
     require_true(legacy_declared[30u64] == declared_sorted[30u64]);
 

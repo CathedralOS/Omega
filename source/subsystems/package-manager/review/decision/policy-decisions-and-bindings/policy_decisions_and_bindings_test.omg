@@ -1,15 +1,15 @@
 // Functional tests for `pm_policy_decisions_and_bindings`.
 
-use decisions_and_bindings.omg as db;
+use decisions_and_bindings.omg;
 
 public data PolicyTestBufs {
-    raw_subjects: [|db|::PolicySubjectEntry; 16];
-    sorted_subjects: [|db|::PolicySubjectEntry; 16];
-    decisions: [|db|::PolicyDecisionEntry; 16];
-    sorted_decisions: [|db|::PolicyDecisionEntry; 16];
-    binding_inputs: [|db|::SemanticBindingInput; 16];
-    seen_roles: [|db|::RoleKey; 16];
-    groups: [|db|::ConsumerGroup; 16];
+    raw_subjects: [|decisions_and_bindings|::PolicySubjectEntry; 16];
+    sorted_subjects: [|decisions_and_bindings|::PolicySubjectEntry; 16];
+    decisions: [|decisions_and_bindings|::PolicyDecisionEntry; 16];
+    sorted_decisions: [|decisions_and_bindings|::PolicyDecisionEntry; 16];
+    binding_inputs: [|decisions_and_bindings|::SemanticBindingInput; 16];
+    seen_roles: [|decisions_and_bindings|::RoleKey; 16];
+    groups: [|decisions_and_bindings|::ConsumerGroup; 16];
 }
 
 public trait PolicyDecisionsAndBindingsTests {
@@ -43,302 +43,343 @@ machine require_true(
 
 // Test 1: Policy decision resolution happy paths (all accepted, partial rejection) & exact error coverage.
 public machine test_policy_decision_resolution(
-    bufs: @mutable PolicyTestBufs
+    buffers: @mutable PolicyTestBufs
 )
     satisfies PolicyDecisionsAndBindingsTests::run
     crashes? Trap
 {
     // Subjects (unsorted input): Row(20, req), RootRole(0, req), Row(10, non-blocking), SourceReplacement(5, req)
-    bufs.raw_subjects[0] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: 20, required: true };
-    bufs.raw_subjects[1] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROOT_ROLE, digest_id: 0, required: true };
-    bufs.raw_subjects[2] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: 10, required: false };
-    bufs.raw_subjects[3] = |db|::PolicySubjectEntry {
-        kind: |db|::SUBJ_SOURCE_REPLACEMENT,
+    buffers.raw_subjects[0] = |decisions_and_bindings|::PolicySubjectEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROW,
+        digest_id: 20,
+        required: true
+    };
+    buffers.raw_subjects[1] = |decisions_and_bindings|::PolicySubjectEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROOT_ROLE,
+        digest_id: 0,
+        required: true
+    };
+    buffers.raw_subjects[2] = |decisions_and_bindings|::PolicySubjectEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROW,
+        digest_id: 10,
+        required: false
+    };
+    buffers.raw_subjects[3] = |decisions_and_bindings|::PolicySubjectEntry {
+        kind: |decisions_and_bindings|::SUBJ_SOURCE_REPLACEMENT,
         digest_id: 5,
         required: true
     };
 
     // Decisions for all 3 required subjects (unsorted input):
-    bufs.decisions[0] = |db|::PolicyDecisionEntry {
-        kind: |db|::SUBJ_ROW,
+    buffers.decisions[0] = |decisions_and_bindings|::PolicyDecisionEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROW,
         digest_id: 20,
-        disposition: |db|::DISP_ACCEPT
+        disposition: |decisions_and_bindings|::DISP_ACCEPT
     };
-    bufs.decisions[1] = |db|::PolicyDecisionEntry {
-        kind: |db|::SUBJ_SOURCE_REPLACEMENT,
+    buffers.decisions[1] = |decisions_and_bindings|::PolicyDecisionEntry {
+        kind: |decisions_and_bindings|::SUBJ_SOURCE_REPLACEMENT,
         digest_id: 5,
-        disposition: |db|::DISP_ACCEPT
+        disposition: |decisions_and_bindings|::DISP_ACCEPT
     };
-    bufs.decisions[2] = |db|::PolicyDecisionEntry {
-        kind: |db|::SUBJ_ROOT_ROLE,
+    buffers.decisions[2] = |decisions_and_bindings|::PolicyDecisionEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROOT_ROLE,
         digest_id: 0,
-        disposition: |db|::DISP_ACCEPT
+        disposition: |decisions_and_bindings|::DISP_ACCEPT
     };
 
-    let ok_all: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let ok_all: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..3u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..3u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(ok_all.err == |db|::DEC_OK && ok_all.decision_count == 3u64 && ok_all.all_accepted);
-    require_true(bufs.sorted_decisions[0].kind == |db|::SUBJ_ROOT_ROLE && bufs.sorted_decisions[1].kind == |db|::SUBJ_SOURCE_REPLACEMENT && bufs.sorted_decisions[2].kind == |db|::SUBJ_ROW);
+    require_true(ok_all.err == |decisions_and_bindings|::DEC_OK && ok_all.decision_count == 3u64 && ok_all.all_accepted);
+    require_true(buffers.sorted_decisions[0].kind == |decisions_and_bindings|::SUBJ_ROOT_ROLE && buffers.sorted_decisions[1].kind == |decisions_and_bindings|::SUBJ_SOURCE_REPLACEMENT
+        && buffers.sorted_decisions[2].kind == |decisions_and_bindings|::SUBJ_ROW);
 
     // Rejecting one required decision resolves cleanly with all_accepted = false.
-    bufs.decisions[0].disposition = |db|::DISP_REJECT;
-    let ok_rej: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    buffers.decisions[0].disposition = |decisions_and_bindings|::DISP_REJECT;
+    let ok_rej: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..3u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..3u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(ok_rej.err == |db|::DEC_OK && !ok_rej.all_accepted);
+    require_true(ok_rej.err == |decisions_and_bindings|::DEC_OK && !ok_rej.all_accepted);
 
     // Wrong comparison fingerprint -> ERR_WRONG_COMPARISON.
-    let e_fp: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let e_fp: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         998u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..3u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..3u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(e_fp.err == |db|::ERR_WRONG_COMPARISON);
+    require_true(e_fp.err == |decisions_and_bindings|::ERR_WRONG_COMPARISON);
 
     // Missing decision -> ERR_MISSING_DECISION.
-    let e_miss: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let e_miss: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..2u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..2u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(e_miss.err == |db|::ERR_MISSING_DECISION);
+    require_true(e_miss.err == |decisions_and_bindings|::ERR_MISSING_DECISION);
 
     // Too many decisions -> ERR_TOO_MANY_DECISIONS.
-    bufs.decisions[3] = bufs.decisions[2];
-    let e_many: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    buffers.decisions[3] = buffers.decisions[2];
+    let e_many: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..4u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..4u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(e_many.err == |db|::ERR_TOO_MANY_DECISIONS);
+    require_true(e_many.err == |decisions_and_bindings|::ERR_TOO_MANY_DECISIONS);
 
     // Decision on non-blocking row -> ERR_NON_BLOCKING_CHANGE.
-    bufs.decisions[0] = |db|::PolicyDecisionEntry {
-        kind: |db|::SUBJ_ROW,
+    buffers.decisions[0] = |decisions_and_bindings|::PolicyDecisionEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROW,
         digest_id: 10,
-        disposition: |db|::DISP_ACCEPT
+        disposition: |decisions_and_bindings|::DISP_ACCEPT
     };
-    let e_nb: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let e_nb: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..3u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..3u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(e_nb.err == |db|::ERR_NON_BLOCKING_CHANGE);
+    require_true(e_nb.err == |decisions_and_bindings|::ERR_NON_BLOCKING_CHANGE);
 
     // Unknown subject -> ERR_UNKNOWN_SUBJECT.
-    bufs.decisions[0] = |db|::PolicyDecisionEntry {
-        kind: |db|::SUBJ_ROW,
+    buffers.decisions[0] = |decisions_and_bindings|::PolicyDecisionEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROW,
         digest_id: 777,
-        disposition: |db|::DISP_ACCEPT
+        disposition: |decisions_and_bindings|::DISP_ACCEPT
     };
-    let e_unk: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let e_unk: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..3u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..3u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(e_unk.err == |db|::ERR_UNKNOWN_SUBJECT);
+    require_true(e_unk.err == |decisions_and_bindings|::ERR_UNKNOWN_SUBJECT);
 
     // Duplicate decision -> ERR_DUPLICATE_DECISION.
-    bufs.decisions[0] = bufs.decisions[1];
-    let e_dup: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    buffers.decisions[0] = buffers.decisions[1];
+    let e_dup: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..4u64],
-        @bufs.decisions[0u64..3u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..4u64],
+        @buffers.decisions[0u64..3u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(e_dup.err == |db|::ERR_DUPLICATE_DECISION);
+    require_true(e_dup.err == |decisions_and_bindings|::ERR_DUPLICATE_DECISION);
 
     // Duplicate comparison subject -> ERR_DUPLICATE_COMPARISON_SUBJECT.
-    bufs.raw_subjects[4] = bufs.raw_subjects[0];
-    let e_dup_subj: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    buffers.raw_subjects[4] = buffers.raw_subjects[0];
+    let e_dup_subj: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[0u64..5u64],
-        @bufs.decisions[0u64..3u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..5u64],
+        @buffers.decisions[0u64..3u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(e_dup_subj.err == |db|::ERR_DUPLICATE_COMPARISON_SUBJECT);
+    require_true(e_dup_subj.err == |decisions_and_bindings|::ERR_DUPLICATE_COMPARISON_SUBJECT);
 }
 
 // Test 2: Consumer-scoped semantic bindings validation & candidate permission scoping.
 public machine test_semantic_bindings_and_permission_scoping(
-    bufs: @mutable PolicyTestBufs
+    buffers: @mutable PolicyTestBufs
 )
     satisfies PolicyDecisionsAndBindingsTests::run
     crashes? Trap
 {
     // Consumer 1 (Product, target 10, host 20): roles FS and TIME -> 1 group with 2 bindings.
     // Consumer 1 (Build, target 20, host 20): role FS -> separate group with 1 binding.
-    bufs.binding_inputs[0] = |db|::SemanticBindingInput {
+    buffers.binding_inputs[0] = |decisions_and_bindings|::SemanticBindingInput {
         consumer_id: 1,
         has_custody: true,
         in_roster: true,
-        purpose: |db|::PURPOSE_PRODUCT,
+        purpose: |decisions_and_bindings|::PURPOSE_PRODUCT,
         target_id: 10u32,
         has_build_exec_profile: true,
         build_exec_profile: 20u32,
-        role: |db|::ROLE_FILESYSTEM_HOST
+        role: |decisions_and_bindings|::ROLE_FILESYSTEM_HOST
     };
-    bufs.binding_inputs[1] = |db|::SemanticBindingInput {
+    buffers.binding_inputs[1] = |decisions_and_bindings|::SemanticBindingInput {
         consumer_id: 1,
         has_custody: true,
         in_roster: true,
-        purpose: |db|::PURPOSE_PRODUCT,
+        purpose: |decisions_and_bindings|::PURPOSE_PRODUCT,
         target_id: 10u32,
         has_build_exec_profile: true,
         build_exec_profile: 20u32,
-        role: |db|::ROLE_TIME_HOST
+        role: |decisions_and_bindings|::ROLE_TIME_HOST
     };
-    bufs.binding_inputs[2] = |db|::SemanticBindingInput {
+    buffers.binding_inputs[2] = |decisions_and_bindings|::SemanticBindingInput {
         consumer_id: 1,
         has_custody: true,
         in_roster: true,
-        purpose: |db|::PURPOSE_BUILD,
+        purpose: |decisions_and_bindings|::PURPOSE_BUILD,
         target_id: 20u32,
         has_build_exec_profile: true,
         build_exec_profile: 20u32,
-        role: |db|::ROLE_FILESYSTEM_HOST
+        role: |decisions_and_bindings|::ROLE_FILESYSTEM_HOST
     };
 
-    let ok: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
-        @bufs.binding_inputs[0u64..3u64],
+    let ok: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
+        @buffers.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles[..],
-        @mutable bufs.groups[..]
+        @mutable buffers.seen_roles[..],
+        @mutable buffers.groups[..]
     );
-    require_true(ok.err == |db|::BIND_OK && ok.group_count == 2u64 && bufs.groups[0].binding_count == 2u64 && bufs.groups[1].binding_count == 1u64);
+    require_true(ok.err == |decisions_and_bindings|::BIND_OK && ok.group_count == 2u64 && buffers.groups[0].binding_count == 2u64 && buffers.groups[1].binding_count == 1u64);
 
     // Duplicate role for same (consumer, purpose) -> ERR_DUPLICATE_CONSUMER_ROLE.
-    bufs.binding_inputs[1].role = |db|::ROLE_FILESYSTEM_HOST;
-    let dup: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
-        @bufs.binding_inputs[0u64..3u64],
+    buffers.binding_inputs[1].role = |decisions_and_bindings|::ROLE_FILESYSTEM_HOST;
+    let bindings_validation_result: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
+        @buffers.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles[..],
-        @mutable bufs.groups[..]
+        @mutable buffers.seen_roles[..],
+        @mutable buffers.groups[..]
     );
-    require_true(dup.err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
-    bufs.binding_inputs[1].role = |db|::ROLE_TIME_HOST;
+    require_true(bindings_validation_result.err == |decisions_and_bindings|::ERR_DUPLICATE_CONSUMER_ROLE);
+    buffers.binding_inputs[1].role = |decisions_and_bindings|::ROLE_TIME_HOST;
 
     // Build occurrence with wrong target (product target 10 instead of exec_profile 20) -> ERR_CONTEXT_MISMATCH.
-    bufs.binding_inputs[2].target_id = 10u32;
-    let ctx_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
-        @bufs.binding_inputs[0u64..3u64],
+    buffers.binding_inputs[2].target_id = 10u32;
+    let context_error: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
+        @buffers.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles[..],
-        @mutable bufs.groups[..]
+        @mutable buffers.seen_roles[..],
+        @mutable buffers.groups[..]
     );
-    require_true(ctx_err.err == |db|::ERR_CONTEXT_MISMATCH);
-    bufs.binding_inputs[2].target_id = 20u32;
+    require_true(context_error.err == |decisions_and_bindings|::ERR_CONTEXT_MISMATCH);
+    buffers.binding_inputs[2].target_id = 20u32;
 
     // Absent custody -> ERR_CONSUMER_ABSENT.
-    bufs.binding_inputs[0].has_custody = false;
-    let abs_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
-        @bufs.binding_inputs[0u64..3u64],
+    buffers.binding_inputs[0].has_custody = false;
+    let abs_err: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
+        @buffers.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles[..],
-        @mutable bufs.groups[..]
+        @mutable buffers.seen_roles[..],
+        @mutable buffers.groups[..]
     );
-    require_true(abs_err.err == |db|::ERR_CONSUMER_ABSENT);
+    require_true(abs_err.err == |decisions_and_bindings|::ERR_CONSUMER_ABSENT);
 
     // Permission scoping policy: only root Product keeps/derives permissions; non-root, Build, or unknown roles clear.
-    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_PRODUCT, |db|::ROLE_FILESYSTEM_HOST) == |db|::PERM_DERIVE_SETTLED);
-    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_PRODUCT, |db|::ROLE_TIME_HOST) == |db|::PERM_DERIVE_SETTLED);
-    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_PRODUCT, |db|::ROLE_OTHER) == |db|::PERM_KEEP_EXISTING);
-    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_PRODUCT, 99u8) == |db|::PERM_CLEAR);
-    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_BUILD, |db|::ROLE_FILESYSTEM_HOST) == |db|::PERM_CLEAR);
-    require_true(|db|::candidate_permission_action(false, |db|::PURPOSE_PRODUCT, |db|::ROLE_FILESYSTEM_HOST) == |db|::PERM_CLEAR);
+    require_true(|decisions_and_bindings|::candidate_permission_action(
+        true,
+        |decisions_and_bindings|::PURPOSE_PRODUCT,
+        |decisions_and_bindings|::ROLE_FILESYSTEM_HOST
+    ) == |decisions_and_bindings|::PERM_DERIVE_SETTLED);
+    require_true(|decisions_and_bindings|::candidate_permission_action(
+        true,
+        |decisions_and_bindings|::PURPOSE_PRODUCT,
+        |decisions_and_bindings|::ROLE_TIME_HOST
+    ) == |decisions_and_bindings|::PERM_DERIVE_SETTLED);
+    require_true(|decisions_and_bindings|::candidate_permission_action(true, |decisions_and_bindings|::PURPOSE_PRODUCT, |decisions_and_bindings|::ROLE_OTHER) == |decisions_and_bindings|::PERM_KEEP_EXISTING);
+    require_true(|decisions_and_bindings|::candidate_permission_action(true, |decisions_and_bindings|::PURPOSE_PRODUCT, 99u8) == |decisions_and_bindings|::PERM_CLEAR);
+    require_true(|decisions_and_bindings|::candidate_permission_action(
+        true,
+        |decisions_and_bindings|::PURPOSE_BUILD,
+        |decisions_and_bindings|::ROLE_FILESYSTEM_HOST
+    ) == |decisions_and_bindings|::PERM_CLEAR);
+    require_true(|decisions_and_bindings|::candidate_permission_action(
+        false,
+        |decisions_and_bindings|::PURPOSE_PRODUCT,
+        |decisions_and_bindings|::ROLE_FILESYSTEM_HOST
+    ) == |decisions_and_bindings|::PERM_CLEAR);
 
     // Invalid binding purpose or role rejected with ERR_INVALID_CANDIDATE_BINDING.
-    bufs.binding_inputs[0].has_custody = true;
-    bufs.binding_inputs[0].purpose = 99u8;
-    let bad_purpose: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
-        @bufs.binding_inputs[0u64..1u64],
+    buffers.binding_inputs[0].has_custody = true;
+    buffers.binding_inputs[0].purpose = 99u8;
+    let bad_purpose: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
+        @buffers.binding_inputs[0u64..1u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles[..],
-        @mutable bufs.groups[..]
+        @mutable buffers.seen_roles[..],
+        @mutable buffers.groups[..]
     );
-    require_true(bad_purpose.err == |db|::ERR_INVALID_CANDIDATE_BINDING);
-    bufs.binding_inputs[0].purpose = |db|::PURPOSE_PRODUCT;
+    require_true(bad_purpose.err == |decisions_and_bindings|::ERR_INVALID_CANDIDATE_BINDING);
+    buffers.binding_inputs[0].purpose = |decisions_and_bindings|::PURPOSE_PRODUCT;
 
-    bufs.binding_inputs[0].role = 99u8;
-    let bad_role: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
-        @bufs.binding_inputs[0u64..1u64],
+    buffers.binding_inputs[0].role = 99u8;
+    let bad_role: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
+        @buffers.binding_inputs[0u64..1u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles[..],
-        @mutable bufs.groups[..]
+        @mutable buffers.seen_roles[..],
+        @mutable buffers.groups[..]
     );
-    require_true(bad_role.err == |db|::ERR_INVALID_CANDIDATE_BINDING);
+    require_true(bad_role.err == |decisions_and_bindings|::ERR_INVALID_CANDIDATE_BINDING);
 
     // Invalid subject kind and invalid disposition rejected in resolve_package_policy_decisions_into.
-    bufs.raw_subjects[0] = |db|::PolicySubjectEntry { kind: 99u8, digest_id: 1, required: true };
-    bufs.decisions[0] = |db|::PolicyDecisionEntry { kind: 99u8, digest_id: 1, disposition: |db|::DISP_ACCEPT };
-    let bad_subj_kind: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    buffers.raw_subjects[0] = |decisions_and_bindings|::PolicySubjectEntry { kind: 99u8, digest_id: 1, required: true };
+    buffers.decisions[0] = |decisions_and_bindings|::PolicyDecisionEntry {
+        kind: 99u8,
+        digest_id: 1,
+        disposition: |decisions_and_bindings|::DISP_ACCEPT
+    };
+    let bad_subj_kind: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         1u64,
         1u64,
-        @bufs.raw_subjects[0u64..1u64],
-        @bufs.decisions[0u64..1u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..1u64],
+        @buffers.decisions[0u64..1u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(bad_subj_kind.err == |db|::ERR_INVALID_SUBJECT_KIND);
+    require_true(bad_subj_kind.err == |decisions_and_bindings|::ERR_INVALID_SUBJECT_KIND);
 
-    bufs.raw_subjects[0] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: 1, required: true };
-    bufs.decisions[0] = |db|::PolicyDecisionEntry { kind: |db|::SUBJ_ROW, digest_id: 1, disposition: 0u8 };
-    let bad_disp: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    buffers.raw_subjects[0] = |decisions_and_bindings|::PolicySubjectEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROW,
+        digest_id: 1,
+        required: true
+    };
+    buffers.decisions[0] = |decisions_and_bindings|::PolicyDecisionEntry {
+        kind: |decisions_and_bindings|::SUBJ_ROW,
+        digest_id: 1,
+        disposition: 0u8
+    };
+    let bad_disp: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         1u64,
         1u64,
-        @bufs.raw_subjects[0u64..1u64],
-        @bufs.decisions[0u64..1u64],
-        @mutable bufs.sorted_subjects[..],
-        @mutable bufs.sorted_decisions[..]
+        @buffers.raw_subjects[0u64..1u64],
+        @buffers.decisions[0u64..1u64],
+        @mutable buffers.sorted_subjects[..],
+        @mutable buffers.sorted_decisions[..]
     );
-    require_true(bad_disp.err == |db|::ERR_INVALID_DISPOSITION);
+    require_true(bad_disp.err == |decisions_and_bindings|::ERR_INVALID_DISPOSITION);
 }
 
 machine fill_unbounded_subjects_and_decisions(
-    subjects: @mutable [|db|::PolicySubjectEntry],
-    decisions: @mutable [|db|::PolicyDecisionEntry],
+    subjects: @mutable [|decisions_and_bindings|::PolicySubjectEntry],
+    decisions: @mutable [|decisions_and_bindings|::PolicyDecisionEntry],
     index: u64
 )
     requires subjects.length == 32u64 && decisions.length == 24u64 && index <= 32u64
@@ -350,13 +391,17 @@ machine fill_unbounded_subjects_and_decisions(
             // First 24 (digests 1000..977) are required; last 8 (digests 976..969) are non-blocking.
             let digest: u64 = 1000u64 - index;
             let req: bool8 = index < 24u64;
-            subjects[index] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: digest, required: req };
+            subjects[index] = |decisions_and_bindings|::PolicySubjectEntry {
+                kind: |decisions_and_bindings|::SUBJ_ROW,
+                digest_id: digest,
+                required: req
+            };
             match index < 24u64 {
                 true -> {
-                    decisions[index] = |db|::PolicyDecisionEntry {
-                        kind: |db|::SUBJ_ROW,
+                    decisions[index] = |decisions_and_bindings|::PolicyDecisionEntry {
+                        kind: |decisions_and_bindings|::SUBJ_ROW,
                         digest_id: digest,
-                        disposition: |db|::DISP_ACCEPT
+                        disposition: |decisions_and_bindings|::DISP_ACCEPT
                     };
                 },
                 _ -> {}
@@ -368,7 +413,7 @@ machine fill_unbounded_subjects_and_decisions(
 }
 
 machine fill_unbounded_bindings36(
-    inputs: @mutable [|db|::SemanticBindingInput],
+    inputs: @mutable [|decisions_and_bindings|::SemanticBindingInput],
     index: u64
 )
     requires inputs.length == 36u64 && index <= 36u64
@@ -379,11 +424,11 @@ machine fill_unbounded_bindings36(
             // 12 consumers (100..111) x 3 distinct roles (0, 1, 2) => 36 bindings (> MAX_BINDINGS = 16), 12 groups of 3.
             let consumer_id: u64 = 100u64 + (index / 3u64);
             let role: u8 = (index % 3u64) as u8;
-            inputs[index] = |db|::SemanticBindingInput {
+            inputs[index] = |decisions_and_bindings|::SemanticBindingInput {
                 consumer_id: consumer_id,
                 has_custody: true,
                 in_roster: true,
-                purpose: |db|::PURPOSE_PRODUCT,
+                purpose: |decisions_and_bindings|::PURPOSE_PRODUCT,
                 target_id: 10u32,
                 has_build_exec_profile: true,
                 build_exec_profile: 20u32,
@@ -402,13 +447,13 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
     crashes? Trap
 {
     // 1. 32 subjects (24 required + 8 non-blocking) > MAX_SUBJECTS = 16.
-    mutable raw_subj32: [|db|::PolicySubjectEntry; 32];
-    mutable decs24: [|db|::PolicyDecisionEntry; 24];
+    mutable raw_subj32: [|decisions_and_bindings|::PolicySubjectEntry; 32];
+    mutable decs24: [|decisions_and_bindings|::PolicyDecisionEntry; 24];
     fill_unbounded_subjects_and_decisions(@mutable raw_subj32[..], @mutable decs24[..], 0u64);
 
-    mutable sorted_subj32: [|db|::PolicySubjectEntry; 32];
-    mutable sorted_decs24: [|db|::PolicyDecisionEntry; 24];
-    let ok_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    mutable sorted_subj32: [|decisions_and_bindings|::PolicySubjectEntry; 32];
+    mutable sorted_decs24: [|decisions_and_bindings|::PolicyDecisionEntry; 24];
+    let ok_dec: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         42u64,
         42u64,
         @raw_subj32[..],
@@ -416,12 +461,12 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
         @mutable sorted_subj32[..],
         @mutable sorted_decs24[..]
     );
-    require_true(ok_dec.err == |db|::DEC_OK && ok_dec.decision_count == 24u64 && ok_dec.all_accepted);
+    require_true(ok_dec.err == |decisions_and_bindings|::DEC_OK && ok_dec.decision_count == 24u64 && ok_dec.all_accepted);
     require_true(sorted_decs24[0u64].digest_id == 977u64 && sorted_decs24[23u64].digest_id == 1000u64);
 
     // Negative twin 1: undersized subject scratch (16 < 32) fails closed with ERR_CAPACITY.
-    mutable short_subj: [|db|::PolicySubjectEntry; 16];
-    let cap_subj: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    mutable short_subj: [|decisions_and_bindings|::PolicySubjectEntry; 16];
+    let cap_subj: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         42u64,
         42u64,
         @raw_subj32[..],
@@ -429,11 +474,11 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
         @mutable short_subj[..],
         @mutable sorted_decs24[..]
     );
-    require_true(cap_subj.err == |db|::ERR_CAPACITY);
+    require_true(cap_subj.err == |decisions_and_bindings|::ERR_CAPACITY);
 
     // Negative twin 2: undersized decision output (16 < 24) fails closed with ERR_CAPACITY.
-    mutable short_dec: [|db|::PolicyDecisionEntry; 16];
-    let cap_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    mutable short_dec: [|decisions_and_bindings|::PolicyDecisionEntry; 16];
+    let cap_dec: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         42u64,
         42u64,
         @raw_subj32[..],
@@ -441,10 +486,10 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
         @mutable sorted_subj32[..],
         @mutable short_dec[..]
     );
-    require_true(cap_dec.err == |db|::ERR_CAPACITY);
+    require_true(cap_dec.err == |decisions_and_bindings|::ERR_CAPACITY);
 
     // Negative twin 3: missing 24th decision fails closed with ERR_MISSING_DECISION.
-    let miss_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let miss_dec: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         42u64,
         42u64,
         @raw_subj32[..],
@@ -452,11 +497,11 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
         @mutable sorted_subj32[..],
         @mutable sorted_decs24[..]
     );
-    require_true(miss_dec.err == |db|::ERR_MISSING_DECISION);
+    require_true(miss_dec.err == |decisions_and_bindings|::ERR_MISSING_DECISION);
 
     // Negative twin 4: duplicate decision at index 23 fails closed with ERR_DUPLICATE_DECISION.
     decs24[23u64].digest_id = decs24[0u64].digest_id;
-    let dup_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let dup_dec: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         42u64,
         42u64,
         @raw_subj32[..],
@@ -464,14 +509,14 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
         @mutable sorted_subj32[..],
         @mutable sorted_decs24[..]
     );
-    require_true(dup_dec.err == |db|::ERR_DUPLICATE_DECISION);
+    require_true(dup_dec.err == |decisions_and_bindings|::ERR_DUPLICATE_DECISION);
 
     // 2. 36 consumer semantic bindings (> MAX_BINDINGS = 16) grouped into 12 consumer groups of 3.
-    mutable inputs36: [|db|::SemanticBindingInput; 36];
+    mutable inputs36: [|decisions_and_bindings|::SemanticBindingInput; 36];
     fill_unbounded_bindings36(@mutable inputs36[..], 0u64);
-    mutable seen36: [|db|::RoleKey; 36];
-    mutable groups12: [|db|::ConsumerGroup; 12];
-    let ok_bind: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+    mutable seen36: [|decisions_and_bindings|::RoleKey; 36];
+    mutable groups12: [|decisions_and_bindings|::ConsumerGroup; 12];
+    let ok_bind: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
         @inputs36[..],
         10u32,
         true,
@@ -479,25 +524,25 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
         @mutable seen36[..],
         @mutable groups12[..]
     );
-    require_true(ok_bind.err == |db|::BIND_OK && ok_bind.group_count == 12u64);
+    require_true(ok_bind.err == |decisions_and_bindings|::BIND_OK && ok_bind.group_count == 12u64);
     require_true(groups12[0u64].binding_count == 3u64 && groups12[11u64].binding_count == 3u64);
 
     // Negative twin 1: undersized seen_roles scratch (16 < 36) fails closed with ERR_CAPACITY.
-    mutable short_seen: [|db|::RoleKey; 16];
-    require_true(|db|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable short_seen[..], @mutable groups12[..]).err == |db|::ERR_CAPACITY);
+    mutable short_seen: [|decisions_and_bindings|::RoleKey; 16];
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable short_seen[..], @mutable groups12[..]).err == |decisions_and_bindings|::ERR_CAPACITY);
 
     // Negative twin 2: undersized groups_out (8 < 12) fails closed with ERR_CAPACITY.
-    mutable short_groups: [|db|::ConsumerGroup; 8];
-    require_true(|db|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable seen36[..], @mutable short_groups[..]).err == |db|::ERR_CAPACITY);
+    mutable short_groups: [|decisions_and_bindings|::ConsumerGroup; 8];
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable seen36[..], @mutable short_groups[..]).err == |decisions_and_bindings|::ERR_CAPACITY);
 
     // Negative twin 3: duplicate role at index 35 fails closed with ERR_DUPLICATE_CONSUMER_ROLE.
     inputs36[35u64].role = inputs36[33u64].role;
-    require_true(|db|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable seen36[..], @mutable groups12[..]).err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable seen36[..], @mutable groups12[..]).err == |decisions_and_bindings|::ERR_DUPLICATE_CONSUMER_ROLE);
 }
 
 machine fill_interleaved_subjects96_and_decisions64(
-    subjects: @mutable [|db|::PolicySubjectEntry],
-    decisions: @mutable [|db|::PolicyDecisionEntry],
+    subjects: @mutable [|decisions_and_bindings|::PolicySubjectEntry],
+    decisions: @mutable [|decisions_and_bindings|::PolicyDecisionEntry],
     index: u64
 )
     requires subjects.length == 96u64 && decisions.length == 64u64 && index <= 96u64
@@ -508,11 +553,11 @@ machine fill_interleaved_subjects96_and_decisions64(
         true -> {
             // Mix SUBJ_ROW (descending), SUBJ_SOURCE_REPLACEMENT (descending), and SUBJ_ROOT_ROLE at tail.
             let kind: u8 = match index == 95u64 {
-                true -> |db|::SUBJ_ROOT_ROLE,
+                true -> |decisions_and_bindings|::SUBJ_ROOT_ROLE,
                 false ->
                     match index % 3u64 == 0u64 {
-                        true -> |db|::SUBJ_SOURCE_REPLACEMENT,
-                        false -> |db|::SUBJ_ROW
+                        true -> |decisions_and_bindings|::SUBJ_SOURCE_REPLACEMENT,
+                        false -> |decisions_and_bindings|::SUBJ_ROW
                     }
             };
             let digest: u64 = match index == 95u64 {
@@ -520,22 +565,22 @@ machine fill_interleaved_subjects96_and_decisions64(
                 false -> 5000u64 - index * 17u64
             };
             let req: bool8 = index < 63u64 || index == 95u64;
-            subjects[index] = |db|::PolicySubjectEntry { kind: kind, digest_id: digest, required: req };
+            subjects[index] = |decisions_and_bindings|::PolicySubjectEntry { kind: kind, digest_id: digest, required: req };
             match index < 63u64 {
                 true -> {
-                    decisions[62u64 - index] = |db|::PolicyDecisionEntry {
+                    decisions[62u64 - index] = |decisions_and_bindings|::PolicyDecisionEntry {
                         kind: kind,
                         digest_id: digest,
-                        disposition: |db|::DISP_ACCEPT
+                        disposition: |decisions_and_bindings|::DISP_ACCEPT
                     };
                 },
                 false -> {
                     match index == 95u64 {
                         true -> {
-                            decisions[63u64] = |db|::PolicyDecisionEntry {
+                            decisions[63u64] = |decisions_and_bindings|::PolicyDecisionEntry {
                                 kind: kind,
                                 digest_id: digest,
-                                disposition: |db|::DISP_ACCEPT
+                                disposition: |decisions_and_bindings|::DISP_ACCEPT
                             };
                         },
                         false -> {}
@@ -548,7 +593,7 @@ machine fill_interleaved_subjects96_and_decisions64(
 }
 
 machine verify_decisions_strictly_ascending(
-    decs: @[|db|::PolicyDecisionEntry],
+    decs: @[|decisions_and_bindings|::PolicyDecisionEntry],
     index: u64
 ) -> bool8
     requires index <= decs.length
@@ -560,11 +605,11 @@ machine verify_decisions_strictly_ascending(
             match index == 0u64 {
                 true -> verify_decisions_strictly_ascending(decs, 1u64),
                 false -> {
-                    let prev: |db|::PolicyDecisionEntry = decs[index - 1u64];
-                    let current: |db|::PolicyDecisionEntry = decs[index];
-                    let asc: bool8 = match prev.kind != current.kind {
-                        true -> prev.kind < current.kind,
-                        false -> prev.digest_id < current.digest_id
+                    let previous_policy_decision_entry: |decisions_and_bindings|::PolicyDecisionEntry = decs[index - 1u64];
+                    let current: |decisions_and_bindings|::PolicyDecisionEntry = decs[index];
+                    let asc: bool8 = match previous_policy_decision_entry.kind != current.kind {
+                        true -> previous_policy_decision_entry.kind < current.kind,
+                        false -> previous_policy_decision_entry.digest_id < current.digest_id
                     };
                     match asc {
                         false -> false,
@@ -578,8 +623,8 @@ machine verify_decisions_strictly_ascending(
 }
 
 machine verify_decisions_equal(
-    left_slice: @[|db|::PolicyDecisionEntry],
-    bytes: @[|db|::PolicyDecisionEntry],
+    left_slice: @[|decisions_and_bindings|::PolicyDecisionEntry],
+    bytes: @[|decisions_and_bindings|::PolicyDecisionEntry],
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
@@ -588,8 +633,8 @@ machine verify_decisions_equal(
     let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true -> {
-            let da: |db|::PolicyDecisionEntry = left_slice[index];
-            let db_item: |db|::PolicyDecisionEntry = bytes[index];
+            let da: |decisions_and_bindings|::PolicyDecisionEntry = left_slice[index];
+            let db_item: |decisions_and_bindings|::PolicyDecisionEntry = bytes[index];
             match da.kind == db_item.kind && da.digest_id == db_item.digest_id && da.disposition == db_item.disposition {
                 false -> false,
                 true -> verify_decisions_equal(left_slice, bytes, index + 1u64)
@@ -605,13 +650,13 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
     satisfies PolicyDecisionsAndBindingsTests::run
     crashes? Trap
 {
-    mutable raw_subj96: [|db|::PolicySubjectEntry; 96];
-    mutable decs64: [|db|::PolicyDecisionEntry; 64];
+    mutable raw_subj96: [|decisions_and_bindings|::PolicySubjectEntry; 96];
+    mutable decs64: [|decisions_and_bindings|::PolicyDecisionEntry; 64];
     fill_interleaved_subjects96_and_decisions64(@mutable raw_subj96[..], @mutable decs64[..], 0u64);
 
-    mutable sorted_subj96: [|db|::PolicySubjectEntry; 96];
-    mutable sorted_decs64: [|db|::PolicyDecisionEntry; 64];
-    let res_unsorted: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    mutable sorted_subj96: [|decisions_and_bindings|::PolicySubjectEntry; 96];
+    mutable sorted_decs64: [|decisions_and_bindings|::PolicyDecisionEntry; 64];
+    let result_unsorted: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         777u64,
         777u64,
         @raw_subj96[..],
@@ -619,14 +664,14 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
         @mutable sorted_subj96[..],
         @mutable sorted_decs64[..]
     );
-    require_true(res_unsorted.err == |db|::DEC_OK && res_unsorted.decision_count == 64u64 && res_unsorted.all_accepted);
-    require_true(sorted_decs64[0u64].kind == |db|::SUBJ_ROOT_ROLE && sorted_decs64[0u64].digest_id == 0u64);
+    require_true(result_unsorted.err == |decisions_and_bindings|::DEC_OK && result_unsorted.decision_count == 64u64 && result_unsorted.all_accepted);
+    require_true(sorted_decs64[0u64].kind == |decisions_and_bindings|::SUBJ_ROOT_ROLE && sorted_decs64[0u64].digest_id == 0u64);
     require_true(verify_decisions_strictly_ascending(@sorted_decs64[..], 0u64));
 
     // Feed the already strictly ascending outputs back in to exercise the O(N) ascending fast path.
-    mutable fast_subj96: [|db|::PolicySubjectEntry; 96];
-    mutable fast_decs64: [|db|::PolicyDecisionEntry; 64];
-    let res_fast: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    mutable fast_subj96: [|decisions_and_bindings|::PolicySubjectEntry; 96];
+    mutable fast_decs64: [|decisions_and_bindings|::PolicyDecisionEntry; 64];
+    let result_fast: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         777u64,
         777u64,
         @sorted_subj96[..],
@@ -634,12 +679,12 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
         @mutable fast_subj96[..],
         @mutable fast_decs64[..]
     );
-    require_true(res_fast.err == |db|::DEC_OK && res_fast.decision_count == 64u64 && res_fast.all_accepted);
+    require_true(result_fast.err == |decisions_and_bindings|::DEC_OK && result_fast.decision_count == 64u64 && result_fast.all_accepted);
     require_true(verify_decisions_equal(@sorted_decs64[..], @fast_decs64[..], 0u64));
 
     // Partial rejection on unsorted 64 decisions resolves cleanly with all_accepted = false.
-    decs64[31u64].disposition = |db|::DISP_REJECT;
-    let res_rej: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    decs64[31u64].disposition = |decisions_and_bindings|::DISP_REJECT;
+    let result_rej: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         777u64,
         777u64,
         @raw_subj96[..],
@@ -647,13 +692,13 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
         @mutable fast_subj96[..],
         @mutable fast_decs64[..]
     );
-    require_true(res_rej.err == |db|::DEC_OK && res_rej.decision_count == 64u64 && !res_rej.all_accepted);
-    decs64[31u64].disposition = |db|::DISP_ACCEPT;
+    require_true(result_rej.err == |decisions_and_bindings|::DEC_OK && result_rej.decision_count == 64u64 && !result_rej.all_accepted);
+    decs64[31u64].disposition = |decisions_and_bindings|::DISP_ACCEPT;
 
     // Negative twin 1: non-distant duplicate decision (indices 0 and 63) detected after heapsort.
-    let saved_dec: |db|::PolicyDecisionEntry = decs64[63u64];
+    let saved_dec: |decisions_and_bindings|::PolicyDecisionEntry = decs64[63u64];
     decs64[63u64] = decs64[0u64];
-    let dup_dec_res: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let duplicate_decision_result: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         777u64,
         777u64,
         @raw_subj96[..],
@@ -661,16 +706,16 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
         @mutable fast_subj96[..],
         @mutable fast_decs64[..]
     );
-    require_true(dup_dec_res.err == |db|::ERR_DUPLICATE_DECISION);
+    require_true(duplicate_decision_result.err == |decisions_and_bindings|::ERR_DUPLICATE_DECISION);
     decs64[63u64] = saved_dec;
 
     // Negative twin 2: non-blocking subject decision fails closed with ERR_NON_BLOCKING_CHANGE.
-    decs64[63u64] = |db|::PolicyDecisionEntry {
+    decs64[63u64] = |decisions_and_bindings|::PolicyDecisionEntry {
         kind: raw_subj96[70u64].kind,
         digest_id: raw_subj96[70u64].digest_id,
-        disposition: |db|::DISP_ACCEPT
+        disposition: |decisions_and_bindings|::DISP_ACCEPT
     };
-    let nb_res: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let decision_resolution_result: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         777u64,
         777u64,
         @raw_subj96[..],
@@ -678,12 +723,12 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
         @mutable fast_subj96[..],
         @mutable fast_decs64[..]
     );
-    require_true(nb_res.err == |db|::ERR_NON_BLOCKING_CHANGE);
+    require_true(decision_resolution_result.err == |decisions_and_bindings|::ERR_NON_BLOCKING_CHANGE);
     decs64[63u64] = saved_dec;
 
     // Negative twin 3: distant duplicate comparison subject (indices 0 and 94) detected after heapsort.
     raw_subj96[94u64] = raw_subj96[0u64];
-    let dup_subj_res: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+    let duplicate_subject_result: |decisions_and_bindings|::DecisionResolutionResult = |decisions_and_bindings|::resolve_package_policy_decisions_into(
         777u64,
         777u64,
         @raw_subj96[..],
@@ -691,11 +736,11 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
         @mutable fast_subj96[..],
         @mutable fast_decs64[..]
     );
-    require_true(dup_subj_res.err == |db|::ERR_DUPLICATE_COMPARISON_SUBJECT);
+    require_true(duplicate_subject_result.err == |decisions_and_bindings|::ERR_DUPLICATE_COMPARISON_SUBJECT);
 }
 
 machine fill_interleaved_bindings120(
-    inputs: @mutable [|db|::SemanticBindingInput],
+    inputs: @mutable [|decisions_and_bindings|::SemanticBindingInput],
     index: u64
 )
     requires inputs.length == 120u64 && index <= 120u64
@@ -706,14 +751,14 @@ machine fill_interleaved_bindings120(
         true -> {
             // 3 rounds x 40 distinct (consumer, purpose) groups => 120 interleaved bindings.
             let role: u8 = (index / 40u64) as u8;
-            let group_ord: u64 = index % 40u64;
-            let consumer_id: u64 = 1000u64 + (group_ord / 2u64);
-            let purpose: u8 = (group_ord % 2u64) as u8;
-            let target_id: u32 = match purpose == |db|::PURPOSE_PRODUCT {
+            let group_ordinal: u64 = index % 40u64;
+            let consumer_id: u64 = 1000u64 + (group_ordinal / 2u64);
+            let purpose: u8 = (group_ordinal % 2u64) as u8;
+            let target_id: u32 = match purpose == |decisions_and_bindings|::PURPOSE_PRODUCT {
                 true -> 10u32,
                 false -> 20u32
             };
-            inputs[index] = |db|::SemanticBindingInput {
+            inputs[index] = |decisions_and_bindings|::SemanticBindingInput {
                 consumer_id: consumer_id,
                 has_custody: true,
                 in_roster: true,
@@ -745,8 +790,8 @@ machine dirty_u64_slots(
 }
 
 machine verify_groups_equal(
-    left_slice: @[|db|::ConsumerGroup],
-    bytes: @[|db|::ConsumerGroup],
+    left_slice: @[|decisions_and_bindings|::ConsumerGroup],
+    bytes: @[|decisions_and_bindings|::ConsumerGroup],
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
@@ -755,8 +800,8 @@ machine verify_groups_equal(
     let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true -> {
-            let ga: |db|::ConsumerGroup = left_slice[index];
-            let gb: |db|::ConsumerGroup = bytes[index];
+            let ga: |decisions_and_bindings|::ConsumerGroup = left_slice[index];
+            let gb: |decisions_and_bindings|::ConsumerGroup = bytes[index];
             match ga.consumer_id == gb.consumer_id && ga.purpose == gb.purpose && ga.binding_count == gb.binding_count {
                 false -> false,
                 true -> verify_groups_equal(left_slice, bytes, index + 1u64)
@@ -772,13 +817,13 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
     satisfies PolicyDecisionsAndBindingsTests::run
     crashes? Trap
 {
-    mutable inputs120: [|db|::SemanticBindingInput; 120];
+    mutable inputs120: [|decisions_and_bindings|::SemanticBindingInput; 120];
     fill_interleaved_bindings120(@mutable inputs120[..], 0u64);
 
     // Reference result from `semantic_bindings_by_consumer_into`.
-    mutable ref_seen: [|db|::RoleKey; 120];
-    mutable ref_groups: [|db|::ConsumerGroup; 40];
-    let ref_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+    mutable ref_seen: [|decisions_and_bindings|::RoleKey; 120];
+    mutable ref_groups: [|decisions_and_bindings|::ConsumerGroup; 40];
+    let ref_result: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_into(
         @inputs120[..],
         10u32,
         true,
@@ -786,16 +831,16 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable ref_seen[..],
         @mutable ref_groups[..]
     );
-    require_true(ref_res.err == |db|::BIND_OK && ref_res.group_count == 40u64);
+    require_true(ref_result.err == |decisions_and_bindings|::BIND_OK && ref_result.group_count == 40u64);
 
     // Indexed path on dirty prime-sized hash tables (131 and 53).
-    mutable idx_seen: [|db|::RoleKey; 120];
-    mutable idx_groups: [|db|::ConsumerGroup; 40];
+    mutable idx_seen: [|decisions_and_bindings|::RoleKey; 120];
+    mutable idx_groups: [|decisions_and_bindings|::ConsumerGroup; 40];
     mutable prime_role_slots: [u64; 131];
     mutable prime_group_slots: [u64; 53];
     dirty_u64_slots(@mutable prime_role_slots[..], 0u64);
     dirty_u64_slots(@mutable prime_group_slots[..], 0u64);
-    let prime_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_indexed(
+    let prime_result: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[..],
         10u32,
         true,
@@ -805,7 +850,7 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable idx_groups[..],
         @mutable prime_group_slots[..]
     );
-    require_true(prime_res.err == |db|::BIND_OK && prime_res.group_count == 40u64);
+    require_true(prime_result.err == |decisions_and_bindings|::BIND_OK && prime_result.group_count == 40u64);
     require_true(verify_groups_equal(@ref_groups[..], @idx_groups[..], 0u64));
     require_true(idx_groups[0u64].binding_count == 3u64 && idx_groups[39u64].binding_count == 3u64);
 
@@ -814,7 +859,7 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
     mutable full_group_slots: [u64; 40];
     dirty_u64_slots(@mutable full_role_slots[..], 0u64);
     dirty_u64_slots(@mutable full_group_slots[..], 0u64);
-    let full_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_indexed(
+    let full_result: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[..],
         10u32,
         true,
@@ -824,11 +869,11 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable idx_groups[..],
         @mutable full_group_slots[..]
     );
-    require_true(full_res.err == |db|::BIND_OK && full_res.group_count == 40u64);
+    require_true(full_result.err == |decisions_and_bindings|::BIND_OK && full_result.group_count == 40u64);
     require_true(verify_groups_equal(@ref_groups[..], @idx_groups[..], 0u64));
 
     // Empty input succeeds cleanly even with empty scratch slices.
-    let empty_res: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_indexed(
+    let empty_result: |decisions_and_bindings|::BindingsValidationResult = |decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[0u64..0u64],
         10u32,
         true,
@@ -838,10 +883,10 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable idx_groups[0u64..0u64],
         @mutable full_group_slots[0u64..0u64]
     );
-    require_true(empty_res.err == |db|::BIND_OK && empty_res.group_count == 0u64);
+    require_true(empty_result.err == |decisions_and_bindings|::BIND_OK && empty_result.group_count == 0u64);
 
     // Negative twin 1: undersized role_slots (119 < 120) fails closed with ERR_CAPACITY.
-    require_true(|db|::semantic_bindings_by_consumer_indexed(
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[..],
         10u32,
         true,
@@ -850,10 +895,10 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable full_role_slots[0u64..119u64],
         @mutable idx_groups[..],
         @mutable prime_group_slots[..]
-    ).err == |db|::ERR_CAPACITY);
+    ).err == |decisions_and_bindings|::ERR_CAPACITY);
 
     // Negative twin 2: undersized group_slots (39 < 40) fails closed with ERR_CAPACITY.
-    require_true(|db|::semantic_bindings_by_consumer_indexed(
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[..],
         10u32,
         true,
@@ -862,10 +907,10 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable prime_role_slots[..],
         @mutable idx_groups[..],
         @mutable full_group_slots[0u64..39u64]
-    ).err == |db|::ERR_CAPACITY);
+    ).err == |decisions_and_bindings|::ERR_CAPACITY);
 
     // Negative twin 3: undersized groups_out (39 < 40) fails closed with ERR_CAPACITY.
-    require_true(|db|::semantic_bindings_by_consumer_indexed(
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[..],
         10u32,
         true,
@@ -874,11 +919,11 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable prime_role_slots[..],
         @mutable idx_groups[0u64..39u64],
         @mutable prime_group_slots[..]
-    ).err == |db|::ERR_CAPACITY);
+    ).err == |decisions_and_bindings|::ERR_CAPACITY);
 
     // Negative twin 4: duplicate role at index 119 fails closed with ERR_DUPLICATE_CONSUMER_ROLE.
     inputs120[119u64].role = inputs120[39u64].role;
-    require_true(|db|::semantic_bindings_by_consumer_indexed(
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[..],
         10u32,
         true,
@@ -887,11 +932,11 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable prime_role_slots[..],
         @mutable idx_groups[..],
         @mutable prime_group_slots[..]
-    ).err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
+    ).err == |decisions_and_bindings|::ERR_DUPLICATE_CONSUMER_ROLE);
 
     // Negative twin 5: context mismatch on input 0 takes precedence even with 0-length group_slots.
     inputs120[0u64].in_roster = false;
-    require_true(|db|::semantic_bindings_by_consumer_indexed(
+    require_true(|decisions_and_bindings|::semantic_bindings_by_consumer_indexed(
         @inputs120[..],
         10u32,
         true,
@@ -900,5 +945,5 @@ public machine test_semantic_bindings_indexed_scaling_parity_and_fail_closed(
         @mutable prime_role_slots[..],
         @mutable idx_groups[..],
         @mutable full_group_slots[0u64..0u64]
-    ).err == |db|::ERR_CONTEXT_MISMATCH);
+    ).err == |decisions_and_bindings|::ERR_CONTEXT_MISMATCH);
 }

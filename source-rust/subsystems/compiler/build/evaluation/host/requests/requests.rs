@@ -1012,10 +1012,10 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         }
         let (options, delegated_filesystem) = match call.action {
             Operation::PathDependency | Operation::BundledDependency | Operation::GitDependency => {
-                let len = structural_arguments.len();
+                let structural_argument_count = structural_arguments.len();
                 let opts = self.host.options.get(
                     structural_arguments
-                        .get(len.wrapping_sub(2))
+                        .get(structural_argument_count.wrapping_sub(2))
                         .ok_or_else(|| refuse("Build dependency lost its registration options"))?,
                 )?;
                 let fs = self
@@ -1023,7 +1023,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                     .filesystem
                     .resolve_delegated_filesystem(
                         structural_arguments
-                            .get(len.wrapping_sub(1))
+                            .get(structural_argument_count.wrapping_sub(1))
                             .ok_or_else(|| {
                                 refuse("Build dependency lost its delegated filesystem")
                             })?,
@@ -1448,15 +1448,15 @@ mod tests {
 
     #[test]
     fn registrations_reject_a_marker_from_another_activation_with_the_same_slot_and_type() {
-        let ty = StructuralTypeId::new(11).unwrap();
+        let structural_type_id = StructuralTypeId::new(11).unwrap();
         let first = ActivationHandles::allocate().unwrap();
         let second = ActivationHandles::allocate().unwrap();
 
         let first_marker = first
-            .mint(ActivationHandleKind::Registration, 0, ty)
+            .mint(ActivationHandleKind::Registration, 0, structural_type_id)
             .unwrap();
         let second_marker = second
-            .mint(ActivationHandleKind::Registration, 0, ty)
+            .mint(ActivationHandleKind::Registration, 0, structural_type_id)
             .unwrap();
 
         let table = Registrations {
@@ -1473,7 +1473,7 @@ mod tests {
         assert_eq!(table.position(second, &second_marker), Some(0));
         assert_eq!(table.position(second, &first_marker), None);
         let binding_marker = second
-            .mint(ActivationHandleKind::InputBinding, 0, ty)
+            .mint(ActivationHandleKind::InputBinding, 0, structural_type_id)
             .unwrap();
         assert_eq!(table.position(second, &binding_marker), None);
     }

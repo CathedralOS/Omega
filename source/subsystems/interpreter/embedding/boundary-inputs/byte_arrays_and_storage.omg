@@ -516,8 +516,8 @@ public machine classify_byte_array_establishment(
             true -> slice.descriptor_length == slice.extent_fixed_capacity,
             false -> slice.extent_kind == COLLECTION_EXTENT_STORED_LENGTH
         };
-        let mutable_qual_blocked: bool8 = slice.source_access == BYTE_ACCESS_MUTABLE_BORROW && !slice.value_qualifications_empty;
-        let outcome: u8 = match mutable_qual_blocked || !extent_ok {
+        let mutable_qualification_blocked: bool8 = slice.source_access == BYTE_ACCESS_MUTABLE_BORROW && !slice.value_qualifications_empty;
+        let outcome: u8 = match mutable_qualification_blocked || !extent_ok {
             true -> ESTABLISH_ERR_INVALID_QUAL_OR_EXTENT,
             false ->
                 match slice.source_access == BYTE_ACCESS_SHARED_BORROW {
@@ -563,10 +563,10 @@ public machine classify_byte_array_establishment(
     ) -> u8
         reaches none
     {
-        let mutable_qual_blocked: bool8 = slice.source_access == BYTE_ACCESS_MUTABLE_BORROW && !slice.referent_qualifications_empty;
+        let mutable_qualification_blocked: bool8 = slice.source_access == BYTE_ACCESS_MUTABLE_BORROW && !slice.referent_qualifications_empty;
         let extent_ok: bool8 = slice.extent_kind == COLLECTION_EXTENT_FIXED && slice.extent_fixed_capacity == slice.backing_array_length;
         let length_ok: bool8 = slice.stored_byte_length == slice.backing_array_length;
-        let outcome: u8 = match !slice.backing_is_byte_array || mutable_qual_blocked || !extent_ok || !length_ok {
+        let outcome: u8 = match !slice.backing_is_byte_array || mutable_qualification_blocked || !extent_ok || !length_ok {
             true -> ESTABLISH_ERR_INVALID_BACKING,
             false ->
                 match slice.source_access == BYTE_ACCESS_SHARED_BORROW {

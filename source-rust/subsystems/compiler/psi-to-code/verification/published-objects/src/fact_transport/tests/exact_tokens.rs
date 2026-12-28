@@ -571,17 +571,17 @@ fn audit_selected_word_accepts_duplicate_inlined_definitions_with_same_type_and_
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
     let unsigned_u64 =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let make_def = |op, val, scalar_type| ExactDefinition {
-        operation: OperationId::new(op).unwrap(),
-        value: ValueId::new(val).unwrap(),
+    let make_def = |operation_id, value_id, scalar_type| ExactDefinition {
+        operation: OperationId::new(operation_id).unwrap(),
+        value: ValueId::new(value_id).unwrap(),
         scalar_type,
         token: ExactOperationTokenRecord {
             machine,
             operator: ExactArithmeticKind::Divide,
             obligation,
             accepted_fact,
-            left_value: ValueId::new(val + 10),
-            right_value: ValueId::new(val + 20),
+            left_value: ValueId::new(value_id + 10),
+            right_value: ValueId::new(value_id + 20),
         },
     };
 

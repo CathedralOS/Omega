@@ -459,9 +459,9 @@ impl DarwinFilesystem {
         self.issue(owned, access, guest_path)
     }
 
-    pub fn read(&self, guest: i32, out: &mut [u8]) -> io::Result<isize> {
+    pub fn read(&self, guest: i32, output_bytes: &mut [u8]) -> io::Result<isize> {
         let fd = self.descriptor(guest)?;
-        let count = unsafe { libc::read(fd, out.as_mut_ptr().cast(), out.len()) };
+        let count = unsafe { libc::read(fd, output_bytes.as_mut_ptr().cast(), output_bytes.len()) };
         if count < 0 {
             Err(io::Error::last_os_error())
         } else {
@@ -479,9 +479,16 @@ impl DarwinFilesystem {
         }
     }
 
-    pub fn pread(&self, guest: i32, out: &mut [u8], offset: i64) -> io::Result<isize> {
+    pub fn pread(&self, guest: i32, output_bytes: &mut [u8], offset: i64) -> io::Result<isize> {
         let fd = self.descriptor(guest)?;
-        let count = unsafe { libc::pread(fd, out.as_mut_ptr().cast(), out.len(), offset) };
+        let count = unsafe {
+            libc::pread(
+                fd,
+                output_bytes.as_mut_ptr().cast(),
+                output_bytes.len(),
+                offset,
+            )
+        };
         if count < 0 {
             Err(io::Error::last_os_error())
         } else {
@@ -568,14 +575,14 @@ impl DarwinFilesystem {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    pub fn readlink(&self, path: &CStr, out: &mut [u8]) -> io::Result<isize> {
+    pub fn readlink(&self, path: &CStr, output_bytes: &mut [u8]) -> io::Result<isize> {
         let entry = self.entry(libc::AT_FDCWD, path)?;
         let count = unsafe {
             libc::readlinkat(
                 entry.fd(),
                 entry.leaf.as_ptr(),
-                out.as_mut_ptr().cast(),
-                out.len(),
+                output_bytes.as_mut_ptr().cast(),
+                output_bytes.len(),
             )
         };
         if count < 0 {
@@ -585,8 +592,8 @@ impl DarwinFilesystem {
         }
     }
 
-    pub fn fstat(&self, guest: i32, out: &mut [u8]) -> io::Result<()> {
-        if out.len() < size_of::<libc::stat>() {
+    pub fn fstat(&self, guest: i32, output_bytes: &mut [u8]) -> io::Result<()> {
+        if output_bytes.len() < size_of::<libc::stat>() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let fd = self.descriptor(guest)?;
@@ -595,15 +602,21 @@ impl DarwinFilesystem {
         unsafe {
             std::ptr::copy_nonoverlapping(
                 metadata.as_ptr().cast::<u8>(),
-                out.as_mut_ptr(),
+                output_bytes.as_mut_ptr(),
                 size_of::<libc::stat>(),
             );
         }
         Ok(())
     }
 
-    pub fn fstatat(&self, dir: i32, path: &CStr, out: &mut [u8], flags: i32) -> io::Result<()> {
-        if out.len() < size_of::<libc::stat>() || flags & !libc::AT_SYMLINK_NOFOLLOW != 0 {
+    pub fn fstatat(
+        &self,
+        dir: i32,
+        path: &CStr,
+        output_bytes: &mut [u8],
+        flags: i32,
+    ) -> io::Result<()> {
+        if output_bytes.len() < size_of::<libc::stat>() || flags & !libc::AT_SYMLINK_NOFOLLOW != 0 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let entry = self.entry(dir, path)?;
@@ -615,7 +628,7 @@ impl DarwinFilesystem {
         unsafe {
             std::ptr::copy_nonoverlapping(
                 (&raw const metadata).cast::<u8>(),
-                out.as_mut_ptr(),
+                output_bytes.as_mut_ptr(),
                 size_of::<libc::stat>(),
             );
         }
@@ -720,13 +733,19 @@ impl DarwinFilesystem {
     pub fn getdirentries64(
         &self,
         guest: i32,
-        out: &mut [u8],
+        output_bytes: &mut [u8],
         basep: &mut i64,
     ) -> io::Result<isize> {
         let fd = self.descriptor(guest)?;
         let mut position = *basep as libc::off_t;
-        let count =
-            unsafe { __getdirentries64(fd, out.as_mut_ptr().cast(), out.len(), &raw mut position) };
+        let count = unsafe {
+            __getdirentries64(
+                fd,
+                output_bytes.as_mut_ptr().cast(),
+                output_bytes.len(),
+                &raw mut position,
+            )
+        };
         if count < 0 {
             Err(io::Error::last_os_error())
         } else {

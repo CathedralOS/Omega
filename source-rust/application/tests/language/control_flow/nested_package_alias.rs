@@ -11,10 +11,10 @@ fn a_nested_callable_alias_takes_the_witness_supplied_by_its_package() {
 
 #[test]
 fn a_nested_callable_alias_cannot_capture_a_package_witness() {
-    let explicit = "machine(x: @T)";
-    assert_eq!(WORKER.matches(explicit).count(), 1);
-    let captured = WORKER.replace(explicit, "machine(x: @S)");
-    let (output, report) = program::invoke(&captured, &["--check"]);
+    let explicit_signature = "machine(x: @T)";
+    assert_eq!(WORKER.matches(explicit_signature).count(), 1);
+    let captured_witness_source = WORKER.replace(explicit_signature, "machine(x: @S)");
+    let (output, report) = program::invoke(&captured_witness_source, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains(

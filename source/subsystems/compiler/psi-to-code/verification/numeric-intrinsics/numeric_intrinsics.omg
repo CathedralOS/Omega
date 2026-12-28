@@ -4,18 +4,18 @@
 // - `numeric_intrinsics.omg`: entry facade
 // - `admission.omg`, `catalog.omg`, `direct.omg`, `selection.omg`, `signature.omg`: intrinsic admission, catalog, selection, and signatures
 
-use admission.omg as adm;
+use admission.omg;
 use catalog.omg as cat;
-use direct.omg as dir;
-use selection.omg as sel;
-use signature.omg as sig;
+use direct.omg;
+use selection.omg;
+use signature.omg;
 
 // 1. admission.omg
 public machine ni_operations_for_artifact(
-    admitted_terminal: |adm|::TerminalExecutionIdentity,
-    receiving_terminal: |adm|::TerminalExecutionIdentity
+    admitted_terminal: |admission|::TerminalExecutionIdentity,
+    receiving_terminal: |admission|::TerminalExecutionIdentity
 ) -> u8 {
-    |adm|::operations_for_artifact(admitted_terminal, receiving_terminal)
+    |admission|::operations_for_artifact(admitted_terminal, receiving_terminal)
 }
 
 // 2. catalog.omg
@@ -28,26 +28,26 @@ public machine ni_numeric_f64(
 public machine ni_profile_is_x86_64(
     profile: u8
 ) -> bool8 {
-    |dir|::profile_is_x86_64(profile)
+    |direct|::profile_is_x86_64(profile)
 }
 
 // 4. selection.omg
 public machine ni_validate_retained_provider_owners(
-    plans: @[|sel|::PlanOwnerView],
-    rows: @[|sel|::SelectedRowOwnerView],
-    external_providers: @[|sel|::ExternalProviderRow],
+    plans: @[|selection|::PlanOwnerView],
+    rows: @[|selection|::SelectedRowOwnerView],
+    external_providers: @[|selection|::ExternalProviderRow],
     retained_requirements: @[u64]
 ) -> u8 {
-    |sel|::validate_retained_provider_owners(plans, rows, external_providers, retained_requirements)
+    |selection|::validate_retained_provider_owners(plans, rows, external_providers, retained_requirements)
 }
 
 // 5. signature.omg
 public machine ni_boundary_contract_matches_selected_schema(
     boundary_completion: u8,
     boundary_unconditional_termination: bool8,
-    plan_rows: @[|sig|::PlanRowContract],
-    schema_methods: @[|sig|::SchemaMethodContract],
+    plan_rows: @[|signature|::PlanRowContract],
+    schema_methods: @[|signature|::SchemaMethodContract],
     requirement_id: u64
 ) -> bool8 {
-    |sig|::boundary_contract_matches_selected_schema(boundary_completion, boundary_unconditional_termination, plan_rows, schema_methods, requirement_id)
+    |signature|::boundary_contract_matches_selected_schema(boundary_completion, boundary_unconditional_termination, plan_rows, schema_methods, requirement_id)
 }

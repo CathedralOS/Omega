@@ -402,7 +402,7 @@ fn prepare_indexed(
     // `LayoutStorage<Value, Policy>` applications so compile-time layout
     // evaluation has prepared specializations (including transitive helpers).
     if !resolved.layout_storage_symbols.is_empty() {
-        let mut encoded_args = Vec::new();
+        let mut encoded_arguments = Vec::new();
         for row_index in 0..typed.type_pool.rows.len() {
             let row = typed.type_pool.rows[row_index];
             if row.kind != TypeKind::GenericInstance
@@ -413,10 +413,10 @@ fn prepare_indexed(
             {
                 continue;
             }
-            let args = typed
+            let arguments = typed
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third);
-            let &[_, policy_raw] = args else {
+            let &[_, policy_raw] = arguments else {
                 continue;
             };
             let Some(policy_ty) = TypeId::new(policy_raw) else {
@@ -429,28 +429,28 @@ fn prepare_indexed(
                 continue;
             }
             let conformance_symbol = policy_row.data_first;
-            let raw_policy_args = typed
+            let raw_policy_arguments = typed
                 .type_pool
                 .arguments_slice(policy_row.data_second, policy_row.data_third);
-            encoded_args.clear();
-            let mut has_unresolved_param = false;
-            for &raw_arg in raw_policy_args {
+            encoded_arguments.clear();
+            let mut has_unresolved_parameter = false;
+            for &raw_arg in raw_policy_arguments {
                 if let Some(arg_ty) = TypeId::new(raw_arg) {
                     if let Some(arg_row) = typed.type_pool.row(arg_ty)
                         && arg_row.kind == TypeKind::GenericParam
                     {
-                        has_unresolved_param = true;
+                        has_unresolved_parameter = true;
                         break;
                     }
                     if let Some(const_u64) = typed.type_pool.const_u64_value(arg_ty) {
                         let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
-                        encoded_args.push(encode_spec_const_value(cid));
+                        encoded_arguments.push(encode_spec_const_value(cid));
                         continue;
                     }
                 }
-                encoded_args.push(raw_arg);
+                encoded_arguments.push(raw_arg);
             }
-            if has_unresolved_param {
+            if has_unresolved_parameter {
                 continue;
             }
             let Some(plan_record) = index.machines.iter().find(|record| {
@@ -478,7 +478,7 @@ fn prepare_indexed(
                 plan_record.symbol_id,
                 plan_record.declaration_index,
                 plan_record.is_nested,
-                &encoded_args,
+                &encoded_arguments,
                 0,
                 0,
             ) && previous < prepared.specialization_count()
@@ -516,19 +516,20 @@ fn prepare_indexed(
         let Some(slot) = dense_index.expression_slot(expression) else {
             return;
         };
-        let explicit_static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
-            &call.machine_arguments
-        } else if call.callee.is_valid()
-            && let ExpressionNode::Name {
-                application: Some(application),
-                ..
-            } = syntax.expressions.expression(call.callee)
-        {
-            &application.arguments
-        } else {
-            &[]
-        };
-        if explicit_static_args.len() != callee_template.generic_param_count {
+        let explicit_static_arguments: &[StaticMachineArgument] =
+            if !call.machine_arguments.is_empty() {
+                &call.machine_arguments
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(application),
+                    ..
+                } = syntax.expressions.expression(call.callee)
+            {
+                &application.arguments
+            } else {
+                &[]
+            };
+        if explicit_static_arguments.len() != callee_template.generic_param_count {
             return;
         }
         let record_call = |prepared: &mut PreparedSideTable, callee| {
@@ -553,7 +554,7 @@ fn prepare_indexed(
                 }
             }
         };
-        if explicit_static_args.is_empty() {
+        if explicit_static_arguments.is_empty() {
             if let Some(target) = prepared.find_monomorphic_specialization(callee_symbol_id) {
                 record_call(&mut prepared, target);
             }
@@ -570,7 +571,7 @@ fn prepare_indexed(
             },
             &mut prepared,
             StaticCallArguments {
-                arguments: explicit_static_args,
+                arguments: explicit_static_arguments,
                 call_slot: Some(slot),
             },
             ActiveSpecializationScope {

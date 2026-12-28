@@ -3,7 +3,7 @@
 use ordering_bytes.omg;
 use ordering_nibbles.omg;
 use ordering_words.omg;
-use {proofs_support}/wire.omg as wire_mod;
+use {proofs_support}/wire.omg;
 
 public const ORDERING_CASE_COUNT: u64 = 75;
 
@@ -27,9 +27,9 @@ public machine build_ordering_case(
     index: u64,
     definitions: @[u8],
     request_buffer: @mutable [u8],
-    request_state: @mutable |wire_mod|::ByteBufferState,
+    request_state: @mutable |wire|::ByteBufferState,
     expected_buffer: @mutable [u8],
-    expected_state: @mutable |wire_mod|::ByteBufferState
+    expected_state: @mutable |wire|::ByteBufferState
 ) {
     match index < |ordering_nibbles|::ORDERING_NIBBLES_CASE_COUNT {
         true -> |ordering_nibbles|::build_ordering_nibbles_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state),

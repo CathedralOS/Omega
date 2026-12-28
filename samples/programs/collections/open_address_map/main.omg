@@ -63,7 +63,8 @@ machine blank<K [copy], V [copy]>(
         slot: u64
     )
         terminates by slot -> Nat::IncreasingTo(16)
-        requires slot < 16 {
+        requires slot < 16
+    {
         table.slots[slot].key = $key;
         table.slots[slot].value = $value;
         table.slots[slot].tag = 0;
@@ -96,7 +97,8 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         terminates by seen -> Nat::IncreasingTo(16)
         requires slot < 16
         requires seen < 16
-        requires reusable <= 16 {
+        requires reusable <= 16
+    {
         transition table.slots[slot].tag == 0 {
             true -> open(table, key, slot, reusable),
             _ -> live(table, key, slot, seen, reusable)
@@ -110,7 +112,8 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         reusable: u64
     ) -> u64
         requires slot < 16
-        requires reusable <= 16 {
+        requires reusable <= 16
+    {
         transition reusable < 16 {
             true -> reusable,
             _ -> slot
@@ -127,7 +130,8 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         terminates by seen -> Nat::IncreasingTo(16)
         requires slot < 16
         requires seen < 16
-        requires reusable <= 16 {
+        requires reusable <= 16
+    {
         let selected_branch: bool8 = E(@table.slots[slot].key, key) && table.slots[slot].tag == 1;
         transition selected_branch {
             true -> slot,
@@ -145,7 +149,8 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         terminates by seen -> Nat::IncreasingTo(16)
         requires slot < 16
         requires seen < 16
-        requires reusable <= 16 {
+        requires reusable <= 16
+    {
         transition table.slots[slot].tag == 2 {
             true -> tombstone(table, key, slot, seen, reusable),
             _ -> ahead(table, key, slot, seen, reusable)
@@ -162,7 +167,8 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         terminates by seen -> Nat::IncreasingTo(16)
         requires slot < 16
         requires seen < 16
-        requires reusable <= 16 {
+        requires reusable <= 16
+    {
         transition reusable < 16 {
             true -> ahead(table, key, slot, seen, reusable),
             _ -> ahead(table, key, slot, seen, slot)
@@ -179,7 +185,8 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         terminates by seen -> Nat::IncreasingTo(16)
         requires slot < 16
         requires seen < 16
-        requires reusable <= 16 {
+        requires reusable <= 16
+    {
         let next: u64 = (slot + 1) % 16;
         let more: u64 = seen + 1;
         transition more < 16 {
@@ -208,7 +215,8 @@ machine insert<K [copy], V [copy], const H: KeyHash<K>, const E: KeyEquality<K>>
         value: @V,
         slot: u64
     )
-        requires slot < 16 {
+        requires slot < 16
+    {
         transition table.slots[slot].tag == 1 {
             true -> update(table, value, slot),
             _ -> fill(table, key, value, slot)
@@ -220,7 +228,8 @@ machine insert<K [copy], V [copy], const H: KeyHash<K>, const E: KeyEquality<K>>
         value: @V,
         slot: u64
     )
-        requires slot < 16 {
+        requires slot < 16
+    {
         table.slots[slot].value = $value;
     }
 
@@ -230,7 +239,8 @@ machine insert<K [copy], V [copy], const H: KeyHash<K>, const E: KeyEquality<K>>
         value: @V,
         slot: u64
     )
-        requires slot < 16 {
+        requires slot < 16
+    {
         table.live = table.live + 1;
         table.slots[slot].key = $key;
         table.slots[slot].value = $value;
@@ -256,7 +266,8 @@ machine remove<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         table: @mutable Table<K, V>,
         slot: u64
     )
-        requires slot < 16 {
+        requires slot < 16
+    {
         transition table.slots[slot].tag == 1 {
             true -> drop_(table, slot),
             _ -> {}
@@ -267,7 +278,8 @@ machine remove<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         table: @mutable Table<K, V>,
         slot: u64
     )
-        requires slot < 16 {
+        requires slot < 16
+    {
         table.live = table.live - 1;
         table.slots[slot].tag = 2;
     }
@@ -290,7 +302,8 @@ machine lookup<K, V [copy], const H: KeyHash<K>, const E: KeyEquality<K>>(
         miss: @V,
         slot: u64
     ) -> V
-        requires slot < 16 {
+        requires slot < 16
+    {
         let hit: V = table.slots[slot].value;
         transition table.slots[slot].tag == 1 {
             true -> hit,
@@ -304,7 +317,8 @@ data Main {}
 machine main(
     main: @mutable Main
 )
-    reaches |process_exit|::ProcessExit {
+    reaches |process_exit|::ProcessExit
+{
     mutable ints: Table<u64, u64>;
     blank(@mutable ints, @0, @0);
     insert::<u64, u64, int_hash, int_same>(@mutable ints, @5, @50);
@@ -314,10 +328,10 @@ machine main(
     insert::<u64, u64, int_hash, int_same>(@mutable ints, @53, @530);
     insert::<u64, u64, int_hash, int_same>(@mutable ints, @37, @371);
 
-    let r5: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @5, @999);
-    let r21: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @21, @999);
-    let r37: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @37, @999);
-    let r53: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @53, @999);
+    let value_for_key_5: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @5, @999);
+    let value_for_key_21: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @21, @999);
+    let value_for_key_37: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @37, @999);
+    let value_for_key_53: u64 = lookup::<u64, u64, int_hash, int_same>(@ints, @53, @999);
 
     mutable bytes: Table<[u8; 8], u64>;
     blank(@mutable bytes, @[0, 0, 0, 0, 0, 0, 0, 0], @0);
@@ -330,7 +344,8 @@ machine main(
     let ra: u64 = lookup::<[u8; 8], u64, byte_hash, byte_same>(@bytes, @[65, 0, 0, 0, 0, 0, 0, 66], @999);
     let rc: u64 = lookup::<[u8; 8], u64, byte_hash, byte_same>(@bytes, @[4, 0, 0, 0, 0, 0, 0, 4], @999);
 
-    transition r5 == 50 && r21 == 999 && r37 == 371 && r53 == 530 && rb == 22 && ra == 999 && rc == 33 && ints.live == 3 && bytes.live == 2 {
+    transition value_for_key_5 == 50 && value_for_key_21 == 999 && value_for_key_37 == 371 && value_for_key_53 == 530 && rb == 22 && ra == 999
+            && rc == 33 && ints.live == 3 && bytes.live == 2 {
         true -> good(),
         _ -> bad()
     }
@@ -346,7 +361,8 @@ machine main(
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start()
-    reaches |process_exit|::ProcessExit {
+    reaches |process_exit|::ProcessExit
+{
     mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

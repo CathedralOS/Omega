@@ -141,18 +141,18 @@ machine wasi_p2_read_command_line_slice(
     }
 
     machine join_args(
-        out_line: @mutable [u8],
+        output_line: @mutable [u8],
         list_pointer: u32,
         argument_count: u64,
         entry_index: u64,
         position: u64
     ) -> u64
-        requires entry_index <= argument_count, position <= out_line.length
-        ensures result <= out_line.length
+        requires entry_index <= argument_count, position <= output_line.length
+        ensures result <= output_line.length
         terminates by argument_count - entry_index
         reaches |process|::ProcessArguments
     {
-        let entry: ArgumentEntry = match entry_index < argument_count && position < out_line.length {
+        let entry: ArgumentEntry = match entry_index < argument_count && position < output_line.length {
             true -> argument_entry(list_pointer, entry_index),
             false -> ArgumentEntry::Invalid
         };
@@ -160,35 +160,35 @@ machine wasi_p2_read_command_line_slice(
         let continue_joining: bool8 = match entry {
             ArgumentEntry::Invalid -> false,
             ArgumentEntry::String { pointer, length } -> {
-                let start_offset: u64 = match entry_index > 0u64 && position < out_line.length {
+                let start_offset: u64 = match entry_index > 0u64 && position < output_line.length {
                     true -> {
-                        out_line[position] = 32u8;
+                        output_line[position] = 32u8;
                         position + 1u64
                     },
                     false -> position
                 };
-                let copied_count: u64 = copy_argument(@mutable out_line[start_offset..out_line.length], pointer, length as u64, 0u64, true);
+                let copied_count: u64 = copy_argument(@mutable output_line[start_offset..output_line.length], pointer, length as u64, 0u64, true);
                 next_position = start_offset + copied_count;
                 copied_count == (length as u64) && entry_index < argument_count
             }
         };
         transition {
-            continue_joining && entry_index < argument_count && next_position <= out_line.length ->
-                join_args(out_line, list_pointer, argument_count, entry_index + 1u64, next_position),
-            next_position <= out_line.length -> next_position,
-            _ -> out_line.length
+            continue_joining && entry_index < argument_count && next_position <= output_line.length ->
+                join_args(output_line, list_pointer, argument_count, entry_index + 1u64, next_position),
+            next_position <= output_line.length -> next_position,
+            _ -> output_line.length
         }
     }
 }
 
 public Wasm32WasiP2CommandLine satisfies |arguments|::CommandLine {
     machine read_command_line_slice(
-        out_line: @mutable [u8]
+        output_line: @mutable [u8]
     ) -> u64
-        ensures result <= out_line.length
+        ensures result <= output_line.length
         reaches |process|::ProcessArguments
     {
-        wasi_p2_read_command_line_slice(out_line)
+        wasi_p2_read_command_line_slice(output_line)
     }
 }
 

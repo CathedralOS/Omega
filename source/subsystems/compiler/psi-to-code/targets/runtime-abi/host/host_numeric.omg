@@ -234,30 +234,30 @@ machine scan_digits(
     position: u64,
     radix: u64,
     limit: u64,
-    mag: u64,
+    magnitude: u64,
     overflowed: bool8,
     consumed_any: bool8
 ) -> DigitAccum
     requires position <= bytes.length
     requires radix >= 2u64 && radix <= 36u64
     requires limit <= I64_MIN_MAG_U64
-    requires mag <= limit
+    requires magnitude <= limit
     ensures result.end_pos <= bytes.length
     ensures result.mag <= limit
     terminates by bytes.length - position
 {
     let outcome: DigitAccum = match position == bytes.length {
         true -> DigitAccum {
-                mag: mag,
+                mag: magnitude,
                 overflowed: overflowed,
                 consumed_any: consumed_any,
                 end_pos: position
             },
         false -> {
-            let depth: u64 = digit_value(bytes[position], radix);
-            match depth >= radix {
+            let digit: u64 = digit_value(bytes[position], radix);
+            match digit >= radix {
                 true -> DigitAccum {
-                        mag: mag,
+                        mag: magnitude,
                         overflowed: overflowed,
                         consumed_any: consumed_any,
                         end_pos: position
@@ -266,9 +266,9 @@ machine scan_digits(
                     match overflowed {
                         true -> scan_digits(bytes, position + 1u64, radix, limit, limit, true, true),
                         false -> {
-                            let next_mag_128: u128 = ((mag as u128) * (radix as u128)) + (depth as u128);
-                            match next_mag_128 <= (limit as u128) {
-                                true -> scan_digits(bytes, position + 1u64, radix, limit, next_mag_128 as u64, false, true),
+                            let wide_next_magnitude: u128 = ((magnitude as u128) * (radix as u128)) + (digit as u128);
+                            match wide_next_magnitude <= (limit as u128) {
+                                true -> scan_digits(bytes, position + 1u64, radix, limit, wide_next_magnitude as u64, false, true),
                                 false -> scan_digits(bytes, position + 1u64, radix, limit, limit, true, true)
                             }
                         }
@@ -292,16 +292,16 @@ public machine parse_host_long(
             match bytes[bytes.length - 1u64] != 0u8 {
                 true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                 false -> {
-                    let after_ws: u64 = skip_spaces(bytes, 0u64);
-                    let negative: bool8 = after_ws < bytes.length && bytes[after_ws] == 45u8;
-                    let has_sign: bool8 = after_ws < bytes.length && (bytes[after_ws] == 45u8 || bytes[after_ws] == 43u8);
+                    let after_whitespace: u64 = skip_spaces(bytes, 0u64);
+                    let negative: bool8 = after_whitespace < bytes.length && bytes[after_whitespace] == 45u8;
+                    let has_sign: bool8 = after_whitespace < bytes.length && (bytes[after_whitespace] == 45u8 || bytes[after_whitespace] == 43u8);
                     let after_sign: u64 = match has_sign {
-                        true -> after_ws + 1u64,
-                        false -> after_ws
+                        true -> after_whitespace + 1u64,
+                        false -> after_whitespace
                     };
                     let has_0x_prefix: bool8 = bytes.length >= 3u64 && after_sign < bytes.length - 2u64 && bytes[after_sign] == 48u8 && (bytes[after_sign + 1u64] == 120u8
                         || bytes[after_sign + 1u64] == 88u8) && digit_value(bytes[after_sign + 2u64], 16u64) < 16u64;
-                    let eff_radix: u64 = match base == 0i32 {
+                    let effective_radix: u64 = match base == 0i32 {
                         true ->
                             match has_0x_prefix {
                                 true -> 16u64,
@@ -321,10 +321,10 @@ public machine parse_host_long(
                         true -> I64_MIN_MAG_U64,
                         false -> I64_MAX_U64
                     };
-                    match digit_start <= bytes.length && eff_radix >= 2u64 && eff_radix <= 36u64 {
+                    match digit_start <= bytes.length && effective_radix >= 2u64 && effective_radix <= 36u64 {
                         false -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                         true -> {
-                            let accumulator: DigitAccum = scan_digits(bytes, digit_start, eff_radix, limit, 0u64, false, false);
+                            let accumulator: DigitAccum = scan_digits(bytes, digit_start, effective_radix, limit, 0u64, false, false);
                             let end_offset: u64 = match accumulator.consumed_any {
                                 true -> accumulator.end_pos,
                                 false -> 0u64
@@ -334,11 +334,11 @@ public machine parse_host_long(
                                 !((!negative && accumulator.mag <= I64_MAX_U64) || (negative && accumulator.mag <= I64_MIN_MAG_U64)) ->
                                     HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                                 _ -> {
-                                    let val: i64 = match accumulator.consumed_any {
+                                    let parsed_value: i64 = match accumulator.consumed_any {
                                         true -> signed_from_mag(accumulator.mag, negative),
                                         false -> 0i64
                                     };
-                                    HostLongParseResult { valid: true, value: val, end_offset: end_offset }
+                                    HostLongParseResult { valid: true, value: parsed_value, end_offset: end_offset }
                                 }
                             }
                         }

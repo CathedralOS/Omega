@@ -47,13 +47,13 @@ pub fn split_selected_runtime_value(
                     // In the defining block, start strictly after the definition
                     // so the defining instruction keeps writing the original
                     // fixed-view register while every later read sees `fresh`.
-                    let first_idx = if block_index == admitted.block_index {
+                    let first_index = if block_index == admitted.block_index {
                         start_idx.max(admitted.definition_index + 1)
                     } else {
                         start_idx
                     };
-                    if first_idx <= end_idx && end_idx < block.instructions.len() {
-                        for instruction in &mut block.instructions[first_idx..=end_idx] {
+                    if first_index <= end_idx && end_idx < block.instructions.len() {
+                        for instruction in &mut block.instructions[first_index..=end_idx] {
                             for operand in &mut instruction.operands {
                                 if operand.virtual_register == register {
                                     operand.virtual_register = fresh;

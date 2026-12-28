@@ -20,7 +20,7 @@ use {home_assignment}/production.omg;
 use {home_assignment}/solver/exact_home_solver.omg as home_solver;
 use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
 use {native03_call_plans}/internal/internal_calls.omg;
-use {native_entry_planning}/imports.omg as imp;
+use {native_entry_planning}/imports.omg;
 use {physical_recipes}/frame_and_imports.omg as physical;
 use {native_stage03_frame_layout}/callee_save_storage.omg;
 use {native_stage03_frame_layout}/frame_layout.omg;
@@ -55,7 +55,7 @@ public data Stage03AllocationRequest [copy] {
     is_hardware_entry: bool8;
     contains_call: bool8;
     writes_link_register: bool8;
-    imports: |imp|::ImportPlan;
+    imports: |imports|::ImportPlan;
     block_count: u64;
     expected_callee_machine: u64;
     max_solver_trials: u64;
@@ -255,7 +255,7 @@ machine fail_allocation(
         distinct_physical_views: 0u64,
         broken_copies: 0u64,
         is_chordal: false,
-        imports: |imp|::empty_program(request.target),
+        imports: |imports|::empty_program(request.target),
         bound_body: empty_bound_body(request.publication_digest)
     }
 }
@@ -571,7 +571,7 @@ public machine allocate_and_bind_function_into(
         storage_groups: @[|callee_save_storage|::StorageGroupSpec],
         storage_group_units: @[u16],
         protocol_views: @[|frame_protocol|::RegisterViewInfo],
-        outgoing_args: @[|frame_layout|::OutgoingArgSlotIn],
+        outgoing_arguments: @[|frame_layout|::OutgoingArgSlotIn],
         local_slots: @[|frame_layout|::LocalSlotIn],
         stable_loans: @[u64],
         transformations: @[u8],
@@ -637,8 +637,8 @@ public machine allocate_and_bind_function_into(
                                     request.frame_policy,
                                     request.contains_call,
                                     request.writes_link_register,
-                                    outgoing_args,
-                                    outgoing_args.length,
+                                    outgoing_arguments,
+                                    outgoing_arguments.length,
                                     local_slots,
                                     local_slots.length,
                                     stable_loans,
@@ -743,7 +743,7 @@ public machine allocate_and_bind_function_into(
                     true -> fail_allocation(ALLOC_ERR_MANIFEST, manifest_stats.verdict, request),
                     false -> {
                         match request.imports {
-                            |imp|::ImportPlan::Planned { program } -> {
+                            |imports|::ImportPlan::Planned { program } -> {
                                 match !|target_profile|::native_target_eq(program.target, request.target) {
                                     true -> fail_allocation(ALLOC_ERR_IMPORT_RECIPE, 2u32, request),
                                     false -> {
@@ -782,7 +782,7 @@ public machine allocate_and_bind_function_into(
                                                 match !|bound_machine|::bound_function_body_is_valid(sealed_body, fixed_activations) {
                                                     true -> fail_allocation(ALLOC_ERR_BOUND_SEAL, 1u32, request),
                                                     false -> {
-                                                        let planned_fn: |frame_protocol|::PlannedFrameFunction = planned_protocol_functions[0u64];
+                                                        let planned_function: |frame_protocol|::PlannedFrameFunction = planned_protocol_functions[0u64];
                                                         Stage03AllocatedBoundFunction {
                                                             status: ALLOC_OK,
                                                             detail_code: 0u32,
@@ -791,20 +791,20 @@ public machine allocate_and_bind_function_into(
                                                             frame_abi: request.frame_abi,
                                                             protocol_codec: protocol_plan.codec,
                                                             frame_size_bytes: layout_outcome.frame_size_bytes,
-                                                            committed_bytes: planned_fn.committed_bytes,
+                                                            committed_bytes: planned_function.committed_bytes,
                                                             red_zone_resident_bytes: layout_outcome.red_zone_resident_bytes,
                                                             outgoing_byte_size: layout_outcome.outgoing_byte_size,
                                                             outgoing_shadow_bytes: layout_outcome.outgoing_shadow_bytes,
                                                             return_custody_kind: protocol_custody,
-                                                            probe_interval_bytes: planned_fn.probe_interval_bytes,
-                                                            probe_touches: planned_fn.probe_touches,
-                                                            split_lower_bytes: planned_fn.split_lower_bytes,
-                                                            address_scratch_register: planned_fn.address_scratch_reg,
+                                                            probe_interval_bytes: planned_function.probe_interval_bytes,
+                                                            probe_touches: planned_function.probe_touches,
+                                                            split_lower_bytes: planned_function.split_lower_bytes,
+                                                            address_scratch_register: planned_function.address_scratch_reg,
                                                             saved_slot_count: saved_slot_count,
                                                             placed_local_count: placed_local_count,
-                                                            saved_gpr_mask: planned_fn.effects.saved_gpr_mask,
-                                                            saved_fp_mask: planned_fn.effects.saved_fp_mask,
-                                                            memory_access_count: planned_fn.effects.memory_access_count,
+                                                            saved_gpr_mask: planned_function.effects.saved_gpr_mask,
+                                                            saved_fp_mask: planned_function.effects.saved_fp_mask,
+                                                            memory_access_count: planned_function.effects.memory_access_count,
                                                             assigned_home_count: domain_count,
                                                             distinct_physical_views: manifest_stats.distinct_physical_views,
                                                             broken_copies: broken_copies,

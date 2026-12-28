@@ -198,13 +198,13 @@ fn lookup_sorted_plan_index(
 fn earliest_duplicate_key_index<K: Ord>(
     keys: impl ExactSizeIterator<Item = K> + Clone,
 ) -> Option<usize> {
-    let len = keys.len();
-    if len <= 1 {
+    let key_count = keys.len();
+    if key_count <= 1 {
         return None;
     }
     let mut scan = keys.clone();
     let mut previous = scan.next()?;
-    if len == 2 {
+    if key_count == 2 {
         return match scan.next() {
             Some(second) if second == previous => Some(1),
             _ => None,

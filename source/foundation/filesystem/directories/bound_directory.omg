@@ -3,7 +3,7 @@
 // staged entry classification.
 // Mirrors `source-rust/foundation/filesystem/bound_directory.rs` 1:1.
 
-use directories/directory_mappings.omg as dm;
+use directories/directory_mappings.omg;
 
 public const BOUND_OK: u8 = 0u8;
 public const BOUND_ERR_INVALID_INPUT: u8 = 1u8;
@@ -47,7 +47,7 @@ public machine plan_bound_parent(
         leaf_start: 0u64,
         leaf_len: 0u64
     };
-    let outcome: ParentSplitResult = match !|dm|::valid_components(relative, reject_colon) {
+    let outcome: ParentSplitResult = match !|directory_mappings|::valid_components(relative, reject_colon) {
         true -> invalid,
         false -> scan_slashes(relative, 0u64, 0u64, 0u64)
     };

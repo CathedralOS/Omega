@@ -102,19 +102,19 @@ public machine retains_parameter_lifetime_debt(
 public machine checked_park_args_valid(
     is_plain_park: bool8,
     is_lease_park: bool8,
-    arg_count: u64,
+    argument_count: u64,
     formal_count: u64,
     first_is_owned: bool8,
     receipt_count: u64,
-    receipt0_arg_index: u32,
+    receipt0_argument_index: u32,
     receipt0_path_empty: bool8
 ) -> bool8 {
-    let expected_args: u64 = park_expected_args(is_plain_park, is_lease_park);
-    let outcome: bool8 = match expected_args == 0u64 {
+    let expected_arguments: u64 = park_expected_args(is_plain_park, is_lease_park);
+    let outcome: bool8 = match expected_arguments == 0u64 {
         true -> false,
         false -> {
-            let receipts_ok: bool8 = receipt_count == 0u64 || (receipt_count == 1u64 && receipt0_arg_index == 0u32 && receipt0_path_empty);
-            arg_count == expected_args && formal_count == expected_args && first_is_owned && receipts_ok
+            let receipts_ok: bool8 = receipt_count == 0u64 || (receipt_count == 1u64 && receipt0_argument_index == 0u32 && receipt0_path_empty);
+            argument_count == expected_arguments && formal_count == expected_arguments && first_is_owned && receipts_ok
         }
     };
     outcome

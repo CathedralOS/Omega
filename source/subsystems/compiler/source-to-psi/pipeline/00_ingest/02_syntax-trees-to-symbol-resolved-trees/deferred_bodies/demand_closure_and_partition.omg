@@ -60,10 +60,10 @@ machine inspect_key_order_loop(
             match index == 0u64 {
                 true -> inspect_key_order_loop(keys, index + 1u64, is_sorted, has_adjacent_dup),
                 false -> {
-                    let prev: u32 = keys[index - 1u64];
+                    let previous: u32 = keys[index - 1u64];
                     let curr: u32 = keys[index];
-                    let next_sorted: bool8 = is_sorted && (prev <= curr);
-                    let next_dup: bool8 = has_adjacent_dup || (prev == curr);
+                    let next_sorted: bool8 = is_sorted && (previous <= curr);
+                    let next_dup: bool8 = has_adjacent_dup || (previous == curr);
                     inspect_key_order_loop(keys, index + 1u64, next_sorted, next_dup)
                 }
             }
@@ -210,13 +210,13 @@ machine binary_search_u32_loop(
             match half < span && half <= values.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let value: u32 = values[mid];
+                    let midpoint: u64 = low + half;
+                    let value: u32 = values[midpoint];
                     match value == target {
                         true -> true,
                         false ->
                             match value < target {
-                                true -> binary_search_u32_loop(values, target, mid + 1u64, (span - half) - 1u64),
+                                true -> binary_search_u32_loop(values, target, midpoint + 1u64, (span - half) - 1u64),
                                 false -> binary_search_u32_loop(values, target, low, half)
                             }
                     }
@@ -273,14 +273,14 @@ machine partition_by_slot_order_loop(
                 fallback_checks: fallback_checks
             },
         true -> {
-            let sym: u32 = body_symbols[index];
+            let symbol_id: u32 = body_symbols[index];
             let order: u32 = match index < slot_order.length {
                 true -> slot_order[index],
                 false -> PENDING_SLOT_NONE
             };
             match order != PENDING_SLOT_NONE {
                 true -> {
-                    write_u32_checked(out_taken, order as u64, sym);
+                    write_u32_checked(out_taken, order as u64, symbol_id);
                     partition_by_slot_order_loop(
                         body_symbols,
                         slot_order,
@@ -298,7 +298,7 @@ machine partition_by_slot_order_loop(
                 false ->
                     match has_duplicates {
                         false -> {
-                            write_u32_checked(out_remaining, remaining as u64, sym);
+                            write_u32_checked(out_remaining, remaining as u64, symbol_id);
                             partition_by_slot_order_loop(
                                 body_symbols,
                                 slot_order,
@@ -315,13 +315,13 @@ machine partition_by_slot_order_loop(
                         },
                         true -> {
                             let is_dup_taken: bool8 = match taken_is_sorted {
-                                true -> contains_u32_sorted(taken_symbols, sym),
-                                false -> contains_u32_loop(taken_symbols, sym, 0u64)
+                                true -> contains_u32_sorted(taken_symbols, symbol_id),
+                                false -> contains_u32_loop(taken_symbols, symbol_id, 0u64)
                             };
                             let next_remaining: u32 = match is_dup_taken {
                                 true -> remaining,
                                 false -> {
-                                    write_u32_checked(out_remaining, remaining as u64, sym);
+                                    write_u32_checked(out_remaining, remaining as u64, symbol_id);
                                     sat_inc_u32(remaining)
                                 }
                             };
@@ -411,10 +411,11 @@ public machine plan_closure_machine_scan(
     demanded_type_natural_flags: @[u8],
     has_subject_sources: bool8
 ) -> ClosureStepPlan {
-    let float_start: u64 = match state.float_visited_cursor <= visited_float_flags.length {
-        true -> state.float_visited_cursor,
-        false -> visited_float_flags.length
-    };
+    let float_start: u64 = match
+    state.float_visited_cursor <= visited_float_flags.length {
+        true -> state.float_visited_cursor, false -> visited_float_flags.length
+    }
+    ;
     let new_floats: u32 = scan_new_flags_loop(visited_float_flags, float_start, 0u32);
     state.float_visited_cursor = visited_float_flags.length;
 
@@ -422,14 +423,16 @@ public machine plan_closure_machine_scan(
     state.prev_demanded_traits_len = demanded_traits_len;
     state.trait_sources_cursor = demanded_traits_len;
 
-    let natural_start: u64 = match state.naturals_cursor <= demanded_type_natural_flags.length {
-        true -> state.naturals_cursor,
-        false -> demanded_type_natural_flags.length
-    };
-    let found_new_natural: bool8 = match state.naturals_found {
-        true -> false,
-        false -> has_any_new_flag_loop(demanded_type_natural_flags, natural_start)
-    };
+    let natural_start: u64 = match
+    state.naturals_cursor <= demanded_type_natural_flags.length {
+        true -> state.naturals_cursor, false -> demanded_type_natural_flags.length
+    }
+    ;
+    let found_new_natural: bool8 = match
+    state.naturals_found {
+        true -> false, false -> has_any_new_flag_loop(demanded_type_natural_flags, natural_start)
+    }
+    ;
     state.naturals_cursor = demanded_type_natural_flags.length;
     let naturals_now: bool8 = state.naturals_found || found_new_natural;
     state.naturals_found = naturals_now;

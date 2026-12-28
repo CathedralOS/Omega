@@ -38,8 +38,9 @@ pub(super) fn for_each_call_place(
     call: &legalized_operations::LegalizedScalarCall,
     mut visit: impl FnMut(PlaceId),
 ) {
-    for arg in call.arguments.iter() {
-        if let legalized_operations::LegalizedScalarArgument::Structural { semantic, .. } = arg {
+    for argument in call.arguments.iter() {
+        if let legalized_operations::LegalizedScalarArgument::Structural { semantic, .. } = argument
+        {
             visit(semantic.place);
         }
     }
@@ -491,8 +492,8 @@ pub(super) fn for_each_terminator_place(
             structural_arguments,
             ..
         } => {
-            for arg in structural_arguments.iter() {
-                visit(arg.place);
+            for argument in structural_arguments.iter() {
+                visit(argument.place);
             }
         }
         LegalizedScalarTerminator::PrivilegeExit {
@@ -510,11 +511,11 @@ pub(super) fn for_each_terminator_place(
     }
 }
 
-pub(crate) fn is_view_descriptor(source: &NativeFunction<'_>, ty: StructuralTypeId) -> bool {
+pub(crate) fn is_view_descriptor(source: &NativeFunction<'_>, type_id: StructuralTypeId) -> bool {
     source.structural.as_ref().is_some_and(|_| {
         source
             .geometry()
-            .declaration(ty)
+            .declaration(type_id)
             .is_ok_and(|decl| decl.shape.is_view_descriptor())
     })
 }

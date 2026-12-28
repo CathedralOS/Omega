@@ -1,4 +1,4 @@
-use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
+use {compiler_build_inputs_build_value}/optimization.omg;
 use {build_inputs}/package_construction.omg as bytes;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
@@ -14,7 +14,7 @@ use {pm_dependency_declarations_edit}/identity.omg as keys;
 use {omega}/language/core/cryptography/blake3.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg as codec;
 
 public trait ChildCommitmentTests {
@@ -27,7 +27,8 @@ public trait ChildCommitmentTests {
 public data TestFunction = machine(scratch: @mutable |child|::Scratch) crashes? Trap;
 
 public machine with_scratch<const Test: TestFunction>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; |selected|::SRC_MAX_FILES];
     mutable records: [|units|::ConsumedSourceUnitRow; |selected|::SRC_MAX_FILES];
     mutable segments: [|units|::SegmentSpan; |units|::MAX_SOURCE_SEGMENTS];
@@ -39,7 +40,7 @@ public machine with_scratch<const Test: TestFunction>()
         segments: @mutable segments[..],
         starts: @mutable starts[..],
         lengths: @mutable lengths[..],
-        encoder: |dde|::DomainDigestEncoder { .. }
+        encoder: |digest_encoder|::DomainDigestEncoder { .. }
     };
     check(scratch.files.length >= |selected|::SRC_MAX_FILES && scratch.records.length >= |selected|::SRC_MAX_FILES);
     check(scratch.segments.length >= |units|::MAX_SOURCE_SEGMENTS);
@@ -50,7 +51,8 @@ public machine with_scratch<const Test: TestFunction>()
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -79,7 +81,7 @@ machine capture(
     files: @[|custody|::SourceFile],
     pool: @[u8]
 ) -> |child|::Result {
-    let library: [u8; 32] = |dde|::content_identity("verified snapshot");
+    let library: [u8; 32] = |digest_encoder|::content_identity("verified snapshot");
     mutable hasher: |blake3|::Hasher;
     let key: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, "arch", library, "pkg");
     let inventory: [|member|::Entry; 2] = [
@@ -89,7 +91,7 @@ machine capture(
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
-        optimization_slots: |build_opt|::initial_optimization_slots(),
+        optimization_slots: |optimization|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named {
@@ -124,7 +126,8 @@ machine test_returned_build_must_match_the_original_member(
     scratch: @mutable |child|::Scratch
 )
     satisfies ChildCommitmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     mutable files: [|custody|::SourceFile; 1] = [entry()];
     // The Rust v5 frame binds the selected build.omg name span and raw
@@ -148,7 +151,7 @@ machine test_returned_build_must_match_the_original_member(
     let changed: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"wire\" }; }";
     check(capture(scratch, 0, "arch", 8, true, @files[..], changed) in |child|::Result::Refused);
     files[0].has_package_identity = true;
-    files[0].package_identity.digest = |dde|::content_identity("elsewhere");
+    files[0].package_identity.digest = |digest_encoder|::content_identity("elsewhere");
     check(capture(scratch, 0, "arch", 8, true, @files[..], pool) in |child|::Result::Refused);
     files[0] = entry();
     files[0].source_id.index = 1;
@@ -159,7 +162,8 @@ machine test_build_commitment_checks_installed_core_against_the_catalog(
     scratch: @mutable |child|::Scratch
 )
     satisfies ChildCommitmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let authored: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let path: @[u8] = |imports|::unit_path(9);
     let body: @[u8] = |imports|::unit_source(9);
