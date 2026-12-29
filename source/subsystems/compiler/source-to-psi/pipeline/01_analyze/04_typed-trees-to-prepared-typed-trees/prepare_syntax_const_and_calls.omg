@@ -2293,8 +2293,12 @@ public machine prepare_runtime_invoke_call(
                         true -> raw_callee_sym,
                         false -> 0u32
                     };
+                    let member_callable_receiver: bool8 = call.receiver.arena_index != 0u32 && !call.target_is_static && |exprs|::expr_kind(
+                        @tables.expressions,
+                        head - 1u64
+                    ) == |exprs|::EXPR_MEMBER;
                     match {
-                        signature == |typed_syntax_side_table|::TYPE_NONE || call.receiver.arena_index != 0u32 || call.lifetime_count != 0u32 || call.evidence_count != 0u32 ->
+                        signature == |typed_syntax_side_table|::TYPE_NONE || (call.receiver.arena_index != 0u32 && !member_callable_receiver) || call.lifetime_count != 0u32 || call.evidence_count != 0u32 ->
                             |prepared_syntax_side_table|::record_refusal(
                                 prepared,
                                 |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,

@@ -718,7 +718,8 @@ machine receiver_argument(
     let position: u64 = call.machine_arguments.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
     let outcome: u32 = match {
-        !call.target_is_static || call.machine_arguments.count != 1 || call.machine_arguments.start.generation != generation || generation == 0 -> 0,
+        (!call.target_is_static && call.receiver.arena_index != 0u32) || call.machine_arguments.count != 1 || call.machine_arguments.start.generation != generation || generation == 0 ->
+            0,
         requirement == 0 || requirement > resolved.type_parameters.length || |resolved_syntax_side_table|::type_parameters_get(resolved, requirement - 1).count != 0 ->
             0,
         position == 0 || position >(tables.expressions.static_count as u64) || position > tables.expressions.static_arguments.length || position > resolved.static_syms.length ->

@@ -811,6 +811,44 @@ machine requirement_signature(
     outcome
 }
 
+// When a concrete non-generic conformance (e.g. `Chosen satisfies Carrier<u64, Seven, i32>`)
+// invokes a trait's default member (`Chosen::floor()`), record its declaring trait
+// application so Stage 04 can close the trait's generic parameters.
+public machine concrete_conformance_default_signature(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    receiver_handle: |relocation|::PageHandle,
+    member: u32,
+    signature: u32,
+    slot: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = member as u64;
+    let receiver_slot: u64 = (receiver_handle.arena_index as u64) -| 1u64;
+    let outcome: u32 = match {
+        receiver_handle.arena_index == 0u32 || receiver_slot >= resolved.expr_syms.length || index == 0u64 || index > resolved.symbol_parent.length || index > resolved.machine_overloads.length ->
+            signature,
+        !|resolved_syntax_side_table|::machine_overloads_get(resolved, index - 1u64).has_body -> signature,
+        _ -> {
+            let provider: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, receiver_slot);
+            let trait_owner: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, index - 1u64);
+            let declared: u32 = |type_declarations|::get_sym_type(typed, provider);
+            match |type_declarations|::lookup_symbol_kind(resolved, provider) == |resolved_syntax_side_table|::KIND_CONFORMANCE && declared != |typed_syntax_side_table|::TYPE_NONE
+                    && |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |typed_syntax_side_table|::type_data_a(
+                    @typed.pool,
+                    declared
+                ) == trait_owner && slot < typed.default_trait_applications.length {
+                false -> signature,
+                true -> {
+                    |typed_syntax_side_table|::default_trait_applications_set(typed, slot, declared);
+                    typed.expr_dirty = typed.expr_dirty | |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS;
+                    |substitution|::instantiate(resolved, declared, signature, typed)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Instantiate a generic boundary requirement member application (e.g.
 // `WindowsFilesystemUtf8Io::utf8::<4096, 765>`) and record its applied
 // member instance in `inferred_calls[slot]` for Stage 04.
@@ -1051,7 +1089,7 @@ machine direct_signature(
     outcome
 }
 
-machine lower_static_type_refs(
+public machine lower_static_type_refs(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     args: |relocation|::PageHandleSpan,

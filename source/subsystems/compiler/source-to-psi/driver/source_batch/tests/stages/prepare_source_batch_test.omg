@@ -1922,3 +1922,72 @@ public machine test_retained_storage_budget()
     |test_helpers|::require_true(publication < 2000000000u64);
     |test_helpers|::require_true(pages +| publication < 2400000000u64);
 }
+
+public trait Stage04PrepFixesTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stage04_layout_code_layout_member_invoke_and_trait_receiver_twins()
+    satisfies Stage04PrepFixesTests::run
+    crashes? Trap
+{
+    // Combined positive program exercising all fixes end-to-end through Stages 01-04:
+    //  1) compound layout queries (`[u64; 4]`, `@[u8]`, `Pair<u64>`),
+    //  2) `code_layout::<selected>()`,
+    //  3) member-expression `invoke holder.step(holder.value)` (plain & `some S` package),
+    //  4) qualified static trait receiver path `Reading::floor::<Reader>()`,
+    //  5) concrete conformance calling a generic trait default method `ChosenBox::size()`.
+    let positive_source: @[u8] = "data Pair<T> [copy] { left: T; right: T; } data Counter [copy] { value: u32; } data StepFn<S> = machine(state: @mutable S) -> u32 reaches none; data Stepper<'a, some S> { state: @'a mutable S; step: StepFn<S>; } trait Reading { machine floor() -> u64; } Seven satisfies Reading { machine floor() -> u64 { 7u64 } } trait Boxed<T> { machine size() -> u64 { size_of::<T>() } } ChosenBox satisfies Boxed<u64> {} machine selected(value: u64) -> u64 { value } machine read_counter(count: @mutable Counter) -> u32 { count.value } machine run_stepper(slice: @mutable Stepper) -> u32 { invoke slice.step(slice.state) } machine call_floor<const Reader: Reading>() -> u64 { Reading::floor::<Reader>() } machine main() -> u64 { _ = code_layout::<selected>(); mutable counter: Counter = Counter { value: 42 }; mutable stepper: Stepper = Stepper { state: @mutable counter, step: read_counter }; let stepped: u32 = run_stepper(@mutable stepper); (stepped as u64) + size_of::<[u64; 4]>() + align_of::<[u64; 4]>() + size_of::<@[u8]>() + align_of::<Pair<u64>>() + call_floor::<Seven>() + ChosenBox::size() }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(positive_source, @mutable parsed, @mutable resolved, @mutable typed, @mutable prepared);
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    // Fail-closed negative twin 1: `code_layout::<NotMachine>()` refuses with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
+    let bad_code_layout: @[u8] = "data NotMachine [copy] { value: u64; } machine main() { _ = code_layout::<NotMachine>(); }";
+    mutable bad1_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bad1_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable bad1_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable bad1_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(bad_code_layout, @mutable bad1_parsed, @mutable bad1_resolved, @mutable bad1_typed);
+    |prepare|::prepare_typed_file(@bad1_parsed.roots, @bad1_resolved, @mutable bad1_typed, @mutable bad1_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@bad1_prepared) && bad1_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    |syntax|::parsed_text_release(move bad1_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move bad1_prepared);
+    |types|::typed_syntax_side_table_release(move bad1_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move bad1_resolved);
+
+    // Fail-closed negative twin 2: `invoke holder.value(1u64)` on a non-callable field refuses in Stage 03 typing.
+    let bad_invoke: @[u8] = "data Holder { value: u64; } machine run_holder(holder: @Holder) -> u64 { invoke holder.value(1u64) }";
+    mutable bad2_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bad2_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable bad2_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(bad_invoke, @mutable bad2_parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bad_invoke, @bad2_parsed.roots, @mutable bad2_resolved);
+    |test_helpers|::require_true(|resolved_table|::is_ok(@bad2_resolved));
+    |type_batch|::type_resolved_file(bad_invoke, @bad2_parsed.roots, @bad2_resolved, @mutable bad2_typed);
+    |test_helpers|::require_true(!|types|::is_ok(@bad2_typed));
+    |syntax|::parsed_text_release(move bad2_parsed);
+    |types|::typed_syntax_side_table_release(move bad2_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move bad2_resolved);
+
+    // Fail-closed negative twin 3: `Reading::floor::<Reader>()` where `Reader: Loose` refuses with PREP_REFUSAL_STATIC_ARITY_MISMATCH.
+    let bad_trait_path: @[u8] = "trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6u64 } } machine call_floor<const Reader: Loose>() -> u64 { Reading::floor::<Reader>() } machine main() -> u64 { call_floor::<Other>() }";
+    mutable bad3_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bad3_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable bad3_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable bad3_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(bad_trait_path, @mutable bad3_parsed, @mutable bad3_resolved, @mutable bad3_typed);
+    |prepare|::prepare_typed_file(@bad3_parsed.roots, @bad3_resolved, @mutable bad3_typed, @mutable bad3_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@bad3_prepared) && bad3_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+    |syntax|::parsed_text_release(move bad3_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move bad3_prepared);
+    |types|::typed_syntax_side_table_release(move bad3_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move bad3_resolved);
+}
