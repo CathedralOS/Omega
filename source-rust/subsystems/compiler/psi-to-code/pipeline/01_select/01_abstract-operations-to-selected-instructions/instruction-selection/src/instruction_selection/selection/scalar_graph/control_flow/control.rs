@@ -581,7 +581,9 @@ pub(crate) fn build(
                 // `base`, reuse those live flags directly instead of re-testing
                 // the materialized boolean against zero.
                 let live_flag_predicate = builder.instructions.last().and_then(|last| {
-                    if last.operands.first().map(|operand| operand.virtual_register) != Some(input) {
+                    let open = builder.open_block?;
+                    if open.start >= builder.instructions.len() ||
+                        last.operands.first().map(|operand| operand.virtual_register) != Some(input) {
                         return None;
                     }
                     #[allow(
@@ -589,6 +591,12 @@ pub(crate) fn build(
                         reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
                     )]
                     match last.kind {
+                        // A materialized inequality is true when Z is clear.
+                        // Swap the logical successors just as for a nonzero test.
+                        SelectedInstructionKind::MaterializeBooleanNotEqual => {
+                            inverted = !inverted;
+                            Some((BranchPredicate::Equal, semantic_vocabulary::ClosedScalarType::Boolean))
+                        }
                         SelectedInstructionKind::MaterializeBooleanEqual => Some((
                             BranchPredicate::Equal,
                             semantic_vocabulary::ClosedScalarType::Boolean,

@@ -1677,24 +1677,33 @@ pub(crate) fn select_function(
         );
     }
     if input.target_instruction_fusion {
-        crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
-            &mut selected,
-            constraints,
-            catalog,
-        )?;
-        crate::instruction_selection::selection::jump_contraction::fuse_multiply_add(
-            &mut selected,
-            constraints,
-            catalog,
-            Some(&mut fact_tracking.canonical_registers),
-        )?;
-        crate::instruction_selection::selection::jump_contraction::fuse_rotate_right(
-            &mut selected,
-            constraints,
-            catalog,
-            Some(&mut fact_tracking.canonical_registers),
-            normalize_entry_integers,
-        )?;
+        use selected_instructions::FunctionOptFlags;
+        // These fusions can only remove candidates for the next two.
+        let candidates = selected.opt_flags();
+        if candidates.contains(FunctionOptFlags::HAS_COND_BRANCH) {
+            crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
+                &mut selected,
+                constraints,
+                catalog,
+            )?;
+        }
+        if candidates.contains(FunctionOptFlags::HAS_DIV_OR_MUL) {
+            crate::instruction_selection::selection::jump_contraction::fuse_multiply_add(
+                &mut selected,
+                constraints,
+                catalog,
+                Some(&mut fact_tracking.canonical_registers),
+            )?;
+        }
+        if candidates.contains(FunctionOptFlags::HAS_ROTATE_CANDIDATE) {
+            crate::instruction_selection::selection::jump_contraction::fuse_rotate_right(
+                &mut selected,
+                constraints,
+                catalog,
+                Some(&mut fact_tracking.canonical_registers),
+                normalize_entry_integers,
+            )?;
+        }
         crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu(
             &mut selected,
             constraints,
@@ -1758,6 +1767,9 @@ pub(crate) fn select_function(
             })?;
     }
 
+    // Publish eligibility after all block and edge rewrites. A later
+    // mutation invalidates the summary on the detached block roster.
+    selected.opt_flags();
     Ok(fact_transport::SelectedFunctionBundle {
         function: selected,
         local_wide_features,

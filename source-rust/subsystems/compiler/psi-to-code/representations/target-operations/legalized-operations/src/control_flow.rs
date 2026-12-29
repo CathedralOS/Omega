@@ -8,6 +8,7 @@
 // work settlements for one arm of a `StructuralCase` terminator.
 
 mod scalar_graph;
+pub mod slab;
 pub use scalar_graph::{
     LegalizedCasePointerSlot, LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall,
     LegalizedPrivilegeExitRegisters, LegalizedRuntimeIndexOperand, LegalizedSaturatingOperator,
@@ -17,6 +18,7 @@ pub use scalar_graph::{
     LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
     LegalizedStructuralCaseSource, LegalizedValueDefinition,
 };
+pub use slab::{LegalizedOp32, LegalizedOpMeta, LegalizedOpView, LegalizedSlab};
 
 use operation_evidence::provenance::WorkSettlement;
 use semantic_vocabulary::{BlockId, EdgeId, StructuralCaseId};

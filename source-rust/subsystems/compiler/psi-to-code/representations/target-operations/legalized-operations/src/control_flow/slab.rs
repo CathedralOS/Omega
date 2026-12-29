@@ -1,0 +1,505 @@
+//! Function-local legalized operations. IDs in the hot row are the low
+//! words of semantic IDs. The cold metadata preserves their full width.
+//! cold_meta_idx precedes the aligned payload to avoid two padding holes.
+use super::*;
+use operation_evidence::provenance::{EffectLink, OwnershipEvent};
+use semantic_vocabulary::{IntegerValue, OperationId, ValueId};
+use std::{ops::Range, sync::Arc};
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegalizedOp32 {
+    pub operation_id: u32,
+    pub op_tag: u16,
+    pub flags: u16,
+    pub result_vreg_or_val: u32,
+    pub args_start: u32,
+    pub args_len: u16,
+    pub cold_idx: u16,
+    pub cold_meta_idx: u32,
+    pub payload_or_imm: u64,
+}
+const _: () =
+    assert!(std::mem::size_of::<LegalizedOp32>() == 32 && !std::mem::needs_drop::<LegalizedOp32>());
+
+#[derive(Debug)]
+pub struct LegalizedOpMeta {
+    pub operation: OperationId,
+    pub definition_site: Option<LegalizedValueDefinition>,
+    pub effect: EffectLink,
+    pub work_range: Range<u32>,
+    pub ownership_range: Range<u32>,
+    args_end: u32,
+}
+
+#[derive(Default)]
+pub struct LegalizedSlab {
+    // Block declarations, terminators and contracts. Instruction vectors
+    // are empty while the columns own the body.
+    header: Option<LegalizedScalarFunction>,
+    comparisons: Vec<(
+        LegalizedScalarComparison,
+        semantic_vocabulary::ClosedScalarType,
+        semantic_vocabulary::ClosedScalarType,
+    )>,
+    exact: Vec<(
+        crate::LegalizedExactIntegerOperator,
+        semantic_vocabulary::ObligationId,
+        optimization_core::AcceptedObligationFactIdentity,
+    )>,
+    pub ops: Vec<LegalizedOp32>,
+    pub block_ranges: Vec<Range<u32>>,
+    pub args: Vec<ValueId>,
+    pub op_meta: Vec<LegalizedOpMeta>,
+    pub work_pool: Vec<WorkSettlement>,
+    pub ownership_pool: Vec<OwnershipEvent>,
+    pub cold_calls: Vec<Arc<LegalizedScalarCall>>,
+    pub cold_foreign_calls: Vec<Arc<LegalizedNormalizedForeignCall>>,
+    pub cold_structural: Vec<LegalizedScalarInstructionKind>,
+    pub wide_constants: Vec<IntegerValue>,
+}
+
+fn offset(length: usize) -> u32 {
+    u32::try_from(length).expect("legalized column exceeds u32")
+}
+fn append<T: Clone>(pool: &mut Vec<T>, values: &[T]) -> Range<u32> {
+    let start = offset(pool.len());
+    pool.extend_from_slice(values);
+    start..offset(pool.len())
+}
+use LegalizedScalarInstructionKind as Kind;
+
+// One tag per source variant. New variants must choose a storage class.
+macro_rules! legalized_tags {
+    ($($structural:ident),*) => {
+        #[repr(u16)]
+        #[derive(Clone, Copy)]
+        enum Tag {
+            Constant, Call, NormalizedForeignCall, BooleanNot, BitwiseNot,
+            WrappingAdd, WrappingSubtract, WrappingMultiply, WrappingShiftLeft,
+            WrappingShiftRight, BitwiseAnd, BitwiseOr, BitwiseXor,
+            Compare, ExactBinary, BoundarySettlement, $($structural),*
+        }
+
+        fn tag(kind: &Kind) -> Tag {
+            match kind {
+                Kind::Constant(_) => Tag::Constant,
+                Kind::Call(_) => Tag::Call,
+                Kind::NormalizedForeignCall(_) => Tag::NormalizedForeignCall,
+                Kind::BooleanNot { .. } => Tag::BooleanNot,
+                Kind::BitwiseNot { .. } => Tag::BitwiseNot,
+                Kind::WrappingAdd { .. } => Tag::WrappingAdd,
+                Kind::WrappingSubtract { .. } => Tag::WrappingSubtract,
+                Kind::WrappingMultiply { .. } => Tag::WrappingMultiply,
+                Kind::WrappingShiftLeft { .. } => Tag::WrappingShiftLeft,
+                Kind::WrappingShiftRight { .. } => Tag::WrappingShiftRight,
+                Kind::BitwiseAnd { .. } => Tag::BitwiseAnd,
+                Kind::BitwiseOr { .. } => Tag::BitwiseOr,
+                Kind::BitwiseXor { .. } => Tag::BitwiseXor,
+                Kind::Compare { .. } => Tag::Compare,
+                Kind::ExactBinary { .. } => Tag::ExactBinary,
+                Kind::BoundarySettlement(_) => Tag::BoundarySettlement,
+                $(Kind::$structural { .. } => Tag::$structural,)*
+            }
+        }
+    }
+}
+
+impl LegalizedSlab {
+    fn encode(&mut self, kind: Kind) -> (Tag, u64, u16) {
+        let opcode = tag(&kind);
+        let (payload, flags) = if let Kind::Constant(value) = kind {
+            match value {
+                IntegerValue::Signed(number) if i64::try_from(number).is_ok() => (number as u64, 1),
+                IntegerValue::Unsigned(number) if u64::try_from(number).is_ok() => {
+                    (number as u64, 2)
+                }
+                IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => {
+                    self.wide_constants.push(value);
+                    ((self.wide_constants.len() - 1) as u64, 3)
+                }
+            }
+        } else if let Kind::Call(call) = kind {
+            self.cold_calls.push(call);
+            ((self.cold_calls.len() - 1) as u64, 0)
+        } else if let Kind::NormalizedForeignCall(call) = kind {
+            self.cold_foreign_calls.push(call);
+            ((self.cold_foreign_calls.len() - 1) as u64, 0)
+        } else if let Kind::Compare {
+            predicate,
+            operand_type,
+            right_operand_type,
+            ..
+        } = kind
+        {
+            self.comparisons
+                .push((predicate, operand_type, right_operand_type));
+            ((self.comparisons.len() - 1) as u64, 0)
+        } else if let Kind::ExactBinary {
+            operator,
+            obligation,
+            accepted_fact,
+            ..
+        } = kind
+        {
+            self.exact.push((operator, obligation, accepted_fact));
+            ((self.exact.len() - 1) as u64, 0)
+        } else if opcode as u16 >= Tag::BoundarySettlement as u16 {
+            self.cold_structural.push(kind);
+            ((self.cold_structural.len() - 1) as u64, 0)
+        } else {
+            (0, 0)
+        };
+        (opcode, payload, flags)
+    }
+}
+
+legalized_tags!(
+    InstallStaticInterrupt,
+    StaticInterrupt,
+    AccessLifecycle,
+    EstablishActivationClaim,
+    ReleaseActivationClaim,
+    SplitActivationClaim,
+    MergeActivationClaim,
+    CoreResidentStore,
+    CoreResidentLoad,
+    CoreResidentProject,
+    EstablishNativeCodeLayout,
+    ProgramImageAddress,
+    MachineAddress,
+    ObserveStorageLocation,
+    ActivateTaskRegister,
+    ReloadSegmentDescriptors,
+    ReadSegmentSelector,
+    ReadTaskRegister,
+    GlobalDescriptorTable,
+    FxState,
+    RegisterAccess,
+    PortWrite,
+    AccessorScalarAccess,
+    AtomicFence,
+    SelectMachine,
+    FloatResultPolicy,
+    AtomicAccess,
+    IeeeFloatCompare,
+    IeeeFloatClassify,
+    NearestIeeeFloatArithmetic,
+    EstablishByteSequenceConcatenation,
+    PackedIntegerUnary,
+    PackedIntegerBinary,
+    PackedFloatUnary,
+    PackedFloatBinary,
+    PackedIntegerTernary,
+    PackedFloatTernary,
+    EstablishStructuralArray,
+    EstablishScalarArray,
+    EstablishRecord,
+    EstablishZeroedStructural,
+    EstablishStructuralLocal,
+    EstablishCase,
+    EstablishAccessReference,
+    ElementViewFixedArray,
+    BorrowAt,
+    UpgradeMutability,
+    EstablishReference,
+    ReleaseReference,
+    EstablishPrimitiveLocal,
+    PrimitiveLocalStore,
+    PrimitiveScalarRead,
+    StructuralScalarFieldRead,
+    StructuralByteSequenceFieldRead,
+    StructuralByteSequenceFieldLength,
+    ByteSequenceStore,
+    StructuralByteSequenceFieldStore,
+    StructuralByteViewFieldStore,
+    StructuralByteSequenceFieldByteStore,
+    StructuralCaseMembership,
+    StructuralLeafCopy,
+    StoreStructuralField,
+    DecomposeStructuralValue,
+    EstablishTrivialAffineLocal,
+    WriteOnlyPrimitiveStore,
+    HostedWriteByteI32,
+    AlphaConsoleReadByte,
+    AlphaConsoleWriteByte,
+    StructuralScalarFieldStore,
+    EstablishByteSequenceLiteral,
+    ByteSequenceSubslice,
+    ByteSequenceWrite,
+    ByteSequenceRead,
+    ByteSequenceLength,
+    ByteSequencePredicate,
+    ByteSequenceEqual,
+    EstablishElementView,
+    ElementViewWrite,
+    ElementViewSubslice,
+    ElementViewRead,
+    ElementViewLength,
+    IntegerWiden,
+    ScalarRepresentationView,
+    IntegerExactCast,
+    SaturatingBinary,
+    TrappingBinary,
+    TrappingConvert,
+    WrappingRemainder,
+    WrappingDivide,
+    ExactShiftLeft,
+    ExactShiftRight,
+    BitOp
+);
+
+impl LegalizedSlab {
+    pub fn from_function(function: &LegalizedScalarFunction) -> Self {
+        Self::take_function(function.clone())
+    }
+
+    /// Transfer a finished worker body without duplicating structural payloads.
+    pub fn take_function(mut function: LegalizedScalarFunction) -> Self {
+        let count = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum();
+        let mut slab = Self {
+            ops: Vec::with_capacity(count),
+            op_meta: Vec::with_capacity(count),
+            block_ranges: Vec::with_capacity(function.blocks.len()),
+            ..Self::default()
+        };
+        for block in &mut function.blocks {
+            let start = offset(slab.ops.len());
+            for instruction in std::mem::take(&mut block.instructions) {
+                slab.push_owned(instruction);
+            }
+            slab.block_ranges.push(start..offset(slab.ops.len()));
+        }
+        slab.header = Some(function);
+        slab
+    }
+
+    /// Restore the existing stage interface once, in canonical block order.
+    pub fn into_function(mut self) -> LegalizedScalarFunction {
+        let mut function = self
+            .header
+            .take()
+            .expect("missing legalized function header");
+        assert_eq!(function.blocks.len(), self.block_ranges.len());
+        let mut structural = std::mem::take(&mut self.cold_structural)
+            .into_iter()
+            .enumerate();
+        for (block, range) in function.blocks.iter_mut().zip(&self.block_ranges) {
+            block.instructions = range
+                .clone()
+                .map(|index| {
+                    self.view(index as usize).decode(|expected| {
+                        let (actual, kind) =
+                            structural.next().expect("missing structural operation");
+                        assert_eq!(actual, expected);
+                        kind
+                    })
+                })
+                .collect();
+        }
+        assert_eq!(structural.len(), 0);
+        function
+    }
+
+    pub fn push(&mut self, instruction: &LegalizedScalarInstruction) {
+        self.push_owned(instruction.clone());
+    }
+
+    pub fn push_owned(&mut self, instruction: LegalizedScalarInstruction) {
+        let args_start = offset(self.args.len());
+        instruction.visit_scalar_operands(|value| self.args.push(value));
+        let args_end = offset(self.args.len());
+        let (tag, payload_or_imm, flags) = self.encode(instruction.kind);
+        let cold_meta_idx = offset(self.op_meta.len());
+        self.op_meta.push(LegalizedOpMeta {
+            operation: instruction.operation,
+            definition_site: instruction.result,
+            effect: instruction.effect,
+            work_range: append(&mut self.work_pool, &instruction.work),
+            ownership_range: append(&mut self.ownership_pool, &instruction.ownership),
+            args_end,
+        });
+        self.ops.push(LegalizedOp32 {
+            operation_id: instruction.operation.get() as u32,
+            op_tag: tag as u16,
+            flags,
+            result_vreg_or_val: instruction
+                .result
+                .map_or(0, |result| result.value.get() as u32),
+            args_start,
+            args_len: u16::try_from(args_end - args_start).unwrap_or(u16::MAX),
+            cold_idx: u16::try_from(payload_or_imm).unwrap_or(u16::MAX),
+            payload_or_imm,
+            cold_meta_idx,
+        });
+    }
+    pub fn view(&self, index: usize) -> LegalizedOpView<'_> {
+        let row = &self.ops[index];
+        let meta = &self.op_meta[row.cold_meta_idx as usize];
+        let slice = |range: &Range<u32>| range.start as usize..range.end as usize;
+        LegalizedOpView {
+            row,
+            meta,
+            args: &self.args[row.args_start as usize..meta.args_end as usize],
+            work: &self.work_pool[slice(&meta.work_range)],
+            ownership: &self.ownership_pool[slice(&meta.ownership_range)],
+            slab: self,
+        }
+    }
+}
+pub struct LegalizedOpView<'a> {
+    pub row: &'a LegalizedOp32,
+    pub meta: &'a LegalizedOpMeta,
+    pub args: &'a [ValueId],
+    pub work: &'a [WorkSettlement],
+    pub ownership: &'a [OwnershipEvent],
+    slab: &'a LegalizedSlab,
+}
+impl LegalizedOpView<'_> {
+    pub fn materialize(&self) -> LegalizedScalarInstruction {
+        self.decode(|index| self.slab.cold_structural[index].clone())
+    }
+
+    fn decode(&self, structural: impl FnOnce(usize) -> Kind) -> LegalizedScalarInstruction {
+        let payload = self.row.payload_or_imm;
+        let index = payload as usize;
+        let kind = match self.row.op_tag {
+            tag if tag == Tag::Constant as u16 => Kind::Constant(match self.row.flags {
+                1 => IntegerValue::Signed(payload as i64 as i128),
+                2 => IntegerValue::Unsigned(payload as u128),
+                3 => self.slab.wide_constants[index],
+                invalid => panic!("invalid constant format {invalid}"),
+            }),
+            tag if tag == Tag::Call as u16 => Kind::Call(self.slab.cold_calls[index].clone()),
+            tag if tag == Tag::NormalizedForeignCall as u16 => {
+                Kind::NormalizedForeignCall(self.slab.cold_foreign_calls[index].clone())
+            }
+            tag if tag == Tag::BooleanNot as u16 => Kind::BooleanNot {
+                operand: self.args[0],
+            },
+            tag if tag == Tag::BitwiseNot as u16 => Kind::BitwiseNot {
+                operand: self.args[0],
+            },
+            tag if tag == Tag::WrappingAdd as u16 => Kind::WrappingAdd {
+                left: self.args[0],
+                right: self.args[1],
+            },
+            tag if tag == Tag::WrappingSubtract as u16 => Kind::WrappingSubtract {
+                left: self.args[0],
+                right: self.args[1],
+            },
+            tag if tag == Tag::WrappingMultiply as u16 => Kind::WrappingMultiply {
+                left: self.args[0],
+                right: self.args[1],
+            },
+            tag if tag == Tag::WrappingShiftLeft as u16 => Kind::WrappingShiftLeft {
+                value: self.args[0],
+                count: self.args[1],
+            },
+            tag if tag == Tag::WrappingShiftRight as u16 => Kind::WrappingShiftRight {
+                value: self.args[0],
+                count: self.args[1],
+            },
+            tag if tag == Tag::BitwiseAnd as u16 => Kind::BitwiseAnd {
+                left: self.args[0],
+                right: self.args[1],
+            },
+            tag if tag == Tag::BitwiseOr as u16 => Kind::BitwiseOr {
+                left: self.args[0],
+                right: self.args[1],
+            },
+            tag if tag == Tag::BitwiseXor as u16 => Kind::BitwiseXor {
+                left: self.args[0],
+                right: self.args[1],
+            },
+            tag if tag == Tag::Compare as u16 => {
+                let (predicate, operand_type, right_operand_type) = self.slab.comparisons[index];
+                Kind::Compare {
+                    predicate,
+                    operand_type,
+                    right_operand_type,
+                    left: self.args[0],
+                    right: self.args[1],
+                }
+            }
+            tag if tag == Tag::ExactBinary as u16 => {
+                let (operator, obligation, accepted_fact) = self.slab.exact[index];
+                Kind::ExactBinary {
+                    operator,
+                    obligation,
+                    accepted_fact,
+                    left: self.args[0],
+                    right: self.args[1],
+                }
+            }
+            opcode => {
+                let kind = structural(index);
+                assert_eq!(tag(&kind) as u16, opcode);
+                kind
+            }
+        };
+        LegalizedScalarInstruction {
+            operation: self.meta.operation,
+            result: self.meta.definition_site,
+            kind,
+            effect: self.meta.effect,
+            work: self.work.into(),
+            ownership: self.ownership.into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn function_round_trip_preserves_calls_and_contracts() {
+        for plan in [
+            crate::tests::call_aware_plan(),
+            crate::tests::scalar_call_unit_plan(),
+        ] {
+            for function in plan.scalar_functions {
+                let slab = LegalizedSlab::from_function(&function);
+                assert_eq!(slab.into_function(), function);
+            }
+        }
+    }
+
+    #[test]
+    fn ordered_operands_effects_and_wide_literals() {
+        let operation = OperationId::new(1).unwrap();
+        let left = ValueId::new(2).unwrap();
+        let right = ValueId::new(3).unwrap();
+        let mut slab = LegalizedSlab::default();
+        for kind in [
+            Kind::WrappingSubtract { left, right },
+            Kind::WrappingShiftRight {
+                value: left,
+                count: right,
+            },
+            Kind::Constant(IntegerValue::Unsigned(u128::MAX)),
+            Kind::Constant(IntegerValue::Signed(-7)),
+        ] {
+            let instruction = LegalizedScalarInstruction {
+                operation,
+                result: None,
+                kind,
+                work: Arc::from([WorkSettlement {
+                    site: operation.into(),
+                    units: 11,
+                }]),
+                effect: EffectLink {
+                    input: 4,
+                    output: 5,
+                },
+                ownership: Arc::from([]),
+            };
+            slab.push(&instruction);
+            assert_eq!(slab.view(slab.ops.len() - 1).materialize(), instruction);
+        }
+        assert_eq!(slab.view(0).args, &[left, right]);
+    }
+}

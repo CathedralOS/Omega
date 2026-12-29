@@ -32,8 +32,8 @@ pub(crate) struct RosterValidation<'a> {
         &'a crate::preparation::legalization::scalar_graph::call_origin::BoundaryOriginValidation,
 }
 
-type ProjectedFunctionWithScalarSubstitutions = (
-    LegalizedScalarFunction,
+type ProjectedFunctionWithScalarSubstitutions<Body = LegalizedScalarFunction> = (
+    Body,
     Vec<InvariantScalarParameter>,
     Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
 );
@@ -424,7 +424,9 @@ pub(crate) struct Projection<'a> {
 
 #[derive(Default)]
 pub(crate) struct ProjectedRange {
-    functions: Vec<ProjectedFunctionWithScalarSubstitutions>,
+    // Keep compact bodies until workers join. Dominance must finish
+    // rewriting parameters before we freeze each instruction stream.
+    functions: Vec<ProjectedFunctionWithScalarSubstitutions<legalized_operations::LegalizedSlab>>,
     uses: super::OperationUseSummary,
     abis: Vec<legalized_operations::LegalizedFunctionAbi>,
 }
@@ -484,7 +486,14 @@ impl<'a> Projection<'a> {
             abis.extend(range.abis);
             uses.installations.extend(range.uses.installations);
             uses.workers.extend(range.uses.workers);
-            projected.extend(range.functions);
+            projected.extend(
+                range
+                    .functions
+                    .into_iter()
+                    .map(|(body, substitutions, numeric)| {
+                        (body.into_function(), substitutions, numeric)
+                    }),
+            );
         }
         let (rosters, numeric_rows) = finalize_rosters(uses.finish(), projected)?;
         let module = self.inputs.origins.module;
@@ -551,7 +560,12 @@ impl RangeProjector<'_> {
         self.output
             .abis
             .push(super::close_function_abi(&function, shared.inputs.types)?);
-        self.output.functions.push(projected);
+        let (body, substitutions, numeric) = projected;
+        self.output.functions.push((
+            legalized_operations::LegalizedSlab::take_function(body),
+            substitutions,
+            numeric,
+        ));
         Ok(retain_original.then_some(function))
     }
 }

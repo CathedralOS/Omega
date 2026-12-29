@@ -1248,6 +1248,7 @@ mod tests {
                     $( $( $sample!($variant), )+ )+
                     $( $( Kind::$extra $fields, )+ )+
                 ];
+                crate::slab::tests::round_trip_kinds(&examples);
                 for kind in examples {
                     match kind {
                         $( $( Kind::$variant { .. } | )+ )+
