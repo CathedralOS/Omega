@@ -1255,8 +1255,15 @@ pub(crate) fn check<'a>(
                         single_arrival_identity_fallback(machine, target, &current, &required)
                     })
                     .or_else(|| {
-                        multi_arrival_parameter_fallback(machine, target, &current, &required)
+                        multi_arrival_parameter_fallback(
+                            machine,
+                            target,
+                            &current,
+                            &required,
+                            ArrivalFacts::ParametersAndGuards,
+                        )
                     })
+                    .or_else(|| multi_arrival_core_fallback(machine, target, &current, &required))
                     .or_else(|| non_disjunction_fallback(&current, &required))
                     .or_else(|| {
                         conjunct_survival_fallback(
@@ -1345,6 +1352,39 @@ pub(crate) fn check<'a>(
     }
 }
 
+fn conjuncts(proposition: &Proposition) -> &[Proposition] {
+    use Proposition::*;
+    match proposition {
+        Conjunction(parts) => parts,
+        Truth
+        | Falsehood
+        | Atom(_)
+        | CpuSupports(_)
+        | Equal(..)
+        | LessThan(..)
+        | LessOrEqual(..)
+        | IntegerMathEqual(..)
+        | IntegerMathLessThan(..)
+        | IntegerMathLessOrEqual(..)
+        | IeeeFloatComparison { .. }
+        | ScalarIeeeFloatComparison { .. }
+        | StructuralCaseMembership { .. }
+        | Disjunction(_)
+        | Implication { .. }
+        | ContentConservation(_)
+        | FloatIntegerConversion(_)
+        | IeeeFloatIntegerExact { .. }
+        | IntegerIeeeFloatExact { .. }
+        | DeclarationIdentity(_)
+        | IsMere(_)
+        | Squash(_)
+        | Boxed(_)
+        | Universal { .. }
+        | PortWritten { .. }
+        | ModelSpecificWritten { .. } => std::slice::from_ref(proposition),
+    }
+}
+
 /// A path may carry its own case split, such as one alternative per array
 /// element. If that split defeats the arrival check, keep the direct facts
 /// on *every* path. Omitting an entire path would strengthen the predicate.
@@ -1355,38 +1395,6 @@ pub(super) fn direct_arrival_fallback(
 ) -> Option<Proposition> {
     use super::scope::connective;
     use Proposition::*;
-
-    fn conjuncts(proposition: &Proposition) -> &[Proposition] {
-        match proposition {
-            Conjunction(parts) => parts,
-            Truth
-            | Falsehood
-            | Atom(_)
-            | CpuSupports(_)
-            | Equal(..)
-            | LessThan(..)
-            | LessOrEqual(..)
-            | IntegerMathEqual(..)
-            | IntegerMathLessThan(..)
-            | IntegerMathLessOrEqual(..)
-            | IeeeFloatComparison { .. }
-            | ScalarIeeeFloatComparison { .. }
-            | StructuralCaseMembership { .. }
-            | Disjunction(_)
-            | Implication { .. }
-            | ContentConservation(_)
-            | FloatIntegerConversion(_)
-            | IeeeFloatIntegerExact { .. }
-            | IntegerIeeeFloatExact { .. }
-            | DeclarationIdentity(_)
-            | IsMere(_)
-            | Squash(_)
-            | Boxed(_)
-            | Universal { .. }
-            | PortWritten { .. }
-            | ModelSpecificWritten { .. } => std::slice::from_ref(proposition),
-        }
-    }
 
     // Inference flattens like connectives. Only a disjunction inside one
     // arrival's conjunction is a nested choice. Keep the outer alternatives.
@@ -1521,6 +1529,28 @@ fn single_arrival_identity_fallback(
     (fallback != *current && fallback != *required).then_some(fallback)
 }
 
+enum ArrivalFacts {
+    ParametersAndGuards,
+    DirectEqualities,
+}
+
+/// Try only direct parameter equalities inside each arm if derived bounds
+/// exceed the proof budget. The next wave verifies every incoming edge.
+fn multi_arrival_core_fallback(
+    machine: &Machine<'_, '_>,
+    target: BlockId,
+    current: &Proposition,
+    required: &Proposition,
+) -> Option<Proposition> {
+    multi_arrival_parameter_fallback(
+        machine,
+        target,
+        current,
+        required,
+        ArrivalFacts::DirectEqualities,
+    )
+}
+
 /// When a multi-arrival join fails its inferred predicate even after nested
 /// disjunctions are stripped, keep each arrival arm's direct facts about this
 /// join's own parameters and scalar literal guards (`flag == true` / `false`)
@@ -1531,6 +1561,7 @@ fn multi_arrival_parameter_fallback(
     target: BlockId,
     current: &Proposition,
     required: &Proposition,
+    facts: ArrivalFacts,
 ) -> Option<Proposition> {
     use super::scope::connective;
     use semantic_vocabulary::ScalarTerm;
@@ -1563,64 +1594,8 @@ fn multi_arrival_parameter_fallback(
             )
         )
     };
-    let top_clauses: &[Proposition] = match current {
-        Proposition::Conjunction(parts) => parts,
-        other @ Proposition::Truth
-        | other @ Proposition::Falsehood
-        | other @ Proposition::Atom(_)
-        | other @ Proposition::CpuSupports(_)
-        | other @ Proposition::Equal(..)
-        | other @ Proposition::LessThan(..)
-        | other @ Proposition::LessOrEqual(..)
-        | other @ Proposition::IntegerMathEqual(..)
-        | other @ Proposition::IntegerMathLessThan(..)
-        | other @ Proposition::IntegerMathLessOrEqual(..)
-        | other @ Proposition::IeeeFloatComparison { .. }
-        | other @ Proposition::ScalarIeeeFloatComparison { .. }
-        | other @ Proposition::StructuralCaseMembership { .. }
-        | other @ Proposition::Disjunction(_)
-        | other @ Proposition::Implication { .. }
-        | other @ Proposition::ContentConservation(_)
-        | other @ Proposition::FloatIntegerConversion(_)
-        | other @ Proposition::IeeeFloatIntegerExact { .. }
-        | other @ Proposition::IntegerIeeeFloatExact { .. }
-        | other @ Proposition::DeclarationIdentity(_)
-        | other @ Proposition::IsMere(_)
-        | other @ Proposition::Squash(_)
-        | other @ Proposition::Boxed(_)
-        | other @ Proposition::Universal { .. }
-        | other @ Proposition::PortWritten { .. }
-        | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
-    };
-    let required_clauses: &[Proposition] = match required {
-        Proposition::Conjunction(parts) => parts,
-        other @ Proposition::Truth
-        | other @ Proposition::Falsehood
-        | other @ Proposition::Atom(_)
-        | other @ Proposition::CpuSupports(_)
-        | other @ Proposition::Equal(..)
-        | other @ Proposition::LessThan(..)
-        | other @ Proposition::LessOrEqual(..)
-        | other @ Proposition::IntegerMathEqual(..)
-        | other @ Proposition::IntegerMathLessThan(..)
-        | other @ Proposition::IntegerMathLessOrEqual(..)
-        | other @ Proposition::IeeeFloatComparison { .. }
-        | other @ Proposition::ScalarIeeeFloatComparison { .. }
-        | other @ Proposition::StructuralCaseMembership { .. }
-        | other @ Proposition::Disjunction(_)
-        | other @ Proposition::Implication { .. }
-        | other @ Proposition::ContentConservation(_)
-        | other @ Proposition::FloatIntegerConversion(_)
-        | other @ Proposition::IeeeFloatIntegerExact { .. }
-        | other @ Proposition::IntegerIeeeFloatExact { .. }
-        | other @ Proposition::DeclarationIdentity(_)
-        | other @ Proposition::IsMere(_)
-        | other @ Proposition::Squash(_)
-        | other @ Proposition::Boxed(_)
-        | other @ Proposition::Universal { .. }
-        | other @ Proposition::PortWritten { .. }
-        | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
-    };
+    let top_clauses = conjuncts(current);
+    let required_clauses = conjuncts(required);
     let mut kept_clauses = Vec::new();
     let mut weakened_any = false;
     for clause in top_clauses {
@@ -1639,38 +1614,26 @@ fn multi_arrival_parameter_fallback(
         let mut kept_arms = Vec::with_capacity(arms.len());
         let mut arm_emptied = false;
         for arm in arms {
-            let arm_parts: &[Proposition] = match arm {
-                Proposition::Conjunction(parts) => parts,
-                other @ Proposition::Truth
-                | other @ Proposition::Falsehood
-                | other @ Proposition::Atom(_)
-                | other @ Proposition::CpuSupports(_)
-                | other @ Proposition::Equal(..)
-                | other @ Proposition::LessThan(..)
-                | other @ Proposition::LessOrEqual(..)
-                | other @ Proposition::IntegerMathEqual(..)
-                | other @ Proposition::IntegerMathLessThan(..)
-                | other @ Proposition::IntegerMathLessOrEqual(..)
-                | other @ Proposition::IeeeFloatComparison { .. }
-                | other @ Proposition::ScalarIeeeFloatComparison { .. }
-                | other @ Proposition::StructuralCaseMembership { .. }
-                | other @ Proposition::Disjunction(_)
-                | other @ Proposition::Implication { .. }
-                | other @ Proposition::ContentConservation(_)
-                | other @ Proposition::FloatIntegerConversion(_)
-                | other @ Proposition::IeeeFloatIntegerExact { .. }
-                | other @ Proposition::IntegerIeeeFloatExact { .. }
-                | other @ Proposition::DeclarationIdentity(_)
-                | other @ Proposition::IsMere(_)
-                | other @ Proposition::Squash(_)
-                | other @ Proposition::Boxed(_)
-                | other @ Proposition::Universal { .. }
-                | other @ Proposition::PortWritten { .. }
-                | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
-            };
+            let arm_parts = conjuncts(arm);
             let mut kept_parts = Vec::new();
             for part in arm_parts {
-                if mentions_join_parameter(part) || is_literal_guard(part) {
+                let retain = match facts {
+                    ArrivalFacts::ParametersAndGuards => {
+                        mentions_join_parameter(part) || is_literal_guard(part)
+                    }
+                    ArrivalFacts::DirectEqualities => {
+                        mentions_join_parameter(part)
+                            && (is_literal_guard(part)
+                                || matches!(
+                                    part,
+                                    Proposition::Equal(
+                                        ScalarTerm::Value { .. },
+                                        ScalarTerm::Value { .. }
+                                    )
+                                ))
+                    }
+                };
+                if retain {
                     kept_parts.push(part.clone());
                 } else {
                     weakened_any = true;

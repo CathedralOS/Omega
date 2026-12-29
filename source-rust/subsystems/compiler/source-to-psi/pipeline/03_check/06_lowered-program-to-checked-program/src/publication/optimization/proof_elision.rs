@@ -11,7 +11,7 @@ pub(super) fn elide_proof_checks(
     tables: &MachineTables,
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
-    let protected = protected_values(machine, tables, scalar_qualifications);
+    let mut protected = protected_values(machine, tables, scalar_qualifications);
     let mut int_consts: IdTable<ValueId, Option<IntegerValue>> =
         runtime_value_table(machine, tables, None);
     let mut bool_consts: IdTable<ValueId, Option<bool>> =
@@ -19,6 +19,18 @@ pub(super) fn elide_proof_checks(
     let mut int_ord_defs: IdTable<ValueId, Option<(bool, ValueId, ValueId)>> =
         runtime_value_table(machine, tables, None);
     for block in &machine.blocks {
+        // A short-circuit edge can pass its guard as a join argument.
+        // Keep the guard's definition tied to the original comparison so
+        // rechecking can transport the same branch fact through the join.
+        if let Terminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &block.terminator
+            && (when_true.arguments.contains(condition) || when_false.arguments.contains(condition))
+        {
+            protected.insert(*condition);
+        }
         for operation in &block.operations {
             let Some(result) = operation.result.scalar() else {
                 continue;

@@ -1029,28 +1029,27 @@ impl PreparedTerminalPublication {
             || {
                 let published = match self.kind {
                     terminal_codec::TerminalPublication::Portable => {
-                        self.module.publish().map(|publication| {
-                            (
-                                terminal_codec::TerminalProgramProduct::Portable(
-                                    publication.artifact,
-                                ),
-                                publication.seals,
-                                publication.semantic_facts,
-                            )
-                        })
+                        self.module
+                            .publish()
+                            .map(|(artifact, seals, semantic_facts)| {
+                                (
+                                    terminal_codec::TerminalProgramProduct::Portable(artifact),
+                                    seals,
+                                    semantic_facts,
+                                )
+                            })
                     }
                     terminal_codec::TerminalPublication::Invocation
-                    | terminal_codec::TerminalPublication::LayoutPolicyInvocation => {
-                        self.module.publish_invocation().map(|publication| {
+                    | terminal_codec::TerminalPublication::LayoutPolicyInvocation => self
+                        .module
+                        .publish_invocation()
+                        .map(|(artifact, seals, semantic_facts)| {
                             (
-                                terminal_codec::TerminalProgramProduct::Invocation(
-                                    publication.artifact,
-                                ),
-                                publication.seals,
-                                publication.semantic_facts,
+                                terminal_codec::TerminalProgramProduct::Invocation(artifact),
+                                seals,
+                                semantic_facts,
                             )
-                        })
-                    }
+                        }),
                 };
                 published.map_err(publication_failure)
             },
@@ -1105,227 +1104,6 @@ impl PreparedTerminalPublication {
             source_selections,
         })
     }
-}
-
-/// One boundary requirement an accepted module declares.
-///
-/// `boundary` is the callable the module declares for it, `requirement` the
-/// source declaration of that callable and `slot` the boundary trait that
-/// owns the requirement: the two declarations a provider selection can name.
-/// `name` is the authored `Trait::requirement` spelling, for messages only.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeclaredBoundaryRequirement {
-    pub boundary: semantic_vocabulary::BoundaryMachineId,
-    pub requirement: symbols::SymbolHandle,
-    pub slot: symbols::SymbolHandle,
-    pub(crate) application: Option<DeclaredRequirementApplication>,
-    pub name: Arc<str>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeclaredRequirementApplication {
-    pub template: symbols::SymbolHandle,
-    pub receiving_trait: Arc<str>,
-    pub callable: Arc<str>,
-}
-
-/// Source-free summary of one boundary requirement's owning slot, display name,
-/// and optional closed trait application.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoundaryRequirementSourceSummary {
-    pub slot: symbols::SymbolHandle,
-    pub application: Option<DeclaredRequirementApplication>,
-    pub name: Arc<str>,
-}
-
-/// Source context for resolving declared boundary requirements without walking
-/// `FrozenTypedTrees` directly.
-pub trait BoundaryRequirementSourceContext {
-    fn describe_boundary_requirement(
-        &self,
-        symbol: symbols::SymbolHandle,
-        boundary_owner: Option<symbols::SymbolHandle>,
-    ) -> Result<BoundaryRequirementSourceSummary, &'static str>;
-}
-
-impl<T: BoundaryRequirementSourceContext + ?Sized> BoundaryRequirementSourceContext
-    for std::sync::Arc<T>
-{
-    fn describe_boundary_requirement(
-        &self,
-        symbol: symbols::SymbolHandle,
-        boundary_owner: Option<symbols::SymbolHandle>,
-    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
-        (**self).describe_boundary_requirement(symbol, boundary_owner)
-    }
-}
-
-/// Fail-closed [`BoundaryRequirementSourceContext`] for source-free
-/// publications that carry no boundary-requirement metadata.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SourceFreeBoundaryRequirementContext;
-
-impl BoundaryRequirementSourceContext for SourceFreeBoundaryRequirementContext {
-    fn describe_boundary_requirement(
-        &self,
-        _symbol: symbols::SymbolHandle,
-        _boundary_owner: Option<symbols::SymbolHandle>,
-    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
-        Err("boundary requirement metadata is unavailable in source-free context")
-    }
-}
-
-/// Pre-populated [`BoundaryRequirementSourceContext`] backed by flat summaries
-/// rather than `FrozenTypedTrees`.
-#[derive(Debug, Default, Clone)]
-pub struct StaticBoundaryRequirementContext {
-    pub requirements: Vec<(symbols::SymbolHandle, BoundaryRequirementSourceSummary)>,
-}
-
-impl BoundaryRequirementSourceContext for StaticBoundaryRequirementContext {
-    fn describe_boundary_requirement(
-        &self,
-        symbol: symbols::SymbolHandle,
-        _boundary_owner: Option<symbols::SymbolHandle>,
-    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
-        self.requirements
-            .iter()
-            .find(|(candidate, _)| *candidate == symbol)
-            .map(|(_, summary)| summary.clone())
-            .ok_or("lost the boundary trait that owns a requirement")
-    }
-}
-
-/// Flat, AST-free declaration row for [`SideTableBoundaryRequirementContext`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SideTableBoundaryRequirementEntry {
-    pub symbol: symbols::SymbolHandle,
-    pub is_top_level_requirement: bool,
-    pub display_path: Arc<str>,
-    pub declaring_owner: symbols::SymbolHandle,
-    pub declaring_owner_is_boundary: bool,
-    pub declaring_owner_name: Arc<str>,
-    pub requirement_name: Arc<str>,
-    pub application: Option<DeclaredRequirementApplication>,
-}
-
-/// Side-table [`BoundaryRequirementSourceContext`] enforcing boundary-trait
-/// ownership and `boundary_owner` override rules without `FrozenTypedTrees`.
-#[derive(Debug, Default, Clone)]
-pub struct SideTableBoundaryRequirementContext {
-    pub requirements: Vec<SideTableBoundaryRequirementEntry>,
-    /// Flat `(trait_symbol, trait_name)` rows for boundary traits eligible as `boundary_owner`.
-    pub boundary_traits: Vec<(symbols::SymbolHandle, Arc<str>)>,
-}
-
-impl BoundaryRequirementSourceContext for SideTableBoundaryRequirementContext {
-    fn describe_boundary_requirement(
-        &self,
-        symbol: symbols::SymbolHandle,
-        boundary_owner: Option<symbols::SymbolHandle>,
-    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
-        let entry = self
-            .requirements
-            .iter()
-            .find(|candidate| candidate.symbol == symbol)
-            .ok_or("lost the boundary trait that owns a requirement")?;
-        if entry.is_top_level_requirement {
-            return Ok(BoundaryRequirementSourceSummary {
-                slot: entry.symbol,
-                application: None,
-                name: entry.display_path.clone(),
-            });
-        }
-        let (slot_symbol, slot_name) = boundary_owner
-            .and_then(|owner| {
-                self.boundary_traits
-                    .iter()
-                    .find(|(candidate, _)| *candidate == owner)
-                    .map(|(candidate, name)| (*candidate, name.as_ref()))
-            })
-            .or_else(|| {
-                entry
-                    .declaring_owner_is_boundary
-                    .then_some((entry.declaring_owner, entry.declaring_owner_name.as_ref()))
-            })
-            .ok_or("lost the boundary trait that owns a requirement")?;
-        if let Some(application) = &entry.application {
-            if application.receiving_trait.is_empty() {
-                return Err("lost the complete application of a boundary trait");
-            }
-            if application.callable.is_empty() {
-                return Err("lost the complete application of a boundary requirement");
-            }
-        }
-        Ok(BoundaryRequirementSourceSummary {
-            slot: slot_symbol,
-            application: entry.application.clone(),
-            name: Arc::from(format!("{slot_name}::{}", entry.requirement_name)),
-        })
-    }
-}
-
-/// Resolve declared boundary requirements from an [`Elaboration`] via
-/// [`BoundaryRequirementSourceContext`] without walking `FrozenTypedTrees`.
-pub fn boundary_requirements_declared_with_context(
-    source: &(impl BoundaryRequirementSourceContext + ?Sized),
-    elaboration: &terminal_check_tables::program::Elaboration,
-) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
-    boundary_requirements_declared_with_module(source, &elaboration.module, elaboration)
-}
-
-fn boundary_requirements_declared_with_module(
-    source: &(impl BoundaryRequirementSourceContext + ?Sized),
-    module: &terminal_psi::TerminalModule,
-    elaboration: &terminal_check_tables::program::Elaboration,
-) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
-    let lost = |detail: &str| {
-        Diagnostic::error(format!(
-            "cannot determine executable boundary supply: {detail}"
-        ))
-        .with_refusal_kind(diagnostics::PublicationRefusalKind::BoundarySupplyDeterminationFailed)
-    };
-    if module.interfaces.boundary_machines.len() != elaboration.boundaries.len() {
-        return Err(lost(
-            "differ from the requirements the module was lowered from",
-        ));
-    }
-    let generated_accessors = crate::provider_supply::generated_accessor_boundaries(module);
-    let mut declared = Vec::with_capacity(elaboration.boundaries.len());
-    for (boundary, symbol) in elaboration.boundaries.iter() {
-        let declaration = module
-            .boundary_machine(boundary)
-            .ok_or_else(|| lost("omit a requirement the module was lowered from"))?;
-        if crate::provider_supply::is_direct_compiler_primitive(declaration)
-            || generated_accessors.contains(boundary)
-        {
-            terminal_semantics::closed_conformances::validate_boundary_callable(
-                module,
-                declaration,
-            )
-            .map_err(|reason| {
-                let identity = declaration
-                    .declaration
-                    .as_ref()
-                    .and_then(|checked| module.identities.text(checked.source.semantic_declaration))
-                    .unwrap_or("missing declaration identity");
-                lost(&format!("{reason}: {identity}"))
-            })?;
-            continue;
-        }
-        let boundary_owner = elaboration.boundary_owners.get(boundary).copied();
-        let summary = source
-            .describe_boundary_requirement(*symbol, boundary_owner)
-            .map_err(lost)?;
-        declared.push(DeclaredBoundaryRequirement {
-            boundary,
-            requirement: *symbol,
-            slot: summary.slot,
-            application: summary.application,
-            name: summary.name,
-        });
-    }
-    Ok(declared)
 }
 
 /// Build [`DependencyCallOrigins`](semantic_vocabulary::dependency_reach::DependencyCallOrigins)
@@ -1771,17 +1549,6 @@ impl AcceptedTerminalSummary {
         &self,
     ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
         summary_unsafe_services(self.module(), &self.unsafe_service_identities)
-    }
-
-    pub fn boundary_requirements_declared(
-        &self,
-        context: &(impl BoundaryRequirementSourceContext + ?Sized),
-    ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
-        boundary_requirements_declared_with_module(
-            context,
-            self.module(),
-            self.closure().elaboration(),
-        )
     }
 
     pub fn boundary_call_reach(

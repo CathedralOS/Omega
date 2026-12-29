@@ -934,6 +934,9 @@ pub(crate) struct Prover<'a> {
     /// An interior-sum edge step is already searching for `output < end`;
     /// nesting another multiplies work by the offset rooms at each level.
     interior_sum_search: bool,
+    /// `linear_order_from_premise` is already searching for a residual bound;
+    /// re-entering from nested bound queries would multiply work without bound.
+    in_linear_order_premise: bool,
     /// Current nesting depth of `arithmetic_interval -> land -> prove_direct_subgoal`.
     /// Prevents cyclic or expanding open-term images from looping unboundedly across subgoals.
     landing_depth: u8,
@@ -2094,6 +2097,7 @@ impl<'a> Prover<'a> {
             refuting: false,
             slack_search: false,
             interior_sum_search: false,
+            in_linear_order_premise: false,
             landing_depth: 0,
             subgoal_landing_truncated: false,
             remaining_steps: PROOF_STEP_BUDGET,

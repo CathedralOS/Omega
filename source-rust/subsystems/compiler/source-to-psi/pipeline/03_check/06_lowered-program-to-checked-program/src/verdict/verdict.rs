@@ -110,7 +110,7 @@ pub enum RouteVerdict {
 
 pub use super::publication::AcceptedClosure;
 #[cfg(any(test, feature = "test-support"))]
-pub use checked_program::{PublicationError, RoutePublication};
+pub use checked_program::PublicationError;
 
 /// Checks a lowered closure and returns its verdict. Takes elaboration's
 /// result directly, so an `Unsupported` elaboration produces `FallBack`.

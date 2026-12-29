@@ -275,7 +275,7 @@ pub(crate) use discharge::{
     unproved_conservation, validates_scalar_result_equation, verify, verify_proof_evidence,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use discharge::{NarrowedKnowledge, connected, prepare};
+pub(crate) use discharge::{NarrowedKnowledge, connected};
 
 /// Default summand limit per attempted automatic compatibility-proof product
 /// expansion (`wiki/spec/build/configuration.md#proof-work-policy`).
@@ -408,8 +408,8 @@ pub(crate) use terminal_check_tables::compilation::{
 #[cfg(any(test, feature = "test-support"))]
 pub use verdict::{
     AcceptedClosure, CompilationRefusal, ConflictingUse, ConsumptionSite, ExceededReach,
-    ObligationSource, PublicationError, RoutePublication, RouteVerdict, RuleViolation,
-    UnestablishedUse, UnprovedObligation, judge, judge_compilation, judge_compilation_with_policy,
+    ObligationSource, PublicationError, RouteVerdict, RuleViolation, UnestablishedUse,
+    UnprovedObligation, judge, judge_compilation, judge_compilation_with_policy,
 };
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use verdict::{ObligationSource, UnprovedObligation};

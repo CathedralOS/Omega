@@ -8,7 +8,7 @@ use semantic_vocabulary::{
 };
 use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{
-    Checked, Construct, FactId, KnowledgeId, MachineTables, ProgramPoint, RefusalReason,
+    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, PropId, RefusalReason,
 };
 use terminal_psi::TerminalMachine;
 
@@ -261,7 +261,7 @@ impl DominanceRowIndex {
         );
     }
 
-    // A strengthened invariant changes its knowledge row's FactId. Interned
+    // A strengthened invariant changes its knowledge row's PropId. Interned
     // facts stay immutable throughout this inference, so rows with different
     // origins can share the expansion and conjunct hashes of the current fact.
     fn decode_rows(&mut self, tables: &MachineTables, rows: &[(KnowledgeId, bool)]) -> Option<()> {
@@ -299,7 +299,7 @@ impl DominanceRowIndex {
     }
 
     #[inline]
-    fn decoded_fact(&self, fact: FactId) -> &DecodedFact {
+    fn decoded_fact(&self, fact: PropId) -> &DecodedFact {
         self.decoded
             .get(self.decoded_by_fact[fact.offset()])
             .as_ref()
@@ -410,7 +410,7 @@ impl DominanceRowIndex {
     }
 }
 
-type Available<'a> = (Justification, &'a Proposition, bool, &'a [ValueId], FactId);
+type Available<'a> = (Justification, &'a Proposition, bool, &'a [ValueId], PropId);
 
 /// Only empty buffers cross an arrival boundary. The references used by one
 /// description borrow that arrival's decoded rows, never the worker.

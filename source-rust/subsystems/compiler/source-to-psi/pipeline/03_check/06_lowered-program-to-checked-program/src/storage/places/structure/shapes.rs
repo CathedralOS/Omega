@@ -2137,69 +2137,69 @@ mod tests {
             &elaboration.nominal_calls,
             &elaboration.static_schemas,
         );
-        let prepared_machine = crate::prepare(formed, machine_id, tables).unwrap();
-        let mut references =
-            prepared_machine.references(&elaboration.module.types.structural_types);
-        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-            &elaboration.module.types.structural_types,
-        );
-        let storage = Storage::new(
-            machine_id,
-            machine,
-            &elaboration.module,
-            &[],
-            &prepared_machine.branch_inputs.graph,
-            tables,
-            &prepared_machine.types,
-            &type_index,
-            &mut references,
-        )
-        .unwrap();
         let pair_place = machine.structural_parameters[0].place;
         let choice_place = machine.structural_parameters[1].place;
+        let inhabitation =
+            crate::discharge::prepare_inhabitation(&elaboration.module, machine_id).unwrap();
+        crate::discharge::with_prepared_machine(
+            formed,
+            None,
+            None,
+            None,
+            false,
+            machine_id,
+            tables,
+            &inhabitation,
+            crate::minted::ClaimRows::Alone,
+            |prepared_machine, _| {
+                let field_on_sum = prepared_machine
+                    .storage
+                    .shape(
+                        &Lineage {
+                            root: choice_place,
+                            segments: vec![Segment::Field(StructuralFieldId::new(1).unwrap())],
+                        },
+                        Construct::Machine,
+                    )
+                    .err()
+                    .expect("field projection on sum must refuse");
+                assert_eq!(
+                    field_on_sum.reason,
+                    RefusalReason::ForeignIdentity,
+                    "{field_on_sum:?}"
+                );
+                assert!(
+                    field_on_sum
+                        .detail
+                        .contains("a field of storage that is no record"),
+                    "{field_on_sum:?}"
+                );
 
-        let field_on_sum = storage
-            .shape(
-                &Lineage {
-                    root: choice_place,
-                    segments: vec![Segment::Field(StructuralFieldId::new(1).unwrap())],
-                },
-                Construct::Machine,
-            )
-            .err()
-            .expect("field projection on sum must refuse");
-        assert_eq!(
-            field_on_sum.reason,
-            RefusalReason::ForeignIdentity,
-            "{field_on_sum:?}"
-        );
-        assert!(
-            field_on_sum
-                .detail
-                .contains("a field of storage that is no record"),
-            "{field_on_sum:?}"
-        );
-
-        let case_on_record = storage
-            .shape(
-                &Lineage {
-                    root: pair_place,
-                    segments: vec![Segment::Case(StructuralCaseId::new(1).unwrap())],
-                },
-                Construct::Machine,
-            )
-            .err()
-            .expect("case projection on record must refuse");
-        assert_eq!(
-            case_on_record.reason,
-            RefusalReason::ForeignIdentity,
-            "{case_on_record:?}"
-        );
-        assert!(
-            case_on_record
-                .detail
-                .contains("a case of storage that is no sum"),
-            "{case_on_record:?}"
-        );
+                let case_on_record = prepared_machine
+                    .storage
+                    .shape(
+                        &Lineage {
+                            root: pair_place,
+                            segments: vec![Segment::Case(StructuralCaseId::new(1).unwrap())],
+                        },
+                        Construct::Machine,
+                    )
+                    .err()
+                    .expect("case projection on record must refuse");
+                assert_eq!(
+                    case_on_record.reason,
+                    RefusalReason::ForeignIdentity,
+                    "{case_on_record:?}"
+                );
+                assert!(
+                    case_on_record
+                        .detail
+                        .contains("a case of storage that is no sum"),
+                    "{case_on_record:?}"
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
     }
 }

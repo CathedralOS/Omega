@@ -175,7 +175,7 @@ impl KnowledgeIndex {
     }
 
     /// Checks out the worker's explicit recycled `KnowledgeIndex` and rebuilds it
-    /// in place over `(graph, tables)` without reusing cross-machine `FactId`s.
+    /// in place over `(graph, tables)` without reusing cross-machine `PropId`s.
     pub(crate) fn checkout_from(
         scratch: &mut crate::CheckingScratch,
         graph: &Graph,

@@ -534,30 +534,6 @@ impl LoanRegion {
         !self.immutable_images.is_empty()
     }
 
-    #[allow(dead_code)]
-    pub(super) fn to_origin_set(&self, access: ReferenceAccess) -> super::views::OriginSet {
-        use super::views::{OriginAtom, OriginPermission, OriginSet};
-        let mut atoms = Vec::new();
-        if let Some(backing) = &self.storage {
-            atoms.extend(
-                backing
-                    .to_origin_set(OriginPermission::from_reference_access(access))
-                    .atoms()
-                    .iter()
-                    .cloned(),
-            );
-        }
-        for &(machine, place) in self.immutable_images.iter() {
-            atoms.push(OriginAtom::immutable_image(machine, place));
-        }
-        if let Some(provider_access) = self.provider
-            && let Some(permission) = OriginPermission::from_structural_access(provider_access)
-        {
-            atoms.push(OriginAtom::provider(permission));
-        }
-        OriginSet::normalize(atoms)
-    }
-
     /// Unified inductive reborrow coverage check over compositional origins.
     ///
     /// Handles single-parent loans, branch-joined `Lender::Selected` loans,

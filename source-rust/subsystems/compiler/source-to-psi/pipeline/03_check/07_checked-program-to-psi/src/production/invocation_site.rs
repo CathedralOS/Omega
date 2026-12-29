@@ -1,9 +1,7 @@
 // Authenticates generated compile-time caller sites against the published `TerminalModule` before issuing receipt inputs for the `production` module.
 use crate::ProducedTerminalProgram;
+use published_source_invocation::PublishedInvocationProgram;
 use published_source_invocation::issuer::PUBLICATION;
-use published_source_invocation::{
-    PublishedInvocationProgram, PublishedSourceFreeInvocation, SourceFreeInvocationSite,
-};
 use semantic_vocabulary::{InvocationSite, MachineId};
 use symbols::SymbolHandle;
 use terminal_psi::TerminalModule;
@@ -40,56 +38,8 @@ pub struct InvocationSiteSourceSummary {
     pub call: InvocationSiteCallSummary,
 }
 
-/// Source context for authenticating a generated invocation site without
-/// walking `FrozenTypedTrees` directly.
-pub trait InvocationSiteSourceContext {
-    fn summarize_invocation(
-        &self,
-        caller_symbol: SymbolHandle,
-        has_emitted_invocation: bool,
-    ) -> Result<InvocationSiteSourceSummary, String>;
-}
-
-/// Fail-closed [`InvocationSiteSourceContext`] for source-free publications
-/// that carry no invocation-site metadata.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SourceFreeInvocationSiteContext;
-
-impl InvocationSiteSourceContext for SourceFreeInvocationSiteContext {
-    fn summarize_invocation(
-        &self,
-        _caller_symbol: SymbolHandle,
-        _has_emitted_invocation: bool,
-    ) -> Result<InvocationSiteSourceSummary, String> {
-        Err("source invocation metadata is unavailable in source-free context".into())
-    }
-}
-
-/// Pre-checked [`InvocationSiteSourceContext`] backed by a flat
-/// [`InvocationSiteSourceSummary`] rather than `FrozenTypedTrees`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaticInvocationSiteContext {
-    pub expected_caller: SymbolHandle,
-    pub summary: InvocationSiteSourceSummary,
-}
-
-impl InvocationSiteSourceContext for StaticInvocationSiteContext {
-    fn summarize_invocation(
-        &self,
-        caller_symbol: SymbolHandle,
-        _has_emitted_invocation: bool,
-    ) -> Result<InvocationSiteSourceSummary, String> {
-        if caller_symbol == self.expected_caller {
-            Ok(self.summary.clone())
-        } else {
-            Err("source invocation lost its accepted source/code custody".into())
-        }
-    }
-}
-
-/// Side-table [`InvocationSiteSourceContext`] backed by flat, AST-free caller
-/// custody facts and [`InvocationSiteSourceSummary`] (zero `TypedTrees` or
-/// `SyntaxTrees`).
+/// Side-table caller custody facts paired with an [`InvocationSiteSourceSummary`]
+/// for authenticating generated compile-time invocation sites without ASTs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableInvocationSiteContext {
     pub expected_caller: SymbolHandle,
@@ -99,12 +49,12 @@ pub struct SideTableInvocationSiteContext {
     pub summary: InvocationSiteSourceSummary,
 }
 
-impl InvocationSiteSourceContext for SideTableInvocationSiteContext {
-    fn summarize_invocation(
+impl SideTableInvocationSiteContext {
+    pub fn summarize_invocation(
         &self,
         caller_symbol: SymbolHandle,
         has_emitted_invocation: bool,
-    ) -> Result<InvocationSiteSourceSummary, String> {
+    ) -> Result<&InvocationSiteSourceSummary, String> {
         if caller_symbol != self.expected_caller {
             return Err("source invocation lost its accepted source/code custody".into());
         }
@@ -125,7 +75,7 @@ impl InvocationSiteSourceContext for SideTableInvocationSiteContext {
         if !kind_matches {
             return Err("source invocation lost its actual emitted call association".into());
         }
-        Ok(self.summary.clone())
+        Ok(&self.summary)
     }
 }
 
@@ -133,43 +83,6 @@ impl ProducedTerminalProgram {
     pub fn invocation_program(&self) -> PublishedInvocationProgram<'_> {
         PublishedInvocationProgram::new(PUBLICATION, self.view())
     }
-}
-
-/// Authenticate and issue a [`PublishedSourceFreeInvocation`] without
-/// `FrozenTypedTrees` or `ExpressionHandle`, delegating to
-/// [`check_invocation_with_context`].
-pub fn issue_source_free_invocation<'a>(
-    context: &(impl InvocationSiteSourceContext + ?Sized),
-    site: SourceFreeInvocationSite,
-    program: &'a ProducedTerminalProgram,
-) -> Result<PublishedSourceFreeInvocation<'a>, String> {
-    check_invocation_with_context(
-        context,
-        program.view().module(),
-        program.evidence.is_some(),
-        site.caller,
-        site.emitted,
-    )?;
-    Ok(site.issue(PUBLICATION, program.invocation_program()))
-}
-
-/// Authenticate a generated invocation site against a published [`TerminalModule`]
-/// via [`InvocationSiteSourceContext`], without reading `FrozenTypedTrees` directly.
-pub fn check_invocation_with_context(
-    context: &(impl InvocationSiteSourceContext + ?Sized),
-    module: &TerminalModule,
-    has_evidence: bool,
-    caller_symbol: SymbolHandle,
-    call_site: Option<(MachineId, InvocationSite)>,
-) -> Result<(), String> {
-    // Both an invocation-scoped module and published evidence are required:
-    // portable modules have no invocation custody, and unevidenced code cannot
-    // back a compile-time evaluation receipt.
-    if module.identities.invocation_scope().is_none() || !has_evidence {
-        return Err("source invocation lost its accepted source/code custody".into());
-    }
-    let summary = context.summarize_invocation(caller_symbol, call_site.is_some())?;
-    check_invocation_with_summary(&summary, module, has_evidence, call_site)
 }
 
 /// Authenticate a generated invocation site against a published [`TerminalModule`]
@@ -278,8 +191,7 @@ fn invocation<'module>(
 mod tests {
     use super::{
         InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceSummary,
-        SourceFreeInvocationSiteContext, StaticInvocationSiteContext,
-        check_invocation_with_context, check_invocation_with_summary,
+        SideTableInvocationSiteContext, check_invocation_with_summary,
     };
     use semantic_vocabulary::{
         BlockId, ContractId, EdgeId, InvocationSite, MachineId, OperationId, TargetMachineCallable,
@@ -367,18 +279,7 @@ mod tests {
 
         let call_site = Some((caller_id, InvocationSite::Operation(op_id)));
 
-        // Fail closed with SourceFreeInvocationSiteContext.
-        let error = check_invocation_with_context(
-            &SourceFreeInvocationSiteContext,
-            &module,
-            true,
-            caller_symbol,
-            call_site,
-        )
-        .unwrap_err();
-        assert!(error.contains("source-free"));
-
-        // Succeed with StaticInvocationSiteContext (zero FrozenTypedTrees).
+        // Succeed with SideTableInvocationSiteContext + check_invocation_with_summary.
         let summary = InvocationSiteSourceSummary {
             entry: caller_id,
             call: InvocationSiteCallSummary::Emitted {
@@ -386,12 +287,21 @@ mod tests {
                 call_kind: InvocationCallKindSummary::DirectMachine,
             },
         };
-        let static_context = StaticInvocationSiteContext {
+        let context = SideTableInvocationSiteContext {
             expected_caller: caller_symbol,
+            caller_is_single_state: true,
+            return_call_matches_site: true,
+            call_is_resolved: true,
             summary,
         };
-        check_invocation_with_context(&static_context, &module, true, caller_symbol, call_site)
-            .expect("static invocation summary must authenticate without FrozenTypedTrees");
+        let summarized = context
+            .summarize_invocation(caller_symbol, true)
+            .expect("resolved side-table invocation site must pass");
+        check_invocation_with_summary(summarized, &module, true, call_site)
+            .expect("invocation summary must authenticate without ASTs");
+
+        // Reject unevidenced publication.
+        assert!(check_invocation_with_summary(summarized, &module, false, call_site).is_err());
 
         // Reject mismatched callable identity.
         let bad_summary = InvocationSiteSourceSummary {
@@ -412,13 +322,11 @@ mod tests {
             },
         };
         check_invocation_with_summary(&desc_summary, &module, true, None)
-            .expect("description summary must authenticate without FrozenTypedTrees");
+            .expect("description summary must authenticate without ASTs");
     }
 
     #[test]
     fn side_table_invocation_site_context_validates_and_fails_closed() {
-        use super::{InvocationSiteSourceContext, SideTableInvocationSiteContext};
-
         let caller_symbol = test_handle(5);
         let caller_id = MachineId::new(1).unwrap();
         let summary = InvocationSiteSourceSummary {
@@ -440,7 +348,7 @@ mod tests {
             valid_context
                 .summarize_invocation(caller_symbol, true)
                 .expect("resolved side-table invocation site must pass"),
-            summary
+            &summary
         );
 
         // Negative twin 1: unresolved call expression fails closed.

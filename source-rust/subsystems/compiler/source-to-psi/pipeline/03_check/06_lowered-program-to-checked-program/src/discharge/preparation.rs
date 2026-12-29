@@ -80,7 +80,7 @@ pub(crate) struct MachineStructure {
     pub(crate) join_plan: joins::JoinPlan, // Fixed join candidates/edges plus caches cleared on contract changes.
     pub(crate) types: std::sync::Arc<IdTable<ValueId, ScalarType>>,
     pub(crate) branch_inputs: std::sync::Arc<BranchWarningInputs>, // Shared with deferred branch-warning reporting.
-    storage_boundaries: Checked<std::sync::Arc<places::StorageBoundaries>>,
+    storage_boundaries: std::sync::OnceLock<Checked<std::sync::Arc<places::StorageBoundaries>>>,
 }
 
 /// Storage and scalar facts can depend on the current contracts of other
@@ -137,29 +137,11 @@ impl MachineStructure {
         Ok(Self {
             rankings: rankings::form(lowered, tables, &graph, declarations),
             join_plan: joins::JoinPlan::form(lowered, tables, &graph)?,
-            storage_boundaries: places::StorageBoundaries::form(id, lowered, tables, &graph),
+            storage_boundaries: Default::default(),
             types,
             branch_inputs: std::sync::Arc::new(BranchWarningInputs { context, graph }),
         })
     }
-}
-
-impl std::ops::Deref for Prepared<'_> {
-    type Target = MachineStructure;
-
-    fn deref(&self) -> &Self::Target {
-        &self.structure
-    }
-}
-
-// Checking reads the graph and context; test support also reads the rest.
-#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
-pub(crate) struct Prepared<'r> {
-    pub(crate) structure: std::sync::Arc<MachineStructure>,
-    /// The machine's borrowed-storage closure; shared rows borrow the
-    /// module's analyses.
-    reference_graph: terminal_semantics::DescriptorRows<'r>,
-    pub(crate) ranking_bindings: std::sync::Arc<rankings::Bindings>,
 }
 
 /// The checking continuation borrows the same descriptor and storage analysis
@@ -238,44 +220,6 @@ impl PreparedMachine<'_, '_> {
     }
 }
 
-impl Prepared<'_> {
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
-    pub(crate) fn references<'a>(
-        &'a self,
-        types: &'a [terminal_psi::StructuralTypeDeclaration],
-    ) -> terminal_semantics::descriptor_results::DescriptorAnalysis<'a> {
-        terminal_semantics::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-            types,
-            self.reference_graph.view(),
-        )
-    }
-}
-
-/// Fills `tables.knowledge` from the lowered form and builds what deciding
-/// needs. Knowledge already present is kept: it is this machine's own.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn prepare<'module>(
-    formed: formation::FormedModule<'module>,
-    id: MachineId,
-    tables: &mut MachineTables,
-) -> Checked<Prepared<'module>> {
-    let module = formed.source();
-    let inhabitation = prepare_inhabitation(module, id)?;
-    with_prepared_machine(
-        formed,
-        None,
-        None,
-        None,
-        false,
-        id,
-        tables,
-        &inhabitation,
-        minted::ClaimRows::Alone,
-        |_, _| Ok(()),
-    )
-    .map(|(prepared, (), _)| prepared)
-}
-
 pub(crate) fn prepare_inhabitation(
     module: &TerminalModule,
     id: MachineId,
@@ -336,7 +280,11 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     rows: minted::ClaimRows<'_, 'r, '_>,
     check: impl FnOnce(PreparedMachine<'_, '_>, &mut MachineTables) -> Checked<Outcome>,
-) -> Checked<(Prepared<'r>, Outcome, Option<PassOnePreparedReuse>)> {
+) -> Checked<(
+    std::sync::Arc<MachineStructure>,
+    Outcome,
+    Option<PassOnePreparedReuse>,
+)> {
     let summaries = rows.module_checks();
     let module = formed.source();
     let machines = &module.machines;
@@ -418,7 +366,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         )?,
     };
     let mut captured_prepared: Option<PassOnePreparedReuse> = None;
-    let (ranking_bindings, result) = {
+    let result = {
         let independent;
         let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
         let (mut references, type_index, layout_properties) = match shared {
@@ -464,6 +412,21 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 type_index,
                 plan.clone(),
             ),
+            // Standalone proof-reuse checks have no shared structure or module summaries.
+            #[cfg(any(test, feature = "test-support"))]
+            None if !from_owned && formed.structures.is_none() && shared.is_none() => {
+                places::Storage::new(
+                    id,
+                    lowered,
+                    module,
+                    formed.nominal_calls(),
+                    graph,
+                    tables,
+                    types,
+                    type_index,
+                    &mut references,
+                )?
+            }
             None => places::Storage::from_boundaries(
                 id,
                 lowered,
@@ -478,7 +441,9 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 shared.map(|(_, summaries)| summaries.type_clauses),
                 shared.map(|(_, summaries)| summaries.cleanup_catalog),
                 &mut references,
-                storage_boundaries.clone()?,
+                storage_boundaries
+                    .get_or_init(|| places::StorageBoundaries::form(id, lowered, tables, graph))
+                    .clone()?,
             )?,
         };
         storage.formed = Some(formed);
@@ -539,7 +504,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             fill_contract_facts(module, id, lowered, tables, (&storage, &mut references))?;
         }
 
-        let result = check(
+        check(
             PreparedMachine {
                 formed_body_facts: fill
                     && inputs.get().is_some()
@@ -557,16 +522,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 references: &mut references,
             },
             tables,
-        )?;
-        (ranking_bindings, result)
+        )?
     };
-    Ok((
-        Prepared {
-            structure,
-            reference_graph,
-            ranking_bindings,
-        },
-        result,
-        captured_prepared,
-    ))
+    Ok((structure, result, captured_prepared))
 }

@@ -1,9 +1,9 @@
 // Hash-consed proposition arena for one machine's knowledge rows. Every
 // `semantic_vocabulary::Proposition` interned here is flattened into compact
-// `Node` rows referencing child `FactId`s, `TermId`s (`scalar`), erased math
+// `Node` rows referencing child `PropId`s, `TermId`s (`scalar`), erased math
 // and identity operands (`operands`), and deduplicated slices (`arena`).
 // Calling `share_body` freezes all body-phase arenas behind `Arc` so later
-// contract/join phases append after the same prefix with stable `FactId`s and
+// contract/join phases append after the same prefix with stable `PropId`s and
 // zero body cloning.
 //
 // Each interned node also records its sorted, deduplicated `ValueId`
@@ -44,8 +44,6 @@ impl PropId {
     }
 }
 
-pub use PropId as FactId;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Node {
     Truth,
@@ -63,15 +61,15 @@ enum Node {
     Case(u32, StructuralCaseId),
     Conjunction(Span),
     Disjunction(Span),
-    Implication(FactId, FactId),
+    Implication(PropId, PropId),
     Content(u32),
     Conversion(u32),
     FloatIntegerExact(u32),
     IntegerFloatExact(TermId, IeeeFloatFormat),
     Identity(u32),
-    IsMere(FactId),
-    Squash(FactId),
-    Boxed(FactId),
+    IsMere(PropId),
+    Squash(PropId),
+    Boxed(PropId),
     Universal(u32),
     PortWritten(TermId, TermId),
     ModelSpecificWritten(TermId, TermId),
@@ -166,7 +164,7 @@ struct PropositionColumns {
     // opaque forms like `Atom` or `StructuralCaseMembership`).
     inputs: SharedColumn<((Span, bool), terminal_psi::PropositionFeatures)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
     input_values: Slices<ValueId>, // Sorted, deduplicated `ValueId` slices addressed by `inputs`.
-    members: Slices<FactId>,       // Child lists for `Node::Conjunction` and `Node::Disjunction`.
+    members: Slices<PropId>,       // Child lists for `Node::Conjunction` and `Node::Disjunction`.
     terms: Terms,
     math: Mathematics,
     identities: Identities,
@@ -175,7 +173,7 @@ struct PropositionColumns {
     contents: Rows<ContentConservation>,
     conversions: Rows<Conversion>,
     float_int_exacts: Rows<(TermId, IntegerType)>,
-    universals: Rows<(StructuralTypeId, PlaceId, FactId)>,
+    universals: Rows<(StructuralTypeId, PlaceId, PropId)>,
 }
 
 impl MachinePropositions {
@@ -203,11 +201,11 @@ impl MachinePropositions {
         columns.universals.share_body();
     }
 
-    pub fn intern(&mut self, value: Proposition) -> FactId {
+    pub fn intern(&mut self, value: Proposition) -> PropId {
         self.intern_ref(&value)
     }
 
-    pub fn intern_ref(&mut self, value: &Proposition) -> FactId {
+    pub fn intern_ref(&mut self, value: &Proposition) -> PropId {
         let columns = Arc::make_mut(&mut self.columns);
         columns.intern_bounded(value, INLINE_RECURSION_DEPTH, &mut Vec::new())
     }
@@ -251,7 +249,7 @@ impl PropositionColumns {
 
     fn combine_child_inputs(
         &mut self,
-        parts: &[FactId],
+        parts: &[PropId],
         scratch: &mut Vec<ValueId>,
     ) -> (Span, bool) {
         if parts.is_empty() {
@@ -307,10 +305,10 @@ impl PropositionColumns {
     fn record_interned_node(
         &mut self,
         term: &Proposition,
-        parts: &[FactId],
+        parts: &[PropId],
         node: Node,
         scratch: &mut Vec<ValueId>,
-    ) -> FactId {
+    ) -> PropId {
         use Proposition as P;
         let raw = self.rows.intern(node);
         if raw as usize == self.inputs.len() {
@@ -394,7 +392,7 @@ impl PropositionColumns {
             );
             self.inputs.push((entry, features));
         }
-        FactId(raw)
+        PropId(raw)
     }
 
     fn find(&self, term: &Proposition, depth: u8) -> Option<PropId> {
@@ -619,7 +617,7 @@ impl PropositionColumns {
         term: &Proposition,
         depth: u8,
         scratch: &mut Vec<ValueId>,
-    ) -> FactId {
+    ) -> PropId {
         use Proposition as P;
         if depth == 0 {
             return self.intern_iterative(term, scratch);
@@ -629,7 +627,7 @@ impl PropositionColumns {
             P::Conjunction(parts) | P::Disjunction(parts) => {
                 let is_conj = matches!(term, P::Conjunction(_));
                 if parts.len() <= 4 {
-                    let mut inline = [FactId(0); 4];
+                    let mut inline = [PropId(0); 4];
                     for (slot, part) in inline.iter_mut().zip(parts) {
                         *slot = self.intern_bounded(part, next, scratch);
                     }
@@ -716,7 +714,7 @@ impl PropositionColumns {
     }
 
     #[cold]
-    fn intern_iterative(&mut self, value: &Proposition, scratch: &mut Vec<ValueId>) -> FactId {
+    fn intern_iterative(&mut self, value: &Proposition, scratch: &mut Vec<ValueId>) -> PropId {
         use Proposition as P;
         postorder(value, Self::append_children, |term, output, count| {
             let start = output.len() - count;
@@ -846,7 +844,7 @@ impl PropositionColumns {
         }
     }
 
-    fn get_bounded(&self, id: FactId, depth: u8) -> Proposition {
+    fn get_bounded(&self, id: PropId, depth: u8) -> Proposition {
         use Proposition as P;
         if depth == 0 {
             return self.get_iterative(id);
@@ -907,7 +905,7 @@ impl PropositionColumns {
     }
 
     #[cold]
-    fn get_iterative(&self, id: FactId) -> Proposition {
+    fn get_iterative(&self, id: PropId) -> Proposition {
         use Proposition as P;
         postorder(
             id,
@@ -1071,26 +1069,26 @@ impl MachinePropositions {
         })
     }
 
-    pub fn value_inputs(&self, id: FactId) -> Option<(&[ValueId], bool)> {
+    pub fn value_inputs(&self, id: PropId) -> Option<(&[ValueId], bool)> {
         let ((span, complete), _) = self.columns.inputs.get(id.0)?;
         Some((self.columns.input_values.get(span), complete))
     }
 
-    pub fn get(&self, id: FactId) -> Option<Proposition> {
+    pub fn get(&self, id: PropId) -> Option<Proposition> {
         if id.0 as usize >= self.columns.rows.len() {
             return None;
         }
         Some(self.columns.get_bounded(id, INLINE_RECURSION_DEPTH))
     }
 
-    pub fn is_declaration_identity(&self, id: FactId) -> bool {
+    pub fn is_declaration_identity(&self, id: PropId) -> bool {
         (id.0 as usize) < self.columns.rows.len()
             && matches!(self.columns.rows.get(id.0), Node::Identity(_))
     }
 
     /// Preserve conjunct order while extracting just the premises consumed by
     /// entry inference. Parent conjunctions stay in the arena.
-    pub fn conjuncts(&self, id: FactId, output: &mut Vec<Proposition>) -> bool {
+    pub fn conjuncts(&self, id: PropId, output: &mut Vec<Proposition>) -> bool {
         let columns = &self.columns;
         if id.0 as usize >= columns.rows.len() {
             return false;
@@ -1140,7 +1138,7 @@ impl MachinePropositions {
 
     pub fn checked(
         &self,
-        fact: FactId,
+        fact: PropId,
         machine: super::MachineId,
         concerns: super::Construct,
     ) -> super::Checked<Proposition> {
@@ -1495,8 +1493,8 @@ mod tests {
         assert!(table.conjuncts(nested_id, &mut out));
         assert_eq!(out, vec![leaf_a, leaf_b, leaf_c]);
 
-        // Out-of-range FactId is refused.
-        assert!(!table.conjuncts(FactId(999), &mut out));
+        // Out-of-range PropId is refused.
+        assert!(!table.conjuncts(PropId(999), &mut out));
 
         // Leaf proposition with >4 distinct ValueIds exercises spill-to-scratch path.
         let sum_left = IntegerMathTerm::Add(

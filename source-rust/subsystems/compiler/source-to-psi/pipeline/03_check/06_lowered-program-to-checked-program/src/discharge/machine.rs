@@ -492,7 +492,7 @@ pub(super) fn machine(
             && !retry_discharge.branch_warnings.is_materialized()
         {
             retry_discharge.branch_warnings =
-                branch_warnings::Deferred::new(retry_prepared.structure.branch_inputs.clone());
+                branch_warnings::Deferred::new(retry_prepared.branch_inputs.clone());
         }
         return Ok(MachineCheckOutcome {
             discharge: retry_discharge,
@@ -510,8 +510,7 @@ pub(super) fn machine(
         && retention.retains_branch_warnings()
         && !discharge.branch_warnings.is_materialized()
     {
-        discharge.branch_warnings =
-            branch_warnings::Deferred::new(prepared.structure.branch_inputs.clone());
+        discharge.branch_warnings = branch_warnings::Deferred::new(prepared.branch_inputs.clone());
     }
     Ok(MachineCheckOutcome {
         discharge,

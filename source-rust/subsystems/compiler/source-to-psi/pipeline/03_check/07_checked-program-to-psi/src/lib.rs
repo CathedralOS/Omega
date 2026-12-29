@@ -12,8 +12,7 @@
 //   requests, queries, filesystem calls), publishes lowered declaration
 //   operands, checks the host `BuildPlan` receiver, and recovers owned value
 //   shapes for native locators.
-// - `provider_supply`: classifies primitive and accessor boundaries and seals
-//   closed provider demand to the published artifact.
+// - `provider_supply`: seals closed provider demand to the published artifact.
 // - `source`: attaches authenticated `TerminalSourceSelections` and issues
 //   per-declaration entry and calling-policy custody metadata.
 
@@ -25,7 +24,7 @@
 
 //! Terminal production retains the new checker's actual accepted closure, its
 //! frozen typed owner and the exact artifact/evidence pair.
-//! [`AcceptedTerminalSource`] is the production entrance; invocation identity
+//! [`AcceptedTerminalSummary`] is the production entrance; invocation identity
 //! is fixed before lowering and judgment.
 //!
 //! Retained Build companions describe the data a producer must provide; none
@@ -77,19 +76,13 @@ use source_declarations::declaration_selection;
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
 pub use build::receiver::CheckedBuildReceiver;
 pub use production::accepted::{
-    AcceptedTerminalSummary, BoundaryRequirementSourceContext, BoundaryRequirementSourceSummary,
-    BuildBackingSummary, DeclaredBoundaryRequirement, DeclaredRequirementApplication,
-    PreparedTerminalPublication, SideTableBoundaryRequirementContext,
-    SideTableBoundaryRequirementEntry, SourceFreeBoundaryRequirementContext,
-    SourceFreeBuildBackingSupply, StaticBoundaryRequirementContext,
-    boundary_requirements_declared_with_context, build_backing_supply_from_summaries,
+    AcceptedTerminalSummary, BuildBackingSummary, PreparedTerminalPublication,
+    SourceFreeBuildBackingSupply, build_backing_supply_from_summaries,
     dependency_calls_from_summaries, publish_checked_program, unsafe_services_from_identities,
 };
 pub use production::invocation_site::{
-    InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceContext,
-    InvocationSiteSourceSummary, SideTableInvocationSiteContext, SourceFreeInvocationSiteContext,
-    StaticInvocationSiteContext, check_invocation_with_context, check_invocation_with_summary,
-    issue_source_free_invocation,
+    InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceSummary,
+    SideTableInvocationSiteContext, check_invocation_with_summary,
 };
 pub use source::selections::TerminalSourceSelections;
 
