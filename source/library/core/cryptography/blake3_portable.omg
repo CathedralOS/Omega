@@ -1,0 +1,986 @@
+// Pure-Omega portable allocation-free BLAKE3 256-bit streaming hash.
+// Implements the full BLAKE3 compression function and binary Merkle tree
+// (up to 2^32 chunks = 4 TiB with a fixed 33-entry chaining-value stack)
+// using portable scalar arithmetic with no target-specific assembly or
+// hardware feature queries. Exports the exact public API of `blake3.omg`.
+use collections/byte_observation.omg as byte_obs;
+use math/nat.omg;
+use collections/slice.omg as slices;
+
+const IV0: u32 = 0x6a09e667u32;
+const IV1: u32 = 0xbb67ae85u32;
+const IV2: u32 = 0x3c6ef372u32;
+const IV3: u32 = 0xa54ff53au32;
+const IV4: u32 = 0x510e527fu32;
+const IV5: u32 = 0x9b05688cu32;
+const IV6: u32 = 0x1f83d9abu32;
+const IV7: u32 = 0x5be0cd19u32;
+
+const CHUNK_START: u32 = 1u32;
+const CHUNK_END: u32 = 2u32;
+const PARENT: u32 = 4u32;
+const ROOT: u32 = 8u32;
+
+public const DIGEST_LEN: u64 = 32u64;
+const BLOCK_LEN: u64 = 64u64;
+const CHUNK_BLOCKS: u64 = 16u64;
+const STACK_CAP: u64 = 33u64;
+
+public data Digest32 [copy] {
+    bytes: [u8; 32];
+}
+
+public data Hasher {
+    cv: [u32; 8];
+    block: [u8; 64];
+    block_len: u64;
+    blocks_compressed: u64;
+    chunk_counter: u64;
+    stack: [u32; 264];
+    stack_len: u64;
+}
+
+machine set_iv(
+    out: @mutable [u32; 8]
+)
+    reaches none
+{
+    out[0] = IV0;
+    out[1] = IV1;
+    out[2] = IV2;
+    out[3] = IV3;
+    out[4] = IV4;
+    out[5] = IV5;
+    out[6] = IV6;
+    out[7] = IV7;
+}
+
+machine set_hasher_iv(
+    hasher: @mutable Hasher
+)
+    reaches none
+{
+    hasher.cv[0] = IV0;
+    hasher.cv[1] = IV1;
+    hasher.cv[2] = IV2;
+    hasher.cv[3] = IV3;
+    hasher.cv[4] = IV4;
+    hasher.cv[5] = IV5;
+    hasher.cv[6] = IV6;
+    hasher.cv[7] = IV7;
+}
+
+machine zero_hasher_block(
+    hasher: @mutable Hasher
+)
+    reaches none
+{
+    let block_bytes: @mutable [u8] = @mutable hasher.block[..];
+    |byte_obs|::store_u64_le(block_bytes, 0u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 8u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 16u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 24u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 32u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 40u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 48u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 56u64, 0u64);
+}
+
+public machine init(
+) -> Hasher
+    reaches none
+{
+    mutable hash_value: Hasher;
+    set_hasher_iv(@mutable hash_value);
+    hash_value.block_len = 0u64;
+    hash_value.blocks_compressed = 0u64;
+    hash_value.chunk_counter = 0u64;
+    hash_value.stack_len = 0u64;
+    hash_value
+}
+
+public machine reset(
+    hasher: @mutable Hasher
+)
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len == 0u64 && hasher.chunk_counter == 0u64
+    reaches none
+{
+    set_hasher_iv(hasher);
+    zero_hasher_block(hasher);
+    hasher.block_len = 0u64;
+    hasher.blocks_compressed = 0u64;
+    hasher.chunk_counter = 0u64;
+    hasher.stack_len = 0u64;
+}
+
+machine g_quarter_round(
+    state: @mutable [u32; 16],
+    index_a: u64,
+    index_b: u64,
+    index_c: u64,
+    index_d: u64,
+    first_word: u32,
+    second_word: u32
+)
+    requires index_a < 16u64 && index_b < 16u64 && index_c < 16u64 && index_d < 16u64
+    reaches none
+{
+    let first_a: u32 = state[index_a] +% state[index_b] +% first_word;
+    let first_d_xor: u32 = state[index_d] ^ first_a;
+    let first_d: u32 = (first_d_xor >> 16u32) | (first_d_xor <<% 16u32);
+    let first_c: u32 = state[index_c] +% first_d;
+    let first_b_xor: u32 = state[index_b] ^ first_c;
+    let first_b: u32 = (first_b_xor >> 12u32) | (first_b_xor <<% 20u32);
+    let second_a: u32 = first_a +% first_b +% second_word;
+    let second_d_xor: u32 = first_d ^ second_a;
+    let second_d: u32 = (second_d_xor >> 8u32) | (second_d_xor <<% 24u32);
+    let second_c: u32 = first_c +% second_d;
+    let second_b_xor: u32 = first_b ^ second_c;
+    let second_b: u32 = (second_b_xor >> 7u32) | (second_b_xor <<% 25u32);
+    state[index_a] = second_a;
+    state[index_b] = second_b;
+    state[index_c] = second_c;
+    state[index_d] = second_d;
+}
+
+machine compress_round(
+    state: @mutable [u32; 16],
+    words: @[u32; 16]
+)
+    reaches none
+{
+    g_quarter_round(state, 0u64, 4u64, 8u64, 12u64, words[0], words[1]);
+    g_quarter_round(state, 1u64, 5u64, 9u64, 13u64, words[2], words[3]);
+    g_quarter_round(state, 2u64, 6u64, 10u64, 14u64, words[4], words[5]);
+    g_quarter_round(state, 3u64, 7u64, 11u64, 15u64, words[6], words[7]);
+    g_quarter_round(state, 0u64, 5u64, 10u64, 15u64, words[8], words[9]);
+    g_quarter_round(state, 1u64, 6u64, 11u64, 12u64, words[10], words[11]);
+    g_quarter_round(state, 2u64, 7u64, 8u64, 13u64, words[12], words[13]);
+    g_quarter_round(state, 3u64, 4u64, 9u64, 14u64, words[14], words[15]);
+}
+
+machine permute_message_words(
+    words: @[u32; 16]
+) -> [u32; 16]
+    reaches none
+{
+    [
+        words[2],
+        words[6],
+        words[3],
+        words[10],
+        words[7],
+        words[0],
+        words[4],
+        words[13],
+        words[1],
+        words[11],
+        words[12],
+        words[5],
+        words[9],
+        words[14],
+        words[15],
+        words[8]
+    ]
+}
+
+machine compress_block_in_place(
+    chaining_value: @mutable [u32; 8],
+    block: @[u8],
+    counter: u64,
+    block_length: u32,
+    flags: u32
+)
+    requires block.length == BLOCK_LEN
+    reaches none
+{
+    mutable state: [u32; 16] = [
+        chaining_value[0],
+        chaining_value[1],
+        chaining_value[2],
+        chaining_value[3],
+        chaining_value[4],
+        chaining_value[5],
+        chaining_value[6],
+        chaining_value[7],
+        IV0,
+        IV1,
+        IV2,
+        IV3,
+        (counter & 0xffffffffu64) as u32,
+        ((counter >> 32u64) & 0xffffffffu64) as u32,
+        block_length,
+        flags
+    ];
+    let round_0_words: [u32; 16] = [
+        |byte_obs|::load_u32_le(block, 0u64),
+        |byte_obs|::load_u32_le(block, 4u64),
+        |byte_obs|::load_u32_le(block, 8u64),
+        |byte_obs|::load_u32_le(block, 12u64),
+        |byte_obs|::load_u32_le(block, 16u64),
+        |byte_obs|::load_u32_le(block, 20u64),
+        |byte_obs|::load_u32_le(block, 24u64),
+        |byte_obs|::load_u32_le(block, 28u64),
+        |byte_obs|::load_u32_le(block, 32u64),
+        |byte_obs|::load_u32_le(block, 36u64),
+        |byte_obs|::load_u32_le(block, 40u64),
+        |byte_obs|::load_u32_le(block, 44u64),
+        |byte_obs|::load_u32_le(block, 48u64),
+        |byte_obs|::load_u32_le(block, 52u64),
+        |byte_obs|::load_u32_le(block, 56u64),
+        |byte_obs|::load_u32_le(block, 60u64)
+    ];
+    compress_round(@mutable state, @round_0_words);
+    let round_1_words: [u32; 16] = permute_message_words(@round_0_words);
+    compress_round(@mutable state, @round_1_words);
+    let round_2_words: [u32; 16] = permute_message_words(@round_1_words);
+    compress_round(@mutable state, @round_2_words);
+    let round_3_words: [u32; 16] = permute_message_words(@round_2_words);
+    compress_round(@mutable state, @round_3_words);
+    let round_4_words: [u32; 16] = permute_message_words(@round_3_words);
+    compress_round(@mutable state, @round_4_words);
+    let round_5_words: [u32; 16] = permute_message_words(@round_4_words);
+    compress_round(@mutable state, @round_5_words);
+    let round_6_words: [u32; 16] = permute_message_words(@round_5_words);
+    compress_round(@mutable state, @round_6_words);
+    chaining_value[0] = state[0] ^ state[8];
+    chaining_value[1] = state[1] ^ state[9];
+    chaining_value[2] = state[2] ^ state[10];
+    chaining_value[3] = state[3] ^ state[11];
+    chaining_value[4] = state[4] ^ state[12];
+    chaining_value[5] = state[5] ^ state[13];
+    chaining_value[6] = state[6] ^ state[14];
+    chaining_value[7] = state[7] ^ state[15];
+}
+
+// Parents use the same little-endian schedule as input blocks.
+machine compress_parent_into(
+    left: @[u32; 8],
+    right: @[u32; 8],
+    flags: u32,
+    out: @mutable [u32; 8]
+)
+    reaches none
+{
+    mutable block: [u8; 64];
+    let bytes: @mutable [u8] = @mutable block[..];
+    |byte_obs|::store_u32_le(bytes, 0u64, left[0]);
+    |byte_obs|::store_u32_le(bytes, 4u64, left[1]);
+    |byte_obs|::store_u32_le(bytes, 8u64, left[2]);
+    |byte_obs|::store_u32_le(bytes, 12u64, left[3]);
+    |byte_obs|::store_u32_le(bytes, 16u64, left[4]);
+    |byte_obs|::store_u32_le(bytes, 20u64, left[5]);
+    |byte_obs|::store_u32_le(bytes, 24u64, left[6]);
+    |byte_obs|::store_u32_le(bytes, 28u64, left[7]);
+    |byte_obs|::store_u32_le(bytes, 32u64, right[0]);
+    |byte_obs|::store_u32_le(bytes, 36u64, right[1]);
+    |byte_obs|::store_u32_le(bytes, 40u64, right[2]);
+    |byte_obs|::store_u32_le(bytes, 44u64, right[3]);
+    |byte_obs|::store_u32_le(bytes, 48u64, right[4]);
+    |byte_obs|::store_u32_le(bytes, 52u64, right[5]);
+    |byte_obs|::store_u32_le(bytes, 56u64, right[6]);
+    |byte_obs|::store_u32_le(bytes, 60u64, right[7]);
+    set_iv(out);
+    compress_block_in_place(out, @block[..], 0u64, 64u32, flags);
+}
+
+machine load_stack_cv(
+    hasher: @Hasher,
+    slot: u64,
+    out: @mutable [u32; 8]
+)
+    requires slot < STACK_CAP
+    reaches none
+{
+    let base: u64 = slot * 8u64;
+    out[0] = hasher.stack[base];
+    out[1] = hasher.stack[base + 1u64];
+    out[2] = hasher.stack[base + 2u64];
+    out[3] = hasher.stack[base + 3u64];
+    out[4] = hasher.stack[base + 4u64];
+    out[5] = hasher.stack[base + 5u64];
+    out[6] = hasher.stack[base + 6u64];
+    out[7] = hasher.stack[base + 7u64];
+}
+
+machine store_stack_cv(
+    hasher: @mutable Hasher,
+    slot: u64,
+    cv: @[u32; 8]
+)
+    requires slot < STACK_CAP
+    reaches none
+{
+    let base: u64 = slot * 8u64;
+    hasher.stack[base] = cv[0];
+    hasher.stack[base + 1u64] = cv[1];
+    hasher.stack[base + 2u64] = cv[2];
+    hasher.stack[base + 3u64] = cv[3];
+    hasher.stack[base + 4u64] = cv[4];
+    hasher.stack[base + 5u64] = cv[5];
+    hasher.stack[base + 6u64] = cv[6];
+    hasher.stack[base + 7u64] = cv[7];
+}
+
+machine copy_cv(
+    source: @[u32; 8],
+    destination: @mutable [u32; 8]
+)
+    reaches none
+{
+    destination[0] = source[0];
+    destination[1] = source[1];
+    destination[2] = source[2];
+    destination[3] = source[3];
+    destination[4] = source[4];
+    destination[5] = source[5];
+    destination[6] = source[6];
+    destination[7] = source[7];
+}
+
+machine push_chunk_cv(
+    hasher: @mutable Hasher,
+    cv: @mutable [u32; 8],
+    total_chunks: u64
+)
+    requires hasher.stack_len < STACK_CAP
+    ensures hasher.stack_len <= old(hasher.stack_len) + 1u64
+    reaches none
+{
+    let depth: u64 = hasher.stack_len;
+    merge_loop(hasher, cv, total_chunks, depth);
+    let position: u64 = hasher.stack_len;
+    store_cv(hasher, position, cv);
+
+    machine merge_loop(
+        hasher: @mutable Hasher,
+        cv: @mutable [u32; 8],
+        remaining: u64,
+        depth: u64
+    )
+        requires depth <= STACK_CAP && hasher.stack_len == depth
+        ensures hasher.stack_len <= depth
+        reaches none
+        terminates by depth -> |nat|::Nat::Descending
+    {
+        transition (remaining & 1u64) == 0u64 && depth > 0u64 {
+            true -> merge_one(hasher, cv, remaining, depth),
+            _ -> done()
+        }
+    }
+
+    machine merge_one(
+        hasher: @mutable Hasher,
+        cv: @mutable [u32; 8],
+        remaining: u64,
+        depth: u64
+    )
+        requires depth >= 1u64 && depth <= STACK_CAP && hasher.stack_len == depth
+        ensures hasher.stack_len <= depth
+        reaches none
+        terminates by depth -> |nat|::Nat::Descending
+    {
+        let top_index: u64 = depth - 1u64;
+        mutable left: [u32; 8];
+        load_stack_cv(hasher, top_index, @mutable left);
+        hasher.stack_len = top_index;
+        mutable combined: [u32; 8];
+        compress_parent_into(@left, cv, PARENT, @mutable combined);
+        copy_cv(@combined, cv);
+        merge_loop(hasher, cv, remaining >> 1u64, top_index)
+    }
+
+    machine store_cv(
+        hasher: @mutable Hasher,
+        position: u64,
+        cv: @[u32; 8]
+    )
+        requires position < STACK_CAP
+        ensures hasher.stack_len == position + 1u64
+        reaches none
+    {
+        store_stack_cv(hasher, position, cv);
+        hasher.stack_len = position + 1u64;
+    }
+
+    machine done()
+        reaches none
+    {
+    }
+}
+
+// A full block is consumed only after another byte arrives. Both the
+// buffered and borrowed paths advance the same chunk and tree state.
+machine compress_next(
+    cv: @mutable [u32; 8],
+    block: @[u8],
+    counter: u64,
+    compressed: u64
+)
+    requires block.length == BLOCK_LEN && compressed < CHUNK_BLOCKS
+    reaches none
+{
+    let flags: u32 = match compressed == 0u64 {
+        true -> CHUNK_START,
+        false ->
+            match compressed + 1u64 == CHUNK_BLOCKS {
+                true -> CHUNK_END,
+                false -> 0u32
+            }
+    };
+    compress_block_in_place(cv, block, counter, 64u32, flags);
+}
+
+machine advance_block(
+    hasher: @mutable Hasher
+)
+    requires hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    reaches none
+{
+    hasher.block_len = 0u64;
+    let completed: u64 = match hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
+        false -> hasher.blocks_compressed + 1u64,
+        true -> {
+            let next_total: u64 = hasher.chunk_counter + 1u64;
+            mutable chunk_cv: [u32; 8];
+            copy_cv(@hasher.cv, @mutable chunk_cv);
+            push_chunk_cv(hasher, @mutable chunk_cv, next_total);
+            hasher.chunk_counter = next_total;
+            set_hasher_iv(hasher);
+            0u64
+        }
+    };
+    hasher.blocks_compressed = completed;
+    hasher.block_len = 0u64;
+}
+
+machine flush_full_block(
+    hasher: @mutable Hasher
+)
+    requires hasher.block_len == BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    reaches none
+{
+    compress_next(@mutable hasher.cv, @hasher.block[..], hasher.chunk_counter, hasher.blocks_compressed);
+    advance_block(hasher);
+}
+
+public machine update_nonfinal_group(
+    hasher: @mutable Hasher,
+    group: @[u8]
+)
+    reaches none
+{
+    update_slice(hasher, group);
+}
+
+public machine update_byte(
+    hasher: @mutable Hasher,
+    byte: u8
+)
+    reaches none
+{
+    transition hasher.block_len <= BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64 {
+        true -> checked_update(hasher, byte),
+        _ -> done()
+    }
+
+    machine checked_update(
+        hasher: @mutable Hasher,
+        byte: u8
+    )
+        requires hasher.block_len <= BLOCK_LEN
+            && hasher.blocks_compressed < CHUNK_BLOCKS
+            && hasher.stack_len < STACK_CAP
+            && hasher.chunk_counter < 0xffffffffu64
+        reaches none
+    {
+        transition hasher.block_len == BLOCK_LEN {
+            true -> flush_then_append(hasher, byte),
+            _ -> append_only(hasher, byte)
+        }
+    }
+
+    machine flush_then_append(
+        hasher: @mutable Hasher,
+        byte: u8
+    )
+        requires hasher.block_len == BLOCK_LEN
+            && hasher.blocks_compressed < CHUNK_BLOCKS
+            && hasher.stack_len < STACK_CAP
+            && hasher.chunk_counter < 0xffffffffu64
+        reaches none
+    {
+        flush_full_block(hasher);
+        append_only(hasher, byte)
+    }
+
+    machine append_only(
+        hasher: @mutable Hasher,
+        byte: u8
+    )
+        requires hasher.block_len < BLOCK_LEN
+        reaches none
+    {
+        let position: u64 = hasher.block_len;
+        hasher.block[position] = byte;
+        hasher.block_len = position + 1u64;
+    }
+
+    machine done()
+        reaches none
+    {
+    }
+}
+
+public machine update_slice(
+    hasher: @mutable Hasher,
+    data: @[u8]
+)
+    reaches none
+{
+    update_span(hasher, data, 0u64, data.length);
+}
+
+public machine update_span(
+    hasher: @mutable Hasher,
+    data: @[u8],
+    start: u64,
+    byte_length: u64
+)
+    reaches none
+{
+    transition start <= data.length && byte_length <= data.length - start {
+        true -> stream(hasher, data, start, start + byte_length),
+        _ -> {}
+    }
+
+    machine stream(
+        hasher: @mutable Hasher,
+        data: @[u8],
+        position: u64,
+        end: u64
+    )
+        requires position <= end && end <= data.length
+        reaches none
+        terminates by end - position
+    {
+        let next_position: u64 = match position < end && hasher.block_len <= BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP
+                && hasher.chunk_counter < 0xffffffffu64 {
+            false -> end,
+            true -> {
+                match hasher.block_len == BLOCK_LEN {
+                    true -> flush_full_block(hasher),
+                    false -> {}
+                };
+                match hasher.block_len == 0u64 && end - position > BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP
+                        && hasher.chunk_counter < 0xffffffffu64 {
+                    true -> {
+                        compress_next(@mutable hasher.cv, @data[position..position + BLOCK_LEN], hasher.chunk_counter, hasher.blocks_compressed);
+                        advance_block(hasher);
+                        position + BLOCK_LEN
+                    },
+                    false -> {
+                        let slot: u64 = hasher.block_len;
+                        match slot < BLOCK_LEN {
+                            false -> end,
+                            true -> {
+                                let count: u64 = match end - position <= BLOCK_LEN - slot {
+                                    true -> end - position,
+                                    false -> BLOCK_LEN - slot
+                                };
+                                match count > 0u64 && count <= end - position && count <= BLOCK_LEN - slot {
+                                    true -> {
+                                        _ = |slices|::copy_bytes_range(data, @mutable hasher.block[..], position, slot, count);
+                                        hasher.block_len = slot + count;
+                                        position + count
+                                    },
+                                    false -> end
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        transition position < next_position && next_position < end {
+            true -> stream(hasher, data, next_position, end),
+            false -> {}
+        }
+    }
+}
+
+public machine update_u64_be(
+    hasher: @mutable Hasher,
+    value: u64
+)
+    reaches none
+{
+    update_byte(hasher, ((value >> 56u64) & 255u64) as u8);
+    update_byte(hasher, ((value >> 48u64) & 255u64) as u8);
+    update_byte(hasher, ((value >> 40u64) & 255u64) as u8);
+    update_byte(hasher, ((value >> 32u64) & 255u64) as u8);
+    update_byte(hasher, ((value >> 24u64) & 255u64) as u8);
+    update_byte(hasher, ((value >> 16u64) & 255u64) as u8);
+    update_byte(hasher, ((value >> 8u64) & 255u64) as u8);
+    update_byte(hasher, (value & 255u64) as u8);
+}
+
+public machine update_field(
+    hasher: @mutable Hasher,
+    data: @[u8]
+)
+    reaches none
+{
+    update_u64_be(hasher, data.length);
+    update_slice(hasher, data);
+}
+
+public machine update_field_span_checked(
+    hasher: @mutable Hasher,
+    data: @[u8],
+    start: u64,
+    byte_length: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match start <= data.length && byte_length <= data.length - start {
+        true -> {
+            update_u64_be(hasher, byte_length);
+            update_span(hasher, data, start, byte_length);
+            true
+        },
+        _ -> false
+    };
+    outcome
+}
+
+public machine update_field_span(
+    hasher: @mutable Hasher,
+    data: @[u8],
+    start: u64,
+    length: u64
+)
+    reaches none
+{
+    _ = update_field_span_checked(hasher, data, start, length);
+}
+
+machine words_to_digest(
+    words: @[u32; 8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable out: [u8; 32];
+    let out_bytes: @mutable [u8] = @mutable out[..];
+    |byte_obs|::store_u32_le(out_bytes, 0u64, words[0]);
+    |byte_obs|::store_u32_le(out_bytes, 4u64, words[1]);
+    |byte_obs|::store_u32_le(out_bytes, 8u64, words[2]);
+    |byte_obs|::store_u32_le(out_bytes, 12u64, words[3]);
+    |byte_obs|::store_u32_le(out_bytes, 16u64, words[4]);
+    |byte_obs|::store_u32_le(out_bytes, 20u64, words[5]);
+    |byte_obs|::store_u32_le(out_bytes, 24u64, words[6]);
+    |byte_obs|::store_u32_le(out_bytes, 28u64, words[7]);
+    out
+}
+
+public machine finalize(
+    hasher: @Hasher
+) -> [u8; 32]
+    reaches none
+{
+    transition hasher.block_len <= BLOCK_LEN && hasher.stack_len <= STACK_CAP {
+        true -> checked_finalize(hasher),
+        _ -> zero_digest()
+    }
+
+    machine checked_finalize(
+        hasher: @Hasher
+    ) -> [u8; 32]
+        requires hasher.block_len <= BLOCK_LEN && hasher.stack_len <= STACK_CAP
+        reaches none
+    {
+        let start_flag: u32 = match hasher.blocks_compressed == 0u64 {
+            true -> CHUNK_START,
+            false -> 0u32
+        };
+        let root_flag: u32 = match hasher.stack_len == 0u64 {
+            true -> ROOT,
+            false -> 0u32
+        };
+        mutable result_cv: [u32; 8];
+        copy_cv(@hasher.cv, @mutable result_cv);
+        compress_last(@mutable result_cv, @hasher.block[..hasher.block_len], hasher.chunk_counter, start_flag | CHUNK_END | root_flag);
+        match hasher.stack_len > 0u64 {
+            true -> collapse(hasher, @mutable result_cv, hasher.stack_len),
+            false -> {}
+        };
+        words_to_digest(@result_cv)
+    }
+
+    machine collapse(
+        hasher: @Hasher,
+        right: @mutable [u32; 8],
+        remaining: u64
+    )
+        requires remaining >= 1u64 && remaining <= STACK_CAP
+        reaches none
+        terminates by remaining -> |nat|::Nat::Descending
+    {
+        let left_index: u64 = remaining - 1u64;
+        mutable left: [u32; 8];
+        load_stack_cv(hasher, left_index, @mutable left);
+        transition remaining == 1u64 {
+            true -> collapse_finish(hasher, right, remaining, left),
+            _ -> collapse_next(hasher, @left, right, remaining)
+        }
+
+        machine collapse_finish(
+            hasher: @Hasher,
+            right: @mutable [u32; 8],
+            remaining: u64,
+            left: [u32; 8]
+        )
+            requires remaining >= 1u64 && remaining <= STACK_CAP
+            reaches none
+            terminates by remaining -> |nat|::Nat::Descending
+            requires remaining == 1u64
+        {
+            mutable root: [u32; 8];
+            compress_parent_into(@left, right, PARENT | ROOT, @mutable root);
+            copy_cv(@root, right);
+        }
+    }
+
+    machine collapse_next(
+        hasher: @Hasher,
+        left: @[u32; 8],
+        right: @mutable [u32; 8],
+        remaining: u64
+    )
+        requires remaining >= 2u64 && remaining <= STACK_CAP
+        reaches none
+        terminates by remaining -> |nat|::Nat::Descending
+    {
+        mutable parent: [u32; 8];
+        compress_parent_into(left, right, PARENT, @mutable parent);
+        copy_cv(@parent, right);
+        collapse(hasher, right, remaining - 1u64)
+    }
+
+    machine zero_digest(
+    ) -> [u8; 32]
+        reaches none
+    {
+        let zero: [u8; 32];
+        zero
+    }
+}
+
+public machine finalize_digest(
+    hasher: @Hasher
+) -> Digest32
+    reaches none
+{
+    Digest32 { bytes: finalize(hasher) }
+}
+
+machine compress_last(
+    cv: @mutable [u32; 8],
+    data: @[u8],
+    counter: u64,
+    flags: u32
+)
+    requires data.length <= BLOCK_LEN
+    reaches none
+{
+    match data.length == BLOCK_LEN {
+        true -> compress_block_in_place(cv, data, counter, 64u32, flags),
+        false -> {
+            mutable padded: [u8; 64];
+            _ = |slices|::copy_bytes_range(data, @mutable padded[..], 0u64, 0u64, data.length);
+            compress_block_in_place(cv, @padded[..], counter, data.length as u32, flags);
+        }
+    };
+}
+
+public machine finalize_with_tail(
+    hasher: @Hasher,
+    tail: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    let outcome: [u8; 32] = match tail.length == 0u64 {
+        true -> finalize(hasher),
+        false -> {
+            mutable copy: Hasher;
+            copy_cv(@hasher.cv, @mutable copy.cv);
+            _ = |slices|::copy_bytes_range(@hasher.block[..], @mutable copy.block[..], 0u64, 0u64, BLOCK_LEN);
+            copy.block_len = hasher.block_len;
+            copy.blocks_compressed = hasher.blocks_compressed;
+            copy.chunk_counter = hasher.chunk_counter;
+            let depth: u64 = match hasher.stack_len <= STACK_CAP {
+                true -> hasher.stack_len,
+                false -> STACK_CAP
+            };
+            copy.stack_len = depth;
+            copy_stack(hasher, @mutable copy, depth, 0u64);
+            update_slice(@mutable copy, tail);
+            finalize(@copy)
+        }
+    };
+    outcome
+
+    machine copy_stack(
+        source: @Hasher,
+        destination: @mutable Hasher,
+        depth: u64,
+        slot: u64
+    )
+        requires depth <= STACK_CAP && slot <= depth
+        reaches none
+        terminates by depth - slot
+    {
+        transition slot < depth {
+            false -> {},
+            true -> copy_stack_advance(source, destination, depth, slot)
+        }
+
+        machine copy_stack_advance(
+            source: @Hasher,
+            destination: @mutable Hasher,
+            depth: u64,
+            slot: u64
+        )
+            requires depth <= STACK_CAP && slot <= depth
+            reaches none
+            terminates by depth - slot
+            requires slot < depth
+        {
+            mutable cv: [u32; 8];
+            load_stack_cv(source, slot, @mutable cv);
+            store_stack_cv(destination, slot, @cv);
+            copy_stack(source, destination, depth, slot + 1u64)
+        }
+    }
+}
+
+public machine hash_slice(
+    data: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    let outcome: [u8; 32] = match data.length <= BLOCK_LEN {
+        true -> {
+            mutable iv: [u32; 8];
+            set_iv(@mutable iv);
+            compress_last(@mutable iv, data, 0u64, CHUNK_START | CHUNK_END | ROOT);
+            words_to_digest(@iv)
+        },
+        false -> {
+            mutable hasher: Hasher;
+            set_hasher_iv(@mutable hasher);
+            hasher.block_len = 0u64;
+            hasher.blocks_compressed = 0u64;
+            hasher.chunk_counter = 0u64;
+            hasher.stack_len = 0u64;
+            update_slice(@mutable hasher, data);
+            finalize(@hasher)
+        }
+    };
+    outcome
+}
+
+public machine hash_batch(
+    pool: @[u8],
+    starts: @[u64],
+    lengths: @[u64],
+    digests: @mutable [[u8; 32]]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match starts.length == lengths.length && starts.length == digests.length && spans_in_bounds(pool.length, starts, lengths, 0u64) {
+        false -> false,
+        true -> {
+            hash_entries(pool, starts, lengths, digests, 0u64);
+            true
+        }
+    };
+    outcome
+
+    machine spans_in_bounds(
+        pool_length: u64,
+        starts: @[u64],
+        lengths: @[u64],
+        entry_index: u64
+    ) -> bool8
+        requires starts.length == lengths.length && entry_index <= starts.length
+        reaches none
+        terminates by starts.length - entry_index
+    {
+        transition entry_index < starts.length {
+            false -> true,
+            true -> spans_in_bounds_advance(pool_length, starts, lengths, entry_index)
+        }
+
+        machine spans_in_bounds_advance(
+            pool_length: u64,
+            starts: @[u64],
+            lengths: @[u64],
+            entry_index: u64
+        ) -> bool8
+            requires starts.length == lengths.length && entry_index <= starts.length
+            reaches none
+            terminates by starts.length - entry_index
+            requires entry_index < starts.length
+        {
+            let start: u64 = starts[entry_index];
+            let byte_count: u64 = lengths[entry_index];
+            transition start <= pool_length && byte_count <= pool_length - start {
+                true -> spans_in_bounds(pool_length, starts, lengths, entry_index + 1u64),
+                false -> false
+            }
+        }
+    }
+
+    machine hash_entries(
+        pool: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        digests: @mutable [[u8; 32]],
+        entry_index: u64
+    )
+        requires starts.length == lengths.length && starts.length == digests.length && entry_index <= starts.length
+        reaches none
+        terminates by starts.length - entry_index
+    {
+        transition entry_index < starts.length {
+            false -> {},
+            true -> hash_entries_advance(pool, starts, lengths, digests, entry_index)
+        }
+
+        machine hash_entries_advance(
+            pool: @[u8],
+            starts: @[u64],
+            lengths: @[u64],
+            digests: @mutable [[u8; 32]],
+            entry_index: u64
+        )
+            requires starts.length == lengths.length && starts.length == digests.length && entry_index <= starts.length
+            reaches none
+            terminates by starts.length - entry_index
+            requires entry_index < starts.length
+        {
+            let start: u64 = starts[entry_index];
+            let byte_count: u64 = lengths[entry_index];
+            match start <= pool.length && byte_count <= pool.length - start {
+                true -> {
+                    digests[entry_index] = hash_slice(@pool[start..start + byte_count]);
+                },
+                false -> {}
+            };
+            hash_entries(pool, starts, lengths, digests, entry_index + 1u64)
+        }
+    }
+}

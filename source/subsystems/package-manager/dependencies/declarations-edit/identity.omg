@@ -3,7 +3,7 @@
 // and implements OCREQ V1 Phase 3 structured lineage decoding and strict key ordering
 // (`wiki/spec/build/compiler_request.md#shared-package-identity`).
 
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {wire}/hashes/digest_encoder.omg as digest;
 
 const DOMAIN_PACKAGE_KEY_V1: [u8; 29] = "omega-package-key-identity-v1";

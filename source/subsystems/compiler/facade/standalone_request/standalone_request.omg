@@ -4,7 +4,7 @@
 // `wiki/spec/build/compiler_request.md` and `bootstrap/omega/compiler/request/`.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 
 public const OCREQ_INT32_MAX: u64 = 2147483647u64;
 public const OCREQ_HEADER_BYTES: u64 = 16u64;

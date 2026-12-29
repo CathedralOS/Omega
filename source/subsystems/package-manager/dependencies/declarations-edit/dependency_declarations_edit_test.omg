@@ -1,6 +1,6 @@
 // Functional & golden-vector tests for `pm_dependency_declarations_edit`.
 
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {wire}/hashes/digest_encoder.omg;
 use identity.omg;
 use rendering_and_layout.omg;

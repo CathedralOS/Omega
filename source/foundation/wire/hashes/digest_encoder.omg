@@ -2,7 +2,7 @@
 // Mirrors `source-rust/foundation/wire/src/digest_encoder.rs` 1:1 on top of
 // `{omega}/language/core/cryptography/blake3.omg`.
 
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use codec_bytes.omg as cb;
 
 public data DomainDigestEncoder {

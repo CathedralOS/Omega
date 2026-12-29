@@ -11,7 +11,7 @@ use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
 use {pm_bundled_build_store}/member.omg;
 use {pm_dependency_declarations_edit}/identity.omg as keys;
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {wire}/hashes/digest_encoder.omg;
