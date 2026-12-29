@@ -24,6 +24,20 @@ use prepare_syntax_contracts_and_call_sites.omg;
 use prepare_syntax_worklist_and_constants.omg;
 use prepare_syntax.omg as ps_root;
 
+machine allows_static_callback_kind(
+    kind: |declarations|::TypeParameterKind
+) -> bool8 {
+    transition kind {
+        |declarations|::TypeParameterKind::Const { .. } -> true,
+        |declarations|::TypeParameterKind::Machine -> true,
+        |declarations|::TypeParameterKind::InferredMachine -> true,
+        |declarations|::TypeParameterKind::Type -> false,
+        |declarations|::TypeParameterKind::SomeType -> false,
+        |declarations|::TypeParameterKind::Value { .. } -> false,
+        |declarations|::TypeParameterKind::Proposition { .. } -> false
+    }
+}
+
 // A caller outside the source has no typed call expression. Validate its
 // one static operand against the declared binder before registering it.
 // A monomorphic callback closes by declaration symbol, not by spec ID.
@@ -55,7 +69,7 @@ public machine prepare_static_callback(
                 |resolved_syntax_side_table|::KIND_GENERIC_PARAM
             );
             match {
-                !(kind in |declarations|::TypeParameterKind::Const) && !(kind in |declarations|::TypeParameterKind::Machine) -> false,
+                !allows_static_callback_kind(kind) -> false,
                 !|prepare_syntax_contracts_and_call_sites|::contract_operand(resolved, typed, 0, binder, |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: callback }) ->
                     false,
                 _ -> {

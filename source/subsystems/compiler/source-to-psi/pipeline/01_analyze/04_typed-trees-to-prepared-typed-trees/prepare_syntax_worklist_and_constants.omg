@@ -1,5 +1,7 @@
 // Expression/statement worklist expansion, measure/rank lowering, and constant folding passes.
 
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use anonymous_arithmetic.omg;
 use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
 use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
@@ -590,6 +592,371 @@ machine expand_rank_input(
     };
 }
 
+data StaticConstWalkItem [copy] {
+    is_static: bool8;
+    handle: |relocation|::PageHandle;
+    expected_generation: u32;
+    depth: u64;
+}
+
+machine read_static_walk_item(
+    stack: @|dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
+    index: u64
+) -> StaticConstWalkItem
+    requires index < stack.length
+{
+    let items: @[StaticConstWalkItem] = |dynamic_buffer|::as_slice::<StaticConstWalkItem>(stack);
+    items[index]
+}
+
+machine pop_static_walk_item(
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>
+) -> StaticConstWalkItem
+    requires stack.length > 0u64
+{
+    let next_length: u64 = stack.length - 1u64;
+    let item: StaticConstWalkItem = read_static_walk_item(stack, next_length);
+    |dynamic_buffer|::truncate::<StaticConstWalkItem>(stack, next_length);
+    item
+}
+
+machine generation_matches(
+    handle_generation: u32,
+    expected_generation: u32
+) -> bool8 {
+    transition expected_generation == 0u32 {
+        true -> true,
+        false -> handle_generation != 0u32 && handle_generation == expected_generation
+    }
+}
+
+machine next_expected_generation(
+    handle_generation: u32,
+    expected_generation: u32
+) -> u32 {
+    transition handle_generation != 0u32 {
+        true -> handle_generation,
+        false -> expected_generation
+    }
+}
+
+machine push_static_walk_item(
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
+    item: StaticConstWalkItem,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::push_in_place::<StaticConstWalkItem>(stack, item) {
+        true -> {},
+        false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
+    };
+}
+
+// Iteratively unwraps `TypeReferenceNode::StaticSelection`, `ConstructorCarrier`,
+// and applied `StaticMachineArgument::Name` chains so nested `ConstExpression`
+// arguments are queued onto the preparation worklist. Corrupt, out-of-bounds,
+// stale-generation, or cyclic handles fail closed with `PREP_REFUSAL_INVALID_HANDLE`.
+machine push_nested_static_const_expressions(
+    tables: @|trees|::SyntaxTreeTables,
+    initial_is_static: bool8,
+    initial_handle: |relocation|::PageHandle,
+    initial_expected_generation: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match initial_handle.arena_index == 0u32 || !generation_matches(initial_handle.generation, initial_expected_generation) {
+        true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        false -> {
+            match |dynamic_buffer|::allocate::<StaticConstWalkItem>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
+                    |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                    mutable stack: |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem> = move stack_raw;
+                    let depth_limit: u64 = tables.type_references.nodes.length +| tables.expressions.static_arguments.length +| 1u64;
+                    let step_budget: u64 = depth_limit *| 4u64;
+                    let seed_generation: u32 = next_expected_generation(initial_handle.generation, initial_expected_generation);
+                    push_static_walk_item(
+                        @mutable stack,
+                        StaticConstWalkItem {
+                            is_static: initial_is_static,
+                            handle: initial_handle,
+                            expected_generation: seed_generation,
+                            depth: 0u64
+                        },
+                        prepared
+                    );
+                    drain_walk(tables, @mutable stack, depth_limit, step_budget, prepared);
+                    |dynamic_buffer|::release::<StaticConstWalkItem>(move stack);
+                }
+            }
+        }
+    };
+
+    machine push_argument_span(
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
+        base_slot: u64,
+        remaining: u64,
+        span_generation: u32,
+        next_depth: u64,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    )
+        requires base_slot <= 4294967294u64 && remaining <= 4294967295u64 - base_slot
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match remaining == 0u64 || !|prepared_syntax_side_table|::is_ok(prepared) {
+            true -> {},
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let arena_index: u32 = (base_slot + offset + 1u64) as u32;
+                push_static_walk_item(
+                    stack,
+                    StaticConstWalkItem {
+                        is_static: true,
+                        handle: |relocation|::PageHandle { arena_index: arena_index, generation: span_generation },
+                        expected_generation: span_generation,
+                        depth: next_depth
+                    },
+                    prepared
+                );
+                push_argument_span(stack, base_slot, offset, span_generation, next_depth, prepared)
+            }
+        };
+    }
+
+    machine drain_walk(
+        tables: @|trees|::SyntaxTreeTables,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<StaticConstWalkItem>,
+        depth_limit: u64,
+        remaining_steps: u64,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    )
+        terminates by remaining_steps
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match stack.length == 0u64 || !|prepared_syntax_side_table|::is_ok(prepared) {
+            true -> {},
+            false -> {
+                match remaining_steps == 0u64 {
+                    true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                    false -> {
+                        let item: StaticConstWalkItem = pop_static_walk_item(stack);
+                        match item.depth >= depth_limit || item.handle.arena_index == 0u32 || !generation_matches(
+                                item.handle.generation,
+                                item.expected_generation
+                            ) {
+                            true ->
+                                |prepared_syntax_side_table|::record_refusal(
+                                    prepared,
+                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                    0u64,
+                                    0u64,
+                                    0u32
+                                ),
+                            false -> {
+                                let slot: u64 = (item.handle.arena_index - 1u32) as u64;
+                                let active_generation: u32 = next_expected_generation(item.handle.generation, item.expected_generation);
+                                let next_depth: u64 = item.depth + 1u64;
+                                match item.is_static {
+                                    false ->
+                                        match slot < tables.type_references.nodes.length {
+                                            false ->
+                                                |prepared_syntax_side_table|::record_refusal(
+                                                    prepared,
+                                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                    0u64,
+                                                    0u64,
+                                                    0u32
+                                                ),
+                                            true ->
+                                                match |type_nodes|::tref_nodes_get(@tables.type_references, slot) {
+                                                    |type_nodes|::TypeReferenceNode::ConstExpression { expression } ->
+                                                        |prepare_syntax_templates_and_layouts|::push_work(
+                                                            |ps_root|::WORK_EXPR_EXPAND,
+                                                            expression,
+                                                            false,
+                                                            prepared
+                                                        ),
+                                                    |type_nodes|::TypeReferenceNode::StaticSelection { selection } ->
+                                                        match selection.arena_index != 0u32 && generation_matches(selection.generation, active_generation) {
+                                                            true ->
+                                                                push_static_walk_item(
+                                                                    stack,
+                                                                    StaticConstWalkItem {
+                                                                        is_static: true,
+                                                                        handle: selection,
+                                                                        expected_generation: next_expected_generation(selection.generation, active_generation),
+                                                                        depth: next_depth
+                                                                    },
+                                                                    prepared
+                                                                ),
+                                                            false ->
+                                                                |prepared_syntax_side_table|::record_refusal(
+                                                                    prepared,
+                                                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                    0u64,
+                                                                    0u64,
+                                                                    0u32
+                                                                )
+                                                        },
+                                                    |type_nodes|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                                        match selection.arena_index != 0u32 && generation_matches(selection.generation, active_generation) {
+                                                            true ->
+                                                                push_static_walk_item(
+                                                                    stack,
+                                                                    StaticConstWalkItem {
+                                                                        is_static: true,
+                                                                        handle: selection,
+                                                                        expected_generation: next_expected_generation(selection.generation, active_generation),
+                                                                        depth: next_depth
+                                                                    },
+                                                                    prepared
+                                                                ),
+                                                            false ->
+                                                                |prepared_syntax_side_table|::record_refusal(
+                                                                    prepared,
+                                                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                    0u64,
+                                                                    0u64,
+                                                                    0u32
+                                                                )
+                                                        },
+                                                    |type_nodes|::TypeReferenceNode::Unit -> {},
+                                                    |type_nodes|::TypeReferenceNode::Callable -> {},
+                                                    |type_nodes|::TypeReferenceNode::Constrained -> {},
+                                                    |type_nodes|::TypeReferenceNode::Named -> {},
+                                                    |type_nodes|::TypeReferenceNode::SomeOpening -> {},
+                                                    |type_nodes|::TypeReferenceNode::Generic -> {},
+                                                    |type_nodes|::TypeReferenceNode::Reference -> {},
+                                                    |type_nodes|::TypeReferenceNode::Slice -> {},
+                                                    |type_nodes|::TypeReferenceNode::FixedArray -> {}
+                                                }
+                                        },
+                                    true ->
+                                        match slot < tables.expressions.static_arguments.length {
+                                            false ->
+                                                |prepared_syntax_side_table|::record_refusal(
+                                                    prepared,
+                                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                    0u64,
+                                                    0u64,
+                                                    0u32
+                                                ),
+                                            true ->
+                                                match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
+                                                    |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                                                        match type_reference.arena_index != 0u32 && generation_matches(
+                                                                type_reference.generation,
+                                                                active_generation
+                                                            ) {
+                                                            true ->
+                                                                push_static_walk_item(
+                                                                    stack,
+                                                                    StaticConstWalkItem {
+                                                                        is_static: false,
+                                                                        handle: type_reference,
+                                                                        expected_generation: next_expected_generation(
+                                                                            type_reference.generation,
+                                                                            active_generation
+                                                                        ),
+                                                                        depth: next_depth
+                                                                    },
+                                                                    prepared
+                                                                ),
+                                                            false ->
+                                                                |prepared_syntax_side_table|::record_refusal(
+                                                                    prepared,
+                                                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                    0u64,
+                                                                    0u64,
+                                                                    0u32
+                                                                )
+                                                        },
+                                                    |exprs|::StaticMachineArgument::Name { application,.. } -> {
+                                                        match application.member.arena_index != 0u32 {
+                                                            false -> {},
+                                                            true ->
+                                                                match generation_matches(application.member.generation, active_generation) {
+                                                                    true ->
+                                                                        push_static_walk_item(
+                                                                            stack,
+                                                                            StaticConstWalkItem {
+                                                                                is_static: true,
+                                                                                handle: application.member,
+                                                                                expected_generation: next_expected_generation(
+                                                                                    application.member.generation,
+                                                                                    active_generation
+                                                                                ),
+                                                                                depth: next_depth
+                                                                            },
+                                                                            prepared
+                                                                        ),
+                                                                    false ->
+                                                                        |prepared_syntax_side_table|::record_refusal(
+                                                                            prepared,
+                                                                            |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32
+                                                                        )
+                                                                }
+                                                        };
+                                                        match application.arguments.count > 0u32 && |prepared_syntax_side_table|::is_ok(prepared) {
+                                                            false -> {},
+                                                            true ->
+                                                                match application.arguments.start.arena_index > 0u32 && generation_matches(
+                                                                        application.arguments.start.generation,
+                                                                        active_generation
+                                                                    ) {
+                                                                    false ->
+                                                                        |prepared_syntax_side_table|::record_refusal(
+                                                                            prepared,
+                                                                            |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32
+                                                                        ),
+                                                                    true -> {
+                                                                        let arg_base: u64 = (application.arguments.start.arena_index - 1u32) as u64;
+                                                                        let arg_count: u64 = application.arguments.count as u64;
+                                                                        let arg_gen: u32 = next_expected_generation(
+                                                                            application.arguments.start.generation,
+                                                                            active_generation
+                                                                        );
+                                                                        match arg_base <= tables.expressions.static_arguments.length && arg_count <= tables.expressions.static_arguments.length - arg_base
+                                                                                && arg_base <= 4294967294u64 && arg_count <= 4294967295u64 - arg_base {
+                                                                            false ->
+                                                                                |prepared_syntax_side_table|::record_refusal(
+                                                                                    prepared,
+                                                                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                                                    0u64,
+                                                                                    0u64,
+                                                                                    0u32
+                                                                                ),
+                                                                            true ->
+                                                                                push_argument_span(stack, arg_base, arg_count, arg_gen, next_depth, prepared)
+                                                                        }
+                                                                    }
+                                                                }
+                                                        };
+                                                    },
+                                                    |exprs|::StaticMachineArgument::EvidenceProjection -> {},
+                                                    |exprs|::StaticMachineArgument::ConstLiteral -> {}
+                                                }
+                                        }
+                                };
+                            }
+                        };
+                        drain_walk(tables, stack, depth_limit, remaining_steps - 1u64, prepared)
+                    }
+                }
+            }
+        };
+    }
+}
+
 public machine push_static_const_expressions(
     tables: @|trees|::SyntaxTreeTables,
     static_span: |relocation|::PageHandleSpan,
@@ -600,9 +967,10 @@ public machine push_static_const_expressions(
         false -> {
             let base_slot: u64 = (static_span.start.arena_index - 1u32) as u64;
             let count: u64 = static_span.count as u64;
+            let expected_generation: u32 = static_span.start.generation;
             match base_slot <= tables.expressions.static_arguments.length && count <= tables.expressions.static_arguments.length - base_slot {
                 false -> {},
-                true -> push_loop(tables, base_slot, count, prepared)
+                true -> push_loop(tables, base_slot, count, expected_generation, prepared)
             }
         }
     };
@@ -611,6 +979,7 @@ public machine push_static_const_expressions(
         tables: @|trees|::SyntaxTreeTables,
         base_slot: u64,
         remaining: u64,
+        expected_generation: u32,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
         requires base_slot <= tables.expressions.static_arguments.length && remaining <= tables.expressions.static_arguments.length - base_slot
@@ -620,20 +989,24 @@ public machine push_static_const_expressions(
             true -> {},
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let static_argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, base_slot + offset);
+                let entry_slot: u64 = base_slot + offset;
+                let static_argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, entry_slot);
                 match static_argument {
                     |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
                         match type_reference.arena_index > 0u32 && ((type_reference.arena_index - 1u32) as u64) < tables.type_references.nodes.length {
                             true -> {
+                                let ref_generation: u32 = next_expected_generation(type_reference.generation, expected_generation);
                                 match |type_nodes|::tref_nodes_get(@tables.type_references, (type_reference.arena_index - 1u32) as u64) {
                                     |type_nodes|::TypeReferenceNode::ConstExpression { expression } ->
                                         |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression, false, prepared),
+                                    |type_nodes|::TypeReferenceNode::StaticSelection { selection } ->
+                                        push_nested_static_const_expressions(tables, true, selection, ref_generation, prepared),
+                                    |type_nodes|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                        push_nested_static_const_expressions(tables, true, selection, ref_generation, prepared),
                                     |type_nodes|::TypeReferenceNode::Unit -> {},
                                     |type_nodes|::TypeReferenceNode::Callable -> {},
                                     |type_nodes|::TypeReferenceNode::Constrained -> {},
                                     |type_nodes|::TypeReferenceNode::Named -> {},
-                                    |type_nodes|::TypeReferenceNode::StaticSelection -> {},
-                                    |type_nodes|::TypeReferenceNode::ConstructorCarrier -> {},
                                     |type_nodes|::TypeReferenceNode::SomeOpening -> {},
                                     |type_nodes|::TypeReferenceNode::Generic -> {},
                                     |type_nodes|::TypeReferenceNode::Reference -> {},
@@ -643,11 +1016,36 @@ public machine push_static_const_expressions(
                             },
                             false -> {}
                         },
-                    |exprs|::StaticMachineArgument::Name -> {},
+                    |exprs|::StaticMachineArgument::Name { application,.. } ->
+                        match application.arguments.count > 0u32 || application.member.arena_index != 0u32 {
+                            false -> {},
+                            true ->
+                                match entry_slot < 4294967295u64 {
+                                    false ->
+                                        |prepared_syntax_side_table|::record_refusal(
+                                            prepared,
+                                            |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                            0u64,
+                                            0u64,
+                                            0u32
+                                        ),
+                                    true ->
+                                        push_nested_static_const_expressions(
+                                            tables,
+                                            true,
+                                            |relocation|::PageHandle {
+                                                arena_index: (entry_slot + 1u64) as u32,
+                                                generation: expected_generation
+                                            },
+                                            expected_generation,
+                                            prepared
+                                        )
+                                }
+                        },
                     |exprs|::StaticMachineArgument::EvidenceProjection -> {},
                     |exprs|::StaticMachineArgument::ConstLiteral -> {}
                 };
-                push_loop(tables, base_slot, offset, prepared)
+                push_loop(tables, base_slot, offset, expected_generation, prepared)
             }
         };
     }
