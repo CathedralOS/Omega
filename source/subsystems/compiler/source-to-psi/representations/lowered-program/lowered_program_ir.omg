@@ -277,8 +277,30 @@ public data FieldPath [copy] {
     prefix: u32;
 }
 
+public const MEASURE_KIND_NONE: u8 = 0u8;
+public const MEASURE_KIND_LEXICOGRAPHIC: u8 = 1u8;
+public const MEASURE_KIND_COMPUTED_CALL: u8 = 2u8;
+
+public data MeasureSpec [copy] {
+    measure_symbol: u32;
+    kind: u8;
+    valid: bool8;
+    owner_record_symbol: u32;
+    param_type: u32;
+    return_type: u32;
+    callee_symbol: u32;
+    field_start: u32;
+    field_count: u32;
+}
+
 public data RankingComponent [copy] {
     rank_local: u32;
+    rank_path: FieldPath;
+    rank_index_local: u32;
+    rank_measure_symbol: u32;
+    rank_has_range: bool8;
+    rank_range_min: i64;
+    rank_range_max: i64;
     rank_upper_local: u32;
     rank_upper_path: FieldPath;
     rank_upper_is_length: bool8;
@@ -2097,6 +2119,8 @@ data DomainBoundsTable [linear] {
     indexed_atoms: |dynamic_buffer|::DynamicBuffer<IndexedDomainAtom>;
     indexed_obligations: |dynamic_buffer|::DynamicBuffer<IndexedDomainObligation>;
     record_const_bounds: |dynamic_buffer|::DynamicBuffer<RecordConstBound>;
+    measures: |dynamic_buffer|::DynamicBuffer<MeasureSpec>;
+    measure_fields: |dynamic_buffer|::DynamicBuffer<u32>;
     overflowed: bool8;
 }
 
@@ -2114,8 +2138,12 @@ machine domain_bounds_release(
         indexed_atoms,
         indexed_obligations,
         record_const_bounds,
+        measures,
+        measure_fields,
         overflowed as _
     } = move table;
+    |dynamic_buffer|::release::<u32>(move measure_fields);
+    |dynamic_buffer|::release::<MeasureSpec>(move measures);
     |dynamic_buffer|::release::<RecordConstBound>(move record_const_bounds);
     |dynamic_buffer|::release::<IndexedDomainObligation>(move indexed_obligations);
     |dynamic_buffer|::release::<IndexedDomainAtom>(move indexed_atoms);
@@ -2129,6 +2157,8 @@ machine domain_bounds_clear(
 )
     reaches none
 {
+    |dynamic_buffer|::clear::<u32>(@mutable table.measure_fields);
+    |dynamic_buffer|::clear::<MeasureSpec>(@mutable table.measures);
     |dynamic_buffer|::clear::<RecordConstBound>(@mutable table.record_const_bounds);
     |dynamic_buffer|::clear::<IndexedDomainObligation>(@mutable table.indexed_obligations);
     |dynamic_buffer|::clear::<IndexedDomainAtom>(@mutable table.indexed_atoms);
@@ -2612,82 +2642,99 @@ machine allocate_sparse_bundle(
                                     release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
                                     SparseBundleOutcome::Failed
                                 },
-                                BufferTripleOutcome::Ok { triple as deref_ensure_bufs } -> {
-                                    let {
-                                        first as u64_buckets,
-                                        second as u64_keys,
-                                        third as u64_entries
-                                    } = move sparse_u64_bufs;
-                                    let {
-                                        first as range_buckets,
-                                        second as range_keys,
-                                        third as range_entries
-                                    } = move sparse_range_bufs;
-                                    let { first as cb_buckets, second as cb_keys, third as cb_entries } = move callable_bound_bufs;
-                                    let {
-                                        first as dom_buckets,
-                                        second as dom_keys,
-                                        third as dom_entries,
-                                        fourth as dom_tests
-                                    } = move domain_bounds_bufs;
-                                    let {
-                                        first as idx_templates,
-                                        second as idx_atoms,
-                                        third as idx_obligations,
-                                        fourth as rec_const_bounds
-                                    } = move indexed_domain_bufs;
-                                    let {
-                                        first as rec_buckets,
-                                        second as rec_keys,
-                                        third as rec_entries
-                                    } = move source_record_bufs;
-                                    let {
-                                        first as deref_buckets,
-                                        second as deref_keys,
-                                        third as deref_entries
-                                    } = move deref_ensure_bufs;
-                                    SparseBundleOutcome::Ok {
-                                        bundle: SparseBundle {
-                                            sparse_u64: IrSparseU64Table {
-                                                buckets: move u64_buckets,
-                                                keys: move u64_keys,
-                                                entries: move u64_entries,
-                                                overflowed: false
-                                            },
-                                            sparse_ranges: IrSparseRangeTable {
-                                                buckets: move range_buckets,
-                                                keys: move range_keys,
-                                                entries: move range_entries,
-                                                overflowed: false
-                                            },
-                                            callable_bounds: SparseCallableBoundTable {
-                                                buckets: move cb_buckets,
-                                                keys: move cb_keys,
-                                                entries: move cb_entries,
-                                                overflowed: false
-                                            },
-                                            domain_bounds: DomainBoundsTable {
-                                                buckets: move dom_buckets,
-                                                keys: move dom_keys,
-                                                entries: move dom_entries,
-                                                tests: move dom_tests,
-                                                indexed_templates: move idx_templates,
-                                                indexed_atoms: move idx_atoms,
-                                                indexed_obligations: move idx_obligations,
-                                                record_const_bounds: move rec_const_bounds,
-                                                overflowed: false
-                                            },
-                                            records: SparseSourceRecordTable {
-                                                buckets: move rec_buckets,
-                                                keys: move rec_keys,
-                                                entries: move rec_entries,
-                                                overflowed: false
-                                            },
-                                            deref_ensures: SparseDerefEnsureTable {
-                                                buckets: move deref_buckets,
-                                                keys: move deref_keys,
-                                                entries: move deref_entries,
-                                                overflowed: false
+                                BufferTripleOutcome::Ok { triple as deref_ensure_bufs } ->
+                                    match allocate_buffer_pair::<MeasureSpec,
+                                u32>() {
+                                    BufferPairOutcome::Failed -> {
+                                        release_buffer_triple::<u32, u64, DerefPostcondition>(move deref_ensure_bufs);
+                                        release_buffer_triple::<u32, u64, SourceRecord>(move source_record_bufs);
+                                        release_buffer_quad::<IndexedDomainTemplate, IndexedDomainAtom, IndexedDomainObligation, RecordConstBound>(move indexed_domain_bufs);
+                                        release_buffer_quad::<u32, u64, DomainSummary, DomainTest>(move domain_bounds_bufs);
+                                        release_buffer_triple::<u32, u64, CallableBound>(move callable_bound_bufs);
+                                        release_buffer_triple::<u32, u64, EntryRange>(move sparse_range_bufs);
+                                        release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
+                                        SparseBundleOutcome::Failed
+                                    },
+                                    BufferPairOutcome::Ok { pair as measure_bufs } -> {
+                                        let {
+                                            first as u64_buckets,
+                                            second as u64_keys,
+                                            third as u64_entries
+                                        } = move sparse_u64_bufs;
+                                        let {
+                                            first as range_buckets,
+                                            second as range_keys,
+                                            third as range_entries
+                                        } = move sparse_range_bufs;
+                                        let { first as cb_buckets, second as cb_keys, third as cb_entries } = move callable_bound_bufs;
+                                        let {
+                                            first as dom_buckets,
+                                            second as dom_keys,
+                                            third as dom_entries,
+                                            fourth as dom_tests
+                                        } = move domain_bounds_bufs;
+                                        let {
+                                            first as idx_templates,
+                                            second as idx_atoms,
+                                            third as idx_obligations,
+                                            fourth as rec_const_bounds
+                                        } = move indexed_domain_bufs;
+                                        let { first as measure_specs, second as measure_field_buf } = move measure_bufs;
+                                        let {
+                                            first as rec_buckets,
+                                            second as rec_keys,
+                                            third as rec_entries
+                                        } = move source_record_bufs;
+                                        let {
+                                            first as deref_buckets,
+                                            second as deref_keys,
+                                            third as deref_entries
+                                        } = move deref_ensure_bufs;
+                                        SparseBundleOutcome::Ok {
+                                            bundle: SparseBundle {
+                                                sparse_u64: IrSparseU64Table {
+                                                    buckets: move u64_buckets,
+                                                    keys: move u64_keys,
+                                                    entries: move u64_entries,
+                                                    overflowed: false
+                                                },
+                                                sparse_ranges: IrSparseRangeTable {
+                                                    buckets: move range_buckets,
+                                                    keys: move range_keys,
+                                                    entries: move range_entries,
+                                                    overflowed: false
+                                                },
+                                                callable_bounds: SparseCallableBoundTable {
+                                                    buckets: move cb_buckets,
+                                                    keys: move cb_keys,
+                                                    entries: move cb_entries,
+                                                    overflowed: false
+                                                },
+                                                domain_bounds: DomainBoundsTable {
+                                                    buckets: move dom_buckets,
+                                                    keys: move dom_keys,
+                                                    entries: move dom_entries,
+                                                    tests: move dom_tests,
+                                                    indexed_templates: move idx_templates,
+                                                    indexed_atoms: move idx_atoms,
+                                                    indexed_obligations: move idx_obligations,
+                                                    record_const_bounds: move rec_const_bounds,
+                                                    measures: move measure_specs,
+                                                    measure_fields: move measure_field_buf,
+                                                    overflowed: false
+                                                },
+                                                records: SparseSourceRecordTable {
+                                                    buckets: move rec_buckets,
+                                                    keys: move rec_keys,
+                                                    entries: move rec_entries,
+                                                    overflowed: false
+                                                },
+                                                deref_ensures: SparseDerefEnsureTable {
+                                                    buckets: move deref_buckets,
+                                                    keys: move deref_keys,
+                                                    entries: move deref_entries,
+                                                    overflowed: false
+                                                }
                                             }
                                         }
                                     }
@@ -5198,6 +5245,125 @@ public machine indexed_domain_template_for(
                 match row.domain_symbol == domain_symbol {
                     true -> row,
                     false -> scan(rows, domain_symbol, remaining - 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+public machine append_measure_field(
+    program: @mutable LoweredProgram,
+    field_one_based: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.domain_bounds.measure_fields.length;
+    let outcome: bool8 = match field_one_based == 0u32 {
+        true -> false,
+        false -> column_write_at_bounded::<u32>(@mutable program.domain_bounds.measure_fields, slot, 18446744073709551615u64, field_one_based)
+    };
+    outcome
+}
+
+public machine measure_field_count(
+    program: @LoweredProgram
+) -> u64
+    reaches none
+{
+    program.domain_bounds.measure_fields.length
+}
+
+public machine measure_field_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> u32
+    reaches none
+{
+    column_get::<u32>(@program.domain_bounds.measure_fields, slot)
+}
+
+public machine record_measure_spec(
+    program: @mutable LoweredProgram,
+    spec: MeasureSpec
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.domain_bounds.measures.length;
+    let outcome: bool8 = match spec.measure_symbol == 0u32 {
+        true -> false,
+        false -> column_write_at_bounded::<MeasureSpec>(@mutable program.domain_bounds.measures, slot, 18446744073709551615u64, spec)
+    };
+    outcome
+}
+
+public machine measure_spec_for(
+    program: @LoweredProgram,
+    measure_symbol: u32
+) -> MeasureSpec
+    reaches none
+{
+    let rows: @[MeasureSpec] = |dynamic_buffer|::as_slice::<MeasureSpec>(@program.domain_bounds.measures);
+    let outcome: MeasureSpec = match measure_symbol == 0u32 {
+        true -> MeasureSpec { .. },
+        false -> scan(rows, measure_symbol, rows.length)
+    };
+    outcome
+
+    machine scan(
+        rows: @[MeasureSpec],
+        measure_symbol: u32,
+        remaining: u64
+    ) -> MeasureSpec
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        let found: MeasureSpec = match remaining == 0u64 {
+            true -> MeasureSpec { .. },
+            false -> {
+                let row: MeasureSpec = rows[remaining - 1u64];
+                match row.measure_symbol == measure_symbol {
+                    true -> row,
+                    false -> scan(rows, measure_symbol, remaining - 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+public machine find_machine_by_sym(
+    program: @LoweredProgram,
+    sym_id: u32
+) -> u32
+    reaches none
+{
+    let count: u64 = match (program.machine_count as u64) <= program.machines.length {
+        true -> program.machine_count as u64,
+        false -> program.machines.length
+    };
+    let outcome: u32 = match sym_id == 0u32 {
+        true -> 0u32,
+        false -> scan(program, sym_id, 0u64, count)
+    };
+    outcome
+
+    machine scan(
+        program: @LoweredProgram,
+        sym_id: u32,
+        index: u64,
+        count: u64
+    ) -> u32
+        requires index <= count
+        terminates by count - index
+    {
+        let found: u32 = match index == count {
+            true -> 0u32,
+            false -> {
+                let row: LoweredMachine = machines_at(program, index);
+                match row.sym_id == sym_id && index < 4294967294u64 {
+                    true -> (index + 1u64) as u32,
+                    false -> scan(program, sym_id, index + 1u64, count)
                 }
             }
         };

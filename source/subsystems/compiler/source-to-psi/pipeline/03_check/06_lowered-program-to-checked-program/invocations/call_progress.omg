@@ -844,6 +844,16 @@ data Rank [copy] {
     parameter: u64;
     carrier: u32;
     length: bool8;
+    subject_path: |lowered_program|::FieldPath;
+    record_type: u32;
+    index_local: u32;
+    index_parameter: u64;
+    measure_symbol: u32;
+    measure_callee_slot: u64;
+    measure_anti_monotone: bool8;
+    measure_has_range: bool8;
+    measure_range_min: i64;
+    measure_range_max: i64;
     upper_local: u32;
     upper_parameter: u64;
     upper_carrier: u32;
@@ -948,8 +958,9 @@ machine rank(
             let type_id: u32 = local.type_id as u32;
             let is_unsigned_scalar: bool8 = type_id == |types|::TYPE_U8 || type_id == |types|::TYPE_U16 || type_id == |types|::TYPE_U32 || type_id == |types|::TYPE_U64;
             let upper_id: u64 = prog.rank_upper_local as u64;
-            match prog.bounded_distance || prog.fixed_limit != 0 || upper_id != 0u64 {
-                true -> {
+            match {
+                prog.rank_measure_symbol != 0u32 -> measure_rank(program, facts, owner, start, prog, rank_local_id, local),
+                prog.bounded_distance || prog.fixed_limit != 0 || upper_id != 0u64 -> {
                     match {
                         !local.is_param || local.is_mutable || !is_unsigned_scalar || prog.rank_scale == 0u64 -> Rank { .. },
                         prog.bounded_distance && (prog.rank_scale != 1 || prog.rank_offset != 0) -> Rank { .. },
@@ -1005,14 +1016,15 @@ machine rank(
                                             prog.rank_upper_is_length
                                         ),
                                         scale: prog.rank_scale,
-                                        offset: prog.rank_offset
+                                        offset: prog.rank_offset,
+                                        ..
                                     },
                                 false -> Rank { .. }
                             }
                         }
                     }
                 },
-                false -> {
+                _ -> {
                     let kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, type_id));
                     let length: bool8 = kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
                     match local.is_param && !local.is_mutable && (length || is_unsigned_scalar) {
@@ -2064,6 +2076,7 @@ machine compare_ranks(
     caller: u64,
     callee: u64,
     block: u64,
+    call_inst_id: u64,
     call: |lowered_program|::LoweredInst,
     index: u64,
     count: u64,
@@ -2078,16 +2091,20 @@ machine compare_ranks(
         _ -> {
             let source: Rank = rank_at_call(program, facts, workspace, caller, block, index);
             let target: Rank = rank(program, facts, callee, index);
+            let compatible_measure: bool8 = source.measure_symbol == target.measure_symbol && source.measure_has_range == target.measure_has_range
+                && (!source.measure_has_range || (source.measure_range_min == target.measure_range_min && source.measure_range_max == target.measure_range_max));
             let base_order: Comparison = match {
-                source.local == 0 || target.local == 0 -> Comparison::Unknown,
+                source.local == 0 || target.local == 0 || !compatible_measure -> Comparison::Unknown,
                 prefix in Comparison::Decreasing -> prefix,
+                source.measure_symbol != 0u32 ->
+                    compare_measure_rank(@mutable workspace.calls, program, verdict, caller, block, call_inst_id, source, target, call),
                 _ -> compare(@mutable workspace.calls, program, verdict, source, target, call)
             };
-            let order: Comparison = match base_order in Comparison::Unknown && source.local != 0 && target.local != 0 {
+            let order: Comparison = match base_order in Comparison::Unknown && source.local != 0 && target.local != 0 && compatible_measure && source.measure_symbol == 0u32 {
                 true -> compare_with_dominators(workspace, program, facts, verdict, caller, block, source, target, call),
                 false -> base_order
             };
-            compare_ranks(workspace, program, facts, verdict, caller, callee, block, call, index + 1, count, order)
+            compare_ranks(workspace, program, facts, verdict, caller, callee, block, call_inst_id, call, index + 1, count, order)
         }
     };
     outcome
@@ -3648,6 +3665,7 @@ public machine record(
                                 caller_slot,
                                 callee_slot,
                                 owner - 1,
+                                value,
                                 |lowered_program|::insts_at(program, value - 1),
                                 0,
                                 |lowered_program|::progress_at(program, caller_slot).rank_count as u64,
@@ -5569,6 +5587,824 @@ machine midpoint_sub_positive(
                         sub_id - 1u64
                     ).minimum >= 1i128
                 }
+            }
+        }
+    };
+    outcome
+}
+
+data ComputedCalleeAnalysis [copy] {
+    valid: bool8;
+    anti_monotone: bool8;
+    constant: i128;
+}
+
+machine decode_const_i128(
+    instruction: |lowered_program|::LoweredInst
+) -> |checked|::Interval {
+    let outcome: |checked|::Interval = match instruction.op {
+        |lowered_program|::OP_CONST_UINT -> |checked|::Interval {
+                known: true,
+                minimum: instruction.imm_u64 as i128,
+                maximum: instruction.imm_u64 as i128
+            },
+        |lowered_program|::OP_CONST_INT -> {
+            let sval: i128 = match instruction.imm_u64 <= 9223372036854775807u64 {
+                true -> instruction.imm_u64 as i128,
+                false -> (instruction.imm_u64 as i128) -% 18446744073709551616i128
+            };
+            |checked|::Interval { known: true, minimum: sval, maximum: sval }
+        },
+        _ -> |checked|::Interval { .. }
+    };
+    outcome
+}
+
+machine peel_exact_casts(
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 || value_id == 0u64 || value_id > program.insts.length || value_id >(program.inst_count as u64) {
+        true -> value_id,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+            match row.op == |lowered_program|::OP_CAST && row.imm_u64 == 0u64 && row.arg_b == 0u32 && row.arg_a != 0u32 {
+                true -> peel_exact_casts(program, row.arg_a as u64, remaining - 1u64),
+                false -> value_id
+            }
+        }
+    };
+    outcome
+}
+
+machine is_callee_param_expr(
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u64,
+    param_local: u32
+) -> bool8 {
+    let inner: u64 = peel_exact_casts(program, value_id, 8u64);
+    let outcome: bool8 = match inner == 0u64 || inner > program.insts.length || inner >(program.inst_count as u64) {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inner - 1u64);
+            (row.op == |lowered_program|::OP_PARAM || row.op == |lowered_program|::OP_LOAD_LOCAL) && row.arg_a == param_local
+        }
+    };
+    outcome
+}
+
+// Verify a computed measure's callee is a pure, non-crashing, 1-block scalar
+// machine computing an exact affine function `C - v` (anti-monotone) or
+// `v +/- C` / `v` (monotone) of its single parameter.
+machine analyze_computed_callee(
+    program: @|lowered_program|::LoweredProgram,
+    callee_slot: u64
+) -> ComputedCalleeAnalysis
+    requires callee_slot < |lowered_program|::MAX_LOWERED_MACHINES
+{
+    let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+    let block_slot: u64 = callee.block_start as u64;
+    let outcome: ComputedCalleeAnalysis = match {
+        callee.param_count != 1u32 || callee.block_count != 1u32 || callee.param_start >= 4294967295u32 || |lowered_program|::progress_at(program, callee_slot).may_diverge || block_slot >= program.blocks.length || block_slot >= (program.block_count as u64) ->
+            ComputedCalleeAnalysis { .. },
+        _ -> {
+            let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+            let first: u64 = blk.inst_start as u64;
+            let count: u64 = blk.inst_count as u64;
+            let limit: u64 = program.inst_count as u64;
+            let param_local: u32 = callee.param_start + 1u32;
+            match blk.terminator_kind != |lowered_program|::TERM_RETURN || blk.term_val_a == 0u32 || first > limit || count > limit - first || first + count > program.insts.length
+                    || !all_pure_scalar_insts(program, first, first + count) {
+                true -> ComputedCalleeAnalysis { .. },
+                false -> {
+                    let root_id: u64 = peel_exact_casts(program, blk.term_val_a as u64, 8u64);
+                    match root_id == 0u64 || root_id > program.insts.length || root_id > limit {
+                        true -> ComputedCalleeAnalysis { .. },
+                        false -> {
+                            let root: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root_id - 1u64);
+                            let left_id: u64 = root.arg_a as u64;
+                            let right_id: u64 = root.arg_b as u64;
+                            let left_const: |checked|::Interval = match left_id > 0u64 && left_id <= program.insts.length {
+                                true -> decode_const_i128(|lowered_program|::insts_at(program, left_id - 1u64)),
+                                false -> |checked|::Interval { .. }
+                            };
+                            let right_const: |checked|::Interval = match right_id > 0u64 && right_id <= program.insts.length {
+                                true -> decode_const_i128(|lowered_program|::insts_at(program, right_id - 1u64)),
+                                false -> |checked|::Interval { .. }
+                            };
+                            match {
+                                is_callee_param_expr(program, root_id, param_local) ->
+                                    ComputedCalleeAnalysis { valid: true, anti_monotone: false, constant: 0i128 },
+                                root.op == |lowered_program|::OP_SUB && root.imm_u64 == 0u64 && left_const.known && is_callee_param_expr(program, right_id, param_local) ->
+                                    ComputedCalleeAnalysis {
+                                        valid: true,
+                                        anti_monotone: true,
+                                        constant: left_const.minimum
+                                    },
+                                root.op == |lowered_program|::OP_SUB && root.imm_u64 == 0u64 && right_const.known && is_callee_param_expr(program, left_id, param_local) ->
+                                    ComputedCalleeAnalysis {
+                                        valid: true,
+                                        anti_monotone: false,
+                                        constant: 0i128 -% right_const.minimum
+                                    },
+                                root.op == |lowered_program|::OP_ADD && root.imm_u64 == 0u64 && right_const.known && is_callee_param_expr(program, left_id, param_local) ->
+                                    ComputedCalleeAnalysis {
+                                        valid: true,
+                                        anti_monotone: false,
+                                        constant: right_const.minimum
+                                    },
+                                root.op == |lowered_program|::OP_ADD && root.imm_u64 == 0u64 && left_const.known && is_callee_param_expr(program, right_id, param_local) ->
+                                    ComputedCalleeAnalysis {
+                                        valid: true,
+                                        anti_monotone: false,
+                                        constant: left_const.minimum
+                                    },
+                                _ -> ComputedCalleeAnalysis { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine all_pure_scalar_insts(
+        program: @|lowered_program|::LoweredProgram,
+        slot: u64,
+        end: u64
+    ) -> bool8
+        requires slot <= end && end <= program.insts.length
+        terminates by end - slot
+    {
+        let pure: bool8 = match slot == end {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                let ok: bool8 = row.op == |lowered_program|::OP_PARAM || row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_CONST_UINT
+                    || row.op == |lowered_program|::OP_CONST_INT || (row.op == |lowered_program|::OP_CAST && row.imm_u64 == 0u64 && row.arg_b == 0u32)
+                    || ((row.op == |lowered_program|::OP_ADD || row.op == |lowered_program|::OP_SUB) && row.imm_u64 == 0u64);
+                match !ok {
+                    true -> false,
+                    false -> all_pure_scalar_insts(program, slot + 1u64, end)
+                }
+            }
+        };
+        pure
+    }
+}
+
+machine measure_range_well_founded(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee_slot: u64,
+    spec: |lowered_program|::MeasureSpec,
+    analysis: ComputedCalleeAnalysis,
+    prog: |lowered_program|::RankingComponent
+) -> bool8
+    requires callee_slot < |lowered_program|::MAX_LOWERED_MACHINES
+{
+    let ret_signed: bool8 = |types|::type_data_a(@facts.pool, spec.return_type) == 1u32;
+    let ret_carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, spec.return_type), ret_signed);
+    let param_signed: bool8 = |types|::type_data_a(@facts.pool, spec.param_type) == 1u32;
+    let param_carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, spec.param_type), param_signed);
+    let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+    let entry: |lowered_program|::EntryRange = |lowered_program|::local_entry_range_at(program, callee.param_start as u64);
+    let domain: |checked|::Interval = match entry {
+        |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
+            let lo: i128 = match minimum > param_carrier.minimum {
+                true -> minimum,
+                false -> param_carrier.minimum
+            };
+            let hi: i128 = match maximum < param_carrier.maximum {
+                true -> maximum,
+                false -> param_carrier.maximum
+            };
+            |checked|::Interval {
+                known: param_carrier.known && lo <= hi,
+                minimum: lo,
+                maximum: hi
+            }
+        },
+        _ -> param_carrier
+    };
+    let outcome: bool8 = match {
+        !ret_carrier.known || !domain.known -> false,
+        ret_signed && !prog.rank_has_range -> false,
+        !prog.rank_has_range -> !analysis.anti_monotone || (analysis.constant >= domain.maximum),
+        prog.rank_range_min > prog.rank_range_max -> false,
+        (prog.rank_range_min as i128) < ret_carrier.minimum || (prog.rank_range_max as i128) > ret_carrier.maximum -> false,
+        analysis.anti_monotone -> {
+            let out_min: i128 = analysis.constant -% domain.maximum;
+            let out_max: i128 = analysis.constant -% domain.minimum;
+            domain.maximum <= 9223372036854775807i128 && domain.minimum >= -9223372036854775807i128 && out_min <= out_max && out_min >= (prog.rank_range_min as i128)
+                && out_max <= (prog.rank_range_max as i128)
+        },
+        _ -> {
+            let out_min: i128 = domain.minimum +% analysis.constant;
+            let out_max: i128 = domain.maximum +% analysis.constant;
+            domain.maximum <= 9223372036854775807i128 && domain.minimum >= -9223372036854775807i128 && out_min <= out_max && out_min >= (prog.rank_range_min as i128)
+                && out_max <= (prog.rank_range_max as i128)
+        }
+    };
+    outcome
+}
+
+machine unsigned_field_carrier(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner_local: u32,
+    path: |lowered_program|::FieldPath
+) -> u32 {
+    let outcome: u32 = match {
+        |record_limits|::valid_field(program, facts, owner_local, path, |types|::TYPE_U64) -> |types|::TYPE_U64,
+        |record_limits|::valid_field(program, facts, owner_local, path, |types|::TYPE_U32) -> |types|::TYPE_U32,
+        |record_limits|::valid_field(program, facts, owner_local, path, |types|::TYPE_U16) -> |types|::TYPE_U16,
+        |record_limits|::valid_field(program, facts, owner_local, path, |types|::TYPE_U8) -> |types|::TYPE_U8,
+        _ -> 0u32
+    };
+    outcome
+}
+
+// Resolve a 1-level field type on a record carrier (including through `@mutable T`
+// for indexed mutable-container measures such as `remaining.values[slot]`).
+machine record_direct_field_type(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    root_type: u32,
+    field_one_based: u32
+) -> u32 {
+    let carrier: u32 = |types|::reference_carrier(@facts.pool, root_type);
+    let kind: u8 = |types|::type_kind(@facts.pool, carrier);
+    let sym: u32 = |types|::type_data_a(@facts.pool, carrier);
+    let outcome: u32 = match {
+        field_one_based == 0u32 || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) || sym == 0u32 -> 0u32,
+        _ ->
+            match |lowered_program|::record_for(program, sym) {
+                |lowered_program|::SourceRecord::Fields { first, count } -> {
+                    let slot: u64 = (first as u64) +| ((field_one_based - 1u32) as u64);
+                    match field_one_based <= count && slot < program.field_count && slot < program.fields.length {
+                        true -> |lowered_program|::fields_at(program, slot).type_id,
+                        false -> 0u32
+                    }
+                },
+                _ -> 0u32
+            }
+    };
+    outcome
+}
+
+machine measure_rank(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner: |lowered_program|::LoweredMachine,
+    param_start: u64,
+    prog: |lowered_program|::RankingComponent,
+    rank_local_id: u64,
+    local: |lowered_program|::LoweredLocal
+) -> Rank
+    requires param_start < rank_local_id && rank_local_id <= 4294967295u64
+{
+    let spec: |lowered_program|::MeasureSpec = |lowered_program|::measure_spec_for(program, prog.rank_measure_symbol);
+    let outcome: Rank = match {
+        !spec.valid || !local.is_param -> Rank { .. },
+        spec.kind == |lowered_program|::MEASURE_KIND_LEXICOGRAPHIC -> {
+            let field_ty: u32 = match prog.rank_path.field != 0u32 && prog.rank_index_local == 0u32 && !prog.rank_has_range && !local.is_mutable {
+                true -> unsigned_field_carrier(program, facts, rank_local_id as u32, prog.rank_path),
+                false -> 0u32
+            };
+            match field_ty != 0u32 {
+                true ->
+                    Rank {
+                        local: rank_local_id as u32,
+                        parameter: (rank_local_id - 1u64) - param_start,
+                        carrier: field_ty,
+                        subject_path: prog.rank_path,
+                        record_type: local.type_id as u32,
+                        measure_symbol: prog.rank_measure_symbol,
+                        ..
+                    },
+                false -> Rank { .. }
+            }
+        },
+        spec.kind == |lowered_program|::MEASURE_KIND_COMPUTED_CALL -> {
+            let callee_id: u32 = |lowered_program|::find_machine_by_sym(program, spec.callee_symbol);
+            let callee_slot: u64 = (callee_id as u64) -| 1u64;
+            match callee_id == 0u32 || callee_slot >= (program.machine_count as u64) || callee_slot >= program.machines.length || callee_slot >= |lowered_program|::MAX_LOWERED_MACHINES {
+                true -> Rank { .. },
+                false -> {
+                    let analysis: ComputedCalleeAnalysis = analyze_computed_callee(program, callee_slot);
+                    match !analysis.valid || !measure_range_well_founded(program, facts, callee_slot, spec, analysis, prog) {
+                        true -> Rank { .. },
+                        false ->
+                            match {
+                                prog.rank_index_local != 0u32 -> {
+                                    let idx_id: u64 = prog.rank_index_local as u64;
+                                    match idx_id <= param_start || idx_id > program.locals.length || idx_id >(program.local_count as u64) || idx_id - param_start >(owner.param_count as u64)
+                                            || prog.rank_path.prefix != 0u32 {
+                                        true -> Rank { .. },
+                                        false -> {
+                                            let idx_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, idx_id - 1u64);
+                                            let idx_ty: u32 = idx_local.type_id as u32;
+                                            let idx_unsigned: bool8 = idx_ty == |types|::TYPE_U8 || idx_ty == |types|::TYPE_U16 || idx_ty == |types|::TYPE_U32
+                                                || idx_ty == |types|::TYPE_U64;
+                                            let coll_ty: u32 = match prog.rank_path.field != 0u32 {
+                                                true -> record_direct_field_type(program, facts, local.type_id as u32, prog.rank_path.field),
+                                                false -> |types|::reference_carrier(@facts.pool, local.type_id as u32)
+                                            };
+                                            let coll_kind: u8 = |types|::type_kind(@facts.pool, coll_ty);
+                                            let elem_ty: u32 = |types|::type_data_a(@facts.pool, coll_ty);
+                                            match idx_local.is_param && !idx_local.is_mutable && idx_unsigned && (coll_kind == |types|::TY_KIND_ARRAY
+                                                    || coll_kind == |types|::TY_KIND_SLICE) && elem_ty == spec.param_type {
+                                                true ->
+                                                    Rank {
+                                                        local: rank_local_id as u32,
+                                                        parameter: (rank_local_id - 1u64) - param_start,
+                                                        carrier: spec.param_type,
+                                                        subject_path: prog.rank_path,
+                                                        record_type: local.type_id as u32,
+                                                        index_local: prog.rank_index_local,
+                                                        index_parameter: (idx_id - 1u64) - param_start,
+                                                        measure_symbol: prog.rank_measure_symbol,
+                                                        measure_callee_slot: callee_slot,
+                                                        measure_anti_monotone: analysis.anti_monotone,
+                                                        measure_has_range: prog.rank_has_range,
+                                                        measure_range_min: prog.rank_range_min,
+                                                        measure_range_max: prog.rank_range_max,
+                                                        ..
+                                                    },
+                                                false -> Rank { .. }
+                                            }
+                                        }
+                                    }
+                                },
+                                prog.rank_path.field != 0u32 -> {
+                                    let field_ty: u32 = match !local.is_mutable {
+                                        true -> unsigned_field_carrier(program, facts, rank_local_id as u32, prog.rank_path),
+                                        false -> 0u32
+                                    };
+                                    match field_ty == spec.param_type && field_ty != 0u32 {
+                                        true ->
+                                            Rank {
+                                                local: rank_local_id as u32,
+                                                parameter: (rank_local_id - 1u64) - param_start,
+                                                carrier: field_ty,
+                                                subject_path: prog.rank_path,
+                                                record_type: local.type_id as u32,
+                                                measure_symbol: prog.rank_measure_symbol,
+                                                measure_callee_slot: callee_slot,
+                                                measure_anti_monotone: analysis.anti_monotone,
+                                                measure_has_range: prog.rank_has_range,
+                                                measure_range_min: prog.rank_range_min,
+                                                measure_range_max: prog.rank_range_max,
+                                                ..
+                                            },
+                                        false -> Rank { .. }
+                                    }
+                                },
+                                _ ->
+                                    match !local.is_mutable && (local.type_id as u32) == spec.param_type {
+                                        true ->
+                                            Rank {
+                                                local: rank_local_id as u32,
+                                                parameter: (rank_local_id - 1u64) - param_start,
+                                                carrier: spec.param_type,
+                                                measure_symbol: prog.rank_measure_symbol,
+                                                measure_callee_slot: callee_slot,
+                                                measure_anti_monotone: analysis.anti_monotone,
+                                                measure_has_range: prog.rank_has_range,
+                                                measure_range_min: prog.rank_range_min,
+                                                measure_range_max: prog.rank_range_max,
+                                                ..
+                                            },
+                                        false -> Rank { .. }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> Rank { .. }
+    };
+    outcome
+}
+
+machine reads_local_id(
+    graph: @mutable CallGraph,
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u64,
+    expected_local: u32
+) -> bool8 {
+    let prod: u64 = immutable_producer(graph, program, value_id);
+    let outcome: bool8 = match prod == 0u64 || prod > program.insts.length || prod >(program.inst_count as u64) {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, prod - 1u64);
+            (row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM) && row.arg_a == expected_local
+        }
+    };
+    outcome
+}
+
+machine reads_rank_field_expr(
+    graph: @mutable CallGraph,
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u64,
+    source: Rank
+) -> bool8 {
+    let prod: u64 = immutable_producer(graph, program, value_id);
+    let field_one_based: u32 = source.subject_path.field;
+    let outcome: bool8 = match prod == 0u64 || prod > program.insts.length || prod >(program.inst_count as u64) || field_one_based == 0u32 || source.subject_path.prefix != 0u32 {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, prod - 1u64);
+            row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_one_based - 1u32 && row.type_id == source.carrier
+                && reads_local_id(graph, program, row.arg_a as u64, source.local)
+        }
+    };
+    outcome
+}
+
+machine reads_indexed_collection(
+    graph: @mutable CallGraph,
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u64,
+    source: Rank
+) -> bool8 {
+    let field_one_based: u32 = source.subject_path.field;
+    let outcome: bool8 = match field_one_based == 0u32 {
+        true -> reads_local_id(graph, program, value_id, source.local),
+        false -> {
+            let prod: u64 = immutable_producer(graph, program, value_id);
+            match prod == 0u64 || prod > program.insts.length || prod >(program.inst_count as u64) || source.subject_path.prefix != 0u32 {
+                true -> false,
+                false -> {
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, prod - 1u64);
+                    row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_one_based - 1u32 && reads_local_id(
+                        graph,
+                        program,
+                        row.arg_a as u64,
+                        source.local
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine reads_indexed_element(
+    graph: @mutable CallGraph,
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u64,
+    source: Rank
+) -> bool8 {
+    let prod: u64 = immutable_producer(graph, program, value_id);
+    let outcome: bool8 = match prod == 0u64 || prod > program.insts.length || prod >(program.inst_count as u64) {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, prod - 1u64);
+            row.op == |lowered_program|::OP_INDEX_READ && row.type_id == source.carrier && reads_indexed_collection(graph, program, row.arg_a as u64, source)
+                && reads_local_id(graph, program, row.arg_b as u64, source.index_local)
+        }
+    };
+    outcome
+}
+
+machine value_traces_to_local(
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u64,
+    target_local: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || value_id == 0u64 || value_id > program.insts.length || value_id >(program.inst_count as u64) {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+            match {
+                (row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_BORROW_AT) && row.arg_a == target_local ->
+                    true,
+                row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_COLLECTION_WINDOW || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY ->
+                    value_traces_to_local(program, row.arg_a as u64, target_local, remaining - 1u64),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+data IndexedWriteScan [copy] {
+    matching_writes: u64;
+    unique_write_id: u64;
+    other_mutation: bool8;
+}
+
+machine scan_container_mutations(
+    graph: @mutable CallGraph,
+    program: @|lowered_program|::LoweredProgram,
+    caller: u64,
+    call_block: u64,
+    call_inst_id: u64,
+    source: Rank
+) -> IndexedWriteScan
+    requires caller < |lowered_program|::MAX_LOWERED_MACHINES
+{
+    let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, caller);
+    let block_start: u64 = owner.block_start as u64;
+    let block_count: u64 = owner.block_count as u64;
+    let outcome: IndexedWriteScan = match block_start <= program.blocks.length && block_count <= program.blocks.length - block_start {
+        false -> IndexedWriteScan { other_mutation: true, .. },
+        true -> scan_blocks(graph, program, block_start, block_start + block_count, call_block, call_inst_id, source, IndexedWriteScan { .. })
+    };
+    outcome
+
+    machine args_use_local(
+        program: @|lowered_program|::LoweredProgram,
+        arg_start: u64,
+        offset: u64,
+        count: u64,
+        target_local: u32
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let used: bool8 = match offset == count {
+            true -> false,
+            false -> {
+                let slot: u64 = arg_start +| offset;
+                let hit: bool8 = slot < program.args.length && value_traces_to_local(
+                    program,
+                    |lowered_program|::args_at(program, slot) as u64,
+                    target_local,
+                    8u64
+                );
+                match hit {
+                    true -> true,
+                    false -> args_use_local(program, arg_start, offset + 1u64, count, target_local)
+                }
+            }
+        };
+        used
+    }
+
+    machine scan_insts(
+        graph: @mutable CallGraph,
+        program: @|lowered_program|::LoweredProgram,
+        block_slot: u64,
+        inst_slot: u64,
+        inst_end: u64,
+        call_block: u64,
+        call_inst_id: u64,
+        source: Rank,
+        acc: IndexedWriteScan
+    ) -> IndexedWriteScan
+        requires inst_slot <= inst_end && inst_end <= program.insts.length
+        terminates by inst_end - inst_slot
+    {
+        let result: IndexedWriteScan = match inst_slot == inst_end || acc.other_mutation {
+            true -> acc,
+            false -> {
+                let inst_id: u64 = inst_slot + 1u64;
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_slot);
+                let next_acc: IndexedWriteScan = match {
+                    row.op == |lowered_program|::OP_INDEX_WRITE && value_traces_to_local(program, row.arg_a as u64, source.local, 8u64) -> {
+                        let matches_slot: bool8 = block_slot == call_block && inst_id < call_inst_id && reads_indexed_collection(
+                            graph,
+                            program,
+                            row.arg_a as u64,
+                            source
+                        ) && reads_local_id(graph, program, row.arg_b as u64, source.index_local);
+                        match matches_slot {
+                            true ->
+                                IndexedWriteScan {
+                                    matching_writes: acc.matching_writes +| 1u64,
+                                    unique_write_id: inst_id,
+                                    other_mutation: acc.other_mutation
+                                },
+                            false -> IndexedWriteScan { other_mutation: true, .. }
+                        }
+                    },
+                    row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == source.local -> IndexedWriteScan { other_mutation: true, .. },
+                    (row.op == |lowered_program|::OP_FIELD_WRITE || row.op == |lowered_program|::OP_BYTE_WORD_WRITE || row.op == |lowered_program|::OP_ATOMIC_OP || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY) && value_traces_to_local(program, row.arg_a as u64, source.local, 8u64) ->
+                        IndexedWriteScan { other_mutation: true, .. },
+                    (row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_BORROW_AT) && row.arg_a == source.local && row.imm_u64 != 0u64 ->
+                        IndexedWriteScan { other_mutation: true, .. },
+                    (row.op == |lowered_program|::OP_CALL || row.op == |lowered_program|::OP_BOUNDARY_CALL || row.op == |lowered_program|::OP_INDIRECT_CALL) && inst_id != call_inst_id && args_use_local(program, row.arg_b as u64, 0u64, row.imm_u64, source.local) ->
+                        IndexedWriteScan { other_mutation: true, .. },
+                    _ -> acc
+                };
+                scan_insts(graph, program, block_slot, inst_slot + 1u64, inst_end, call_block, call_inst_id, source, next_acc)
+            }
+        };
+        result
+    }
+
+    machine scan_blocks(
+        graph: @mutable CallGraph,
+        program: @|lowered_program|::LoweredProgram,
+        block_slot: u64,
+        block_end: u64,
+        call_block: u64,
+        call_inst_id: u64,
+        source: Rank,
+        acc: IndexedWriteScan
+    ) -> IndexedWriteScan
+        requires block_slot <= block_end && block_end <= program.
+        blocks.length
+        terminates by block_end - block_slot
+    {
+        let result: IndexedWriteScan = match block_slot == block_end || acc.other_mutation {
+            true -> acc,
+            false -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                let first: u64 = blk.inst_start as u64;
+                let count: u64 = blk.inst_count as u64;
+                let next_acc: IndexedWriteScan = match first <= program.insts.length && count <= program.insts.length - first {
+                    true -> scan_insts(graph, program, block_slot, first, first + count, call_block, call_inst_id, source, acc),
+                    false -> IndexedWriteScan { other_mutation: true, .. }
+                };
+                scan_blocks(graph, program, block_slot + 1u64, block_end, call_block, call_inst_id, source, next_acc)
+            }
+        };
+        result
+    }
+}
+
+machine compare_step_expr(
+    graph: @mutable CallGraph,
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    source: Rank,
+    expr_id: u64,
+    is_indexed: bool8
+) -> Comparison {
+    let prod: u64 = immutable_producer(graph, program, expr_id);
+    let outcome: Comparison = match prod == 0u64 || prod > program.insts.length || prod >(program.inst_count as u64) {
+        true -> Comparison::Unknown,
+        false -> {
+            let slot: u64 = prod - 1u64;
+            let row: |lowered_program|::LoweredInst = |result_fields|::normal_binary(program, prod, |lowered_program|::insts_at(program, slot));
+            let same_base: bool8 = match is_indexed {
+                true -> reads_indexed_element(graph, program, prod, source),
+                false ->
+                    match source.subject_path.field != 0u32 {
+                        true -> reads_rank_field_expr(graph, program, prod, source),
+                        false -> reads_rank(row, source)
+                    }
+            };
+            let left_id: u64 = row.arg_a as u64;
+            let right_id: u64 = row.arg_b as u64;
+            let left_is_base: bool8 = match is_indexed {
+                true -> reads_indexed_element(graph, program, left_id, source),
+                false ->
+                    match source.subject_path.field != 0u32 {
+                        true -> reads_rank_field_expr(graph, program, left_id, source),
+                        false -> left_id > 0u64 && left_id <= program.insts.length && reads_rank(|lowered_program|::insts_at(program, left_id - 1u64), source)
+                    }
+            };
+            let right_is_base: bool8 = match is_indexed {
+                true -> reads_indexed_element(graph, program, right_id, source),
+                false ->
+                    match source.subject_path.field != 0u32 {
+                        true -> reads_rank_field_expr(graph, program, right_id, source),
+                        false ->
+                            right_id > 0u64 && right_id <= program.insts.length && reads_rank(|lowered_program|::insts_at(program, right_id - 1u64), source)
+                    }
+            };
+            match {
+                same_base -> Comparison::NonIncreasing,
+                source.measure_anti_monotone -> {
+                    // Anti-monotone measure `C - v`: increasing `v` strictly decreases the measure.
+                    let step_id: u64 = match {
+                        row.op != |lowered_program|::OP_ADD || row.imm_u64 > 3u64 || row.type_id != source.carrier -> 0u64,
+                        left_is_base -> right_id,
+                        right_is_base -> left_id,
+                        _ -> 0u64
+                    };
+                    match step_id == 0u64 || step_id > program.insts.length {
+                        true -> Comparison::Unknown,
+                        false -> {
+                            let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, step_id - 1u64);
+                            let exact_ok: bool8 = row.imm_u64 == 0u64 && slot < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(
+                                verdict,
+                                slot
+                            );
+                            let pos_range: bool8 = step_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, step_id - 1u64)
+                                && |checked|::value_range_at(verdict, step_id - 1u64).minimum >= 1i128;
+                            match {
+                                step.op == |lowered_program|::OP_CONST_UINT && step.type_id == source.carrier && step.imm_u64 == 0u64 ->
+                                    Comparison::NonIncreasing,
+                                exact_ok && ((step.op == |lowered_program|::OP_CONST_UINT && step.type_id == source.carrier && step.imm_u64 > 0u64) || pos_range) ->
+                                    Comparison::Decreasing,
+                                _ -> Comparison::Unknown
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    // Monotone measure (including lexicographic unsigned fields): decreasing `v` strictly decreases the measure.
+                    match row.op != |lowered_program|::OP_SUB || row.imm_u64 > 3u64 || row.type_id != source.carrier || !left_is_base || right_id == 0u64
+                            || right_id > program.insts.length {
+                        true -> Comparison::Unknown,
+                        false -> {
+                            let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right_id - 1u64);
+                            let exact_ok: bool8 = row.imm_u64 == 0u64 && slot < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(
+                                verdict,
+                                slot
+                            );
+                            let pos_range: bool8 = right_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, right_id - 1u64)
+                                && |checked|::value_range_at(verdict, right_id - 1u64).minimum >= 1i128;
+                            match {
+                                exact_ok && pos_range && step.type_id == source.carrier -> Comparison::Decreasing,
+                                step.op != |lowered_program|::OP_CONST_UINT || step.type_id != source.carrier -> Comparison::Unknown,
+                                step.imm_u64 == 0u64 -> Comparison::NonIncreasing,
+                                exact_ok -> Comparison::Decreasing,
+                                left_id > 0u64 && left_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, left_id - 1u64) && |checked|::value_range_at(verdict, left_id - 1u64).minimum >= (step.imm_u64 as i128) ->
+                                    Comparison::Decreasing,
+                                _ -> Comparison::Unknown
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine compare_measure_rank(
+    graph: @mutable CallGraph,
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    caller: u64,
+    block: u64,
+    call_inst_id: u64,
+    source: Rank,
+    target: Rank,
+    call: |lowered_program|::LoweredInst
+) -> Comparison
+    requires caller < |lowered_program|::MAX_LOWERED_MACHINES
+{
+    let arg_slot: u64 = (call.arg_b as u64) +| target.parameter;
+    let outcome: Comparison = match target.parameter >= call.imm_u64 || arg_slot >= program.args.length {
+        true -> Comparison::Unknown,
+        false -> {
+            let arg_id: u64 = |lowered_program|::args_at(program, arg_slot) as u64;
+            match {
+                source.index_local != 0u32 || target.index_local != 0u32 -> {
+                    let idx_arg_slot: u64 = (call.arg_b as u64) +| target.index_parameter;
+                    let same_shape: bool8 = source.index_local != 0u32 && target.index_local != 0u32 && source.subject_path.field == target.subject_path.field
+                        && source.subject_path.prefix == target.subject_path.prefix && target.index_parameter < call.imm_u64 && idx_arg_slot < program.args.length
+                        && reads_local_id(graph, program, arg_id, source.local) && reads_local_id(
+                        graph,
+                        program,
+                        |lowered_program|::args_at(program, idx_arg_slot) as u64,
+                        source.index_local
+                    );
+                    match same_shape {
+                        false -> Comparison::Unknown,
+                        true -> {
+                            let writes: IndexedWriteScan = scan_container_mutations(graph, program, caller, block, call_inst_id, source);
+                            match {
+                                writes.other_mutation -> Comparison::Unknown,
+                                writes.matching_writes == 0u64 -> Comparison::NonIncreasing,
+                                writes.matching_writes == 1u64 && writes.unique_write_id > 0u64 && writes.unique_write_id <= program.insts.length -> {
+                                    let write_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, writes.unique_write_id - 1u64);
+                                    compare_step_expr(graph, program, verdict, source, write_inst.imm_u64, true)
+                                },
+                                _ -> Comparison::Unknown
+                            }
+                        }
+                    }
+                },
+                source.subject_path.field != 0u32 || target.subject_path.field != 0u32 -> {
+                    let prod: u64 = immutable_producer(graph, program, arg_id);
+                    let target_field: u32 = target.subject_path.field;
+                    match source.subject_path.field == 0u32 || target_field == 0u32 || source.subject_path.prefix != 0u32 || target.subject_path.prefix != 0u32
+                            || prod == 0u64 || prod > program.insts.length || prod >(program.inst_count as u64) {
+                        true -> Comparison::Unknown,
+                        false -> {
+                            let field_offset: u64 = (target_field - 1u32) as u64;
+                            let prod_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, prod - 1u64);
+                            match {
+                                (prod_inst.op == |lowered_program|::OP_LOAD_LOCAL || prod_inst.op == |lowered_program|::OP_PARAM) && prod_inst.arg_a == source.local && prod_inst.type_id == source.record_type && source.subject_path.field == target_field ->
+                                    Comparison::NonIncreasing,
+                                prod_inst.op == |lowered_program|::OP_STRUCT_INIT && prod_inst.type_id == target.record_type && field_offset < (prod_inst.arg_b as u64) && (prod_inst.arg_a as u64) +| field_offset < program.args.length -> {
+                                    let field_val: u64 = |lowered_program|::args_at(program, (prod_inst.arg_a as u64) +| field_offset) as u64;
+                                    compare_step_expr(graph, program, verdict, source, field_val, false)
+                                },
+                                _ -> Comparison::Unknown
+                            }
+                        }
+                    }
+                },
+                !source.measure_anti_monotone -> compare(graph, program, verdict, source, target, call),
+                _ -> compare_step_expr(graph, program, verdict, source, arg_id, false)
             }
         }
     };

@@ -9613,7 +9613,19 @@ machine lower_single_machine(
                         // retaining an instance. Emitting its body needs no new lookup.
                         let refusal: u8 = match declaration.ranking_subjects.count == 0 {
                             true -> |lowered_program|::LOWER_REFUSAL_NONE,
-                            false -> |ranking_inputs|::refusal(source, core.implicit, core.qualified, tables, resolved, typed, prepared, @declaration, owner)
+                            false ->
+                                |ranking_inputs|::refusal(
+                                    source,
+                                    core.implicit,
+                                    core.qualified,
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    @($program),
+                                    @declaration,
+                                    owner
+                                )
                         };
                         match refusal == |lowered_program|::LOWER_REFUSAL_NONE {
                             false ->
@@ -10243,7 +10255,7 @@ machine lower_instance(
                             };
                             _ = |lowered_program|::set_impossible_return(program, mslot, |record_storage|::uninhabited(@typed.pool, program, return_type));
                             _ = |lowered_program|::set_assembly_target(program, mslot, val_map.assembly_target);
-                            |ranking_inputs|::progress(tables, resolved, typed, prepared, @declaration, program, local_start, mslot);
+                            |ranking_inputs|::progress(tables, resolved, typed, prepared, @declaration, machine_sym as u64, program, local_start, mslot);
                             match val_map.calls_open_callable {
                                 true -> {
                                     let mutable_slice_14: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
