@@ -4,7 +4,7 @@
 
 use timings.omg;
 
-public const MAX_EXACT_FIELDS: u64 = 12u64;
+public const EXACT_DP_FIELD_THRESHOLD: u64 = 12u64;
 
 public data Placement [copy] {
     field_id: u64;
@@ -314,7 +314,7 @@ machine relax_subset_fields(
     field_index: u64
 )
     requires field_count <= fields.length
-    requires field_count <= MAX_EXACT_FIELDS
+    requires field_count <= EXACT_DP_FIELD_THRESHOLD
     requires subset < best.length
     requires field_index <= field_count
     terminates by field_count - field_index
@@ -370,7 +370,7 @@ machine run_subset_dp(
     state_count: u64
 )
     requires field_count <= fields.length
-    requires field_count <= MAX_EXACT_FIELDS
+    requires field_count <= EXACT_DP_FIELD_THRESHOLD
     requires state_count <= best.length
     requires subset <= state_count
     terminates by state_count - subset
@@ -392,7 +392,7 @@ machine backtrack_subset_order(
     field_count: u64
 ) -> bool8
     requires field_count <= order.length
-    requires field_count <= MAX_EXACT_FIELDS
+    requires field_count <= EXACT_DP_FIELD_THRESHOLD
     requires written_count <= field_count
     terminates by field_count - written_count
 {
@@ -457,7 +457,7 @@ machine exact_small(
 ) -> CandidateOutcome
     requires field_count <= fields.length
     requires field_count <= out_order.length
-    requires field_count <= MAX_EXACT_FIELDS
+    requires field_count <= EXACT_DP_FIELD_THRESHOLD
 {
     let state_count: u64 = 1u64 << field_count;
     let outcome: CandidateOutcome = match state_count > 0u64 {
@@ -548,7 +548,7 @@ public machine candidate_ordering(
             let peak_after_order: u64 = max_u64(initial_peak_bytes, order_bytes);
             sort_order_by_alignment(fields, out_order, 0u64, field_count);
             let sorted_size: CheckedU32 = pack_order_size(fields, @out_order[..], field_count, record_alignment);
-            let needs_exact: bool8 = (!sorted_size.ok || sorted_size.value != lower_bound) && field_count <= MAX_EXACT_FIELDS;
+            let needs_exact: bool8 = (!sorted_size.ok || sorted_size.value != lower_bound) && field_count <= EXACT_DP_FIELD_THRESHOLD;
             match needs_exact {
                 true -> exact_small(fields, field_count, record_alignment, out_order, dp_scratch, peak_after_order),
                 false -> {

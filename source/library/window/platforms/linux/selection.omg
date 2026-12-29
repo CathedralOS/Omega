@@ -165,7 +165,7 @@ public machine request(
 
 // One normal X request (no INCR). The protocol guarantees at least 4096
 // four-byte units per request, including the 24-byte ChangeProperty header.
-public const MAX_TEXT: u64 = 16360;
+public const X11_CORE_REQUEST_TEXT_LIMIT: u64 = 16360;
 
 public machine respond(
     window: @|api|::Window,
@@ -216,7 +216,7 @@ machine publish(
             // Xlib takes native longs for format 32; XA_ATOM is 4.
             Transfer::change(display, peer, property, 4, 32, 0, address_of(@targets[0]) as u64, 2) != 0
         },
-        target == atoms.utf8 && text.length > 0 && text.length <= MAX_TEXT && |bytes|::no_nul(text) && |bytes|::valid_utf8(text) ->
+        target == atoms.utf8 && text.length > 0 && text.length <= X11_CORE_REQUEST_TEXT_LIMIT && |bytes|::no_nul(text) && |bytes|::valid_utf8(text) ->
             Transfer::change(display, peer, property, target, 8, 0, address_of(@text[0]) as u64, text.length as i32) != 0,
         _ -> false
     };
@@ -256,7 +256,8 @@ public machine read(
             _ = Transfer::delete_property(window.display, window.handle, atoms.property);
             match source != 0 {
                 true -> {
-                    let length: i64 = match status == 0 && kind == atoms.utf8 && format == 8 && after == 0 && count > 0 && count <= MAX_TEXT && count <= output.length {
+                    let length: i64 = match status == 0 && kind == atoms.utf8 && format == 8 && after == 0 && count > 0 && count <= X11_CORE_REQUEST_TEXT_LIMIT
+                            && count <= output.length {
                         true -> {
                             _ = Transfer::copy(@mutable output[0], source, count);
                             match |bytes|::no_nul(@output[0..count]) && |bytes|::valid_utf8(@output[0..count]) {

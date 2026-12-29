@@ -5,10 +5,10 @@
 // triangular pair bounds, budget assessment, and `Report::review_against`.
 
 public const DEFAULT_ANALYSIS_LIMIT: u64 = 250000u64;
-public const MAX_ANALYSIS_LIMIT: u64 = 2000000u64;
-public const MAX_DEPTH: u64 = 80u64;
+public const ANALYSIS_STEP_LIMIT_CEILING: u64 = 2000000u64;
+public const WALK_DEPTH_LIMIT: u64 = 80u64;
 public const NOTE_LIMIT: u64 = 8192u64;
-public const MAX_EXPRESSION_BYTES: u64 = 2048u64;
+public const EXPRESSION_BYTE_LIMIT: u64 = 2048u64;
 
 public const STATUS_OK: u8 = 0u8;
 public const STATUS_LIMIT: u8 = 1u8;
@@ -157,8 +157,8 @@ public machine effective_analysis_limit(
         true -> override_limit,
         _ -> DEFAULT_ANALYSIS_LIMIT
     };
-    transition raw > MAX_ANALYSIS_LIMIT {
-        true -> MAX_ANALYSIS_LIMIT,
+    transition raw > ANALYSIS_STEP_LIMIT_CEILING {
+        true -> ANALYSIS_STEP_LIMIT_CEILING,
         _ -> raw
     }
 }
@@ -233,7 +233,7 @@ public machine bound_display_bytes(
                     };
                     match checked_u64_step_2.ok {
                         true -> checked_u64_step_2.value,
-                        _ -> MAX_EXPRESSION_BYTES + 1u64
+                        _ -> EXPRESSION_BYTE_LIMIT + 1u64
                     }
                 }
             }
@@ -251,7 +251,7 @@ machine bound_factor_bytes(
             let add: CheckedU64 = checked_add_u64(disp, 2u64);
             match add.ok {
                 true -> add.value,
-                _ -> MAX_EXPRESSION_BYTES + 1u64
+                _ -> EXPRESSION_BYTE_LIMIT + 1u64
             }
         },
         false -> disp
@@ -262,7 +262,7 @@ machine bound_factor_bytes(
 public machine bound_storage_steps(
     right: WorkBound
 ) -> StepsOutcome {
-    let outcome: StepsOutcome = match right.term_bytes > MAX_EXPRESSION_BYTES {
+    let outcome: StepsOutcome = match right.term_bytes > EXPRESSION_BYTE_LIMIT {
         true -> StepsOutcome { status: STATUS_LIMIT, steps: 0u64 },
         false -> {
             match right.term_bytes == 0u64 {
@@ -294,7 +294,7 @@ public machine bound_reduced(
             let added: CheckedU64 = checked_add_u64(disp, 12u64);
             let next_bytes: u64 = match added.ok {
                 true -> added.value,
-                _ -> MAX_EXPRESSION_BYTES + 1u64
+                _ -> EXPRESSION_BYTE_LIMIT + 1u64
             };
             let next_max: u64 = match right.has_maximum && right.maximum > 0u64 {
                 true -> right.maximum - 1u64,
@@ -328,12 +328,12 @@ public machine bound_plus(
                             };
                             match checked_u64.ok {
                                 true -> checked_u64.value,
-                                _ -> MAX_EXPRESSION_BYTES + 1u64
+                                _ -> EXPRESSION_BYTE_LIMIT + 1u64
                             }
                         }
                     }
             };
-            match term_bytes > MAX_EXPRESSION_BYTES {
+            match term_bytes > EXPRESSION_BYTE_LIMIT {
                 true -> BoundOutcome { status: STATUS_LIMIT, bound: bound_units(0u64) },
                 false -> {
                     let term_tag: u64 = match left.term_bytes == 0u64 {
@@ -413,9 +413,9 @@ public machine bound_times(
                     };
                     let term_bytes: u64 = match checked_u64_step_2.ok {
                         true -> checked_u64_step_2.value,
-                        _ -> MAX_EXPRESSION_BYTES + 1u64
+                        _ -> EXPRESSION_BYTE_LIMIT + 1u64
                     };
-                    match term_bytes > MAX_EXPRESSION_BYTES {
+                    match term_bytes > EXPRESSION_BYTE_LIMIT {
                         true -> BoundOutcome { status: STATUS_LIMIT, bound: bound_units(0u64) },
                         false -> {
                             let tag: u64 = mix_tag(3u64, left.term_tag ^ left.offset, right.term_tag ^ right.offset);
@@ -483,9 +483,9 @@ public machine bound_alternative(
                             };
                             let term_bytes: u64 = match checked_u64_step_2.ok {
                                 true -> checked_u64_step_2.value,
-                                _ -> MAX_EXPRESSION_BYTES + 1u64
+                                _ -> EXPRESSION_BYTE_LIMIT + 1u64
                             };
-                            match term_bytes > MAX_EXPRESSION_BYTES {
+                            match term_bytes > EXPRESSION_BYTE_LIMIT {
                                 true -> OptBoundOutcome { status: STATUS_LIMIT, value: opt_none() },
                                 false -> {
                                     let has_max: bool8 = left.bound.has_maximum && right.bound.has_maximum;

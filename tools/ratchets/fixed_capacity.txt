@@ -19,8 +19,6 @@
 1 source/foundation/bounded-process/host/spawn.omg::MAX_SECONDS_FOR_NS
 1 source/foundation/filesystem/capabilities/capability_and_custody.omg::MAX_SYMLINK_DEPTH
 1 source/foundation/wire/hashes/blake3.omg::MAX_STACK_DEPTH
-1 source/library/system/virtual_memory/dynamic_buffer.omg::MAX_PAGE_ROUNDED_BYTES
-1 source/library/window/platforms/linux/selection.omg::MAX_TEXT
 1 source/subsystems/compiler/build/build-time/demand.omg::MAX_JOB_HANDLE
 1 source/subsystems/compiler/build/evaluation/host/results/binding_tickets.omg::MAX_BINDING_PAIRS
 1 source/subsystems/compiler/build/evaluation/host/results/filesystem/network_and_files.omg::MAX_DATAGRAM_BYTES
@@ -231,13 +229,6 @@
 1 source/subsystems/compiler/psi/machines/effect-contracts/write_frames.omg::MAX_PATH_FIELDS
 1 source/subsystems/compiler/psi/semantics/default-integer-layouts/default_integer_layouts.omg::MAX_INTEGER_BITS
 1 source/subsystems/compiler/psi/semantics/invocations/calls/callable-reachable/callable_reachable.omg::MAX_MASK_MACHINES
-1 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg::MAX_FORMALS
-1 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg::MAX_INCOMING
-1 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg::MAX_PATH_LEN
-1 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg::MAX_RESULTS
-1 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg::MAX_STORAGE_ARGS
-1 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg::MAX_STORAGE_INPUTS
-1 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg::MAX_VALUES
 1 source/subsystems/compiler/source-to-psi/compile_time_invocations/orchestration/fixed_layouts.omg::MAX_REFLECTION_DEPTH_CAP
 1 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/source_targets.omg::MAX_ALTERNATE_SLOTS
 1 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/source_targets.omg::MAX_VISIBLE_PARAMETERS
@@ -371,7 +362,3 @@
 1 source/subsystems/package-manager/transaction/restricted-build-grants/restricted_build_grants.omg::MAX_UNBOUNDED_REQUEST_ROWS
 1 source/subsystems/package-manager/transaction/review-and-state/publication_journal.omg::MAX_SAFE_BUFFER_BYTES
 1 source/subsystems/package-manager/transaction/review-and-state/publication_journal.omg::MAX_SAFE_DIV10
-1 source/subsystems/source/analysis/layout/ordering.omg::MAX_EXACT_FIELDS
-1 source/subsystems/source/complexity/work_algebra.omg::MAX_ANALYSIS_LIMIT
-1 source/subsystems/source/complexity/work_algebra.omg::MAX_DEPTH
-1 source/subsystems/source/complexity/work_algebra.omg::MAX_EXPRESSION_BYTES

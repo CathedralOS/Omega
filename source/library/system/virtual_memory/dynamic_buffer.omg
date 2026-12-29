@@ -12,7 +12,7 @@ use {omega}/language/core/memory/resident.omg;
 // an exact `high_water` mark so `clear()` is O(1) while `resize_zeroed()`
 // guarantees zeroed elements without touching fresh demand-zeroed OS pages.
 
-const MAX_PAGE_ROUNDED_BYTES: u64 = 18446744073709547520u64;
+const PAGE_ROUNDED_U64_LIMIT: u64 = 18446744073709547520u64;
 const PAGE_BYTES: u64 = 4096u64;
 // A multiple of both 4 KiB and 16 KiB. Request this much backing explicitly:
 // the host's hidden rounding tail is not part of the granted region.
@@ -276,7 +276,7 @@ machine compute_growth_capacity(
             match current_capacity == 0u64 {
                 true -> compute_initial_capacity(required_capacity, stride),
                 false -> {
-                    let maximum_elements: u64 = MAX_PAGE_ROUNDED_BYTES / stride;
+                    let maximum_elements: u64 = PAGE_ROUNDED_U64_LIMIT / stride;
                     match required_capacity > maximum_elements {
                         true -> 0u64,
                         false -> {
