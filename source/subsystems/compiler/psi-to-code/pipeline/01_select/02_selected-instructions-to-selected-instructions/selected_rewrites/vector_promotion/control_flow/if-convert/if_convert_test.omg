@@ -12,18 +12,216 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
+machine make_arm_inst(
+    is_copy: bool8,
+    has_obligation: bool8,
+    clobbers_flags: bool8
+) -> |if_convert|::ArmInst {
+    |if_convert|::ArmInst {
+        is_pure_gpr64: true,
+        is_copy: is_copy,
+        has_mem_access: false,
+        has_obligation: has_obligation,
+        uses_flags: false,
+        clobbers_flags: clobbers_flags,
+        defines_flags: false
     }
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine make_exact_subtract_local(
+    obligation: u64,
+    left_vreg: u32,
+    right_vreg: u32,
+    local_obligation_count: u64
+) -> |if_convert|::ExactSubtractCandidate {
+    |if_convert|::ExactSubtractCandidate {
+        is_exact_subtract_i64: true,
+        obligation: obligation,
+        operand_count: 3u8,
+        left_vreg: left_vreg,
+        right_vreg: right_vreg,
+        local_obligation_count: local_obligation_count,
+        first_local_obligation: obligation,
+        inlined_obligation_count: 0u64,
+        inlined_obligation_machine: 0u64,
+        inlined_obligation_source: 0u64,
+        has_inlined_machine: false,
+        inlined_machine: 0u64
     }
+}
+
+machine make_exact_subtract_inlined(
+    obligation: u64,
+    left_vreg: u32,
+    right_vreg: u32,
+    inlined_obligation_machine: u64,
+    inlined_machine: u64
+) -> |if_convert|::ExactSubtractCandidate {
+    |if_convert|::ExactSubtractCandidate {
+        is_exact_subtract_i64: true,
+        obligation: obligation,
+        operand_count: 3u8,
+        left_vreg: left_vreg,
+        right_vreg: right_vreg,
+        local_obligation_count: 0u64,
+        first_local_obligation: 0u64,
+        inlined_obligation_count: 1u64,
+        inlined_obligation_machine: inlined_obligation_machine,
+        inlined_obligation_source: obligation,
+        has_inlined_machine: true,
+        inlined_machine: inlined_machine
+    }
+}
+
+machine arm_safe_default(
+    arm: @[|if_convert|::ArmInst],
+    count: u64,
+    flags_dead: bool8
+) -> bool8
+    requires count <= arm.length
+{
+    |if_convert|::arm_instructions_are_safe(arm, count, flags_dead, |if_convert|::IF_CONVERT_ARM_INST_BUDGET, |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET)
+}
+
+machine arm_safe_ordered_diff_default(
+    arm: @[|if_convert|::ArmInst],
+    exact: @[|if_convert|::ExactSubtractCandidate],
+    pair: |if_convert|::OrderedDifferencePair
+) -> bool8
+    requires 1u64 <= arm.length
+{
+    |if_convert|::arm_instructions_are_safe_with_ordered_diff(
+        arm,
+        exact,
+        1u64,
+        false,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
+        pair
+    )
+}
+
+machine make_chain_block(
+    pred_count: u64,
+    is_plain_jump: bool8,
+    jump_target: u64
+) -> |if_convert|::ChainBlock {
+    |if_convert|::ChainBlock {
+        pred_count: pred_count,
+        is_plain_jump: is_plain_jump,
+        jump_target: jump_target,
+        has_params: false,
+        has_bindings: false,
+        removed: false,
+        touched: false
+    }
+}
+
+machine make_trailing_header_inst(
+    defines_all_condition_flags: bool8,
+    can_step_past: bool8,
+    defined_register_start: u64,
+    defined_register_count: u64
+) -> |if_convert|::TrailingHeaderInstruction {
+    |if_convert|::TrailingHeaderInstruction {
+        defines_all_condition_flags: defines_all_condition_flags,
+        can_step_past: can_step_past,
+        defined_register_start: defined_register_start,
+        defined_register_count: defined_register_count
+    }
+}
+
+machine make_lower_arm_inst(
+    instruction_id: u32,
+    kind_tag: u8,
+    use_0: u32,
+    has_use_1: bool8,
+    use_1: u32,
+    def_vreg: u32,
+    provenance_mask: u64
+) -> |arm_lowering_and_branch_extract|::LowerArmInstruction {
+    |arm_lowering_and_branch_extract|::LowerArmInstruction {
+        instruction_id: instruction_id,
+        kind_tag: kind_tag,
+        use_0: use_0,
+        has_use_0: true,
+        use_1: use_1,
+        has_use_1: has_use_1,
+        def_vreg: def_vreg,
+        has_def: true,
+        provenance_mask: provenance_mask
+    }
+}
+
+machine make_return_arm_op(
+    kind: u8,
+    operand_count: u8,
+    left_vreg: u32,
+    right_vreg: u32,
+    output_vreg: u32,
+    shift: u8
+) -> |if_convert|::ReturnArmOp {
+    |if_convert|::ReturnArmOp {
+        kind: kind,
+        operand_count: operand_count,
+        left_vreg: left_vreg,
+        right_vreg: right_vreg,
+        output_vreg: output_vreg,
+        shift: shift,
+        mask: 0i64
+    }
+}
+
+machine init_no_subst(
+    buffer: @mutable [u32],
+    index: u64
+)
+    requires index <= buffer.length
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
+        true -> {
+            buffer[index] = |if_convert|::NO_SUBST_VREG;
+            init_no_subst(buffer, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_arm_insts(
+    destination: @mutable [|arm_lowering_and_branch_extract|::LowerArmInstruction],
+    orig: @mutable [|arm_lowering_and_branch_extract|::InstOriginVregs],
+    index: u64
+)
+    requires destination.length == 20u64 && index <= destination.length && destination.length == orig.length
+    terminates by destination.length - index
+{
+    match index < destination.length {
+        true -> {
+            destination[index] = make_lower_arm_inst(
+                index as u32,
+                |arm_lowering_and_branch_extract|::ARM_OP_OTHER,
+                10u32,
+                false,
+                0u32,
+                (100u64 + index) as u32,
+                0u64
+            );
+            orig[index] = |arm_lowering_and_branch_extract|::InstOriginVregs {
+                state: |arm_lowering_and_branch_extract|::ORIGIN_EMPTY,
+                single_vreg: 0u32
+            };
+            fill_arm_insts(destination, orig, index + 1u64)
+        },
+        false -> {}
+    };
 }
 
 public machine test_arm_safety_chains_and_mdefs()
@@ -41,48 +239,14 @@ public machine test_arm_safety_chains_and_mdefs()
 
     // Arm instruction safety: pure copy + pure alu safe; flag clobber rejected when flags live.
     let safe_arm: [|if_convert|::ArmInst; 2] = [
-        |if_convert|::ArmInst {
-            is_pure_gpr64: true,
-            is_copy: true,
-            has_mem_access: false,
-            has_obligation: false,
-            uses_flags: false,
-            clobbers_flags: false,
-            defines_flags: false
-        },
-        |if_convert|::ArmInst {
-            is_pure_gpr64: true,
-            is_copy: false,
-            has_mem_access: false,
-            has_obligation: false,
-            uses_flags: false,
-            clobbers_flags: false,
-            defines_flags: false
-        }
+        make_arm_inst(true, false, false),
+        make_arm_inst(false, false, false)
     ];
-    require_true(|if_convert|::arm_instructions_are_safe(
-        @safe_arm[..],
-        2u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
-    ));
+    require_true(arm_safe_default(@safe_arm[..], 2u64, false));
 
-    let clobber_arm: [|if_convert|::ArmInst; 1] = [|if_convert|::ArmInst { is_pure_gpr64: true, is_copy: false, has_mem_access: false, has_obligation: false, uses_flags: false, clobbers_flags: true, defines_flags: false }];
-    require_true(!|if_convert|::arm_instructions_are_safe(
-        @clobber_arm[..],
-        1u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
-    ));
-    require_true(|if_convert|::arm_instructions_are_safe(
-        @clobber_arm[..],
-        1u64,
-        true,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
-    ));
+    let clobber_arm: [|if_convert|::ArmInst; 1] = [make_arm_inst(false, false, true)];
+    require_true(!arm_safe_default(@clobber_arm[..], 1u64, false));
+    require_true(arm_safe_default(@clobber_arm[..], 1u64, true));
 
     // Ordered-difference ExactSubtractI64 admission (positive & negative twins).
     let pair_ge: |if_convert|::OrderedDifferencePair = |if_convert|::ordered_difference_compared_pair(|if_convert|::COND_GE, true, 2u8, 1u32, 2u32);
@@ -92,105 +256,27 @@ public machine test_arm_safety_chains_and_mdefs()
     require_true(!|if_convert|::ordered_difference_compared_pair(|if_convert|::COND_GE, true, 2u8, 1u32, 1u32).valid);
     require_true(!|if_convert|::ordered_difference_compared_pair(|if_convert|::COND_GE, false, 2u8, 1u32, 2u32).valid);
 
-    let ob_arm: [|if_convert|::ArmInst; 1] = [|if_convert|::ArmInst { is_pure_gpr64: true, is_copy: false, has_mem_access: false, has_obligation: true, uses_flags: false, clobbers_flags: false, defines_flags: false }];
-    let exact_local: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 2u32, right_vreg: 1u32, local_obligation_count: 1u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
-    let exact_inlined: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 11u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 0u64, first_local_obligation: 0u64, inlined_obligation_count: 1u64, inlined_obligation_machine: 5u64, inlined_obligation_source: 11u64, has_inlined_machine: true, inlined_machine: 5u64 }];
-    let exact_bad_pair: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 3u32, local_obligation_count: 1u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
-    let exact_extra_ob: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 2u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
-    let exact_bad_machine: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 11u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 0u64, first_local_obligation: 0u64, inlined_obligation_count: 1u64, inlined_obligation_machine: 5u64, inlined_obligation_source: 11u64, has_inlined_machine: true, inlined_machine: 6u64 }];
-    require_true(!|if_convert|::arm_instructions_are_safe(
-        @ob_arm[..],
-        1u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
-    ));
-    require_true(|if_convert|::arm_instructions_are_safe_with_ordered_diff(
-        @ob_arm[..],
-        @exact_local[..],
-        1u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
-        pair_ge
-    ));
-    require_true(|if_convert|::arm_instructions_are_safe_with_ordered_diff(
-        @ob_arm[..],
-        @exact_inlined[..],
-        1u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
-        pair_ge
-    ));
-    require_true(!|if_convert|::arm_instructions_are_safe_with_ordered_diff(
-        @ob_arm[..],
-        @exact_bad_pair[..],
-        1u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
-        pair_ge
-    ));
-    require_true(!|if_convert|::arm_instructions_are_safe_with_ordered_diff(
-        @ob_arm[..],
-        @exact_extra_ob[..],
-        1u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
-        pair_ge
-    ));
-    require_true(!|if_convert|::arm_instructions_are_safe_with_ordered_diff(
-        @ob_arm[..],
-        @exact_bad_machine[..],
-        1u64,
-        false,
-        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
-        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
-        pair_ge
-    ));
+    let ob_arm: [|if_convert|::ArmInst; 1] = [make_arm_inst(false, true, false)];
+    let exact_local: [|if_convert|::ExactSubtractCandidate; 1] = [make_exact_subtract_local(10u64, 2u32, 1u32, 1u64)];
+    let exact_inlined: [|if_convert|::ExactSubtractCandidate; 1] = [make_exact_subtract_inlined(11u64, 1u32, 2u32, 5u64, 5u64)];
+    let exact_bad_pair: [|if_convert|::ExactSubtractCandidate; 1] = [make_exact_subtract_local(10u64, 1u32, 3u32, 1u64)];
+    let exact_extra_ob: [|if_convert|::ExactSubtractCandidate; 1] = [make_exact_subtract_local(10u64, 1u32, 2u32, 2u64)];
+    let exact_bad_machine: [|if_convert|::ExactSubtractCandidate; 1] = [make_exact_subtract_inlined(11u64, 1u32, 2u32, 5u64, 6u64)];
+    require_true(!arm_safe_default(@ob_arm[..], 1u64, false));
+    require_true(arm_safe_ordered_diff_default(@ob_arm[..], @exact_local[..], pair_ge));
+    require_true(arm_safe_ordered_diff_default(@ob_arm[..], @exact_inlined[..], pair_ge));
+    require_true(!arm_safe_ordered_diff_default(@ob_arm[..], @exact_bad_pair[..], pair_ge));
+    require_true(!arm_safe_ordered_diff_default(@ob_arm[..], @exact_extra_ob[..], pair_ge));
+    require_true(!arm_safe_ordered_diff_default(@ob_arm[..], @exact_bad_machine[..], pair_ge));
 
     // Arm chain following: B1 -> B2 -> B3 (join, pred_count=2) yields chain [1, 2], end=3.
     let cfg: [|if_convert|::ChainBlock; 4] = [
-        |if_convert|::ChainBlock {
-            pred_count: 0u64,
-            is_plain_jump: false,
-            jump_target: 0u64,
-            has_params: false,
-            has_bindings: false,
-            removed: false,
-            touched: false
-        },
-        |if_convert|::ChainBlock {
-            pred_count: 1u64,
-            is_plain_jump: true,
-            jump_target: 2u64,
-            has_params: false,
-            has_bindings: false,
-            removed: false,
-            touched: false
-        },
-        |if_convert|::ChainBlock {
-            pred_count: 1u64,
-            is_plain_jump: true,
-            jump_target: 3u64,
-            has_params: false,
-            has_bindings: false,
-            removed: false,
-            touched: false
-        },
-        |if_convert|::ChainBlock {
-            pred_count: 2u64,
-            is_plain_jump: false,
-            jump_target: 0u64,
-            has_params: false,
-            has_bindings: false,
-            removed: false,
-            touched: false
-        }
+        make_chain_block(0u64, false, 0u64),
+        make_chain_block(1u64, true, 2u64),
+        make_chain_block(1u64, true, 3u64),
+        make_chain_block(2u64, false, 0u64)
     ];
-    mutable chain: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable chain: [u64; 4];
     let ch: |if_convert|::ChainResult = |if_convert|::follow_arm_chain(@cfg[..], 4u64, 1u64, 0u64, 0u64, @mutable chain[..]);
     require_true(ch.end_idx == 3u64 && ch.chain_len == 2u64 && chain[0u64] == 1u64 && chain[1u64] == 2u64);
 
@@ -223,18 +309,8 @@ public machine test_trailing_flag_group_hoisting()
 
     // 1. Compare at the end of header (no trailing consumers): found at last index.
     let tail_compare: [|if_convert|::TrailingHeaderInstruction; 2] = [
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: false,
-            can_step_past: false,
-            defined_register_start: 0u64,
-            defined_register_count: 0u64
-        },
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: true,
-            can_step_past: false,
-            defined_register_start: 0u64,
-            defined_register_count: 0u64
-        }
+        make_trailing_header_inst(false, false, 0u64, 0u64),
+        make_trailing_header_inst(true, false, 0u64, 0u64)
     ];
     let direct: |if_convert|::TrailingFlagGroupResult = |if_convert|::find_trailing_flag_group_start(
         @tail_compare[..],
@@ -246,32 +322,11 @@ public machine test_trailing_flag_group_hoisting()
     require_true(direct.found && direct.start_index == 1u64);
 
     // 2. Compare followed by MaterializeBoolean (defines v10) and CopyI64 (defines v11).
-    // Arm reads only v3 and v4 -> safe to hoist before index 1.
     let header_with_consumers: [|if_convert|::TrailingHeaderInstruction; 4] = [
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: false,
-            can_step_past: false,
-            defined_register_start: 0u64,
-            defined_register_count: 0u64
-        },
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: true,
-            can_step_past: false,
-            defined_register_start: 0u64,
-            defined_register_count: 0u64
-        },
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: false,
-            can_step_past: true,
-            defined_register_start: 0u64,
-            defined_register_count: 1u64
-        },
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: false,
-            can_step_past: true,
-            defined_register_start: 1u64,
-            defined_register_count: 1u64
-        }
+        make_trailing_header_inst(false, false, 0u64, 0u64),
+        make_trailing_header_inst(true, false, 0u64, 0u64),
+        make_trailing_header_inst(false, true, 0u64, 1u64),
+        make_trailing_header_inst(false, true, 1u64, 1u64)
     ];
     let consumer_definitions: [u32; 2] = [10u32, 11u32];
     let disjoint_arm_reads: [u32; 2] = [3u32, 4u32];
@@ -286,72 +341,24 @@ public machine test_trailing_flag_group_hoisting()
 
     // 3. Negative case: arm reads v10 (materialized boolean from trailing tail) -> rejected.
     let conflicting_arm_reads: [u32; 2] = [3u32, 10u32];
-    let rejected_dep: |if_convert|::TrailingFlagGroupResult = |if_convert|::find_trailing_flag_group_start(
-        @header_with_consumers[..],
-        4u64,
-        @consumer_definitions[..],
-        @conflicting_arm_reads[..],
-        2u64
-    );
-    require_true(!rejected_dep.found);
+    require_true(!|if_convert|::find_trailing_flag_group_start(@header_with_consumers[..], 4u64, @consumer_definitions[..], @conflicting_arm_reads[..], 2u64).found);
 
     // 4. Negative case: trailing instruction cannot be stepped past (e.g. flag-clobbering ALU / call).
     let blocked_tail: [|if_convert|::TrailingHeaderInstruction; 2] = [
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: true,
-            can_step_past: false,
-            defined_register_start: 0u64,
-            defined_register_count: 0u64
-        },
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: false,
-            can_step_past: false,
-            defined_register_start: 0u64,
-            defined_register_count: 0u64
-        }
+        make_trailing_header_inst(true, false, 0u64, 0u64),
+        make_trailing_header_inst(false, false, 0u64, 0u64)
     ];
-    let rejected_tail: |if_convert|::TrailingFlagGroupResult = |if_convert|::find_trailing_flag_group_start(
-        @blocked_tail[..],
-        2u64,
-        @empty_definitions[..],
-        @empty_reads[..],
-        0u64
-    );
-    require_true(!rejected_tail.found);
+    require_true(!|if_convert|::find_trailing_flag_group_start(@blocked_tail[..], 2u64, @empty_definitions[..], @empty_reads[..], 0u64).found);
 
     // 5. Empty header -> rejected.
-    let empty_result: |if_convert|::TrailingFlagGroupResult = |if_convert|::find_trailing_flag_group_start(
-        @blocked_tail[..],
-        0u64,
-        @empty_definitions[..],
-        @empty_reads[..],
-        0u64
-    );
-    require_true(!empty_result.found);
+    require_true(!|if_convert|::find_trailing_flag_group_start(@blocked_tail[..], 0u64, @empty_definitions[..], @empty_reads[..], 0u64).found);
 
     // 6. Negative twin: out-of-bounds defined_register_start/count fails closed (treated as conflict).
     let oob_header: [|if_convert|::TrailingHeaderInstruction; 2] = [
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: true,
-            can_step_past: false,
-            defined_register_start: 0u64,
-            defined_register_count: 0u64
-        },
-        |if_convert|::TrailingHeaderInstruction {
-            defines_all_condition_flags: false,
-            can_step_past: true,
-            defined_register_start: 10u64,
-            defined_register_count: 1u64
-        }
+        make_trailing_header_inst(true, false, 0u64, 0u64),
+        make_trailing_header_inst(false, true, 10u64, 1u64)
     ];
-    let oob_result: |if_convert|::TrailingFlagGroupResult = |if_convert|::find_trailing_flag_group_start(
-        @oob_header[..],
-        2u64,
-        @consumer_definitions[..],
-        @disjoint_arm_reads[..],
-        2u64
-    );
-    require_true(!oob_result.found);
+    require_true(!|if_convert|::find_trailing_flag_group_start(@oob_header[..], 2u64, @consumer_definitions[..], @disjoint_arm_reads[..], 2u64).found);
     require_true(|if_convert|::invert_select_condition(99u8) == |if_convert|::COND_INVALID);
     require_true(|if_convert|::invert_select_condition(|if_convert|::COND_HI) == |if_convert|::COND_LS);
 }
@@ -416,55 +423,21 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
     satisfies IfConvertTests::run
     crashes? Trap
 {
-    // Shared mdefs: v5 and v6 (mask = (1<<5) | (1<<6) = 96).
-    // [0] (id=10) CopyI64(v1 -> v5, prov=4): no other origin -> ELIDED, remap[5]=1, merged_prov |= 4!
-    // [1] (id=11) Other(use v5 -> def v6): use_0 remapped to v1; def v6 redirected to fresh v20!
-    // [2] (id=12) CopyI64(v2 -> v5, prov=8): origin_vregs_by_inst[12] = Single(99) (other vreg!) -> NOT elided, redirected to fresh v21!
     mutable origins: [|arm_lowering_and_branch_extract|::InstOriginVregs; 32];
     origins[10u64] = |arm_lowering_and_branch_extract|::record_origin_vreg(origins[10u64], 5u32); // only self -> safe to elide!
     origins[12u64] = |arm_lowering_and_branch_extract|::record_origin_vreg(origins[12u64], 99u32); // other vreg depends on id 12!
 
     mutable instructions: [|arm_lowering_and_branch_extract|::LowerArmInstruction; 16];
-    instructions[0u64] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-        instruction_id: 10u32,
-        kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64,
-        use_0: 1u32,
-        has_use_0: true,
-        use_1: 0u32,
-        has_use_1: false,
-        def_vreg: 5u32,
-        has_def: true,
-        provenance_mask: 4u64
-    };
-    instructions[1u64] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-        instruction_id: 11u32,
-        kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_OTHER,
-        use_0: 5u32,
-        has_use_0: true,
-        use_1: 0u32,
-        has_use_1: false,
-        def_vreg: 6u32,
-        has_def: true,
-        provenance_mask: 0u64
-    };
-    instructions[2u64] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-        instruction_id: 12u32,
-        kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64,
-        use_0: 2u32,
-        has_use_0: true,
-        use_1: 0u32,
-        has_use_1: false,
-        def_vreg: 5u32,
-        has_def: true,
-        provenance_mask: 8u64
-    };
+    instructions[0u64] = make_lower_arm_inst(10u32, |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64, 1u32, false, 0u32, 5u32, 4u64);
+    instructions[1u64] = make_lower_arm_inst(11u32, |arm_lowering_and_branch_extract|::ARM_OP_OTHER, 5u32, false, 0u32, 6u32, 0u64);
+    instructions[2u64] = make_lower_arm_inst(12u32, |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64, 2u32, false, 0u32, 5u32, 8u64);
 
     let shared: [u32; 2] = [5u32, 6u32];
     mutable lowered: [|arm_lowering_and_branch_extract|::LowerArmInstruction; 3];
     mutable remaps: [|arm_lowering_and_branch_extract|::VregRemapEntry; 2];
     mutable elided: [u32; 3];
     let outcome: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
-        @instructions[0..3],
+        @instructions[0u64..3u64],
         @shared[..],
         @origins[..],
         1u64,
@@ -481,7 +454,7 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
     // Negative twin 1: untracked instruction_id >= origin_vregs_by_inst.length conservatively blocks copy elision.
     instructions[0u64].instruction_id = 40u32;
     let untracked_res: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
-        @instructions[0..1],
+        @instructions[0u64..1u64],
         @shared[..],
         @origins[..],
         1u64,
@@ -495,7 +468,7 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
     // Positive twin above old 32-inst cap: supplying a 41-entry origin slice tracks instruction_id 40 and elides the copy.
     mutable wide_origins: [|arm_lowering_and_branch_extract|::InstOriginVregs; 41];
     let tracked40_res: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
-        @instructions[0..1],
+        @instructions[0u64..1u64],
         @shared[..],
         @wide_origins[..],
         1u64,
@@ -511,8 +484,8 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
     ) == 1u32);
 
     // Negative twin 2: next_vreg_id == u32::MAX sets overflow instead of aliasing u32::MAX across defs.
-    let virtual_register_ov: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
-        @instructions[0..1],
+    require_true(|arm_lowering_and_branch_extract|::lower_arm_shared_defs(
+        @instructions[0u64..1u64],
         @shared[..],
         @origins[..],
         1u64,
@@ -520,14 +493,13 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
         @mutable lowered[..],
         @mutable remaps[..],
         @mutable elided[..]
-    );
-    require_true(virtual_register_ov.overflow_flag == 1u32);
+    ).overflow_flag == 1u32);
 
     // A non-shared register outside the shared set passes through unchanged.
     instructions[0u64].instruction_id = 10u32;
     instructions[0u64].def_vreg = 35u32;
     let high: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
-        @instructions[0..1],
+        @instructions[0u64..1u64],
         @shared[..],
         @origins[..],
         1u64,
@@ -577,8 +549,7 @@ public machine test_resolve_subst_vreg_follows_twelve_hops()
     ];
     require_true(|if_convert|::resolve_subst_vreg(@chain[..], 12u32) == 0u32);
     mutable flags: [bool8; 1];
-    require_true(|if_convert|::collect_resolved_subst_targets(@chain[..], @mutable flags[..]));
-    require_true(flags[0u64]);
+    require_true(|if_convert|::collect_resolved_subst_targets(@chain[..], @mutable flags[..]) && flags[0u64]);
 }
 
 public machine test_guarded_return_input_simplification()
@@ -592,58 +563,14 @@ public machine test_guarded_return_input_simplification()
     require_true(|if_convert|::range_masked_bits_are_zero(0i64, 100i64, 0i64));
 
     // 2. `#18160` guarded intersection (x86 BitwiseAndI64 + ShlI64Imm and AArch64 ShiftedAluAndLeft):
-    //    then_arm (block 1): v10 = Shl(v2, 8); v11 = And(v1, v10); v12 = Or(v3, v11)
-    //    else_arm (block 2): v20 = ShiftedAluAndLeft(v1, v2, 8); v21 = Xor(v4, v20)
-    //    Guard on block 1 proves v1 in [0, 255] (< 1 << 8), so v11 == 0 and then_arm simplifies v12 -> v3!
-    //    Guard on block 2 has v1 in [0, 256] (NOT < 256), so v20 is NOT provably zero and else_arm keeps v21!
     let then_arm: [|if_convert|::ReturnArmOp; 3] = [
-        |if_convert|::ReturnArmOp {
-            kind: |if_convert|::RET_OP_SHL_I64_IMM,
-            operand_count: 2u8,
-            left_vreg: 2u32,
-            right_vreg: 0u32,
-            output_vreg: 10u32,
-            shift: 8u8,
-            mask: 0i64
-        },
-        |if_convert|::ReturnArmOp {
-            kind: |if_convert|::RET_OP_BITWISE_AND_I64,
-            operand_count: 3u8,
-            left_vreg: 1u32,
-            right_vreg: 10u32,
-            output_vreg: 11u32,
-            shift: 0u8,
-            mask: 0i64
-        },
-        |if_convert|::ReturnArmOp {
-            kind: |if_convert|::RET_OP_BITWISE_OR_I64,
-            operand_count: 3u8,
-            left_vreg: 3u32,
-            right_vreg: 11u32,
-            output_vreg: 12u32,
-            shift: 0u8,
-            mask: 0i64
-        }
+        make_return_arm_op(|if_convert|::RET_OP_SHL_I64_IMM, 2u8, 2u32, 0u32, 10u32, 8u8),
+        make_return_arm_op(|if_convert|::RET_OP_BITWISE_AND_I64, 3u8, 1u32, 10u32, 11u32, 0u8),
+        make_return_arm_op(|if_convert|::RET_OP_BITWISE_OR_I64, 3u8, 3u32, 11u32, 12u32, 0u8)
     ];
     let else_arm: [|if_convert|::ReturnArmOp; 2] = [
-        |if_convert|::ReturnArmOp {
-            kind: |if_convert|::RET_OP_SHIFTED_ALU_AND_LEFT,
-            operand_count: 3u8,
-            left_vreg: 1u32,
-            right_vreg: 2u32,
-            output_vreg: 20u32,
-            shift: 8u8,
-            mask: 0i64
-        },
-        |if_convert|::ReturnArmOp {
-            kind: |if_convert|::RET_OP_BITWISE_XOR_I64,
-            operand_count: 3u8,
-            left_vreg: 4u32,
-            right_vreg: 20u32,
-            output_vreg: 21u32,
-            shift: 0u8,
-            mask: 0i64
-        }
+        make_return_arm_op(|if_convert|::RET_OP_SHIFTED_ALU_AND_LEFT, 3u8, 1u32, 2u32, 20u32, 8u8),
+        make_return_arm_op(|if_convert|::RET_OP_BITWISE_XOR_I64, 3u8, 4u32, 20u32, 21u32, 0u8)
     ];
     let ranges: [|if_convert|::BlockRangeEntry; 2] = [
         |if_convert|::BlockRangeEntry {
@@ -748,72 +675,25 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     subst[70u64] = 120u32;
     subst[80u64] = 95u32;
     mutable target_flags: [bool8; 128];
-    let ok_targets: bool8 = |if_convert|::collect_resolved_subst_targets(@subst[..], @mutable target_flags[..]);
-    require_true(ok_targets);
-    require_true(target_flags[120u64] && target_flags[95u64]);
-    require_true(!target_flags[10u64] && !target_flags[70u64] && !target_flags[80u64]);
+    require_true(|if_convert|::collect_resolved_subst_targets(@subst[..], @mutable target_flags[..]));
+    require_true(target_flags[120u64] && target_flags[95u64] && !target_flags[10u64] && !target_flags[70u64] && !target_flags[80u64]);
 
     // Fail-closed twin: undersized out_is_target buffer (< 121) returns false.
-    let small_ok: bool8 = |if_convert|::collect_resolved_subst_targets(@subst[..], @mutable target_flags[0..100]);
-    require_true(!small_ok);
+    require_true(!|if_convert|::collect_resolved_subst_targets(@subst[..], @mutable target_flags[0u64..100u64]));
 
     // 2. Unbounded arm shared-def lowering over 20 instructions and high register IDs.
     mutable instructions: [|arm_lowering_and_branch_extract|::LowerArmInstruction; 20];
     mutable origins: [|arm_lowering_and_branch_extract|::InstOriginVregs; 20];
     fill_arm_insts(@mutable instructions[..], @mutable origins[..], 0u64);
 
-    // inst 0: CopyI64(42 -> 500), prov=0x10 -> elided, remap[500]=42
-    instructions[0u64] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-        instruction_id: 0u32,
-        kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64,
-        use_0: 42u32,
-        has_use_0: true,
-        use_1: 0u32,
-        has_use_1: false,
-        def_vreg: 500u32,
-        has_def: true,
-        provenance_mask: 16u64
-    };
-    // inst 1: ALU(500, 42 -> 1000) -> use_0 remapped to 42, def 1000 rewritten to fresh 3000
-    instructions[1u64] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-        instruction_id: 1u32,
-        kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_OTHER,
-        use_0: 500u32,
-        has_use_0: true,
-        use_1: 42u32,
-        has_use_1: true,
-        def_vreg: 1000u32,
-        has_def: true,
-        provenance_mask: 32u64
-    };
-    // inst 2: CopyI64(1000 -> 500) with another origin depending on inst 2 -> NOT elided, use_0 remapped to 3000, def rewritten to 3001
-    instructions[2u64] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-        instruction_id: 2u32,
-        kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64,
-        use_0: 1000u32,
-        has_use_0: true,
-        use_1: 0u32,
-        has_use_1: false,
-        def_vreg: 500u32,
-        has_def: true,
-        provenance_mask: 64u64
-    };
+    instructions[0u64] = make_lower_arm_inst(0u32, |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64, 42u32, false, 0u32, 500u32, 16u64);
+    instructions[1u64] = make_lower_arm_inst(1u32, |arm_lowering_and_branch_extract|::ARM_OP_OTHER, 500u32, true, 42u32, 1000u32, 32u64);
+    instructions[2u64] = make_lower_arm_inst(2u32, |arm_lowering_and_branch_extract|::ARM_OP_COPY_I64, 1000u32, false, 0u32, 500u32, 64u64);
     origins[2u64] = |arm_lowering_and_branch_extract|::InstOriginVregs {
         state: |arm_lowering_and_branch_extract|::ORIGIN_MULTIPLE,
         single_vreg: 500u32
     };
-    // inst 19: ALU(500, 1000 -> 2000) -> non-shared def, uses remapped to (3001, 3000)
-    instructions[19u64] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-        instruction_id: 19u32,
-        kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_OTHER,
-        use_0: 500u32,
-        has_use_0: true,
-        use_1: 1000u32,
-        has_use_1: true,
-        def_vreg: 2000u32,
-        has_def: true,
-        provenance_mask: 0u64
-    };
+    instructions[19u64] = make_lower_arm_inst(19u32, |arm_lowering_and_branch_extract|::ARM_OP_OTHER, 500u32, true, 1000u32, 2000u32, 0u64);
 
     mutable output_instructions: [|arm_lowering_and_branch_extract|::LowerArmInstruction; 20];
     mutable output_remaps: [|arm_lowering_and_branch_extract|::VregRemapEntry; 4];
@@ -823,7 +703,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     let shared_mdefs: [u32; 2] = [500u32, 1000u32];
     let fast_sum: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
         @instructions[..],
-        @shared_mdefs[0..0],
+        @shared_mdefs[0u64..0u64],
         @origins[..],
         1u64,
         3000u32,
@@ -845,8 +725,8 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
         @mutable output_remaps[..],
         @mutable output_elided[..]
     );
-    require_true(sum.overflow_flag == 0u32 && sum.out_count == 19u64 && sum.elided_count == 3u64 && sum.remap_count == 2u64);
-    require_true(sum.merged_provenance_mask == 17u64 && sum.next_vreg_id == 3002u32);
+    require_true(sum.overflow_flag == 0u32 && sum.out_count == 19u64 && sum.elided_count == 3u64 && sum.remap_count == 2u64 && sum.merged_provenance_mask == 17u64
+        && sum.next_vreg_id == 3002u32);
     require_true(output_instructions[0u64].instruction_id == 1u32 && output_instructions[0u64].use_0 == 42u32 && output_instructions[0u64].def_vreg == 3000u32);
     require_true(output_instructions[1u64].instruction_id == 2u32 && output_instructions[1u64].use_0 == 3000u32 && output_instructions[1u64].def_vreg == 3001u32);
     require_true(output_instructions[18u64].instruction_id == 19u32 && output_instructions[18u64].use_0 == 3001u32 && output_instructions[18u64].use_1 == 3000u32);
@@ -856,7 +736,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
 
     // 2c. Fail-closed twins: unsorted shared_mdefs, undersized out_remaps, undersized out_insts, next_vreg_id == u32::MAX.
     let unsorted_mdefs: [u32; 2] = [1000u32, 500u32];
-    let bad_sort: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
+    require_true(|arm_lowering_and_branch_extract|::lower_arm_shared_defs(
         @instructions[..],
         @unsorted_mdefs[..],
         @origins[..],
@@ -865,34 +745,28 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
         @mutable output_instructions[..],
         @mutable output_remaps[..],
         @mutable output_elided[..]
-    );
-    require_true(bad_sort.overflow_flag == 1u32);
-
-    let bad_remap_capacity: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
+    ).overflow_flag == 1u32);
+    require_true(|arm_lowering_and_branch_extract|::lower_arm_shared_defs(
         @instructions[..],
         @shared_mdefs[..],
         @origins[..],
         1u64,
         3000u32,
         @mutable output_instructions[..],
-        @mutable output_remaps[0..1],
+        @mutable output_remaps[0u64..1u64],
         @mutable output_elided[..]
-    );
-    require_true(bad_remap_capacity.overflow_flag == 1u32);
-
-    let bad_output_capacity: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
+    ).overflow_flag == 1u32);
+    require_true(|arm_lowering_and_branch_extract|::lower_arm_shared_defs(
         @instructions[..],
         @shared_mdefs[..],
         @origins[..],
         1u64,
         3000u32,
-        @mutable output_instructions[0..19],
+        @mutable output_instructions[0u64..19u64],
         @mutable output_remaps[..],
         @mutable output_elided[..]
-    );
-    require_true(bad_output_capacity.overflow_flag == 1u32);
-
-    let bad_virtual_register_max: |arm_lowering_and_branch_extract|::LowerArmSharedDefsSummary = |arm_lowering_and_branch_extract|::lower_arm_shared_defs(
+    ).overflow_flag == 1u32);
+    require_true(|arm_lowering_and_branch_extract|::lower_arm_shared_defs(
         @instructions[..],
         @shared_mdefs[..],
         @origins[..],
@@ -901,53 +775,5 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
         @mutable output_instructions[..],
         @mutable output_remaps[..],
         @mutable output_elided[..]
-    );
-    require_true(bad_virtual_register_max.overflow_flag == 1u32);
-
-    machine init_no_subst(
-        buffer: @mutable [u32],
-        index: u64
-    )
-        requires index <= buffer.length
-        terminates by buffer.length - index
-    {
-        match index < buffer.length {
-            true -> {
-                buffer[index] = |if_convert|::NO_SUBST_VREG;
-                init_no_subst(buffer, index + 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine fill_arm_insts(
-        destination: @mutable [|arm_lowering_and_branch_extract|::LowerArmInstruction],
-        orig: @mutable [|arm_lowering_and_branch_extract|::InstOriginVregs],
-        index: u64
-    )
-        requires destination.length == 20u64 && index <= destination.length && destination.length == orig.length
-        terminates by destination.length - index
-    {
-        match index < destination.length {
-            true -> {
-                destination[index] = |arm_lowering_and_branch_extract|::LowerArmInstruction {
-                    instruction_id: index as u32,
-                    kind_tag: |arm_lowering_and_branch_extract|::ARM_OP_OTHER,
-                    use_0: 10u32,
-                    has_use_0: true,
-                    use_1: 0u32,
-                    has_use_1: false,
-                    def_vreg: (100u64 + index) as u32,
-                    has_def: true,
-                    provenance_mask: 0u64
-                };
-                orig[index] = |arm_lowering_and_branch_extract|::InstOriginVregs {
-                    state: |arm_lowering_and_branch_extract|::ORIGIN_EMPTY,
-                    single_vreg: 0u32
-                };
-                fill_arm_insts(destination, orig, index + 1u64)
-            },
-            false -> {}
-        };
-    }
+    ).overflow_flag == 1u32);
 }
