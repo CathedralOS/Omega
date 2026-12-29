@@ -21,7 +21,7 @@ machine require_true(
 {
     transition condition {
         true -> ok(),
-        _ -> fail()
+        false -> fail()
     }
 
     machine ok() {
@@ -32,6 +32,160 @@ machine require_true(
     {
         crash Trap;
     }
+}
+
+machine make_tracked_local_value(
+    slot_id: u32,
+    byte_offset: u32,
+    byte_size: u32,
+    value_register: u32,
+    from_exact_load: bool8
+) -> |local_slot_forwarding|::TrackedLocalValue {
+    |local_slot_forwarding|::TrackedLocalValue {
+        slot_id: slot_id,
+        byte_offset: byte_offset,
+        byte_size: byte_size,
+        value_register: value_register,
+        from_exact_load: from_exact_load
+    }
+}
+
+machine make_written_range(
+    slot_id: u32,
+    start_offset: u32,
+    end_offset: u32
+) -> |local_slot_forwarding|::WrittenByteRange {
+    |local_slot_forwarding|::WrittenByteRange {
+        slot_id: slot_id,
+        start_offset: start_offset,
+        end_offset: end_offset
+    }
+}
+
+machine blank_dse_inst(
+    instruction_id: u32,
+    kind: u8
+) -> |dead_store_and_address_propagation|::DseInstruction {
+    |dead_store_and_address_propagation|::DseInstruction {
+        inst_id: instruction_id,
+        kind: kind,
+        slot_index: 0u32,
+        has_slot: false,
+        start_offset: 0u32,
+        end_offset: 0u32,
+        src_slot_index: 0u32,
+        has_src_slot: false,
+        op0_vreg: 0u32,
+        op0_is_use: false,
+        op1_vreg: 0u32,
+        op1_is_use: false,
+        def_vreg: 0u32,
+        has_clobbers: false,
+        has_implicits: false,
+        has_mem_accesses: false,
+        has_provenance_edges: false,
+        has_nonempty_provenance: false,
+        is_foreign_call_op: false
+    }
+}
+
+machine make_dse_slot_instruction(
+    instruction_id: u32,
+    kind: u8,
+    slot_index: u32,
+    start_offset: u32,
+    end_offset: u32
+) -> |dead_store_and_address_propagation|::DseInstruction {
+    mutable instruction: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(instruction_id, kind);
+    instruction.has_slot = true;
+    instruction.slot_index = slot_index;
+    instruction.start_offset = start_offset;
+    instruction.end_offset = end_offset;
+    instruction
+}
+
+machine make_dse_pure_producer(
+    instruction_id: u32,
+    kind: u8,
+    def_vreg: u32
+) -> |dead_store_and_address_propagation|::DseInstruction {
+    mutable instruction: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(instruction_id, kind);
+    instruction.def_vreg = def_vreg;
+    instruction
+}
+
+machine run_single_slot_dse_test(
+    instructions: @[|dead_store_and_address_propagation|::DseInstruction],
+    instruction_count: u64,
+    term_accepts_prov: bool8,
+    has_host_inst: bool8,
+    is_entry_pre_escape_block: bool8,
+    first_escape: u64,
+    is_escaped: bool8,
+    slot_reads: @[|dead_store_and_address_propagation|::ReadByteRange],
+    clipped_scratch: @mutable [|local_slot_forwarding|::ClippedInterval],
+    deleted_out: @mutable [bool8]
+) -> |dead_store_and_address_propagation|::DseBlockResult
+    requires instruction_count <= instructions.length && deleted_out.length <= 25u64
+{
+    let entry_first_escape: [u64; 1] = [first_escape];
+    let escaped: [bool8; 1] = [is_escaped];
+    let never_elide: [bool8; 1] = [false];
+    let address_clean: [bool8; 1] = [true];
+    mutable protected: [bool8; 25];
+    mutable written_scratch: [|local_slot_forwarding|::WrittenByteRange; 32];
+    |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_into(
+        instructions,
+        instruction_count,
+        term_accepts_prov,
+        has_host_inst,
+        is_entry_pre_escape_block,
+        @entry_first_escape[..],
+        @escaped[..],
+        @never_elide[..],
+        @address_clean[..],
+        slot_reads,
+        @protected[0u64..deleted_out.length],
+        @mutable written_scratch[..],
+        clipped_scratch,
+        deleted_out
+    )
+}
+
+machine run_single_slot_dse_edge_prov(
+    instructions: @[|dead_store_and_address_propagation|::DseInstruction],
+    term_accepts_prov: bool8,
+    term_accepts_edge_prov: bool8,
+    has_host_inst: bool8,
+    deleted_out: @mutable [bool8]
+) -> |dead_store_and_address_propagation|::DseBlockResult
+    requires instructions.length >= 1u64
+{
+    let entry_first_escape: [u64; 1] = [0u64];
+    let escaped: [bool8; 1] = [false];
+    let never_elide: [bool8; 1] = [false];
+    let address_clean: [bool8; 1] = [true];
+    let no_reads: [|dead_store_and_address_propagation|::ReadByteRange; 0] = [];
+    mutable protected: [bool8; 4];
+    mutable written_scratch: [|local_slot_forwarding|::WrittenByteRange; 4];
+    mutable clipped_scratch: [|local_slot_forwarding|::ClippedInterval; 4];
+    |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_with_edge_prov_into(
+        instructions,
+        1u64,
+        term_accepts_prov,
+        term_accepts_edge_prov,
+        has_host_inst,
+        false,
+        @entry_first_escape[..],
+        @escaped[..],
+        @never_elide[..],
+        @address_clean[..],
+        @no_reads[..],
+        @protected[..],
+        @mutable written_scratch[..],
+        @mutable clipped_scratch[..],
+        deleted_out
+    )
 }
 
 public machine test_zero_ext_propagation_and_forwarding_lookup()
@@ -55,27 +209,9 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
 
     // Tracked local values + range invalidation + forwarding lookup.
     mutable tracked: [|local_slot_forwarding|::TrackedLocalValue; 3] = [
-        |local_slot_forwarding|::TrackedLocalValue {
-            slot_id: 1u32,
-            byte_offset: 0u32,
-            byte_size: 2u32,
-            value_register: 2u32,
-            from_exact_load: false
-        },
-        |local_slot_forwarding|::TrackedLocalValue {
-            slot_id: 1u32,
-            byte_offset: 8u32,
-            byte_size: 4u32,
-            value_register: 3u32,
-            from_exact_load: false
-        },
-        |local_slot_forwarding|::TrackedLocalValue {
-            slot_id: 2u32,
-            byte_offset: 0u32,
-            byte_size: 8u32,
-            value_register: 0u32,
-            from_exact_load: true
-        }
+        make_tracked_local_value(1u32, 0u32, 2u32, 2u32, false),
+        make_tracked_local_value(1u32, 8u32, 4u32, 3u32, false),
+        make_tracked_local_value(2u32, 0u32, 8u32, 0u32, true)
     ];
     let can_ret: [bool8; 4] = [true, true, true, false];
     let assigned: [bool8; 4] = [false, false, false, false];
@@ -93,44 +229,21 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
     );
     require_true(hit.found && hit.value_register == 2u32);
     // reg 3 cannot take return-fixed use -> rejected when needs_return_fixed = true.
-    let miss_ret: |local_slot_forwarding|::ForwardLookupResult = |local_slot_forwarding|::lookup_forwardable_local_value(
-        @tracked[..],
-        3u64,
-        @widths[..],
-        @can_ret[..],
-        @assigned[..],
-        1u32,
-        8u32,
-        4u32,
-        true
-    );
-    require_true(!miss_ret.found);
+    require_true(!|local_slot_forwarding|::lookup_forwardable_local_value(@tracked[..], 3u64, @widths[..], @can_ret[..], @assigned[..], 1u32, 8u32, 4u32, true).found);
 
     // Overlapping store [1..4) on slot 1 evicts entry 0 ([0..2)), keeps entries 1 ([8..12)) and 2 (slot 2).
     let remaining: u64 = |local_slot_forwarding|::invalidate_tracked_range(@mutable tracked[..], 3u64, 1u32, 1u32, 3u32);
     require_true(remaining == 2u64 && tracked[0u64].byte_offset == 8u32 && tracked[1u64].slot_id == 2u32);
 
     // Near-u32::MAX range invalidation uses u64 intervals without saturating away overlap.
-    mutable hi_tracked: [|local_slot_forwarding|::TrackedLocalValue; 1] = [|local_slot_forwarding|::TrackedLocalValue { slot_id: 1u32, byte_offset: 4294967295u32, byte_size: 8u32, value_register: 0u32, from_exact_load: true }];
+    mutable hi_tracked: [|local_slot_forwarding|::TrackedLocalValue; 1] = [make_tracked_local_value(1u32, 4294967295u32, 8u32, 0u32, true)];
     require_true(|local_slot_forwarding|::invalidate_tracked_range(@mutable hi_tracked[..], 1u64, 1u32, 4294967295u32, 4u32) == 0u64);
 
     // Zero load_size, zero known_zero_ext_bytes, and duplicate/overlapping tracked entries fail closed.
-    let zero_widths: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable zero_widths: [u8; 4];
     let dup_tracked: [|local_slot_forwarding|::TrackedLocalValue; 2] = [
-        |local_slot_forwarding|::TrackedLocalValue {
-            slot_id: 1u32,
-            byte_offset: 0u32,
-            byte_size: 2u32,
-            value_register: 2u32,
-            from_exact_load: false
-        },
-        |local_slot_forwarding|::TrackedLocalValue {
-            slot_id: 1u32,
-            byte_offset: 0u32,
-            byte_size: 2u32,
-            value_register: 3u32,
-            from_exact_load: false
-        }
+        make_tracked_local_value(1u32, 0u32, 2u32, 2u32, false),
+        make_tracked_local_value(1u32, 0u32, 2u32, 3u32, false)
     ];
     require_true(!|local_slot_forwarding|::lookup_forwardable_local_value(
         @dup_tracked[..],
@@ -172,7 +285,7 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
     require_true(!|local_slot_forwarding|::lookup_for_extension(@dup_tracked[..], 1, 1, 1, 1).found);
     require_true(!|local_slot_forwarding|::lookup_for_extension(@dup_tracked[..], 1, 1, 0, 4).found);
     require_true(!|local_slot_forwarding|::lookup_for_extension(@dup_tracked[..], 3, 1, 0, 2).found);
-    let packed: [|local_slot_forwarding|::TrackedLocalValue; 1] = [|local_slot_forwarding|::TrackedLocalValue { slot_id: 4, byte_offset: 8, byte_size: 3, value_register: 7, from_exact_load: false }];
+    let packed: [|local_slot_forwarding|::TrackedLocalValue; 1] = [make_tracked_local_value(4u32, 8u32, 3u32, 7u32, false)];
     require_true(|local_slot_forwarding|::lookup_for_extension(@packed[..], 1, 4, 8, 3).value_register == 7);
     require_true(!|local_slot_forwarding|::lookup_for_extension(@packed[..], 1, 4, 8, 2).found);
     require_true(!|local_slot_forwarding|::lookup_for_extension(@packed[..], 1, 4, 9, 3).found);
@@ -184,9 +297,9 @@ public machine test_dead_store_range_coverage()
 {
     // Unordered writes on slot 1 covering [0..16) via [8..16) + [0..8), plus noise on slot 2.
     let writes_full: [|local_slot_forwarding|::WrittenByteRange; 3] = [
-        |local_slot_forwarding|::WrittenByteRange { slot_id: 1u32, start_offset: 8u32, end_offset: 16u32 },
-        |local_slot_forwarding|::WrittenByteRange { slot_id: 2u32, start_offset: 0u32, end_offset: 16u32 },
-        |local_slot_forwarding|::WrittenByteRange { slot_id: 1u32, start_offset: 0u32, end_offset: 8u32 }
+        make_written_range(1u32, 8u32, 16u32),
+        make_written_range(2u32, 0u32, 16u32),
+        make_written_range(1u32, 0u32, 8u32)
     ];
     mutable clipped_cov: [|local_slot_forwarding|::ClippedInterval; 4];
     require_true(|local_slot_forwarding|::is_range_covered_into(@writes_full[..], 1u32, 0u32, 16u32, @mutable clipped_cov[..]));
@@ -195,21 +308,17 @@ public machine test_dead_store_range_coverage()
 
     // Gap at [4..8) and inverted WrittenByteRange MUST return false.
     let writes_gap: [|local_slot_forwarding|::WrittenByteRange; 2] = [
-        |local_slot_forwarding|::WrittenByteRange { slot_id: 1u32, start_offset: 0u32, end_offset: 4u32 },
-        |local_slot_forwarding|::WrittenByteRange { slot_id: 1u32, start_offset: 8u32, end_offset: 16u32 }
+        make_written_range(1u32, 0u32, 4u32),
+        make_written_range(1u32, 8u32, 16u32)
     ];
     require_true(!|local_slot_forwarding|::is_range_covered_into(@writes_gap[..], 1u32, 0u32, 16u32, @mutable clipped_cov[..]));
     require_true(!|local_slot_forwarding|::is_range_covered_into(@writes_full[..], 1u32, 8u32, 8u32, @mutable clipped_cov[..]));
-    let inverted_write: [|local_slot_forwarding|::WrittenByteRange; 1] = [|local_slot_forwarding|::WrittenByteRange { slot_id: 1u32, start_offset: 12u32, end_offset: 4u32 }];
+    let inverted_write: [|local_slot_forwarding|::WrittenByteRange; 1] = [make_written_range(1u32, 12u32, 4u32)];
     require_true(!|local_slot_forwarding|::is_range_covered_into(@inverted_write[..], 1u32, 0u32, 16u32, @mutable clipped_cov[..]));
 
     // OOB is_entry_fixed_vreg conservatively marks the derived slot escaped & unclean.
-    let baddr: |dead_store_and_address_propagation|::LocalAddrOrigin = |dead_store_and_address_propagation|::blank_local_addr();
-    mutable oob_addrs: [|dead_store_and_address_propagation|::LocalAddrOrigin; 3] = [
-        |dead_store_and_address_propagation|::LocalAddrOrigin { is_some: true, slot_index: 0u32, byte_offset: 0u32 },
-        baddr,
-        baddr
-    ];
+    mutable oob_addrs: [|dead_store_and_address_propagation|::LocalAddrOrigin; 3];
+    oob_addrs[0u64] = |dead_store_and_address_propagation|::LocalAddrOrigin { is_some: true, slot_index: 0u32, byte_offset: 0u32 };
     let oob_ssa: [bool8; 3] = [true, true, true];
     let short_entry_fixed: [bool8; 1] = [false];
     mutable oob_esc: [bool8; 1] = [false];
@@ -259,52 +368,18 @@ public machine test_dead_store_range_coverage()
     require_true(!|local_slot_forwarding|::should_run_dead_local_store_elimination(8u64, false, true));
 }
 
-machine blank_dse_inst(
-    instruction_id: u32,
-    kind: u8
-) -> |dead_store_and_address_propagation|::DseInstruction {
-    |dead_store_and_address_propagation|::DseInstruction {
-        inst_id: instruction_id,
-        kind: kind,
-        slot_index: 0u32,
-        has_slot: false,
-        start_offset: 0u32,
-        end_offset: 0u32,
-        src_slot_index: 0u32,
-        has_src_slot: false,
-        op0_vreg: 0u32,
-        op0_is_use: false,
-        op1_vreg: 0u32,
-        op1_is_use: false,
-        def_vreg: 0u32,
-        has_clobbers: false,
-        has_implicits: false,
-        has_mem_accesses: false,
-        has_provenance_edges: false,
-        has_nonempty_provenance: false,
-        is_foreign_call_op: false
-    }
-}
-
 public machine test_dse_addr_const_propagation_and_entry_escape()
     satisfies LocalSlotForwardingTests::run
     crashes? Trap
 {
     // Address derivation fixpoint: v0 (slot 0, off 0) -> v1 (+8) -> v2 (+4);
     // conflicting edge v3 (slot 1, off 0) -> v2 (+0) marks BOTH slot 0 and slot 1 escaped/unclean.
-    let blank_address: |dead_store_and_address_propagation|::LocalAddrOrigin = |dead_store_and_address_propagation|::blank_local_addr();
-    mutable addrs: [|dead_store_and_address_propagation|::LocalAddrOrigin; 5] = [
-        blank_address,
-        blank_address,
-        blank_address,
-        blank_address,
-        blank_address
-    ];
+    mutable addrs: [|dead_store_and_address_propagation|::LocalAddrOrigin; 5];
     addrs[0u64] = |dead_store_and_address_propagation|::LocalAddrOrigin { is_some: true, slot_index: 0u32, byte_offset: 0u32 };
     addrs[3u64] = |dead_store_and_address_propagation|::LocalAddrOrigin { is_some: true, slot_index: 1u32, byte_offset: 0u32 };
     let is_ssa: [bool8; 5] = [true, true, true, true, true];
-    let is_entry_fixed: [bool8; 5] = [false, false, false, false, false];
-    mutable escaped: [bool8; 2] = [false, false];
+    mutable is_entry_fixed: [bool8; 5];
+    mutable escaped: [bool8; 2];
     mutable address_clean: [bool8; 2] = [true, true];
     let edges: [|dead_store_and_address_propagation|::AddrDerivationEdge; 2] = [
         |dead_store_and_address_propagation|::AddrDerivationEdge { source_vreg: 1u32, dest_vreg: 2u32, byte_delta: 4u32 },
@@ -336,8 +411,7 @@ public machine test_dse_addr_const_propagation_and_entry_escape()
     require_true(escaped[0u64] && !address_clean[0u64] && escaped[1u64] && !address_clean[1u64]);
 
     // SSA constant u64 propagation through CopyEdge chain.
-    let blank_c: |dead_store_and_address_propagation|::OptionalConstU64 = |dead_store_and_address_propagation|::blank_const_u64();
-    mutable consts: [|dead_store_and_address_propagation|::OptionalConstU64; 3] = [blank_c, blank_c, blank_c];
+    mutable consts: [|dead_store_and_address_propagation|::OptionalConstU64; 3];
     consts[0u64] = |dead_store_and_address_propagation|::OptionalConstU64 { is_some: true, value: 32u64 };
     let copy_edges: [|local_slot_forwarding|::CopyEdge; 2] = [
         |local_slot_forwarding|::CopyEdge { source_register: 1u32, destination_register: 2u32 },
@@ -354,7 +428,7 @@ public machine test_dse_addr_const_propagation_and_entry_escape()
     inst1.op0_vreg = 0u32;
     inst1.op0_is_use = true;
     let entry_instructions: [|dead_store_and_address_propagation|::DseInstruction; 2] = [inst0, inst1];
-    mutable first_escape: [u64; 2] = [0u64, 0u64];
+    mutable first_escape: [u64; 2];
     |dead_store_and_address_propagation|::compute_entry_pre_escape_indices(@entry_instructions[..], 2u64, @addrs[..], @mutable first_escape[..]);
     require_true(first_escape[0u64] == 1u64 && first_escape[1u64] == 2u64);
 }
@@ -368,76 +442,34 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
     // inst 1: Store [0..8) on slot 0 -> live
     // inst 2: Store [8..16) on slot 0 -> live
     // inst 3: Other (escape point)
-    mutable dse_instruction_0: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
+    mutable dse_instruction_0: |dead_store_and_address_propagation|::DseInstruction = make_dse_slot_instruction(
         0u32,
-        |dead_store_and_address_propagation|::DSE_INST_ZERO_BYTES
+        |dead_store_and_address_propagation|::DSE_INST_ZERO_BYTES,
+        0u32,
+        0u32,
+        16u32
     );
-    dse_instruction_0.has_slot = true;
-    dse_instruction_0.slot_index = 0u32;
-    dse_instruction_0.start_offset = 0u32;
-    dse_instruction_0.end_offset = 16u32;
     dse_instruction_0.has_clobbers = true;
     dse_instruction_0.has_nonempty_provenance = true;
-
-    mutable dse_instruction_1: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
-        1u32,
-        |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE
-    );
-    dse_instruction_1.has_slot = true;
-    dse_instruction_1.slot_index = 0u32;
-    dse_instruction_1.start_offset = 0u32;
-    dse_instruction_1.end_offset = 8u32;
-
-    mutable dse_instruction_2: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
-        2u32,
-        |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE
-    );
-    dse_instruction_2.has_slot = true;
-    dse_instruction_2.slot_index = 0u32;
-    dse_instruction_2.start_offset = 8u32;
-    dse_instruction_2.end_offset = 16u32;
-
-    let dse_instruction_3: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(3u32, |dead_store_and_address_propagation|::DSE_INST_OTHER);
     let block_instructions: [|dead_store_and_address_propagation|::DseInstruction; 4] = [
         dse_instruction_0,
-        dse_instruction_1,
-        dse_instruction_2,
-        dse_instruction_3
+        make_dse_slot_instruction(1u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE, 0u32, 0u32, 8u32),
+        make_dse_slot_instruction(2u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE, 0u32, 8u32, 16u32),
+        blank_dse_inst(3u32, |dead_store_and_address_propagation|::DSE_INST_OTHER)
     ];
 
-    let entry_fe: [u64; 1] = [3u64];
-    let escaped: [bool8; 1] = [true];
-    let never_elide: [bool8; 1] = [false];
-    let address_clean: [bool8; 1] = [true];
     let reads: [|dead_store_and_address_propagation|::ReadByteRange; 1] = [|dead_store_and_address_propagation|::ReadByteRange { slot_index: 99u32, start_offset: 0u32, end_offset: 0u32 }];
-    let protected: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let blank_w: |local_slot_forwarding|::WrittenByteRange = |local_slot_forwarding|::WrittenByteRange { slot_id: 0u32, start_offset: 0u32, end_offset: 0u32 };
-    mutable w_scratch: [|local_slot_forwarding|::WrittenByteRange; 8] = [
-        blank_w,
-        blank_w,
-        blank_w,
-        blank_w,
-        blank_w,
-        blank_w,
-        blank_w,
-        blank_w
-    ];
     mutable clipped_scratch: [|local_slot_forwarding|::ClippedInterval; 8];
-    mutable deleted: [bool8; 8] = [false, false, false, false, false, false, false, false];
-
-    let outcome: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_into(
+    mutable deleted: [bool8; 8];
+    let outcome: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_test(
         @block_instructions[..],
         4u64,
         false,
         true,
         true,
-        @entry_fe[..],
-        @escaped[..],
-        @never_elide[..],
-        @address_clean[..],
+        3u64,
+        true,
         @reads[..],
-        @protected[..],
-        @mutable w_scratch[..],
         @mutable clipped_scratch[..],
         @mutable deleted[..]
     );
@@ -445,39 +477,23 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
 
     // Pure producer cascading cleanup: inst 4 (MaterializeI64 -> v0, uses=1) -> inst 5 (CopyI64 v0 -> v1, uses=0).
     // Both become dead in a single reverse pass; inst 6 has another live origin attached so stays live.
-    mutable dse_instruction_4: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
-        4u32,
-        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP
-    );
-    dse_instruction_4.def_vreg = 0u32;
-    mutable dse_instruction_5: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
+    mutable dse_instruction_5: |dead_store_and_address_propagation|::DseInstruction = make_dse_pure_producer(
         5u32,
-        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_2OP
+        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_2OP,
+        1u32
     );
     dse_instruction_5.op0_vreg = 0u32;
     dse_instruction_5.op0_is_use = true;
-    dse_instruction_5.def_vreg = 1u32;
-    mutable dse_instruction_6: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
-        6u32,
-        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP
-    );
-    dse_instruction_6.def_vreg = 2u32;
-    let prod_instructions: [|dead_store_and_address_propagation|::DseInstruction; 3] = [dse_instruction_4, dse_instruction_5, dse_instruction_6];
+    let prod_instructions: [|dead_store_and_address_propagation|::DseInstruction; 3] = [
+        make_dse_pure_producer(4u32, |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP, 0u32),
+        dse_instruction_5,
+        make_dse_pure_producer(6u32, |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP, 2u32)
+    ];
 
     let is_ssa: [bool8; 4] = [true, true, true, true];
-    let is_fixed: [bool8; 4] = [false, false, false, false];
-    let edge_t: [bool8; 4] = [false, false, false, false];
-    let blank_att: |dead_store_and_address_propagation|::OriginAttachment = |dead_store_and_address_propagation|::blank_origin_attachment();
-    mutable attachments: [|dead_store_and_address_propagation|::OriginAttachment; 8] = [
-        blank_att,
-        blank_att,
-        blank_att,
-        blank_att,
-        blank_att,
-        blank_att,
-        blank_att,
-        blank_att
-    ];
+    mutable is_fixed: [bool8; 4];
+    mutable edge_transported: [bool8; 4];
+    mutable attachments: [|dead_store_and_address_propagation|::OriginAttachment; 8];
     |dead_store_and_address_propagation|::record_origin_attachment(@mutable attachments[..], 4u32, 0u32);
     |dead_store_and_address_propagation|::record_origin_attachment(@mutable attachments[..], 5u32, 1u32);
     // Attach BOTH v2 and live v3 to inst 6 -> inst 6 must NOT be deleted.
@@ -491,7 +507,7 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
         true,
         @is_ssa[..],
         @is_fixed[..],
-        @edge_t[..],
+        @edge_transported[..],
         @attachments[..],
         @mutable live_uses[..],
         @mutable deleted[..]
@@ -510,13 +526,9 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
         |local_slot_forwarding|::SlotReadRecord { slot_index: 1u64, start_offset: 0u32, end_offset: 8u32 },
         |local_slot_forwarding|::SlotReadRecord { slot_index: 0u64, start_offset: 16u32, end_offset: 24u32 }
     ];
-    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable write_cursor: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable ranges: [|local_slot_forwarding|::ClippedInterval; 3] = [
-        |local_slot_forwarding|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 },
-        |local_slot_forwarding|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 },
-        |local_slot_forwarding|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 }
-    ];
+    mutable offsets: [u64; 4];
+    mutable write_cursor: [u64; 3];
+    mutable ranges: [|local_slot_forwarding|::ClippedInterval; 3];
     let kept: u64 = |local_slot_forwarding|::build_non_escaping_slot_read_csr(
         3u64,
         @escaped[..],
@@ -561,82 +573,51 @@ public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
     require_true(widths[1u64] == 1u8);
 
     // 3. DSE refuses to delete store with OOB slot_index, OOB protected-origin table, or OOB deleted_out.
-    mutable st_oob_slot: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(0u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE);
-    st_oob_slot.has_slot = true;
-    st_oob_slot.slot_index = 5u32;
-    st_oob_slot.start_offset = 0u32;
-    st_oob_slot.end_offset = 8u32;
-    let instructions_oob_slot: [|dead_store_and_address_propagation|::DseInstruction; 1] = [st_oob_slot];
-    let entry_fe: [u64; 1] = [1u64];
-    let escaped_1: [bool8; 1] = [false];
-    let never_elide_1: [bool8; 1] = [false];
-    let addr_clean_1: [bool8; 1] = [true];
+    let instructions_oob_slot: [|dead_store_and_address_propagation|::DseInstruction; 1] = [make_dse_slot_instruction(0u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE, 5u32, 0u32, 8u32)];
     let no_reads: [|dead_store_and_address_propagation|::ReadByteRange; 1] = [|dead_store_and_address_propagation|::ReadByteRange { slot_index: 99u32, start_offset: 0u32, end_offset: 0u32 }];
-    let protected_1: [bool8; 1] = [false];
-    let blank_w: |local_slot_forwarding|::WrittenByteRange = |local_slot_forwarding|::WrittenByteRange { slot_id: 0u32, start_offset: 0u32, end_offset: 0u32 };
-    mutable w_scratch: [|local_slot_forwarding|::WrittenByteRange; 4] = [blank_w, blank_w, blank_w, blank_w];
     mutable clipped_4: [|local_slot_forwarding|::ClippedInterval; 4];
-    mutable deleted_1: [bool8; 1] = [false];
-    let res_oob_slot: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_into(
+    mutable deleted_1: [bool8; 1];
+    let res_oob_slot: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_test(
         @instructions_oob_slot[..],
         1u64,
         true,
         false,
         false,
-        @entry_fe[..],
-        @escaped_1[..],
-        @never_elide_1[..],
-        @addr_clean_1[..],
+        1u64,
+        false,
         @no_reads[..],
-        @protected_1[..],
-        @mutable w_scratch[..],
         @mutable clipped_4[..],
         @mutable deleted_1[..]
     );
     require_true(res_oob_slot.deleted_stores == 0u64 && !deleted_1[0u64]);
 
-    mutable st_oob_id: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(2u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE);
-    st_oob_id.has_slot = true;
-    st_oob_id.slot_index = 0u32;
-    st_oob_id.start_offset = 0u32;
-    st_oob_id.end_offset = 8u32;
-    let instructions_oob_id: [|dead_store_and_address_propagation|::DseInstruction; 1] = [st_oob_id];
-    let res_oob_id: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_into(
+    let instructions_oob_id: [|dead_store_and_address_propagation|::DseInstruction; 1] = [make_dse_slot_instruction(2u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE, 0u32, 0u32, 8u32)];
+    let res_oob_id: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_test(
         @instructions_oob_id[..],
         1u64,
         true,
         false,
         false,
-        @entry_fe[..],
-        @escaped_1[..],
-        @never_elide_1[..],
-        @addr_clean_1[..],
+        1u64,
+        false,
         @no_reads[..],
-        @protected_1[..],
-        @mutable w_scratch[..],
         @mutable clipped_4[..],
         @mutable deleted_1[..]
     );
     require_true(res_oob_id.deleted_stores == 0u64);
 
     // 4. has_other_live_origin_fast and pure-producer cleanup fail closed on OOB tables.
-    let blank_att: |dead_store_and_address_propagation|::OriginAttachment = |dead_store_and_address_propagation|::blank_origin_attachment();
-    mutable att_1: [|dead_store_and_address_propagation|::OriginAttachment; 1] = [blank_att];
+    mutable att_1: [|dead_store_and_address_propagation|::OriginAttachment; 1];
     |dead_store_and_address_propagation|::record_origin_attachment(@mutable att_1[..], 0u32, 9u32);
-    mutable uses_2: [u32; 2] = [0u32, 0u32];
+    mutable uses_2: [u32; 2];
     require_true(|dead_store_and_address_propagation|::has_other_live_origin_fast(@att_1[..], 5u32, 0u32, @uses_2[..]));
     require_true(|dead_store_and_address_propagation|::has_other_live_origin_fast(@att_1[..], 0u32, 0u32, @uses_2[..]));
 
-    mutable prod_oob_fixed: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
-        0u32,
-        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP
-    );
-    prod_oob_fixed.def_vreg = 1u32;
-    let prods: [|dead_store_and_address_propagation|::DseInstruction; 1] = [prod_oob_fixed];
+    let prods: [|dead_store_and_address_propagation|::DseInstruction; 1] = [make_dse_pure_producer(0u32, |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP, 1u32)];
     let is_ssa_2: [bool8; 2] = [true, true];
     let is_fixed_1: [bool8; 1] = [false];
-    let edge_t_2: [bool8; 2] = [false, false];
-    let att_clean: [|dead_store_and_address_propagation|::OriginAttachment; 1] = [blank_att];
+    mutable edge_t_2: [bool8; 2];
+    mutable att_clean: [|dead_store_and_address_propagation|::OriginAttachment; 1];
     let cleaned_oob: u64 = |dead_store_and_address_propagation|::cleanup_dead_pure_producers_in_block(
         @prods[..],
         1u64,
@@ -657,8 +638,8 @@ public machine test_local_slot_forwarding_entrypoints()
 {
     // dead_store_and_address_propagation
     let address: |dead_store_and_address_propagation|::LocalAddrOrigin = |dead_store_and_address_propagation|::blank_local_addr();
-    let cval: |dead_store_and_address_propagation|::OptionalConstU64 = |dead_store_and_address_propagation|::blank_const_u64();
-    require_true(!address.is_some && !cval.is_some);
+    let const_value: |dead_store_and_address_propagation|::OptionalConstU64 = |dead_store_and_address_propagation|::blank_const_u64();
+    require_true(!address.is_some && !const_value.is_some);
 
     // local_slot_forwarding
     require_true(|local_slot_forwarding|::zero_extended_width_for_constant(false, 200u64) == 1u8);
@@ -675,9 +656,9 @@ machine init_24_reversed_writes(
     match index < 24u64 {
         false -> {},
         true -> {
-            let rev: u64 = 23u64 - index;
-            let slice: u32 = (rev * 4u64) as u32;
-            writes[index] = |local_slot_forwarding|::WrittenByteRange { slot_id: 0u32, start_offset: slice, end_offset: slice + 4u32 };
+            let reverse_index: u64 = 23u64 - index;
+            let slice_offset: u32 = (reverse_index * 4u64) as u32;
+            writes[index] = make_written_range(0u32, slice_offset, slice_offset + 4u32);
             init_24_reversed_writes(writes, index + 1u64)
         }
     };
@@ -693,17 +674,15 @@ machine init_25_dse_insts(
     match index < 24u64 {
         false -> {},
         true -> {
-            let rev: u64 = 23u64 - index;
-            let slice: u32 = (rev * 4u64) as u32;
-            mutable st: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
+            let reverse_index: u64 = 23u64 - index;
+            let slice_offset: u32 = (reverse_index * 4u64) as u32;
+            instructions[index + 1u64] = make_dse_slot_instruction(
                 (index + 1u64) as u32,
-                |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE
+                |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE,
+                0u32,
+                slice_offset,
+                slice_offset + 4u32
             );
-            st.has_slot = true;
-            st.slot_index = 0u32;
-            st.start_offset = slice;
-            st.end_offset = slice + 4u32;
-            instructions[index + 1u64] = st;
             init_25_dse_insts(instructions, index + 1u64)
         }
     };
@@ -725,72 +704,40 @@ public machine test_unbounded_range_coverage_and_dse_into()
     // 2. DSE block: ZeroBytes [0..96) followed by 24 separate 4-byte stores covering [0..96),
     //    with a live read over [0..96) so deletion depends purely on dead_overwritten.
     mutable insts25: [|dead_store_and_address_propagation|::DseInstruction; 25];
-    mutable dse_instruction_0: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
-        0u32,
-        |dead_store_and_address_propagation|::DSE_INST_ZERO_BYTES
-    );
-    dse_instruction_0.has_slot = true;
-    dse_instruction_0.slot_index = 0u32;
-    dse_instruction_0.start_offset = 0u32;
-    dse_instruction_0.end_offset = 96u32;
-    insts25[0u64] = dse_instruction_0;
+    insts25[0u64] = make_dse_slot_instruction(0u32, |dead_store_and_address_propagation|::DSE_INST_ZERO_BYTES, 0u32, 0u32, 96u32);
     init_25_dse_insts(@mutable insts25[..], 0u64);
 
-    let entry_fe: [u64; 1] = [0u64];
-    let escaped_1: [bool8; 1] = [false];
-    let never_elide_1: [bool8; 1] = [false];
-    let addr_clean_1: [bool8; 1] = [true];
     let live_read: [|dead_store_and_address_propagation|::ReadByteRange; 1] = [|dead_store_and_address_propagation|::ReadByteRange { slot_index: 0u32, start_offset: 0u32, end_offset: 96u32 }];
-    let protected_25: [bool8; 25] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-        false, false, false, false
-    ];
-    mutable w_scratch32: [|local_slot_forwarding|::WrittenByteRange; 32];
-    mutable deleted_ok: [bool8; 25] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-        false, false, false, false
-    ];
-
-    let r_ok: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_into(
+    mutable deleted_ok: [bool8; 25];
+    let result_ok: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_test(
         @insts25[..],
         25u64,
         true,
         false,
         false,
-        @entry_fe[..],
-        @escaped_1[..],
-        @never_elide_1[..],
-        @addr_clean_1[..],
+        0u64,
+        false,
         @live_read[..],
-        @protected_25[..],
-        @mutable w_scratch32[..],
         @mutable clipped24[..],
         @mutable deleted_ok[..]
     );
-    require_true(r_ok.deleted_stores == 1u64 && deleted_ok[0u64]);
+    require_true(result_ok.deleted_stores == 1u64 && deleted_ok[0u64]);
 
     // Negative twin: undersized 16-entry clipped_scratch keeps the ZeroBytes store.
-    mutable deleted_short: [bool8; 25] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-        false, false, false, false
-    ];
-    let r_short: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_into(
+    mutable deleted_short: [bool8; 25];
+    let result_short: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_test(
         @insts25[..],
         25u64,
         true,
         false,
         false,
-        @entry_fe[..],
-        @escaped_1[..],
-        @never_elide_1[..],
-        @addr_clean_1[..],
+        0u64,
+        false,
         @live_read[..],
-        @protected_25[..],
-        @mutable w_scratch32[..],
         @mutable clipped24[0u64..16u64],
         @mutable deleted_short[..]
     );
-    require_true(r_short.deleted_stores == 0u64 && !deleted_short[0u64]);
+    require_true(result_short.deleted_stores == 0u64 && !deleted_short[0u64]);
 }
 
 machine fill_byte_writes_for_coverage(
@@ -810,12 +757,12 @@ machine fill_byte_writes_for_coverage(
                 true -> count - 1u64 - index,
                 false -> index
             };
-            let start_b: u32 = (chunk * 4u64) as u32;
-            let end_b: u32 = match start_b == skip_offset {
-                true -> start_b + 3u32,
-                false -> start_b + 4u32
+            let start_byte: u32 = (chunk * 4u64) as u32;
+            let end_byte: u32 = match start_byte == skip_offset {
+                true -> start_byte + 3u32,
+                false -> start_byte + 4u32
             };
-            written[index] = |local_slot_forwarding|::WrittenByteRange { slot_id: 7u32, start_offset: start_b, end_offset: end_b };
+            written[index] = make_written_range(7u32, start_byte, end_byte);
             fill_byte_writes_for_coverage(written, index + 1u64, count, reverse, skip_offset)
         }
     };
@@ -888,112 +835,64 @@ public machine test_edge_transfer_provenance_dse_and_pure_producer_cleanup()
     satisfies LocalSlotForwardingTests::run
     crashes? Trap
 {
-    mutable edge_store: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(0u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE);
-    edge_store.has_slot = true;
-    edge_store.slot_index = 0u32;
-    edge_store.start_offset = 0u32;
-    edge_store.end_offset = 8u32;
+    mutable edge_store: |dead_store_and_address_propagation|::DseInstruction = make_dse_slot_instruction(
+        0u32,
+        |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE,
+        0u32,
+        0u32,
+        8u32
+    );
     edge_store.has_provenance_edges = true;
-
     let store_block: [|dead_store_and_address_propagation|::DseInstruction; 1] = [edge_store];
-    let entry_fe: [u64; 1] = [0u64];
-    let escaped: [bool8; 1] = [false];
-    let never_elide: [bool8; 1] = [false];
-    let address_clean: [bool8; 1] = [true];
-    let no_reads: [|dead_store_and_address_propagation|::ReadByteRange; 0] = [];
-    let protected: [bool8; 4] = [false, false, false, false];
-    let blank_written: |local_slot_forwarding|::WrittenByteRange = |local_slot_forwarding|::WrittenByteRange {
-        slot_id: 0u32,
-        start_offset: 0u32,
-        end_offset: 0u32
-    };
-    mutable written_scratch: [|local_slot_forwarding|::WrittenByteRange; 4] = [blank_written, blank_written, blank_written, blank_written];
-    mutable clipped_scratch: [|local_slot_forwarding|::ClippedInterval; 4];
 
     // Positive twin: EdgeTransfer Jump terminator accepts edge provenance -> store elided and merged to terminator.
-    mutable deleted_ok: [bool8; 4] = [false, false, false, false];
-    let edge_ok: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_with_edge_prov_into(
+    mutable deleted_ok: [bool8; 4];
+    let edge_ok: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_edge_prov(
         @store_block[..],
-        1u64,
         true,
         true,
         false,
-        false,
-        @entry_fe[..],
-        @escaped[..],
-        @never_elide[..],
-        @address_clean[..],
-        @no_reads[..],
-        @protected[..],
-        @mutable written_scratch[..],
-        @mutable clipped_scratch[..],
         @mutable deleted_ok[..]
     );
     require_true(edge_ok.deleted_stores == 1u64 && edge_ok.merged_to_terminator == 1u64 && deleted_ok[0u64]);
 
     // Negative twin 1: non-EdgeTransfer terminator (term_accepts_edge_prov == false) keeps the store.
-    mutable deleted_no_edge: [bool8; 4] = [false, false, false, false];
-    let edge_blocked: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_with_edge_prov_into(
+    mutable deleted_no_edge: [bool8; 4];
+    let edge_blocked: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_edge_prov(
         @store_block[..],
-        1u64,
         true,
         false,
         false,
-        false,
-        @entry_fe[..],
-        @escaped[..],
-        @never_elide[..],
-        @address_clean[..],
-        @no_reads[..],
-        @protected[..],
-        @mutable written_scratch[..],
-        @mutable clipped_scratch[..],
         @mutable deleted_no_edge[..]
     );
     require_true(edge_blocked.deleted_stores == 0u64 && !deleted_no_edge[0u64]);
 
     // Negative twin 2: terminator does not accept provenance -> fail closed even if term_accepts_edge_prov is set.
-    mutable deleted_no_term: [bool8; 4] = [false, false, false, false];
-    let term_blocked: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_with_edge_prov_into(
+    mutable deleted_no_term: [bool8; 4];
+    let term_blocked: |dead_store_and_address_propagation|::DseBlockResult = run_single_slot_dse_edge_prov(
         @store_block[..],
-        1u64,
         false,
         true,
         true,
-        false,
-        @entry_fe[..],
-        @escaped[..],
-        @never_elide[..],
-        @address_clean[..],
-        @no_reads[..],
-        @protected[..],
-        @mutable written_scratch[..],
-        @mutable clipped_scratch[..],
         @mutable deleted_no_term[..]
     );
     require_true(term_blocked.deleted_stores == 0u64 && !deleted_no_term[0u64]);
 
     // Pure producer carrying provenance.edges cleaned up iff can_merge_prov && term_accepts_edge_prov.
-    mutable edge_producer: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
+    mutable edge_producer: |dead_store_and_address_propagation|::DseInstruction = make_dse_pure_producer(
         1u32,
-        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP
+        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP,
+        0u32
     );
-    edge_producer.def_vreg = 0u32;
     edge_producer.has_provenance_edges = true;
     let producers: [|dead_store_and_address_propagation|::DseInstruction; 1] = [edge_producer];
     let is_ssa: [bool8; 2] = [true, true];
-    let is_fixed: [bool8; 2] = [false, false];
-    let edge_transported: [bool8; 2] = [false, false];
-    let blank_attachment: |dead_store_and_address_propagation|::OriginAttachment = |dead_store_and_address_propagation|::blank_origin_attachment();
-    let attachments: [|dead_store_and_address_propagation|::OriginAttachment; 4] = [
-        blank_attachment,
-        blank_attachment,
-        blank_attachment,
-        blank_attachment
-    ];
-    mutable live_uses: [u32; 2] = [0u32, 0u32];
+    mutable is_fixed: [bool8; 2];
+    mutable edge_transported: [bool8; 2];
+    mutable attachments: [|dead_store_and_address_propagation|::OriginAttachment; 4];
+    mutable live_uses: [u32; 2];
 
-    mutable cleaned_blocked: [bool8; 4] = [false, false, false, false];
+    mutable cleaned_blocked: [bool8; 4];
     require_true(|dead_store_and_address_propagation|::cleanup_dead_pure_producers_in_block_with_edge_prov(
         @producers[..],
         1u64,
@@ -1008,7 +907,7 @@ public machine test_edge_transfer_provenance_dse_and_pure_producer_cleanup()
     ) == 0u64);
     require_true(!cleaned_blocked[1u64]);
 
-    mutable cleaned_ok: [bool8; 4] = [false, false, false, false];
+    mutable cleaned_ok: [bool8; 4];
     require_true(|dead_store_and_address_propagation|::cleanup_dead_pure_producers_in_block_with_edge_prov(
         @producers[..],
         1u64,

@@ -29,6 +29,104 @@ machine assert_true(
     }
 }
 
+machine make_wide_location(
+    kind: u64,
+    stack_byte_offset: u64,
+    value_byte_offset: u64,
+    byte_size: u64,
+    alignment: u64
+) -> |wide_integer_storage_and_abi|::WideLocationSpec {
+    |wide_integer_storage_and_abi|::WideLocationSpec {
+        kind: kind,
+        stack_byte_offset: stack_byte_offset,
+        value_byte_offset: value_byte_offset,
+        byte_size: byte_size,
+        alignment: alignment,
+        has_copy_stack: false,
+        copy_stack_byte_offset: 0u64
+    }
+}
+
+machine make_wide_indirect_copy_location(
+    stack_byte_offset: u64,
+    byte_size: u64,
+    copy_stack_byte_offset: u64
+) -> |wide_integer_storage_and_abi|::WideLocationSpec {
+    |wide_integer_storage_and_abi|::WideLocationSpec {
+        kind: |wide_integer_storage_and_abi|::LOC_KIND_INDIRECT_STACK,
+        stack_byte_offset: stack_byte_offset,
+        value_byte_offset: 0u64,
+        byte_size: byte_size,
+        alignment: 8u64,
+        has_copy_stack: true,
+        copy_stack_byte_offset: copy_stack_byte_offset
+    }
+}
+
+machine make_wide_result_spec(
+    value_id: u64,
+    is_fixed_int: bool8,
+    bit_width: u64,
+    signed: bool8
+) -> |wide_integer_lowering|::WideResultSpec {
+    |wide_integer_lowering|::WideResultSpec {
+        value_id: value_id,
+        is_fixed_int: is_fixed_int,
+        bit_width: bit_width,
+        signed: signed
+    }
+}
+
+data WideLoweringBuffers {
+    insts: [|wide_integer_lowering|::WideInst; 1024];
+    slots: [|wide_integer_lowering|::WideFrameSlot; 64];
+    registers: [|wide_integer_lowering|::WideRegRecord; 1024];
+    wide_defs: [|wide_integer_lowering|::WideDef; 32];
+    narrow_defs: [|wide_integer_lowering|::NarrowDef; 32];
+    pairs: [|wide_integer_lowering|::WidePairEntry; 32];
+}
+
+machine try_emit_wide_in_bufs(
+    state: @mutable |wide_integer_lowering|::WideState,
+    bufs: @mutable WideLoweringBuffers,
+    op_kind: |wide_integer_lowering|::WideOpKind,
+    result_spec: |wide_integer_lowering|::WideResultSpec
+) -> |wide_integer_lowering|::WideDispatchResult {
+    |wide_integer_lowering|::try_emit_wide_integer(
+        state,
+        @mutable bufs.insts[..],
+        @mutable bufs.slots[..],
+        @mutable bufs.registers[..],
+        @mutable bufs.wide_defs[..],
+        @mutable bufs.narrow_defs[..],
+        @mutable bufs.pairs[..],
+        op_kind,
+        result_spec
+    )
+}
+
+machine emit_wide_constant_in_bufs(
+    state: @mutable |wide_integer_lowering|::WideState,
+    bufs: @mutable WideLoweringBuffers,
+    low_word: u64,
+    high_word: u64,
+    is_negative_signed: bool8,
+    result_spec: |wide_integer_lowering|::WideResultSpec
+) -> bool8 {
+    |wl_arith|::emit_wide_constant(
+        state,
+        @mutable bufs.insts[..],
+        @mutable bufs.slots[..],
+        @mutable bufs.registers[..],
+        @mutable bufs.wide_defs[..],
+        @mutable bufs.pairs[..],
+        low_word,
+        high_word,
+        is_negative_signed,
+        result_spec
+    )
+}
+
 public machine test_wide_geometry_memory_chunks_and_slots()
     satisfies WideIntegerStorageAndAbiTests::run
     crashes? Trap
@@ -44,34 +142,18 @@ public machine test_wide_geometry_memory_chunks_and_slots()
     assert_true(!|wide_integer_storage_and_abi|::needs_top_limb_canonicalize(128u64));
 
     // 120-bit integer: 15 bytes = 1 full limb (8B) + 7 tail bytes -> chunks 4, 2, 1.
-    let zero_chunk: |wide_integer_storage_and_abi|::WideTailChunk = |wide_integer_storage_and_abi|::WideTailChunk {
-        byte_offset: 0u64,
-        shift_bits: 0u64,
-        width_bytes: 0u64
-    };
-    mutable chunks: [|wide_integer_storage_and_abi|::WideTailChunk; 4] = [zero_chunk, zero_chunk, zero_chunk, zero_chunk];
+    mutable chunks: [|wide_integer_storage_and_abi|::WideTailChunk; 4];
     let load_plan: |wide_integer_storage_and_abi|::WideMemoryTransferPlan = |wide_integer_storage_and_abi|::plan_wide_memory_transfer(
         120u64,
         16u64,
         false,
         @mutable chunks[..]
     );
-    assert_true(load_plan.valid);
-    assert_true(load_plan.total_bytes == 15u64);
-    assert_true(load_plan.full_limbs == 1u64);
-    assert_true(load_plan.tail_bytes == 7u64);
-    assert_true(load_plan.tail_chunk_count == 3u64);
-    assert_true(load_plan.base_byte_offset == 16u64);
-    assert_true(load_plan.needs_canonicalize);
-    assert_true(chunks[0u64].byte_offset == 8u64);
-    assert_true(chunks[0u64].shift_bits == 0u64);
-    assert_true(chunks[0u64].width_bytes == 4u64);
-    assert_true(chunks[1u64].byte_offset == 12u64);
-    assert_true(chunks[1u64].shift_bits == 32u64);
-    assert_true(chunks[1u64].width_bytes == 2u64);
-    assert_true(chunks[2u64].byte_offset == 14u64);
-    assert_true(chunks[2u64].shift_bits == 48u64);
-    assert_true(chunks[2u64].width_bytes == 1u64);
+    assert_true(load_plan.valid && load_plan.total_bytes == 15u64 && load_plan.full_limbs == 1u64);
+    assert_true(load_plan.tail_bytes == 7u64 && load_plan.tail_chunk_count == 3u64 && load_plan.base_byte_offset == 16u64 && load_plan.needs_canonicalize);
+    assert_true(chunks[0u64].byte_offset == 8u64 && chunks[0u64].shift_bits == 0u64 && chunks[0u64].width_bytes == 4u64);
+    assert_true(chunks[1u64].byte_offset == 12u64 && chunks[1u64].shift_bits == 32u64 && chunks[1u64].width_bytes == 2u64);
+    assert_true(chunks[2u64].byte_offset == 14u64 && chunks[2u64].shift_bits == 48u64 && chunks[2u64].width_bytes == 1u64);
 
     // Store never canonicalizes; 128-bit has 0 tail chunks and 2 full limbs.
     let store_plan: |wide_integer_storage_and_abi|::WideMemoryTransferPlan = |wide_integer_storage_and_abi|::plan_wide_memory_transfer(
@@ -80,11 +162,8 @@ public machine test_wide_geometry_memory_chunks_and_slots()
         true,
         @mutable chunks[..]
     );
-    assert_true(store_plan.valid);
-    assert_true(store_plan.full_limbs == 2u64);
-    assert_true(store_plan.tail_chunk_count == 0u64);
-    assert_true(store_plan.base_byte_offset == 0u64);
-    assert_true(!store_plan.needs_canonicalize);
+    assert_true(store_plan.valid && store_plan.full_limbs == 2u64 && store_plan.tail_chunk_count == 0u64 && store_plan.base_byte_offset == 0u64
+        && !store_plan.needs_canonicalize);
 
     let displaced: |wide_integer_storage_and_abi|::WideMemoryTransferPlan = |wide_integer_storage_and_abi|::plan_wide_memory_transfer(
         128u64,
@@ -95,55 +174,22 @@ public machine test_wide_geometry_memory_chunks_and_slots()
     assert_true(displaced.valid && displaced.base_byte_offset == 32u64 && displaced.full_limbs == 2u64);
 
     // Idempotent wide slot allocation.
-    let empty_slot: |wide_integer_storage_and_abi|::WideSlotRecord = |wide_integer_storage_and_abi|::WideSlotRecord {
-        value_id: 0u64,
-        byte_size: 0u64,
-        alignment: 0u64
-    };
-    mutable slots: [|wide_integer_storage_and_abi|::WideSlotRecord; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+    mutable slots: [|wide_integer_storage_and_abi|::WideSlotRecord; 4];
     let len1: u64 = |wide_integer_storage_and_abi|::ensure_wide_slot(@mutable slots[..], 0u64, 42u64, 192u64);
-    assert_true(len1 == 1u64);
-    assert_true(slots[0u64].value_id == 42u64);
-    assert_true(slots[0u64].byte_size == 24u64);
-    assert_true(slots[0u64].alignment == 8u64);
+    assert_true(len1 == 1u64 && slots[0u64].value_id == 42u64 && slots[0u64].byte_size == 24u64 && slots[0u64].alignment == 8u64);
     let len2: u64 = |wide_integer_storage_and_abi|::ensure_wide_slot(@mutable slots[..], len1, 42u64, 192u64);
     assert_true(len2 == 1u64);
     let len3: u64 = |wide_integer_storage_and_abi|::ensure_wide_slot(@mutable slots[..], len2, 99u64, 256u64);
-    assert_true(len3 == 2u64);
-    assert_true(slots[1u64].byte_size == 32u64);
+    assert_true(len3 == 2u64 && slots[1u64].byte_size == 32u64);
 }
 
 public machine test_wide_entry_call_return_and_edge_abi()
     satisfies WideIntegerStorageAndAbiTests::run
     crashes? Trap
 {
-    let reg0: |wide_integer_storage_and_abi|::WideLocationSpec = |wide_integer_storage_and_abi|::WideLocationSpec {
-        kind: |wide_integer_storage_and_abi|::LOC_KIND_REGISTER,
-        stack_byte_offset: 0u64,
-        value_byte_offset: 0u64,
-        byte_size: 8u64,
-        alignment: 8u64,
-        has_copy_stack: false,
-        copy_stack_byte_offset: 0u64
-    };
-    let stack1: |wide_integer_storage_and_abi|::WideLocationSpec = |wide_integer_storage_and_abi|::WideLocationSpec {
-        kind: |wide_integer_storage_and_abi|::LOC_KIND_STACK,
-        stack_byte_offset: 16u64,
-        value_byte_offset: 8u64,
-        byte_size: 8u64,
-        alignment: 8u64,
-        has_copy_stack: false,
-        copy_stack_byte_offset: 0u64
-    };
-    let stack2: |wide_integer_storage_and_abi|::WideLocationSpec = |wide_integer_storage_and_abi|::WideLocationSpec {
-        kind: |wide_integer_storage_and_abi|::LOC_KIND_STACK,
-        stack_byte_offset: 24u64,
-        value_byte_offset: 16u64,
-        byte_size: 8u64,
-        alignment: 16u64,
-        has_copy_stack: false,
-        copy_stack_byte_offset: 0u64
-    };
+    let reg0: |wide_integer_storage_and_abi|::WideLocationSpec = make_wide_location(|wide_integer_storage_and_abi|::LOC_KIND_REGISTER, 0u64, 0u64, 8u64, 8u64);
+    let stack1: |wide_integer_storage_and_abi|::WideLocationSpec = make_wide_location(|wide_integer_storage_and_abi|::LOC_KIND_STACK, 16u64, 8u64, 8u64, 8u64);
+    let stack2: |wide_integer_storage_and_abi|::WideLocationSpec = make_wide_location(|wide_integer_storage_and_abi|::LOC_KIND_STACK, 24u64, 16u64, 8u64, 16u64);
     let split_locations: [|wide_integer_storage_and_abi|::WideLocationSpec; 3] = [reg0, stack1, stack2];
 
     let entry_split: |wide_integer_storage_and_abi|::WideEntryParamPlan = |wide_integer_storage_and_abi|::plan_wide_entry_parameter(
@@ -151,10 +197,8 @@ public machine test_wide_entry_call_return_and_edge_abi()
         24u64,
         @split_locations[..]
     );
-    assert_true(entry_split.mode == |wide_integer_storage_and_abi|::ENTRY_MODE_SPLIT);
-    assert_true(entry_split.limb_copies == 3u64);
-    assert_true(entry_split.reg_count == 1u64);
-    assert_true(entry_split.stack_chunk_count == 2u64);
+    assert_true(entry_split.mode == |wide_integer_storage_and_abi|::ENTRY_MODE_SPLIT && entry_split.limb_copies == 3u64 && entry_split.reg_count == 1u64
+        && entry_split.stack_chunk_count == 2u64);
 
     let argument_split: |wide_integer_storage_and_abi|::WideCallArgPlan = |wide_integer_storage_and_abi|::plan_wide_call_argument(
         192u64,
@@ -162,24 +206,18 @@ public machine test_wide_entry_call_return_and_edge_abi()
         8u64,
         @split_locations[..]
     );
-    assert_true(argument_split.mode == |wide_integer_storage_and_abi|::CALL_ARG_SPLIT);
-    assert_true(argument_split.reg_operand_count == 1u64);
-    assert_true(argument_split.outgoing_slot_count == 1u64);
-    assert_true(argument_split.span_base_stack == 16u64);
-    assert_true(argument_split.span_byte_size == 16u64);
-    assert_true(argument_split.span_alignment == 16u64);
+    assert_true(argument_split.mode == |wide_integer_storage_and_abi|::CALL_ARG_SPLIT && argument_split.reg_operand_count == 1u64 && argument_split.outgoing_slot_count == 1u64
+        && argument_split.span_base_stack == 16u64 && argument_split.span_byte_size == 16u64 && argument_split.span_alignment == 16u64);
 
     // Indirect copy via stack pointer creates 2 outgoing slots (copy + pointer).
-    let indirect_copy_stack: [|wide_integer_storage_and_abi|::WideLocationSpec; 1] = [|wide_integer_storage_and_abi|::WideLocationSpec { kind: |wide_integer_storage_and_abi|::LOC_KIND_INDIRECT_STACK, stack_byte_offset: 8u64, value_byte_offset: 0u64, byte_size: 32u64, alignment: 8u64, has_copy_stack: true, copy_stack_byte_offset: 64u64, }];
+    let indirect_copy_stack: [|wide_integer_storage_and_abi|::WideLocationSpec; 1] = [make_wide_indirect_copy_location(8u64, 32u64, 64u64)];
     let argument_ind: |wide_integer_storage_and_abi|::WideCallArgPlan = |wide_integer_storage_and_abi|::plan_wide_call_argument(
         256u64,
         32u64,
         8u64,
         @indirect_copy_stack[..]
     );
-    assert_true(argument_ind.mode == |wide_integer_storage_and_abi|::CALL_ARG_INDIRECT_COPY_STACK);
-    assert_true(argument_ind.reg_operand_count == 0u64);
-    assert_true(argument_ind.outgoing_slot_count == 2u64);
+    assert_true(argument_ind.mode == |wide_integer_storage_and_abi|::CALL_ARG_INDIRECT_COPY_STACK && argument_ind.reg_operand_count == 0u64 && argument_ind.outgoing_slot_count == 2u64);
 
     // Direct 2-register call result with selector inserts dispatch before result regs.
     let register_pair: [|wide_integer_storage_and_abi|::WideLocationSpec; 2] = [reg0, reg0];
@@ -191,12 +229,8 @@ public machine test_wide_entry_call_return_and_edge_abi()
         true,
         3u64
     );
-    assert_true(res_direct.valid);
-    assert_true(!res_direct.is_indirect);
-    assert_true(res_direct.result_reg_count == 2u64);
-    assert_true(res_direct.selector_insert_index == 3u64);
-    assert_true(res_direct.total_operands == 6u64);
-    assert_true(res_direct.needs_post_call_stores);
+    assert_true(res_direct.valid && !res_direct.is_indirect && res_direct.result_reg_count == 2u64 && res_direct.selector_insert_index == 3u64
+        && res_direct.total_operands == 6u64 && res_direct.needs_post_call_stores);
 
     // Indirect call result appends dst_ptr and selector after it.
     let res_indirect: |wide_integer_storage_and_abi|::WideCallResultPlan = |wide_integer_storage_and_abi|::plan_wide_call_result(
@@ -207,11 +241,8 @@ public machine test_wide_entry_call_return_and_edge_abi()
         true,
         2u64
     );
-    assert_true(res_indirect.valid);
-    assert_true(res_indirect.is_indirect);
-    assert_true(res_indirect.selector_insert_index == 3u64);
-    assert_true(res_indirect.total_operands == 4u64);
-    assert_true(!res_indirect.needs_post_call_stores);
+    assert_true(res_indirect.valid && res_indirect.is_indirect && res_indirect.selector_insert_index == 3u64 && res_indirect.total_operands == 4u64
+        && !res_indirect.needs_post_call_stores);
 
     // Wide return: indirect vs direct register fragments.
     let ret_ind: |wide_integer_storage_and_abi|::WideReturnPlan = |wide_integer_storage_and_abi|::plan_wide_return(
@@ -221,8 +252,7 @@ public machine test_wide_entry_call_return_and_edge_abi()
         true,
         @register_pair[..]
     );
-    assert_true(ret_ind.mode == |wide_integer_storage_and_abi|::WIDE_RET_INDIRECT_UNIT);
-    assert_true(ret_ind.limb_copies == 4u64);
+    assert_true(ret_ind.mode == |wide_integer_storage_and_abi|::WIDE_RET_INDIRECT_UNIT && ret_ind.limb_copies == 4u64);
 
     let ret_registers: |wide_integer_storage_and_abi|::WideReturnPlan = |wide_integer_storage_and_abi|::plan_wide_return(
         128u64,
@@ -231,23 +261,15 @@ public machine test_wide_entry_call_return_and_edge_abi()
         false,
         @register_pair[..]
     );
-    assert_true(ret_registers.mode == |wide_integer_storage_and_abi|::WIDE_RET_AGGREGATE_REGS);
-    assert_true(ret_registers.fragment_count == 2u64);
+    assert_true(ret_registers.mode == |wide_integer_storage_and_abi|::WIDE_RET_AGGREGATE_REGS && ret_registers.fragment_count == 2u64);
 
     // Edge copy validates matching widths.
     let edge_ok: |wide_integer_storage_and_abi|::WideEdgeCopyPlan = |wide_integer_storage_and_abi|::plan_wide_edge_copy(256u64, 256u64);
-    assert_true(edge_ok.valid);
-    assert_true(edge_ok.limb_copies == 4u64);
-    let edge_bad: |wide_integer_storage_and_abi|::WideEdgeCopyPlan = |wide_integer_storage_and_abi|::plan_wide_edge_copy(128u64, 256u64);
-    assert_true(!edge_bad.valid);
+    assert_true(edge_ok.valid && edge_ok.limb_copies == 4u64);
+    assert_true(!|wide_integer_storage_and_abi|::plan_wide_edge_copy(128u64, 256u64).valid);
 
     // Undersized tail-chunk buffer must fail closed instead of dropping tail chunks.
-    let zero_chunk: |wide_integer_storage_and_abi|::WideTailChunk = |wide_integer_storage_and_abi|::WideTailChunk {
-        byte_offset: 0u64,
-        shift_bits: 0u64,
-        width_bytes: 0u64
-    };
-    mutable small_chunks: [|wide_integer_storage_and_abi|::WideTailChunk; 2] = [zero_chunk, zero_chunk];
+    mutable small_chunks: [|wide_integer_storage_and_abi|::WideTailChunk; 2];
     let overflow_plan: |wide_integer_storage_and_abi|::WideMemoryTransferPlan = |wide_integer_storage_and_abi|::plan_wide_memory_transfer(
         120u64,
         0u64,
@@ -261,15 +283,13 @@ public machine test_wide_entry_call_return_and_edge_abi()
     assert_true(|wide_integer_storage_and_abi|::plan_wide_entry_parameter(192u64, 24u64, @short_split[..]).mode == |wide_integer_storage_and_abi|::ENTRY_MODE_INVALID);
     assert_true(|wide_integer_storage_and_abi|::plan_wide_call_argument(192u64, 24u64, 8u64, @short_split[..]).mode == |wide_integer_storage_and_abi|::CALL_ARG_INVALID);
 
-    let zero_fragment: |wide_integer_storage_and_abi|::WideLocationSpec = |wide_integer_storage_and_abi|::WideLocationSpec {
-        kind: |wide_integer_storage_and_abi|::LOC_KIND_REGISTER,
-        stack_byte_offset: 0u64,
-        value_byte_offset: 0u64,
-        byte_size: 0u64,
-        alignment: 8u64,
-        has_copy_stack: false,
-        copy_stack_byte_offset: 0u64
-    };
+    let zero_fragment: |wide_integer_storage_and_abi|::WideLocationSpec = make_wide_location(
+        |wide_integer_storage_and_abi|::LOC_KIND_REGISTER,
+        0u64,
+        0u64,
+        0u64,
+        8u64
+    );
     let with_zero_fragment: [|wide_integer_storage_and_abi|::WideLocationSpec; 4] = [reg0, stack1, stack2, zero_fragment];
     assert_true(|wide_integer_storage_and_abi|::plan_wide_entry_parameter(192u64, 24u64, @with_zero_fragment[..]).mode == |wide_integer_storage_and_abi|::ENTRY_MODE_INVALID);
     assert_true(|wide_integer_storage_and_abi|::plan_wide_call_argument(192u64, 24u64, 8u64, @with_zero_fragment[..]).mode == |wide_integer_storage_and_abi|::CALL_ARG_INVALID);
@@ -357,13 +377,8 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     satisfies WideIntegerStorageAndAbiTests::run
     crashes? Trap
 {
-    mutable insts: [|wide_integer_lowering|::WideInst; 256];
-    mutable slots: [|wide_integer_lowering|::WideFrameSlot; 64];
-    mutable registers: [|wide_integer_lowering|::WideRegRecord; 256];
-    mutable wide_defs: [|wide_integer_lowering|::WideDef; 32];
-    mutable narrow_defs: [|wide_integer_lowering|::NarrowDef; 32];
-    mutable pairs: [|wide_integer_lowering|::WidePairEntry; 32];
-    mutable st: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
+    mutable bufs: WideLoweringBuffers;
+    mutable state: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
         |wide_integer_lowering|::WideArch::X86_64,
         7u64,
         100u64,
@@ -372,74 +387,50 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     );
 
     // 1) Storage: 120-bit signed load with 16-byte displacement (1 full limb + 4/2/1 tail chunks + sign canonicalize) and store.
-    let s120: u64 = |wide_integer_lowering|::ensure_wide_scalar_slot(@mutable st, @mutable slots[..], 1u64, 120u64);
-    assert_true(s120 == 1u64);
-    let load_start: u64 = st.inst_len;
+    let slot_120: u64 = |wide_integer_lowering|::ensure_wide_scalar_slot(@mutable state, @mutable bufs.slots[..], 1u64, 120u64);
+    assert_true(slot_120 == 1u64);
+    let load_start: u64 = state.inst_len;
     assert_true(|storage_and_abi|::emit_load_wide_from_memory(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        s120,
+        @mutable state,
+        @mutable bufs.insts[..],
+        @mutable bufs.slots[..],
+        @mutable bufs.registers[..],
+        slot_120,
         120u64,
         true,
         50u64,
         16u64
     ));
-    let load_end: u64 = st.inst_len;
-    assert_true(load_end <= insts.length && load_start <= load_end);
+    let load_end: u64 = state.inst_len;
+    assert_true(load_end <= bufs.insts.length && load_start <= load_end);
     // 1 full limb load + 3 tail loads (4/2/1) + 1 canonicalize top-limb load = 5 Load insts.
-    assert_true(count_tag(@insts[..], load_start, load_end, 6u64) == 5u64);
+    assert_true(count_tag(@bufs.insts[..], load_start, load_end, 6u64) == 5u64);
     // Signed canonicalize emits WrappingShiftRightI64 (tag 19).
-    assert_true(count_tag(@insts[..], load_start, load_end, 19u64) == 1u64);
+    assert_true(count_tag(@bufs.insts[..], load_start, load_end, 19u64) == 1u64);
 
-    let store_start: u64 = st.inst_len;
+    let store_start: u64 = state.inst_len;
     assert_true(|storage_and_abi|::emit_store_wide_to_memory(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        s120,
+        @mutable state,
+        @mutable bufs.insts[..],
+        @mutable bufs.slots[..],
+        @mutable bufs.registers[..],
+        slot_120,
         120u64,
         50u64,
         0u64
     ));
-    let store_end: u64 = st.inst_len;
-    assert_true(store_end <= insts.length && store_start <= store_end);
+    let store_end: u64 = state.inst_len;
+    assert_true(store_end <= bufs.insts.length && store_start <= store_end);
     // 1 full limb store + 3 tail stores (4/2/1) = 4 Store insts, 0 sign canonicalize.
-    assert_true(count_tag(@insts[..], store_start, store_end, 7u64) == 4u64);
-    assert_true(count_tag(@insts[..], store_start, store_end, 19u64) == 0u64);
+    assert_true(count_tag(@bufs.insts[..], store_start, store_end, 7u64) == 4u64);
+    assert_true(count_tag(@bufs.insts[..], store_start, store_end, 19u64) == 0u64);
 
     // 2) ABI: split 192-bit entry param, indirect-copy-stack arg, direct 2-reg call with selector, indirect return, edge copy.
-    let reg0: |wide_integer_storage_and_abi|::WideLocationSpec = |wide_integer_storage_and_abi|::WideLocationSpec {
-        kind: |wide_integer_storage_and_abi|::LOC_KIND_REGISTER,
-        stack_byte_offset: 0u64,
-        value_byte_offset: 0u64,
-        byte_size: 8u64,
-        alignment: 8u64,
-        has_copy_stack: false,
-        copy_stack_byte_offset: 0u64
-    };
-    let reg1: |wide_integer_storage_and_abi|::WideLocationSpec = |wide_integer_storage_and_abi|::WideLocationSpec {
-        kind: |wide_integer_storage_and_abi|::LOC_KIND_REGISTER,
-        stack_byte_offset: 0u64,
-        value_byte_offset: 8u64,
-        byte_size: 8u64,
-        alignment: 8u64,
-        has_copy_stack: false,
-        copy_stack_byte_offset: 0u64
-    };
-    let stack1: |wide_integer_storage_and_abi|::WideLocationSpec = |wide_integer_storage_and_abi|::WideLocationSpec {
-        kind: |wide_integer_storage_and_abi|::LOC_KIND_STACK,
-        stack_byte_offset: 16u64,
-        value_byte_offset: 8u64,
-        byte_size: 16u64,
-        alignment: 8u64,
-        has_copy_stack: false,
-        copy_stack_byte_offset: 0u64
-    };
+    let reg0: |wide_integer_storage_and_abi|::WideLocationSpec = make_wide_location(|wide_integer_storage_and_abi|::LOC_KIND_REGISTER, 0u64, 0u64, 8u64, 8u64);
+    let reg1: |wide_integer_storage_and_abi|::WideLocationSpec = make_wide_location(|wide_integer_storage_and_abi|::LOC_KIND_REGISTER, 0u64, 8u64, 8u64, 8u64);
+    let stack1: |wide_integer_storage_and_abi|::WideLocationSpec = make_wide_location(|wide_integer_storage_and_abi|::LOC_KIND_STACK, 16u64, 8u64, 16u64, 8u64);
     let split_locs: [|wide_integer_storage_and_abi|::WideLocationSpec; 2] = [reg0, stack1];
-    let ep_in: |wide_integer_lowering|::WideEntryParamInput = |wide_integer_lowering|::WideEntryParamInput {
+    let entry_param_input: |wide_integer_lowering|::WideEntryParamInput = |wide_integer_lowering|::WideEntryParamInput {
         parameter_index: 0u64,
         value_id: 10u64,
         bit_width: 192u64,
@@ -449,25 +440,25 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         fixed_view_base: 500u64
     };
     assert_true(|storage_and_abi|::emit_wide_entry_parameter(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        ep_in,
+        @mutable state,
+        @mutable bufs.insts[..],
+        @mutable bufs.slots[..],
+        @mutable bufs.registers[..],
+        @mutable bufs.wide_defs[..],
+        entry_param_input,
         @split_locs[..]
     ));
-    assert_true(|wide_integer_lowering|::resolve_wide_def(@st, @wide_defs[..], 10u64).found);
+    assert_true(|wide_integer_lowering|::resolve_wide_def(@state, @bufs.wide_defs[..], 10u64).found);
 
     mutable out_regs: [u64; 8];
-    let ind_copy_stack: [|wide_integer_storage_and_abi|::WideLocationSpec; 1] = [|wide_integer_storage_and_abi|::WideLocationSpec { kind: |wide_integer_storage_and_abi|::LOC_KIND_INDIRECT_STACK, stack_byte_offset: 8u64, value_byte_offset: 0u64, byte_size: 24u64, alignment: 8u64, has_copy_stack: true, copy_stack_byte_offset: 64u64 }];
-    let slots_before_arg: u64 = st.slot_len;
+    let ind_copy_stack: [|wide_integer_storage_and_abi|::WideLocationSpec; 1] = [make_wide_indirect_copy_location(8u64, 24u64, 64u64)];
+    let slots_before_arg: u64 = state.slot_len;
     let arg_regs: u64 = |wide_integer_lowering|::emit_marshal_wide_call_argument(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @wide_defs[..],
+        @mutable state,
+        @mutable bufs.insts[..],
+        @mutable bufs.slots[..],
+        @mutable bufs.registers[..],
+        @bufs.wide_defs[..],
         200u64,
         0u64,
         10u64,
@@ -476,10 +467,10 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @ind_copy_stack[..],
         @mutable out_regs[..]
     );
-    assert_true(arg_regs == 0u64 && st.slot_len >= slots_before_arg && st.slot_len - slots_before_arg == 2u64);
+    assert_true(arg_regs == 0u64 && state.slot_len >= slots_before_arg && state.slot_len - slots_before_arg == 2u64);
 
     // Direct 2-reg 128-bit call with selector.
-    |wide_integer_lowering|::push_narrow_def(@mutable st, @mutable narrow_defs[..], 77u64, 12u64, 64u64, false);
+    |wide_integer_lowering|::push_narrow_def(@mutable state, @mutable bufs.narrow_defs[..], 77u64, 12u64, 64u64, false);
     let call_args: [u64; 2] = [31u64, 32u64];
     let call_res_locs: [|wide_integer_storage_and_abi|::WideLocationSpec; 2] = [reg0, reg1];
     mutable call_ops: [u64; 8];
@@ -496,12 +487,12 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         target_id: 900u64
     };
     let call_out: |wide_integer_lowering|::WideCallEmitResult = |storage_and_abi|::emit_wide_call_into(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @narrow_defs[..],
+        @mutable state,
+        @mutable bufs.insts[..],
+        @mutable bufs.slots[..],
+        @mutable bufs.registers[..],
+        @mutable bufs.wide_defs[..],
+        @bufs.narrow_defs[..],
         call_spec,
         @call_args[..],
         @call_res_locs[..],
@@ -512,12 +503,12 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     assert_true(call_ops[0u64] == 31u64 && call_ops[1u64] == 32u64 && call_ops[2u64] != 0u64);
 
     // Indirect return emits ReturnUnit (tag 26); edge copy copies limbs.
-    let ret_start: u64 = st.inst_len;
+    let ret_start: u64 = state.inst_len;
     let ret_count: u64 = |storage_and_abi|::emit_wide_return(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @wide_defs[..],
+        @mutable state,
+        @mutable bufs.insts[..],
+        @mutable bufs.registers[..],
+        @bufs.wide_defs[..],
         10u64,
         192u64,
         true,
@@ -525,140 +516,79 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @call_res_locs[..],
         @mutable out_regs[..]
     );
-    let ret_end: u64 = st.inst_len;
-    assert_true(ret_count == 0u64 && ret_end <= insts.length && ret_start <= ret_end);
-    assert_true(count_tag(@insts[..], ret_start, ret_end, 26u64) == 1u64);
+    let ret_end: u64 = state.inst_len;
+    assert_true(ret_count == 0u64 && ret_end <= bufs.insts.length && ret_start <= ret_end);
+    assert_true(count_tag(@bufs.insts[..], ret_start, ret_end, 26u64) == 1u64);
 
     // 3) 128-bit RegisterPair fast paths: signed constants -> x86_64 MultiplyHighI64 with zero cross-products; straight-line add & shift with 0 loops.
-    let r128_a: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 30u64,
-        is_fixed_int: true,
-        bit_width: 128u64,
-        signed: true
-    };
-    let r128_b: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 31u64,
-        is_fixed_int: true,
-        bit_width: 128u64,
-        signed: true
-    };
-    let r128_sum: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 32u64,
-        is_fixed_int: true,
-        bit_width: 128u64,
-        signed: true
-    };
-    let r128_mul: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 33u64,
-        is_fixed_int: true,
-        bit_width: 128u64,
-        signed: true
-    };
-    let r128_shl: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 34u64,
-        is_fixed_int: true,
-        bit_width: 128u64,
-        signed: true
-    };
-
-    let d1: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let dispatch_const_a: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Constant {
             lo: 18446744073709551610u64,
             hi: 18446744073709551615u64,
             is_negative_signed: true
         },
-        r128_a
+        make_wide_result_spec(30u64, true, 128u64, true)
     );
-    let d2: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let dispatch_const_b: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Constant {
             lo: 18446744073709551613u64,
             hi: 18446744073709551615u64,
             is_negative_signed: true
         },
-        r128_b
+        make_wide_result_spec(31u64, true, 128u64, true)
     );
-    assert_true(d1.handled && d1.ok && d2.handled && d2.ok && st.pair_len == 2u64);
+    assert_true(dispatch_const_a.handled && dispatch_const_a.ok && dispatch_const_b.handled && dispatch_const_b.ok && state.pair_len == 2u64);
 
-    let fast_start: u64 = st.inst_len;
-    let d3: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let fast_start: u64 = state.inst_len;
+    let dispatch_sum: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Add {
             left: 30u64,
             right: 31u64,
             policy: |wide_integer_lowering|::WidePolicy::Wrapping
         },
-        r128_sum
+        make_wide_result_spec(32u64, true, 128u64, true)
     );
-    let d4: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let dispatch_mul: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Multiply {
             left: 30u64,
             right: 31u64,
             policy: |wide_integer_lowering|::WidePolicy::Wrapping
         },
-        r128_mul
+        make_wide_result_spec(33u64, true, 128u64, true)
     );
-    let d5: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let dispatch_shl: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::ShiftLeft {
             value: 32u64,
             count: 77u64,
             policy: |wide_integer_lowering|::WidePolicy::Wrapping
         },
-        r128_shl
+        make_wide_result_spec(34u64, true, 128u64, true)
     );
-    let fast_end: u64 = st.inst_len;
-    assert_true(d3.handled && d3.ok && d4.handled && d4.ok && d5.handled && d5.ok);
-    assert_true(fast_end <= insts.length && fast_start <= fast_end);
+    let fast_end: u64 = state.inst_len;
+    assert_true(dispatch_sum.handled && dispatch_sum.ok && dispatch_mul.handled && dispatch_mul.ok && dispatch_shl.handled && dispatch_shl.ok);
+    assert_true(fast_end <= bufs.insts.length && fast_start <= fast_end);
     // Zero loops in 128-bit fast paths; signed x86_64 128-bit multiply emits MultiplyHighI64 (tag 16) and 0 cross WrappingMultiplyI64 (tag 14).
-    assert_true(count_tag(@insts[..], fast_start, fast_end, 28u64) == 0u64);
-    assert_true(count_tag(@insts[..], fast_start, fast_end, 16u64) == 1u64);
-    assert_true(count_tag(@insts[..], fast_start, fast_end, 14u64) == 0u64);
+    assert_true(count_tag(@bufs.insts[..], fast_start, fast_end, 28u64) == 0u64);
+    assert_true(count_tag(@bufs.insts[..], fast_start, fast_end, 16u64) == 1u64);
+    assert_true(count_tag(@bufs.insts[..], fast_start, fast_end, 14u64) == 0u64);
 }
 
 public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_convert()
     satisfies WideIntegerStorageAndAbiTests::run
     crashes? Trap
 {
-    mutable insts: [|wide_integer_lowering|::WideInst; 1024];
-    mutable slots: [|wide_integer_lowering|::WideFrameSlot; 64];
-    mutable registers: [|wide_integer_lowering|::WideRegRecord; 1024];
-    mutable wide_defs: [|wide_integer_lowering|::WideDef; 32];
-    mutable narrow_defs: [|wide_integer_lowering|::NarrowDef; 32];
-    mutable pairs: [|wide_integer_lowering|::WidePairEntry; 32];
-    mutable st: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
+    mutable bufs: WideLoweringBuffers;
+    mutable state: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
         |wide_integer_lowering|::WideArch::Aarch64,
         1u64,
         200u64,
@@ -667,235 +597,124 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
     );
 
     // Seed two 193-bit signed values and one signed narrow 64-bit shift count.
-    let r193_a: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 1u64,
-        is_fixed_int: true,
-        bit_width: 193u64,
-        signed: true
-    };
-    let r193_b: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 2u64,
-        is_fixed_int: true,
-        bit_width: 193u64,
-        signed: true
-    };
-    assert_true(|wl_arith|::emit_wide_constant(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable pairs[..],
-        10u64,
-        0u64,
-        false,
-        r193_a
-    ));
-    assert_true(|wl_arith|::emit_wide_constant(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable pairs[..],
-        3u64,
-        0u64,
-        false,
-        r193_b
-    ));
-    |wide_integer_lowering|::push_narrow_def(@mutable st, @mutable narrow_defs[..], 3u64, 5u64, 64u64, true);
+    assert_true(emit_wide_constant_in_bufs(@mutable state, @mutable bufs, 10u64, 0u64, false, make_wide_result_spec(1u64, true, 193u64, true)));
+    assert_true(emit_wide_constant_in_bufs(@mutable state, @mutable bufs, 3u64, 0u64, false, make_wide_result_spec(2u64, true, 193u64, true)));
+    |wide_integer_lowering|::push_narrow_def(@mutable state, @mutable bufs.narrow_defs[..], 3u64, 5u64, 64u64, true);
 
     // 1) Saturating signed 193-bit add emits loop + ControlWhenBegin clamping.
-    let add_start: u64 = st.inst_len;
-    let r_add: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 4u64,
-        is_fixed_int: true,
-        bit_width: 193u64,
-        signed: true
-    };
-    let d_add: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let add_start: u64 = state.inst_len;
+    let dispatch_add: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Add {
             left: 1u64,
             right: 2u64,
             policy: |wide_integer_lowering|::WidePolicy::Saturating
         },
-        r_add
+        make_wide_result_spec(4u64, true, 193u64, true)
     );
-    let add_end: u64 = st.inst_len;
-    assert_true(d_add.handled && d_add.ok && add_end <= insts.length && add_start <= add_end);
-    assert_true(count_tag(@insts[..], add_start, add_end, 28u64) >= 1u64);
-    assert_true(count_tag(@insts[..], add_start, add_end, 31u64) >= 3u64);
+    let add_end: u64 = state.inst_len;
+    assert_true(dispatch_add.handled && dispatch_add.ok && add_end <= bufs.insts.length && add_start <= add_end);
+    assert_true(count_tag(@bufs.insts[..], add_start, add_end, 28u64) >= 1u64);
+    assert_true(count_tag(@bufs.insts[..], add_start, add_end, 31u64) >= 3u64);
 
     // 2) Trapping signed 193-bit divide emits div-by-zero trap + MIN/-1 trap (2 ControlRequireNonzero, tag 33) + nested restoring loops.
-    let div_start: u64 = st.inst_len;
-    let r_div: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 5u64,
-        is_fixed_int: true,
-        bit_width: 193u64,
-        signed: true
-    };
-    let d_div: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let div_start: u64 = state.inst_len;
+    let dispatch_div: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Divide {
             left: 1u64,
             right: 2u64,
             policy: |wide_integer_lowering|::WidePolicy::Trapping
         },
-        r_div
+        make_wide_result_spec(5u64, true, 193u64, true)
     );
-    let div_end: u64 = st.inst_len;
-    assert_true(d_div.handled && d_div.ok && div_end <= insts.length && div_start <= div_end);
-    assert_true(count_tag(@insts[..], div_start, div_end, 33u64) == 2u64);
-    assert_true(count_tag(@insts[..], div_start, div_end, 28u64) >= 6u64);
+    let div_end: u64 = state.inst_len;
+    assert_true(dispatch_div.handled && dispatch_div.ok && div_end <= bufs.insts.length && div_start <= div_end);
+    assert_true(count_tag(@bufs.insts[..], div_start, div_end, 33u64) == 2u64);
+    assert_true(count_tag(@bufs.insts[..], div_start, div_end, 28u64) >= 6u64);
 
     // 3) 193-bit Wrapping ShiftRight with signed narrow count triggers 3-fold Barrett reduction (5 multiplies: 3 folds + recip + q*d).
-    let sh_start: u64 = st.inst_len;
-    let r_sh: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 6u64,
-        is_fixed_int: true,
-        bit_width: 193u64,
-        signed: true
-    };
-    let d_sh: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let shift_start: u64 = state.inst_len;
+    let dispatch_shift: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::ShiftRight {
             value: 1u64,
             count: 3u64,
             policy: |wide_integer_lowering|::WidePolicy::Wrapping
         },
-        r_sh
+        make_wide_result_spec(6u64, true, 193u64, true)
     );
-    let sh_end: u64 = st.inst_len;
-    assert_true(d_sh.handled && d_sh.ok && sh_end <= insts.length && sh_start <= sh_end);
-    assert_true(count_tag(@insts[..], sh_start, sh_end, 14u64) == 5u64);
+    let shift_end: u64 = state.inst_len;
+    assert_true(dispatch_shift.handled && dispatch_shift.ok && shift_end <= bufs.insts.length && shift_start <= shift_end);
+    assert_true(count_tag(@bufs.insts[..], shift_start, shift_end, 14u64) == 5u64);
 
     // 4) Mixed-width Compare (i193 < i64) produces narrow bool definition.
-    let r_cmp: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 7u64,
-        is_fixed_int: false,
-        bit_width: 1u64,
-        signed: false
-    };
-    let d_cmp: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let dispatch_cmp: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Compare {
             predicate: |wide_integer_lowering|::WideComparison::LessThan,
             left: 1u64,
             right: 3u64
         },
-        r_cmp
+        make_wide_result_spec(7u64, false, 1u64, false)
     );
-    assert_true(d_cmp.handled && d_cmp.ok && |wide_integer_lowering|::resolve_narrow_def(@st, @narrow_defs[..], 7u64).found);
+    assert_true(dispatch_cmp.handled && dispatch_cmp.ok && |wide_integer_lowering|::resolve_narrow_def(@state, @bufs.narrow_defs[..], 7u64).found);
 
     // 5) Conversions: Narrow->Wide (128-bit pair remembered), Wide->Narrow (Trapping emits ControlRequireNonzero), Wide->Wide (Saturating).
-    let r_n2w: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 8u64,
-        is_fixed_int: true,
-        bit_width: 128u64,
-        signed: true
-    };
-    let d_n2w: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let dispatch_narrow_to_wide: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Convert {
             operand: 3u64,
             policy: |wide_integer_lowering|::WidePolicy::Exact
         },
-        r_n2w
+        make_wide_result_spec(8u64, true, 128u64, true)
     );
-    assert_true(d_n2w.handled && d_n2w.ok && st.pair_len == 1u64);
+    assert_true(dispatch_narrow_to_wide.handled && dispatch_narrow_to_wide.ok && state.pair_len == 1u64);
 
-    let cvt_start: u64 = st.inst_len;
-    let r_w2n: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 9u64,
-        is_fixed_int: true,
-        bit_width: 32u64,
-        signed: true
-    };
-    let d_w2n: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let cvt_start: u64 = state.inst_len;
+    let dispatch_wide_to_narrow: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Convert {
             operand: 1u64,
             policy: |wide_integer_lowering|::WidePolicy::Trapping
         },
-        r_w2n
+        make_wide_result_spec(9u64, true, 32u64, true)
     );
-    let cvt_end: u64 = st.inst_len;
-    assert_true(d_w2n.handled && d_w2n.ok && |wide_integer_lowering|::resolve_narrow_def(@st, @narrow_defs[..], 9u64).found);
-    assert_true(cvt_end <= insts.length && cvt_start <= cvt_end);
-    assert_true(count_tag(@insts[..], cvt_start, cvt_end, 33u64) == 1u64);
+    let cvt_end: u64 = state.inst_len;
+    assert_true(dispatch_wide_to_narrow.handled && dispatch_wide_to_narrow.ok && |wide_integer_lowering|::resolve_narrow_def(
+        @state,
+        @bufs.narrow_defs[..],
+        9u64
+    ).found);
+    assert_true(cvt_end <= bufs.insts.length && cvt_start <= cvt_end);
+    assert_true(count_tag(@bufs.insts[..], cvt_start, cvt_end, 33u64) == 1u64);
 
-    let r_w2w: |wide_integer_lowering|::WideResultSpec = |wide_integer_lowering|::WideResultSpec {
-        value_id: 10u64,
-        is_fixed_int: true,
-        bit_width: 128u64,
-        signed: false
-    };
-    let d_w2w: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let result_wide_to_wide: |wide_integer_lowering|::WideResultSpec = make_wide_result_spec(10u64, true, 128u64, false);
+    let dispatch_wide_to_wide: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::Convert {
             operand: 1u64,
             policy: |wide_integer_lowering|::WidePolicy::Saturating
         },
-        r_w2w
+        result_wide_to_wide
     );
-    assert_true(d_w2w.handled && d_w2w.ok && |wide_integer_lowering|::resolve_wide_def(@st, @wide_defs[..], 10u64).found);
+    assert_true(dispatch_wide_to_wide.handled && dispatch_wide_to_wide.ok && |wide_integer_lowering|::resolve_wide_def(@state, @bufs.wide_defs[..], 10u64).found);
 
     // 6) Fail-closed rejection: BitOp on wide integer fails with WIDE_ERR_CUSTODY.
-    let d_bad: |wide_integer_lowering|::WideDispatchResult = |wide_integer_lowering|::try_emit_wide_integer(
-        @mutable st,
-        @mutable insts[..],
-        @mutable slots[..],
-        @mutable registers[..],
-        @mutable wide_defs[..],
-        @mutable narrow_defs[..],
-        @mutable pairs[..],
+    let dispatch_bad: |wide_integer_lowering|::WideDispatchResult = try_emit_wide_in_bufs(
+        @mutable state,
+        @mutable bufs,
         |wide_integer_lowering|::WideOpKind::BitOp,
-        r_w2w
+        result_wide_to_wide
     );
-    assert_true(d_bad.handled && !d_bad.ok && d_bad.error_code == |wide_integer_lowering|::WIDE_ERR_CUSTODY);
+    assert_true(dispatch_bad.handled && !dispatch_bad.ok && dispatch_bad.error_code == |wide_integer_lowering|::WIDE_ERR_CUSTODY);
 }
 
 public machine test_wired_wide_integer_storage_and_abi_entrypoints()
@@ -918,15 +737,7 @@ machine init_72_reg_locations(
     match index < 72u64 {
         false -> {},
         true -> {
-            locations[index] = |wide_integer_storage_and_abi|::WideLocationSpec {
-                kind: |wide_integer_storage_and_abi|::LOC_KIND_REGISTER,
-                stack_byte_offset: 0u64,
-                value_byte_offset: index * 8u64,
-                byte_size: 8u64,
-                alignment: 8u64,
-                has_copy_stack: false,
-                copy_stack_byte_offset: 0u64
-            };
+            locations[index] = make_wide_location(|wide_integer_storage_and_abi|::LOC_KIND_REGISTER, 0u64, index * 8u64, 8u64, 8u64);
             init_72_reg_locations(locations, index + 1u64)
         }
     };
@@ -952,13 +763,6 @@ public machine test_unbounded_wide_call_res_regs_into()
         target_id: 901u64
     };
 
-    mutable st_ok: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
-        |wide_integer_lowering|::WideArch::X86_64,
-        1u64,
-        100u64,
-        false,
-        0u64
-    );
     mutable insts96: [|wide_integer_lowering|::WideInst; 96];
     mutable slots4: [|wide_integer_lowering|::WideFrameSlot; 4];
     mutable regs96: [|wide_integer_lowering|::WideRegRecord; 96];
@@ -966,8 +770,15 @@ public machine test_unbounded_wide_call_res_regs_into()
     mutable call_ops80: [u64; 80];
     mutable res_regs72: [u64; 72];
 
-    let r_ok: |wide_integer_lowering|::WideCallEmitResult = |storage_and_abi|::emit_wide_call_into(
-        @mutable st_ok,
+    mutable state_ok: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
+        |wide_integer_lowering|::WideArch::X86_64,
+        1u64,
+        100u64,
+        false,
+        0u64
+    );
+    let res_ok: |wide_integer_lowering|::WideCallEmitResult = |storage_and_abi|::emit_wide_call_into(
+        @mutable state_ok,
         @mutable insts96[..],
         @mutable slots4[..],
         @mutable regs96[..],
@@ -979,18 +790,18 @@ public machine test_unbounded_wide_call_res_regs_into()
         @mutable call_ops80[..],
         @mutable res_regs72[..]
     );
-    assert_true(r_ok.handled && st_ok.ok && r_ok.operand_count == 73u64 && r_ok.result_reg_count == 72u64 && st_ok.inst_len == 74u64);
+    assert_true(res_ok.handled && state_ok.ok && res_ok.operand_count == 73u64 && res_ok.result_reg_count == 72u64 && state_ok.inst_len == 74u64);
 
     // Negative twin: undersized 64-entry res_regs_scratch fails closed.
-    mutable st_short: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
+    mutable state_short: |wide_integer_lowering|::WideState = |wide_integer_lowering|::init_wide_state(
         |wide_integer_lowering|::WideArch::X86_64,
         1u64,
         100u64,
         false,
         0u64
     );
-    let r_short: |wide_integer_lowering|::WideCallEmitResult = |storage_and_abi|::emit_wide_call_into(
-        @mutable st_short,
+    let res_short: |wide_integer_lowering|::WideCallEmitResult = |storage_and_abi|::emit_wide_call_into(
+        @mutable state_short,
         @mutable insts96[..],
         @mutable slots4[..],
         @mutable regs96[..],
@@ -1002,5 +813,5 @@ public machine test_unbounded_wide_call_res_regs_into()
         @mutable call_ops80[..],
         @mutable res_regs72[0u64..64u64]
     );
-    assert_true(!r_short.handled && !st_short.ok && st_short.error_code == |wide_integer_lowering|::WIDE_ERR_CAPACITY);
+    assert_true(!res_short.handled && !state_short.ok && state_short.error_code == |wide_integer_lowering|::WIDE_ERR_CAPACITY);
 }
