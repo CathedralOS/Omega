@@ -73,11 +73,10 @@ use selected_instruction_analyses::{
     AllocationRecoveryRule, AllocatorAvailabilityRequirement, PreparedAllocationLegality,
     RecoverySearch, SelectedOptimizationInput, SelectedOptimizationRecord, SelectedProgramRef,
     SelectedProgramView, ValidatedAllocatorAvailability, analyze_allocation_legality,
-    analyze_live_ranges, analyze_liveness, derive_machine_effects,
+    analyze_function_legality, analyze_live_ranges, analyze_liveness, derive_machine_effects,
     materialize_allocator_availability, prepared_machine_effect_catalog,
-    reanalyze_single_function_legality, selected_allocation_recovery,
-    stage_optimized_allocation_legality_for_recovery, stage_optimized_live_ranges,
-    stage_optimized_liveness,
+    selected_allocation_recovery, stage_optimized_allocation_legality_for_recovery,
+    stage_optimized_live_ranges, stage_optimized_liveness,
 };
 use selected_instructions::{
     FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, LocalStorageSlotId,
@@ -227,6 +226,24 @@ pub struct AllocationWorkerScratch {
     bare_leaf: Option<(u64, PlannedFrameFunction)>,
 }
 
+impl AllocationWorkerScratch {
+    pub fn buffer_bytes(&self) -> usize {
+        self.candidates.capacity() * size_of::<FormCandidate>()
+            + self.fixed_occurrences.buffer_bytes()
+            + self.placement.buffer_bytes()
+            + self.recovery.reanalysis_scratch.buffer_bytes()
+    }
+    pub fn clear_function(&mut self) {
+        self.candidates.clear();
+        self.placement.clear_tree();
+    }
+    pub fn release_buffers(&mut self) {
+        let coalesce = self.placement.post_coloring_coalescing;
+        *self = Self::default();
+        self.placement.post_coloring_coalescing = coalesce;
+    }
+}
+
 /// Result of fatal-interrupt software-fault exclusion verified per function during streaming.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamedFatalFaultCheck {
@@ -351,7 +368,7 @@ impl StreamedFunctionAllocationFacts {
 /// `machine_rows`, `protocol`, and `&facts.layout` into Stage 07+08 and drops
 /// `function`, `machine_rows`, and `protocol` immediately afterward.
 pub struct AllocatedFunctionHandoff {
-    pub function: Arc<SelectedFunction>,
+    pub function: SelectedFunction,
     pub value_ranges: Option<Arc<SelectedValueRanges>>,
     pub machine_rows: MachineRows,
     pub protocol: PlannedFrameFunction,
@@ -689,7 +706,7 @@ impl PreparedAllocationSession {
     pub fn allocate_and_frame_function(
         &self,
         function_index: usize,
-        selected_fn: Arc<SelectedFunction>,
+        selected_fn: SelectedFunction,
         value_ranges: Option<Arc<SelectedValueRanges>>,
         use_vex_xmm_saves: bool,
         ipra: &StreamedIpraClobberTable,
@@ -713,7 +730,7 @@ impl PreparedAllocationSession {
                 )
             );
         let allocated = if use_special_single_fn {
-            self.allocate_single_function_via_staged_path(selected_fn)?
+            self.allocate_single_function_via_staged_path(Arc::new(selected_fn))?
         } else {
             self.allocate_multi_function_member(
                 function_index,
@@ -803,36 +820,26 @@ impl PreparedAllocationSession {
         })?;
 
         // 6. Post-allocation machine lowering + declared-form optimization for 1 function.
-        let one_fn_selected_plan = Arc::new(SelectedInstructionPlan {
-            contracts: Arc::clone(&self.contracts),
-            psi: self.psi,
-            work_schedule: self.work_schedule,
-            target: self.target,
-            entry: self.entry,
-            functions: SelectedFunctions::from_single_shared(Arc::clone(&final_fn)),
-        });
-        let one_fn_selected_program = SelectedProgram {
-            plan: Arc::clone(&one_fn_selected_plan),
-            optimization_unit: self.optimization_unit,
-            work_schedule: self.work_schedule,
-        };
-        let one_fn_effects = derive_machine_effects(
-            &one_fn_selected_program,
-            &self.environment,
-            &self.effect_catalog,
-        )
-        .map_err(|error| {
-            RegisterAllocationError::PostAllocationMachine(
-                OptimizedPostAllocationMachinePipelineError::PostAllocation(
-                    PostAllocationMachineError::MachineEffects(error),
-                ),
+        let effects =
+            selected_instruction_analyses::PreparedFunctionEffects::derive_machine_effects(
+                &final_fn,
+                &self.environment,
+                &self.effect_catalog,
             )
-        })?;
+            .map_err(|error| {
+                RegisterAllocationError::PostAllocationMachine(
+                    OptimizedPostAllocationMachinePipelineError::PostAllocation(
+                        PostAllocationMachineError::MachineEffects(
+                            selected_instruction_analyses::MachineEffectStageError::Analysis(error),
+                        ),
+                    ),
+                )
+            })?;
         let (machine_rows, rule_run) = lower_single_function_rows(
             function_index,
             &final_fn,
             &homes,
-            &one_fn_effects,
+            &effects,
             physical,
             &self.view_info,
             &self.declared_form_rules,
@@ -843,7 +850,7 @@ impl PreparedAllocationSession {
         let instruction_count = machine_rows.instruction_count() as u64;
         let audit = self.retain_stage_inputs.then(|| {
             Box::new(RetainedFunctionAllocationAudit {
-                function: Arc::clone(&final_fn),
+                function: Arc::new(final_fn.clone()),
                 value_ranges: value_ranges.clone(),
                 homes: homes.clone(),
             })
@@ -959,17 +966,25 @@ impl PreparedAllocationSession {
                 };
                 (None, None, Some(machine_rows), demands)
             } else {
+                let frame_source = Arc::new(SelectedInstructionPlan {
+                    contracts: Arc::clone(&self.contracts),
+                    psi: self.psi,
+                    work_schedule: self.work_schedule,
+                    target: self.target,
+                    entry: self.entry,
+                    functions: SelectedFunctions::from_single_shared(Arc::new(final_fn.clone())),
+                });
                 let one_fn_manifest = Arc::new(empty_manifest_stub(
                     self.custody,
                     self.target,
                     self.environment.identity(),
                     self.availability.receipt().identity(),
-                    &one_fn_selected_plan,
+                    &frame_source,
                 ));
                 let one_fn_machine_plan = Arc::new(PostAllocationMachinePlan {
-                    selected: Arc::clone(&one_fn_selected_plan),
+                    selected: Arc::clone(&frame_source),
                     homes: RegisterHomePlanHandle::of(&Arc::new(RegisterHomePlan {
-                        selected: Arc::clone(&one_fn_selected_plan),
+                        selected: Arc::clone(&frame_source),
                         register_environment: self.environment.identity(),
                         allocator_availability: self.availability.receipt().identity(),
                         functions: Vec::new(),
@@ -1176,7 +1191,7 @@ impl PreparedAllocationSession {
                     self.declared_form_rules.complete_selection(),
                     self.declared_form_rules.phase_selections(),
                 ),
-                SelectedFunctions::from_single_shared(Arc::clone(&final_fn)),
+                SelectedFunctions::from_single_shared(Arc::new(final_fn.clone())),
                 self.physical_identity,
             );
             let cpu = installation_admission::selected::cpu_origins::capture(&one_fn_program);
@@ -2156,7 +2171,7 @@ impl PreparedAllocationSession {
     fn allocate_multi_function_member(
         &self,
         function_index: usize,
-        selected_fn: Arc<SelectedFunction>,
+        selected_fn: SelectedFunction,
         ipra: &StreamedIpraClobberTable,
         ipra_eligible: bool,
         has_direct_internal_nontail_caller: bool,
@@ -2165,13 +2180,13 @@ impl PreparedAllocationSession {
     ) -> Result<SingleFunctionAllocated, RegisterAllocationError> {
         let physical = self.environment.physical();
         let reservations = self.environment.reservations();
-        let mut current_program = self.single_function_program(selected_fn);
+        let mut function = selected_fn;
         let mut recorded_transformations = Vec::new();
         let mut had_runtime_spill = false;
         let updated_fixed =
             crate::allocation::fixed_occurrences::materialize_single_function_fixed_occurrences(
-                current_program.plan.as_ref(),
-                &current_program.plan.functions[0],
+                self.target,
+                &function,
                 function_index,
                 self.ordered_machines.len(),
                 &self.environment,
@@ -2185,12 +2200,13 @@ impl PreparedAllocationSession {
             })?;
         if let Some(updated) = updated_fixed {
             recorded_transformations.push(PostAllocationSelectedTransformation::FixedOccurrences);
-            current_program = self.single_function_program(updated);
+            function = Arc::unwrap_or_clone(updated);
         }
 
-        let unsealed = match reanalyze_single_function_legality(
+        let facts = match analyze_function_legality(
             &mut scratch.recovery.reanalysis_scratch,
-            &current_program,
+            &function,
+            &self.contracts,
             &self.availability,
             physical,
             reservations,
@@ -2199,7 +2215,7 @@ impl PreparedAllocationSession {
             Ok(Err(site)) => {
                 let recovered = recover_single_function_no_candidate_views(
                     function_index,
-                    current_program,
+                    self.single_function_program(Arc::new(function)),
                     site,
                     &mut scratch.recovery.reanalysis_scratch,
                     &self.environment,
@@ -2209,8 +2225,12 @@ impl PreparedAllocationSession {
                 .map_err(RegisterAllocationError::RuntimeSpill)?;
                 had_runtime_spill = true;
                 recorded_transformations.extend(recovered.recorded);
-                current_program = recovered.program;
-                recovered.facts
+                function = recovered.program.plan.functions[0].clone();
+                let (_, _, ranges, legality) = recovered.facts.into_single_function();
+                selected_instruction_analyses::FunctionFacts {
+                    ranges: Arc::unwrap_or_clone(ranges),
+                    legality: Arc::unwrap_or_clone(legality),
+                }
             }
             Err(error) => {
                 return Err(RegisterAllocationError::RuntimeSpill(
@@ -2221,12 +2241,10 @@ impl PreparedAllocationSession {
             }
         };
 
-        let probe_once = |program: &SelectedProgram,
-                          facts: &selected_instruction_analyses::UnsealedRecoveryFacts,
-                          placement_scratch: &mut PlacementScratch| {
-            let legality = &facts.legality_functions()[0];
-            let ranges = &facts.range_functions()[0];
-            let selected = program.plan.functions.get(0);
+        let probe_once = |placement_scratch: &mut PlacementScratch| {
+            let legality = &facts.legality;
+            let ranges = &facts.ranges;
+            let selected = Some(&function);
             let preserve_arg_regs = ipra_eligible
                 && has_direct_internal_nontail_caller
                 && selected.is_some_and(|sel| {
@@ -2275,16 +2293,10 @@ impl PreparedAllocationSession {
             )
         };
 
-        let (result, mut pressure) =
-            probe_once(&current_program, &unsealed, &mut scratch.placement);
+        let (result, mut pressure) = probe_once(&mut scratch.placement);
         match result {
             Ok(homes) => {
-                let function = current_program
-                    .plan
-                    .functions
-                    .shared_at(0)
-                    .expect("single-function plan has one function");
-                let (_, _, ranges, _) = unsealed.into_single_function();
+                let ranges = facts.ranges;
                 Ok(SingleFunctionAllocated {
                     function,
                     ranges,
@@ -2297,6 +2309,8 @@ impl PreparedAllocationSession {
                 pressure.reverse();
                 pressure.pop();
                 let callees = self.ipra_ctx.as_ref().map(|context| (context, &ipra.inner));
+                let current_program = self.single_function_program(Arc::new(function));
+                let unsealed = facts.into_recovery(&current_program, &self.availability);
                 let mut recovered = recover_with_callees(
                     SingleFunctionRecoveryInput {
                         function_index,
@@ -2345,8 +2359,8 @@ impl PreparedAllocationSession {
                 had_runtime_spill = true;
                 recorded_transformations.extend(recovered.recorded);
                 Ok(SingleFunctionAllocated {
-                    function: recovered.function,
-                    ranges: recovered.ranges,
+                    function: Arc::unwrap_or_clone(recovered.function),
+                    ranges: Arc::unwrap_or_clone(recovered.ranges),
                     homes: recovered.homes,
                     recorded_transformations,
                     had_runtime_spill,
@@ -2513,8 +2527,8 @@ impl PreparedAllocationSession {
         };
 
         Ok(SingleFunctionAllocated {
-            function,
-            ranges,
+            function: Arc::unwrap_or_clone(function),
+            ranges: Arc::unwrap_or_clone(ranges),
             homes,
             recorded_transformations,
             had_runtime_spill,
@@ -2523,8 +2537,8 @@ impl PreparedAllocationSession {
 }
 
 struct SingleFunctionAllocated {
-    function: Arc<SelectedFunction>,
-    ranges: Arc<selected_instructions::FunctionLiveRanges>,
+    function: SelectedFunction,
+    ranges: selected_instructions::FunctionLiveRanges,
     homes: FunctionRegisterHomes,
     recorded_transformations: Vec<PostAllocationSelectedTransformation>,
     had_runtime_spill: bool,

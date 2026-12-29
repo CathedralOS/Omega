@@ -331,6 +331,17 @@ pub struct LegalityScratch {
     prev_to_curr_candidates: Vec<u32>,
     block_plan: BlockDeltaPlan,
 }
+impl LegalityScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.views_by_bank.capacity() * size_of::<[Option<CandidateViewsScratch>; 2]>()
+            + self.write_points.capacity() * size_of::<LiveRangePoint>()
+            + self.boundaries.capacity() * size_of::<LiveRangePoint>()
+            + self.early_counts.capacity() * size_of::<usize>()
+            + self.early_offsets.capacity() * size_of::<usize>()
+            + self.early_item_indices.capacity() * size_of::<usize>()
+            + self.prev_to_curr_candidates.capacity() * size_of::<u32>()
+    }
+}
 
 impl LegalityScratch {
     fn store_views(

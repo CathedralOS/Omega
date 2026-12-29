@@ -366,7 +366,7 @@ pub(crate) fn lower_single_function_rows(
     function_index: usize,
     function: &SelectedFunction,
     homes: &FunctionRegisterHomes,
-    effects: &MachineEffectDerivation<'_>,
+    effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
     physical: &ValidatedPhysicalRegisterModel,
     view_info: &[ViewInfo],
     rules: &DeclaredFormRules,
@@ -380,7 +380,6 @@ pub(crate) fn lower_single_function_rows(
         .sum();
     let mut rows = MachineRowsBuilder::with_capacity(1, function.blocks.len(), instruction_count);
     let lowering = LoweringContext {
-        effects,
         views: InstructionLoweringViews {
             physical,
             view_info,
@@ -388,9 +387,9 @@ pub(crate) fn lower_single_function_rows(
         rules,
     };
     lowering
-        .lower_function_with_effect_index(
+        .lower_function(
             function_index,
-            0,
+            effects,
             function,
             homes,
             &mut rows,
@@ -424,7 +423,6 @@ fn lower_functions(
         worker_budget::current_workers(),
     );
     let lowering = LoweringContext {
-        effects,
         views: InstructionLoweringViews {
             physical,
             view_info: &view_info,
@@ -454,9 +452,17 @@ fn lower_functions(
                         function: function_index,
                     })
                     .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+                let prepared = effects.prepare_function(function_index).map_err(|error| {
+                    OptimizedPostAllocationMachinePipelineError::PostAllocation(
+                        PostAllocationMachineError::MachineEffects(
+                            MachineEffectStageError::Analysis(error),
+                        ),
+                    )
+                })?;
                 lowering
                     .lower_function(
                         function_index,
+                        &prepared,
                         function,
                         home_function,
                         &mut rows,
@@ -492,7 +498,6 @@ struct InstructionLoweringViews<'a> {
 }
 
 struct LoweringContext<'a> {
-    effects: &'a MachineEffectDerivation<'a>,
     views: InstructionLoweringViews<'a>,
     rules: &'a DeclaredFormRules,
 }
@@ -503,27 +508,7 @@ impl LoweringContext<'_> {
     fn lower_function(
         &self,
         function_index: usize,
-        function: &SelectedFunction,
-        homes: &FunctionRegisterHomes,
-        rows: &mut MachineRowsBuilder,
-        candidates: &mut Vec<FormCandidate>,
-        scratch: &mut LoweringScratch,
-    ) -> Result<(), PostAllocationMachineError> {
-        self.lower_function_with_effect_index(
-            function_index,
-            function_index,
-            function,
-            homes,
-            rows,
-            candidates,
-            scratch,
-        )
-    }
-
-    fn lower_function_with_effect_index(
-        &self,
-        function_index: usize,
-        effect_index: usize,
+        prepared_effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
         function: &SelectedFunction,
         homes: &FunctionRegisterHomes,
         rows: &mut MachineRowsBuilder,
@@ -538,10 +523,6 @@ impl LoweringContext<'_> {
         let effect_error = |error| {
             PostAllocationMachineError::MachineEffects(MachineEffectStageError::Analysis(error))
         };
-        let prepared_effects = self
-            .effects
-            .prepare_function(effect_index)
-            .map_err(effect_error)?;
         home_lookup.prepare(&homes.assignments);
         rows.begin_function(
             function.machine,

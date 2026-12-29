@@ -277,7 +277,12 @@ fn adjacent_sibling_falls_through_and_retains_checked_stack_edge() {
     let operation = OperationId::new(1).unwrap();
     let mut fragment = forwarding_fragment(caller, callee, true);
     let control = fragment.blocks[0].instructions[1].control.clone();
+    let mut snapshot = crate::post_alloc_opt::EmitScratch::default();
+    snapshot.snapshot(&fragment);
     elide_adjacent_tail(&mut fragment, Architecture::Aarch64, Some(callee));
+    let mut changes = Vec::new();
+    snapshot.compare(&fragment, &mut changes);
+    assert_eq!(changes, [false, true]);
     assert_eq!(fragment.bytes, 0xaa01_03e0_u32.to_le_bytes());
     assert_eq!(fragment.blocks[0].byte_count, 4);
     let tail = &fragment.blocks[0].instructions[1];

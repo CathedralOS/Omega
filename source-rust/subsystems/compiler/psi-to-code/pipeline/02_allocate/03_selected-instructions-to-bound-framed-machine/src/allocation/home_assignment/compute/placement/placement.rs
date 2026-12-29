@@ -8,6 +8,7 @@ mod preference;
 mod recolor;
 #[cfg(test)]
 mod tests;
+mod tree_scan;
 
 use bitmask::*;
 use preference::*;
@@ -158,6 +159,7 @@ pub(super) struct PlacementReadState<'a> {
 /// unit's high-water mark and is cleared without reallocating).
 #[derive(Default)]
 pub(crate) struct PlacementScratch {
+    tree: tree_scan::TreeScan,
     domain_scratch: DomainScratch,
     domain_of: Vec<u32>, // Maps VirtualRegisterId -> domain index, or `u32::MAX` for inactive/unmapped registers.
     loop_topology: LoopTopologyScratch,
@@ -183,8 +185,28 @@ pub(crate) struct PlacementScratch {
     pub(crate) reuse_single_function_depths: bool,
     loop_depths_machine: Option<(semantic_vocabulary::MachineId, usize)>,
 }
+impl PlacementScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.domain_of.capacity() * size_of::<u32>()
+            + self.viable_masks.capacity() * size_of::<RegisterMask>()
+            + self.domain_metrics.capacity() * size_of::<DomainPlacementMetrics>()
+            + self.active.capacity() * size_of::<bool>()
+            + self.homes.capacity() * size_of::<Option<RegisterViewId>>()
+            + self.assigned_partner_mask.capacity() * size_of::<RegisterMask>()
+            + self.used_preserved.capacity() * size_of::<bool>()
+            + self.tree_bytes()
+            + self.conflicts.buffer_bytes()
+            + self.conflicts_scratch.buffer_bytes()
+    }
+}
 
 impl PlacementScratch {
+    pub(crate) fn clear_tree(&mut self) {
+        self.tree.clear();
+    }
+    pub(crate) fn tree_bytes(&self) -> usize {
+        self.tree.retained_bytes()
+    }
     pub(crate) fn reset_for_single_function(&mut self, post_coloring_coalescing: bool) {
         self.post_coloring_coalescing = post_coloring_coalescing;
         self.reuse_single_function_depths = true;
@@ -260,9 +282,7 @@ fn assign_domains(
         ranges,
         selected,
         physical,
-        callee_saved,
-        avoid_mask,
-        avoid_views,
+        ..
     } = inputs;
     if domains.is_empty() {
         return Ok(FunctionRegisterHomes {
@@ -314,6 +334,34 @@ fn assign_domains(
         &scratch.affinities,
         &mut scratch.conflicts_scratch,
     )?;
+    if let Some(homes) =
+        scratch
+            .tree
+            .allocate(inputs, domains, &scratch.conflicts, scratch.domain_of.len())
+    {
+        return Ok(homes);
+    }
+    mrv_allocator(inputs, pressure, scratch, domains, max_reg_id)
+}
+
+fn mrv_allocator(
+    inputs: PlacementInputs<'_>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
+    domains: &[AllocationDomain],
+    max_reg_id: usize,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let PlacementInputs {
+        function,
+        legality,
+        selected,
+        physical,
+        callee_saved,
+        avoid_mask,
+        avoid_views,
+        ..
+    } = inputs;
+    let architecture = physical.model().architecture;
     if matches!(
         architecture,
         target::Architecture::Aarch64 | target::Architecture::X86_64

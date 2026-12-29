@@ -27,10 +27,27 @@ pub struct FromFlowScratch {
     open_end: Vec<u32>,
     frag_events: Vec<(u32, LiveRangeFragment)>,
     edge_events: Vec<(u32, LiveRangeEdgeConnector)>,
-    frag_word_scratch: Vec<u64>,
     arch_unit_indices: Vec<u32>,
     arch_action_events: Vec<(u32, ArchitecturalUnitAction)>,
     interference: super::interference::InterferenceScratch,
+}
+impl FromFlowScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.block_first_pos.capacity() * size_of::<u32>()
+            + self.register_index.capacity() * size_of::<u32>()
+            + self.occ_events.capacity() * size_of::<(u32, VirtualOccurrence)>()
+            + self.csr_heads.capacity() * size_of::<u32>()
+            + self.fixed_events.capacity() * size_of::<(u32, VirtualFixedConstraint)>()
+            + self.scratch_live.capacity() * size_of::<VirtualRegisterId>()
+            + self.edge_parameters.capacity()
+                * size_of::<(selected_instructions::SelectedBlockId, usize)>()
+            + self.open_end.capacity() * size_of::<u32>()
+            + self.frag_events.capacity() * size_of::<(u32, LiveRangeFragment)>()
+            + self.edge_events.capacity() * size_of::<(u32, LiveRangeEdgeConnector)>()
+            + self.arch_unit_indices.capacity() * size_of::<u32>()
+            + self.arch_action_events.capacity() * size_of::<(u32, ArchitecturalUnitAction)>()
+            + self.interference.buffer_bytes()
+    }
 }
 
 #[inline]
@@ -911,22 +928,17 @@ impl FromFlowScratch {
         let register_index = &self.register_index;
         let frag_events = &mut self.frag_events;
         let open_end = &mut self.open_end;
-        let frag_word_scratch = &mut self.frag_word_scratch;
         let lookup_reg =
             |reg: VirtualRegisterId| lookup_reg(regs_identity, register_count, register_index, reg);
         frag_events.clear();
         open_end.clear();
         open_end.resize(register_count, u32::MAX);
-        let word_count = flow.word_count();
-        frag_word_scratch.clear();
-        frag_word_scratch.resize(word_count * 2, 0u64);
-        let (scratch_exit, scratch_parameter) = frag_word_scratch.split_at_mut(word_count);
         for (block_index, block) in selected.blocks.iter().enumerate() {
             let block_start = block_domains[block_index].start.0;
             let block_end = block_domains[block_index].end.0;
             let first_pos = block_first_pos[block_index];
             let block_frag_start = frag_events.len();
-            flow.for_each_virtual_exit(block_index, scratch_exit, scratch_parameter, |register| {
+            flow.for_each_virtual_exit(block_index, |register| {
                 if let Some(canonical_index) = lookup_reg(register) {
                     open_end[canonical_index] = block_end;
                 }

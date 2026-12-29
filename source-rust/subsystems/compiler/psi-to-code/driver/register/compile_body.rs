@@ -482,12 +482,31 @@ fn compute_critical_path_weights(
     critical_path
 }
 
+const RETAINED_MAT_BYTES: usize = 256 * 1024;
+
+/// The allocation worker owns the selected slab and liveness columns, and
+/// the emission worker owns the post-layout byte snapshot.
+struct FunctionL2Mat {
+    allocation: allocation::streaming::AllocationWorkerScratch,
+    emission: placement::streaming::EmissionWorkerScratch,
+}
+
+impl FunctionL2Mat {
+    fn clear(&mut self) {
+        self.allocation.clear_function();
+        self.emission.clear_function();
+        if self.allocation.buffer_bytes() + self.emission.buffer_bytes() > RETAINED_MAT_BYTES {
+            self.allocation.release_buffers();
+            self.emission = Default::default();
+        }
+    }
+}
+
 /// One exclusive set of stage buffers per worker for the entire body.
 struct WaveScratch<'session> {
     selection: instruction_selection::streaming::SelectionWorkerScratch<'session>,
     optimization: selected_rewrites::streaming::SelectedOptWorkerScratch<'session>,
-    allocation: allocation::streaming::AllocationWorkerScratch,
-    emission: placement::streaming::EmissionWorkerScratch,
+    mat: FunctionL2Mat,
     timings: NativeTimings,
 }
 
@@ -907,8 +926,10 @@ pub(crate) fn stream_physical_body(
                     .new_worker_scratch()
                     .map_err(map_selection_error)?,
                 optimization: opt_session.new_worker_scratch(),
-                allocation: alloc_session.new_worker_scratch(),
-                emission: emit_session.new_worker_scratch(),
+                mat: FunctionL2Mat {
+                    allocation: alloc_session.new_worker_scratch(),
+                    emission: emit_session.new_worker_scratch(),
+                },
                 timings: observation.timings.child(),
             };
             Ok((
@@ -1079,7 +1100,7 @@ pub(crate) fn stream_physical_body(
                             || {
                                 alloc_session.allocate_and_frame_function(
                                     sorted_index,
-                                    Arc::new(opt_out.function),
+                                    opt_out.function,
                                     opt_out.final_value_ranges,
                                     opt_session.use_vex_xmm_saves(sorted_index),
                                     &ipra_table,
@@ -1087,7 +1108,7 @@ pub(crate) fn stream_physical_body(
                                     sched.has_direct_internal_nontail_caller,
                                     semantic_program,
                                     semantic_strictly_sorted,
-                                    &mut scratch.allocation,
+                                    &mut scratch.mat.allocation,
                                 )
                             },
                             |result| match result {
@@ -1159,7 +1180,7 @@ pub(crate) fn stream_physical_body(
                                     &handoff.facts.layout,
                                     handoff.protocol.recipe(),
                                     handoff.facts.is_private_windows_x64(),
-                                    &mut scratch.emission,
+                                    &mut scratch.mat.emission,
                                     |fragment, _applied| {
                                         image_emission::project_streamed_function(
                                             native_target,
@@ -1224,6 +1245,7 @@ pub(crate) fn stream_physical_body(
                     ))
                 })();
 
+                scratch.mat.clear();
                 match step_result {
                     Ok(item) => {
                         results.push(item);
@@ -1245,14 +1267,12 @@ pub(crate) fn stream_physical_body(
             let WaveScratch {
                 selection,
                 optimization,
-                allocation,
-                emission,
+                mat,
                 timings,
             } = scratch;
             drop(selection);
             drop(optimization);
-            drop(allocation);
-            drop(emission);
+            drop(mat);
             (timings, results, worker_error)
         })
         .collect();

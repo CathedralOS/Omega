@@ -27,7 +27,7 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionPlan, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{ScalarType, WorkScheduleIdentity};
 
@@ -98,7 +98,7 @@ pub fn materialize_selected_fixed_occurrences(
         FixedOccurrenceScratch::default,
         |scratch, index| {
             process_single_function_fixed_occurrences(
-                base_plan,
+                function_count,
                 &base_plan.functions[index],
                 index,
                 function_count,
@@ -126,7 +126,7 @@ pub fn materialize_selected_fixed_occurrences(
 /// recycled worker scratch without cloning whole plans or hashing per-function
 /// rewrite receipts.
 pub(crate) fn materialize_single_function_fixed_occurrences(
-    base_plan: &SelectedInstructionPlan,
+    target: target::NativeTarget,
     function: &SelectedFunction,
     function_index: usize,
     function_count: usize,
@@ -134,12 +134,12 @@ pub(crate) fn materialize_single_function_fixed_occurrences(
     budget: OptimizationWorkBudget,
     scratch: &mut FixedOccurrenceScratch,
 ) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
-    if base_plan.target != environment.target() {
+    if target != environment.target() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     let copy_rows = resolve_copy_rows(environment)?;
     process_single_function_fixed_occurrences(
-        base_plan,
+        1,
         function,
         function_index,
         function_count,
@@ -174,7 +174,7 @@ fn resolve_copy_rows(
 }
 
 fn process_single_function_fixed_occurrences(
-    base_plan: &SelectedInstructionPlan,
+    roster_size: usize,
     function: &SelectedFunction,
     function_index: usize,
     function_count: usize,
@@ -279,7 +279,12 @@ fn process_single_function_fixed_occurrences(
         .and_then(|steps| steps.checked_add(settlement_steps))
         .and_then(|steps| steps.checked_add(function_count))
         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-    let required_budget = super::required_rewrite_budget(base_plan, function, budget)
+    let required_budget =
+        selected_instruction_analyses::rewriting::required_function_rewrite_budget(
+            roster_size,
+            function,
+            budget,
+        )
         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
     let registers_len = function.virtual_registers.len();
     super::charge_steps(
@@ -1105,6 +1110,19 @@ pub(crate) struct FixedOccurrenceScratch {
     dense_roster: Vec<u32>,
     roster: Vec<(VirtualRegisterId, bool, OccurrenceReferences, Option<usize>)>,
     settlement_csr: Vec<u32>,
+}
+impl FixedOccurrenceScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.before.capacity() * size_of::<SelectedInstruction>()
+            + self.after.capacity() * size_of::<SelectedInstruction>()
+            + self.registers.capacity() * size_of::<PreparedOccurrenceRegister>()
+            + self.instructions.capacity() * size_of::<PreparedInstruction>()
+            + self.prepared_operands.capacity() * size_of::<u32>()
+            + self.dense_roster.capacity() * size_of::<u32>()
+            + self.roster.capacity()
+                * size_of::<(VirtualRegisterId, bool, OccurrenceReferences, Option<usize>)>()
+            + self.settlement_csr.capacity() * size_of::<u32>()
+    }
 }
 
 struct OccurrencePlan<'a> {

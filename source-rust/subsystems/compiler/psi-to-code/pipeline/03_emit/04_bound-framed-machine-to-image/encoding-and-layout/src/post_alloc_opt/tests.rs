@@ -4019,3 +4019,28 @@ fn x86_bswap_lzcnt_materialize_bool_div_and_redundant_self_store() {
         "storing %rax straight back into the exact slot it was loaded from is a no-op"
     );
 }
+
+#[test]
+fn pcc_records_in_place_pair_and_removed_word() {
+    let mut fragment = make_x86_single_block_fragment(&[
+        &str_x(2, 10, 32).to_le_bytes(),
+        &str_x(3, 10, 40).to_le_bytes(),
+    ]);
+    let mut scratch = super::PostAllocScratch::default();
+    scratch.emit.snapshot(&fragment);
+    assert!(
+        scratch
+            .optimize_function_fragment_tracked(
+                &mut fragment,
+                &mut [],
+                Architecture::Aarch64,
+                None,
+                None
+            )
+            .unwrap()
+    );
+    let mut changes = Vec::new();
+    scratch.emit.compare(&fragment, &mut changes);
+    assert_eq!(fragment.blocks[0].instructions[0].bytes.len(), 4);
+    assert_eq!(changes, [true, true]);
+}
