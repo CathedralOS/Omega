@@ -29,6 +29,19 @@ enum Math {
 pub(super) struct Mathematics(Rows<Math>);
 
 impl Mathematics {
+    fn append_children<'a>(term: &'a IntegerMathTerm, children: &mut Vec<&'a IntegerMathTerm>) {
+        use IntegerMathTerm as T;
+        match term {
+            T::Add(a, b)
+            | T::Subtract(a, b)
+            | T::Multiply(a, b)
+            | T::Quotient(a, b)
+            | T::Remainder(a, b)
+            | T::ShiftLeft { value: a, count: b } => children.extend([a.as_ref(), b.as_ref()]),
+            T::IntegerLiteral(_) | T::MathValue { .. } | T::Embed(_) => {}
+        }
+    }
+
     pub fn share_body(&mut self) {
         self.0.share_body();
     }
@@ -78,35 +91,89 @@ impl Mathematics {
     #[cold]
     fn intern_iterative(&mut self, term: &IntegerMathTerm, terms: &mut Terms) -> u32 {
         use IntegerMathTerm as T;
-        postorder(
-            term,
-            |term, children| match term {
-                T::Add(a, b)
-                | T::Subtract(a, b)
-                | T::Multiply(a, b)
-                | T::Quotient(a, b)
-                | T::Remainder(a, b)
-                | T::ShiftLeft { value: a, count: b } => children.extend([a.as_ref(), b.as_ref()]),
-                T::IntegerLiteral(_) | T::MathValue { .. } | T::Embed(_) => {}
-            },
-            |term, output, count| {
-                let start = output.len() - count;
-                let ids = &output[start..];
+        postorder(term, Self::append_children, |term, output, count| {
+            let start = output.len() - count;
+            let ids = &output[start..];
+            let node = match term {
+                T::IntegerLiteral(value) => Math::Literal(*value),
+                T::MathValue { source_type, value } => Math::Value(*source_type, *value),
+                T::Embed(value) => Math::Embed(terms.intern(value)),
+                T::Add(..) => Math::Add(ids[0], ids[1]),
+                T::Subtract(..) => Math::Subtract(ids[0], ids[1]),
+                T::Multiply(..) => Math::Multiply(ids[0], ids[1]),
+                T::ShiftLeft { .. } => Math::ShiftLeft(ids[0], ids[1]),
+                T::Quotient(..) => Math::Quotient(ids[0], ids[1]),
+                T::Remainder(..) => Math::Remainder(ids[0], ids[1]),
+            };
+            output.truncate(start);
+            self.0.intern(node)
+        })
+    }
+
+    pub fn find(&self, term: &IntegerMathTerm, terms: &Terms) -> Option<u32> {
+        self.find_bounded(term, terms, INLINE_RECURSION_DEPTH)
+    }
+    fn find_bounded(&self, term: &IntegerMathTerm, terms: &Terms, depth: u8) -> Option<u32> {
+        use IntegerMathTerm as T;
+        if depth == 0 {
+            return self.find_iterative(term, terms);
+        }
+        let next = depth - 1;
+        let node = match term {
+            T::IntegerLiteral(value) => Math::Literal(*value),
+            T::MathValue { source_type, value } => Math::Value(*source_type, *value),
+            T::Embed(value) => Math::Embed(terms.find(value)?),
+            T::Add(left, right) => Math::Add(
+                self.find_bounded(left, terms, next)?,
+                self.find_bounded(right, terms, next)?,
+            ),
+            T::Subtract(left, right) => Math::Subtract(
+                self.find_bounded(left, terms, next)?,
+                self.find_bounded(right, terms, next)?,
+            ),
+            T::Multiply(left, right) => Math::Multiply(
+                self.find_bounded(left, terms, next)?,
+                self.find_bounded(right, terms, next)?,
+            ),
+            T::ShiftLeft { value, count } => Math::ShiftLeft(
+                self.find_bounded(value, terms, next)?,
+                self.find_bounded(count, terms, next)?,
+            ),
+            T::Quotient(left, right) => Math::Quotient(
+                self.find_bounded(left, terms, next)?,
+                self.find_bounded(right, terms, next)?,
+            ),
+            T::Remainder(left, right) => Math::Remainder(
+                self.find_bounded(left, terms, next)?,
+                self.find_bounded(right, terms, next)?,
+            ),
+        };
+        self.0.find(&node)
+    }
+
+    #[cold]
+    fn find_iterative(&self, term: &IntegerMathTerm, terms: &Terms) -> Option<u32> {
+        use IntegerMathTerm as T;
+        postorder(term, Self::append_children, |term, output, count| {
+            let start = output.len() - count;
+            let ids: &[Option<u32>] = &output[start..];
+            let result = (|| {
                 let node = match term {
                     T::IntegerLiteral(value) => Math::Literal(*value),
                     T::MathValue { source_type, value } => Math::Value(*source_type, *value),
-                    T::Embed(value) => Math::Embed(terms.intern(value)),
-                    T::Add(..) => Math::Add(ids[0], ids[1]),
-                    T::Subtract(..) => Math::Subtract(ids[0], ids[1]),
-                    T::Multiply(..) => Math::Multiply(ids[0], ids[1]),
-                    T::ShiftLeft { .. } => Math::ShiftLeft(ids[0], ids[1]),
-                    T::Quotient(..) => Math::Quotient(ids[0], ids[1]),
-                    T::Remainder(..) => Math::Remainder(ids[0], ids[1]),
+                    T::Embed(value) => Math::Embed(terms.find(value)?),
+                    T::Add(..) => Math::Add(ids[0]?, ids[1]?),
+                    T::Subtract(..) => Math::Subtract(ids[0]?, ids[1]?),
+                    T::Multiply(..) => Math::Multiply(ids[0]?, ids[1]?),
+                    T::ShiftLeft { .. } => Math::ShiftLeft(ids[0]?, ids[1]?),
+                    T::Quotient(..) => Math::Quotient(ids[0]?, ids[1]?),
+                    T::Remainder(..) => Math::Remainder(ids[0]?, ids[1]?),
                 };
-                output.truncate(start);
-                self.0.intern(node)
-            },
-        )
+                self.0.find(&node)
+            })();
+            output.truncate(start);
+            result
+        })
     }
 
     pub fn term(&self, id: u32, terms: &Terms) -> IntegerMathTerm {
@@ -209,7 +276,7 @@ enum Operand {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct Identity {
+struct Identity {
     values: Span, // Slice in `Identities::values` holding the identity's `ClauseValue` DAG.
     left: u32,    // Index into `values` for the left-hand side of the identity.
     right: u32,   // Index into `values` for the right-hand side of the identity.
@@ -217,6 +284,7 @@ pub(super) struct Identity {
 
 #[derive(Debug, Clone, Default, Hash)]
 pub(super) struct Identities {
+    identity_rows: Rows<Identity>,
     inputs: Rows<StructuralCaseSubject>,
     projected_inputs: Rows<ProjectedClauseInput>,
     arguments: Slices<u32>,
@@ -226,6 +294,7 @@ pub(super) struct Identities {
 
 impl Identities {
     pub fn share_body(&mut self) {
+        self.identity_rows.share_body();
         self.inputs.share_body();
         self.projected_inputs.share_body();
         self.arguments.share_body();
@@ -233,7 +302,7 @@ impl Identities {
         self.values.share_body();
     }
 
-    pub fn intern(&mut self, identity: &ClauseIdentity, terms: &mut Terms) -> Identity {
+    pub fn intern(&mut self, identity: &ClauseIdentity, terms: &mut Terms) -> u32 {
         let values: Vec<_> = identity
             .values
             .iter()
@@ -285,14 +354,72 @@ impl Identities {
                 (value.carrier, operand)
             })
             .collect();
-        Identity {
+        self.identity_rows.intern(Identity {
             values: self.values.intern(&values),
             left: identity.left,
             right: identity.right,
-        }
+        })
     }
 
-    pub fn value(&self, identity: Identity, terms: &Terms) -> ClauseIdentity {
+    pub fn find(&self, identity: &ClauseIdentity, terms: &Terms) -> Option<u32> {
+        let values = self
+            .values
+            .find_mapped(identity.values.iter().map(|value| {
+                let operand = match &value.operand {
+                    ClauseOperand::Scalar(term) => Operand::Scalar(terms.find(term)?),
+                    ClauseOperand::ProjectedInput(input) => {
+                        Operand::ProjectedInput(self.projected_inputs.find(input)?)
+                    }
+                    ClauseOperand::Input(input) => Operand::Input(self.inputs.find(input)?),
+                    ClauseOperand::Formal(formal) => Operand::Formal(*formal),
+                    ClauseOperand::Application {
+                        declaration,
+                        arguments,
+                    } => Operand::Application(*declaration, self.arguments.find(arguments)?),
+                    ClauseOperand::MathematicalApplication { machine, arguments } => {
+                        Operand::MathematicalApplication(*machine, self.arguments.find(arguments)?)
+                    }
+                    ClauseOperand::Construction { case, arguments } => {
+                        Operand::Construction(*case, self.arguments.find(arguments)?)
+                    }
+                    ClauseOperand::CaseTest { case, subject } => Operand::CaseTest(*case, *subject),
+                    ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Projection {
+                        source,
+                        contract,
+                    }) => Operand::Projection(terms.find(source)?, *contract),
+                    ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Application {
+                        contract,
+                        format,
+                        operands,
+                    }) => {
+                        let operands =
+                            self.operands.find_mapped(operands.iter().map(|operand| {
+                                Some(match operand {
+                                    FloatMeaningClauseOperand::Format(format) => {
+                                        MeaningOperand::Format(*format)
+                                    }
+                                    FloatMeaningClauseOperand::Meaning(slot) => {
+                                        MeaningOperand::Meaning(*slot)
+                                    }
+                                    FloatMeaningClauseOperand::Integer(term) => {
+                                        MeaningOperand::Integer(terms.find(term)?)
+                                    }
+                                })
+                            }))?;
+                        Operand::Meaning(*contract, *format, operands)
+                    }
+                };
+                Some((value.carrier, operand))
+            }))?;
+        self.identity_rows.find(&Identity {
+            values,
+            left: identity.left,
+            right: identity.right,
+        })
+    }
+
+    pub fn value(&self, id: u32, terms: &Terms) -> ClauseIdentity {
+        let identity = self.identity_rows.get(id);
         let values = self
             .values
             .get(identity.values)

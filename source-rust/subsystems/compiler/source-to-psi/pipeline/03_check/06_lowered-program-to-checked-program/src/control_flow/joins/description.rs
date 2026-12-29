@@ -275,7 +275,17 @@ impl DominanceRowIndex {
             {
                 continue;
             }
-            let proposition = tables.propositions.get(fact)?;
+            // The rename and scope passes consume owned syntax. Construct
+            // simple equations directly from leaves without walking a tree.
+            let facts = &tables.propositions;
+            let leaf = |term| facts.scalar_view(term)?.leaf();
+            let proposition = if let Some((left, right)) = facts.view(fact)?.equality()
+                && let (Some(left), Some(right)) = (leaf(left), leaf(right))
+            {
+                Proposition::Equal(left, right)
+            } else {
+                facts.get(fact)?
+            };
             if position >= self.decoded_by_fact.len() {
                 self.decoded_by_fact
                     .resize(position + 1, arena::Handle::invalid());
