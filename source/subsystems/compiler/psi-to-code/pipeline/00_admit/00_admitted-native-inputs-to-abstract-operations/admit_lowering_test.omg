@@ -852,20 +852,20 @@ public machine test_wired_all_stage00_admit_subpackages()
 
 public data Stage00PipelineTestBufs {
     ad_types: [u8; 65536];
-    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_idx: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
-    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
-    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
-    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ab_functions: [|abstract_ir|::AbstractFunctionEntry; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
-    ab_blocks: [|abstract_ir|::AbstractBlockEntry; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
-    ab_terminators: [|abstract_ir|::AbstractTerminatorEntry; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
-    ab_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ab_arguments: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ab_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ab_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ad_args: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ad_ev_idx: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ab_functions: [|abstract_ir|::AbstractFunctionEntry; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
+    ab_blocks: [|abstract_ir|::AbstractBlockEntry; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
+    ab_terminators: [|abstract_ir|::AbstractTerminatorEntry; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
+    ab_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ab_arguments: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ab_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ab_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ab_types: [u8; 65536];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     abstract_program: |abstract_ir|::AbstractOperationProgram;
@@ -919,13 +919,13 @@ machine seed_stage00_pipeline_input(
     target_arch: u8
 )
     requires admitted_types.length == 65536
-        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        && admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
+        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+        && admitted_bindings.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+        && admitted_arguments.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+        && admitted_evidence_index.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+        && admitted_evidence_rows.length == |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY
 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;

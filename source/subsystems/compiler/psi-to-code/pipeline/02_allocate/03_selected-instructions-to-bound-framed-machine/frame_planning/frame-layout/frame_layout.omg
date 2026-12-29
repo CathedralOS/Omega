@@ -32,8 +32,8 @@ public const LAYOUT_ERR_OVERFLOW: u8 = 2u8;
 public const LAYOUT_ERR_EXCEEDS_MAX_FRAME: u8 = 3u8;
 public const LAYOUT_ERR_CAPACITY: u8 = 4u8;
 
-// Maximum nonnegative i32-addressable frame extent (matches `frame-admission::MAX_FRAME_BYTES`).
-public const MAX_FRAME_BYTES: u64 = 2147483647u64;
+// Maximum nonnegative i32-addressable frame extent (matches `frame-admission::ADDRESSABLE_FRAME_BYTES_I32_LIMIT`).
+public const ADDRESSABLE_FRAME_BYTES_I32_LIMIT: u64 = 2147483647u64;
 public const WIDE_LOCAL_SLOT_ALIGNMENT_THRESHOLD_BYTES: u32 = 16u32;
 
 public data TargetFrameContract [copy] {
@@ -989,7 +989,7 @@ machine verify_locals_disjoint_and_in_bounds(
 ) -> bool8
     requires index <= count
     requires count <= placed_locals.length
-    requires frame_size <= MAX_FRAME_BYTES
+    requires frame_size <= ADDRESSABLE_FRAME_BYTES_I32_LIMIT
     requires stack_align > 0u64
     terminates by count - index
 {
@@ -1338,7 +1338,7 @@ machine finish_layout_checks(
     requires local_count <= output_locals.length
     requires callee_save_count <= callee_save_slots.length
 {
-    let outcome: FunctionFrameLayoutResult = match frame_size > MAX_FRAME_BYTES {
+    let outcome: FunctionFrameLayoutResult = match frame_size > ADDRESSABLE_FRAME_BYTES_I32_LIMIT {
         true -> scan_largest_placed_local(0u64, local_count, output_locals, false, 0u64, 0u32, outgoing_extent, frame_size),
         false -> {
             match !verify_locals_disjoint_and_in_bounds(0u64, local_count, frame_size, stack_align, output_locals) {

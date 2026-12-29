@@ -272,11 +272,11 @@ machine clamp_stack_cap(
 machine compute_stack_caps(
     artifact_bytes_len: u64
 ) -> StackBufferCaps {
-    let operations_cap: u64 = clamp_stack_cap(|abstract_operation_program|::MAX_ABSTRACT_OPERATIONS, artifact_bytes_len / 8u64);
+    let operations_cap: u64 = clamp_stack_cap(|abstract_operation_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY, artifact_bytes_len / 8u64);
     StackBufferCaps {
         types: clamp_stack_cap(65536u64, artifact_bytes_len),
-        functions: clamp_stack_cap(|abstract_operation_program|::MAX_ABSTRACT_FUNCTIONS, artifact_bytes_len / 64u64),
-        blocks: clamp_stack_cap(|abstract_operation_program|::MAX_ABSTRACT_BLOCKS, artifact_bytes_len / 32u64),
+        functions: clamp_stack_cap(|abstract_operation_program|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, artifact_bytes_len / 64u64),
+        blocks: clamp_stack_cap(|abstract_operation_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY, artifact_bytes_len / 32u64),
         operations: operations_cap,
         evidence_rows: operations_cap
     }

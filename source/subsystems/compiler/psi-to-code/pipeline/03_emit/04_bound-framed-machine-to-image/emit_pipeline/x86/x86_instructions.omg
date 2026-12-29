@@ -1948,7 +1948,7 @@ machine append_x86_bse_stage(
         false ->
             match argument_spilled {
                 true ->
-                    match argument_slot == 0u16 || (argument_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
+                    match argument_slot == 0u16 || (argument_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             let slot_displacement: u32 = ((argument_slot - 1u16) as u32) * 8u32 + 96u32;

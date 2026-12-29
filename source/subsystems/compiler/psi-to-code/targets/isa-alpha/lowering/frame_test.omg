@@ -6326,7 +6326,7 @@ machine test_returned_literal_addresses()
     };
 
     let imports: [|encoding|::AlphaPackageSymbol; 0] = [];
-    |support|::require_true((|support|::encode_package(@fixture, |tape|::MAX_BYTES - 1, @imports[..], @mutable output[..], @mutable symbols[..]) in |encoding|::PackageOutcome::BufferTooSmall) == true);
+    |support|::require_true((|support|::encode_package(@fixture, |tape|::TAPE_CODE_REGION_BYTES - 1, @imports[..], @mutable output[..], @mutable symbols[..]) in |encoding|::PackageOutcome::BufferTooSmall) == true);
 
     machine check_result(
         code: @[u8]

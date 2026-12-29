@@ -621,7 +621,7 @@ machine frame_transfer(
     requires index < TILE_SIZE
 {
     let outcome: bool8 = match {
-        slot == |bound|::SPILL_SLOT_NONE || (slot as u64) > |bound|::MAX_FRAME_SLOTS -> false,
+        slot == |bound|::SPILL_SLOT_NONE || (slot as u64) > |bound|::FRAME_HOME_SLOTS_U16_LIMIT -> false,
         x86 && register >= 16 || register > 30 -> false,
         _ -> {
             let scaled: u32 = (slot - 1) as u32;
@@ -694,7 +694,7 @@ machine frame_address(
     let offset: u32 = displacement & 4095;
     let register: u32 = destination as u32;
     let outcome: bool8 = match {
-        (displacement & 7) != 0 || ((displacement as u64) >> 3) >= spill_count || (displacement as u64) > |bound|::MAX_FRAME_BYTES || (x86 && destination >= 16) || destination > 30 ->
+        (displacement & 7) != 0 || ((displacement as u64) >> 3) >= spill_count || (displacement as u64) > |bound|::FRAME_HOME_BYTES_U16_LIMIT || (x86 && destination >= 16) || destination > 30 ->
             reject(rows, index, |pipeline|::EMIT_REFUSAL_CODE_ENCODING),
         x86 -> x86_memory(rows, @mutable groups.memory, index, false, true, 8, destination, 4, displacement),
         displacement <= 4095 -> arm_word(rows, @mutable groups.immediates, Shape::Immediate12, index, |arm|::ARM64_OPC_ADD_X_IMM, register, 31, offset),

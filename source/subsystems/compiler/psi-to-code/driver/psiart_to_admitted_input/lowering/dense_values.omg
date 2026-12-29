@@ -9,7 +9,7 @@ use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {native_abstract_operations}/abstract_operation_program.omg;
 
-// Power-of-two slot table sized so up to `MAX_ABSTRACT_OPERATIONS` distinct
+// Power-of-two slot table sized so up to `INITIAL_ABSTRACT_OPERATION_CAPACITY` distinct
 // wire ValueIds (including redundant literals) fit at <= 50% load factor.
 public const REGISTER_PROBE_SLOTS: u64 = 131072u64;
 
@@ -962,7 +962,7 @@ public machine compact_with_scratch(
     reset_registers(map, slots, active_len, arity(@blocks.records, record_rows, records));
     let active_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32] = @mutable slots[..active_len];
     let outcome: u64 = match {
-        map.count > |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS -> 0,
+        map.count > |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT -> 0,
         !record_parameters(map, active_slots, @blocks.records, record_rows, records.first as u64, records.count as u64, 0) -> 0,
         first > block_rows.length || count > block_rows.length - first || !runtime_parameters(map, active_slots, params, callable_parameter) -> 0,
         _ -> {

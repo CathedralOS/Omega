@@ -114,9 +114,9 @@ machine compute_admitted_capacities(
         false -> block_rows.length
     };
     let live_ops: u64 = sum_scalar_block_ops(block_rows, scan_limit, 0u64, 0u64);
-    let functions_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, function_count));
-    let blocks_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_BLOCKS, sat_mul_u64(block_count, 2u64)));
-    let ops_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, sat_mul_u64(live_ops, 3u64) +| 8192u64));
+    let functions_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, function_count));
+    let blocks_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY, sat_mul_u64(block_count, 2u64)));
+    let ops_cap: u64 = clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, sat_mul_u64(live_ops, 3u64) +| 8192u64));
     let args_cap: u64 = clamp_admitted_len(max_u64(sat_mul_u64(ops_cap, 2u64), argument_buffer_len));
     let param_headroom: u64 = max_u64(parameter_buffer_len, sat_mul_u64(function_count, 16u64));
     let bindings_cap: u64 = clamp_admitted_len(max_u64(ops_cap, ops_cap +| param_headroom));
@@ -1014,7 +1014,7 @@ public machine compile_saved_psi_with_ad(
                         arguments: 1u64,
                         evidence_index: clamp_admitted_len(max_u64(1u64, ad_ops.length)),
                         evidence_rows: clamp_admitted_len(max_u64(1u64, ad_ops.length)),
-                        functions: clamp_admitted_len(max_u64(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, scratch.summary.count)),
+                        functions: clamp_admitted_len(max_u64(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, scratch.summary.count)),
                         blocks: 1u64,
                         operations: 1u64
                     };

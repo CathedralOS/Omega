@@ -318,7 +318,7 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     );
     require_true(large_layout.ok && large_layout.total_retained_bytes == |wasm_act|::CORO_HEADER_BYTES + 100016u64);
     // Each argument fits separately, but their sum leaves no space for the header.
-    let half: u64 = |wasm_act|::MAX_CORO_RETAINED_BYTES / 2u64;
+    let half: u64 = |wasm_act|::CORO_RETAINED_BYTES_U64_ALIGN_LIMIT / 2u64;
     let oversized_struct_arguments: [u64; 2] = [half, half];
     let bad_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |psi_to_native|::compute_wasm_worker_coroutine_layout(
         0u64,

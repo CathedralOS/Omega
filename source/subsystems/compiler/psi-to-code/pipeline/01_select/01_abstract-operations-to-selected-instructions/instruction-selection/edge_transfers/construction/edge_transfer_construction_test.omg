@@ -390,6 +390,16 @@ public machine test_wired_all_edge_transfer_construction_entrypoints()
     mutable terminator: |abstract_operation_program|::AbstractTerminatorEntry;
     let output: |abstract_operation_program|::AbstractTerminatorEntry = |scalar_bindings|::branch_targets(terminator, 0u64);
     require_true(output.terminator_kind == terminator.terminator_kind);
+
+    // Positive/negative twin: branch with scalar edges synthesizes distinct target block IDs above u32::MAX
+    // so they never collide with real block IDs above legacy 32,768 blocks.
+    terminator.terminator_kind = |abstract_operation_program|::ADMIT_TERM_BRANCH;
+    terminator.true_target_block = 40000u64;
+    terminator.false_target_block = 40001u64;
+    terminator.scalar_edges.taken.count = 1u32;
+    terminator.scalar_edges.other.count = 0u32;
+    let split_out: |abstract_operation_program|::AbstractTerminatorEntry = |scalar_bindings|::branch_targets(terminator, 5u64);
+    require_true(split_out.true_target_block == 4294967307u64 && split_out.false_target_block == 40001u64);
 }
 
 machine push_edge(

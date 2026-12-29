@@ -5795,7 +5795,7 @@ machine linear_publish_single_block(
 {
     let save_bytes: u64 = callee_saved_count * 8u64;
     let aligned_result: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(save_bytes, FRAME_ALIGN_BYTES);
-    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::MAX_FRAME_BYTES {
+    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
         true -> false,
         false -> {
             let condition_preg: u8 = match ret_virtual_register == 0u64 {
@@ -6237,7 +6237,7 @@ machine linear_publish_multiblock(
     requires callee_saved_count <= 16u64 && bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
 {
     let aligned_result: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(callee_saved_count * 8u64, FRAME_ALIGN_BYTES);
-    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::MAX_FRAME_BYTES {
+    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
         true -> false,
         false -> {
             bound_functions[0u64] = |bound_ir|::BoundFunctionEntry {

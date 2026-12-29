@@ -201,7 +201,7 @@ machine arm64_store_call_args_loop(
             };
             let loaded: u64 = match {
                 argument.preg <= 30 -> position,
-                argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count && slot <= (|bound_ir|::MAX_FRAME_SLOTS as u32) ->
+                argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count && slot <= (|bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT as u32) ->
                     |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, register_id, slot as u16, position, workspace),
                 _ -> |text|::INVALID_OFFSET
             };
@@ -254,7 +254,7 @@ machine frame_address(
     scratch: @mutable |pipeline|::EmitScratch
 ) -> u64 {
     transition {
-        position > |text|::REL32_SPAN || offset > |bound_ir|::MAX_FRAME_BYTES -> |text|::INVALID_OFFSET,
+        position > |text|::REL32_SPAN || offset > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT -> |text|::INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && destination < 16 -> |x86_bytes|::append_x86_lea_disp(text, destination, 4, offset, false, position, scratch),
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && destination < 31 ->
             |frames|::arm64_stack_immediate(text, |opcodes|::ARM64_OPC_ADD_X_IMM, destination, offset, position),

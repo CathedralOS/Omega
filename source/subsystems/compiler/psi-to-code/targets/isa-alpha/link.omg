@@ -117,10 +117,10 @@ public machine append_with_literals(
         true -> |tape|::ENTRY_STUB_BYTES,
         false -> 0u64
     };
-    let literals_fit_tape: bool8 = external_literals.length <= |tape|::MAX_BYTES - |tape|::ENTRY_STUB_BYTES;
+    let literals_fit_tape: bool8 = external_literals.length <= |tape|::TAPE_CODE_REGION_BYTES - |tape|::ENTRY_STUB_BYTES;
     let initial_base: u64 = match literals_fit_tape {
         true -> |tape|::ENTRY_STUB_BYTES + external_literals.length,
-        false -> |tape|::MAX_BYTES
+        false -> |tape|::TAPE_CODE_REGION_BYTES
     };
     let cursor: Progress = match first == 0 {
         true -> Progress { length: initial_base, .. },
@@ -133,7 +133,7 @@ public machine append_with_literals(
             Outcome::EmptyProgram,
         bound.literals.external_count != external_literals.length || (has_external_literals && bound.literals.count != 0u64) ->
             Outcome::InvalidSpan { site: first },
-        !literals_fit_tape -> Outcome::BufferTooSmall { site: 0, required: |tape|::MAX_BYTES },
+        !literals_fit_tape -> Outcome::BufferTooSmall { site: 0, required: |tape|::TAPE_CODE_REGION_BYTES },
         base < initial_base -> Outcome::InvalidSpan { site: base },
         base > output.length -> Outcome::BufferTooSmall { site: 0, required: base },
         patch_base > patches.length -> Outcome::EncodingFailure { site: patch_base },

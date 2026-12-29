@@ -334,7 +334,7 @@ public machine test_frame_homes_keep_their_full_extents(
         @bufs.bound,
         @bufs.bf_functions[..]
     ));
-    bufs.si_instructions[1].local_storage_bytes = (|bound_framed_machine_program|::MAX_FRAME_BYTES - 8192u64) as u32;
+    bufs.si_instructions[1].local_storage_bytes = (|bound_framed_machine_program|::FRAME_HOME_BYTES_U16_LIMIT - 8192u64) as u32;
     let overflow_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_AAPCS64);
     |allocate_pipeline_test_support|::require_true(overflow_status != |bound_framed_machine_program|::ALLOC_OK && !bufs.bound.admitted);
 }
@@ -1508,7 +1508,7 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
         @bufs.bf_functions[..]
     ));
 
-    // Negative twin: hosted x86-64 preserves the MAX_FRAME_BYTES (523,264 B) per-frame ceiling.
+    // Negative twin: hosted x86-64 preserves the FRAME_HOME_BYTES_U16_LIMIT (523,264 B) per-frame ceiling.
     bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_X86_64;
     let hosted_overflow: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
     |allocate_pipeline_test_support|::require_true(hosted_overflow != |bound_framed_machine_program|::ALLOC_OK && !bufs.bound.admitted);

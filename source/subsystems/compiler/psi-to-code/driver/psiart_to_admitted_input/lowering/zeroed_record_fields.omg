@@ -2225,7 +2225,7 @@ public machine bind_block_parameters(
 {
     let span: |inputs|::Span = locals.layout.parameters.span;
     let count: u64 = |dense|::arity(records, record_rows, span);
-    count <= |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS && bind_span_rows(
+    count <= |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT && bind_span_rows(
         locals,
         zext,
         fields_buf,
@@ -2293,7 +2293,7 @@ public machine bind_parameters(
 {
     let span: |inputs|::Span = locals.layout.parameters.span;
     let count: u64 = |dense|::arity(records, record_rows, span);
-    count <= |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS && bind_span_rows(
+    count <= |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT && bind_span_rows(
         locals,
         zext,
         fields_buf,
@@ -3834,7 +3834,7 @@ machine array_address(
             remaining == 0 -> true,
             // Each element needs one store. The frame address has already
             // checked the byte extent, independently of the operation budget.
-            remaining > |abstract_operation_program|::MAX_ABSTRACT_OPERATIONS || remaining > operations.length -| $cursor || stride > 8 -> false,
+            remaining > 536870911u64 || remaining > operations.length -| $cursor || stride > 8 -> false,
             _ -> {
                 let index: u64 = remaining - 1;
                 mutable item: LocalField = field;

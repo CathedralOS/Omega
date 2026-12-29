@@ -45,7 +45,7 @@ public const OP_I32_STORE8_TAG: u8 = 45u8;
 public const OP_I64_STORE_TAG: u8 = 46u8;
 
 // Maximum retained coroutine frame extent with 63 bytes of alignment headroom below u64::MAX.
-public const MAX_CORO_RETAINED_BYTES: u64 = 18446744073709551552u64;
+public const CORO_RETAINED_BYTES_U64_ALIGN_LIMIT: u64 = 18446744073709551552u64;
 const CORO_UNALIGNED_BYTE_LIMIT: u64 = 18446744073709551536u64;
 const CORO_ADDRESSABLE_SLOT_COUNT: u64 = 2305843009213693942u64;
 
@@ -108,7 +108,7 @@ machine align_up_8_checked(
     value: u64
 ) -> u64
     requires value <= CORO_UNALIGNED_BYTE_LIMIT
-    ensures result >= value && result <= value + 8u64 && result <= MAX_CORO_RETAINED_BYTES
+    ensures result >= value && result <= value + 8u64 && result <= CORO_RETAINED_BYTES_U64_ALIGN_LIMIT
 {
     let remaining: u64 = value & 7u64;
     transition remaining == 0u64 {
@@ -121,7 +121,7 @@ machine align_up_16_checked(
     value: u64
 ) -> u64
     requires value <= CORO_UNALIGNED_BYTE_LIMIT
-    ensures result >= value && result <= value + 16u64 && result <= MAX_CORO_RETAINED_BYTES
+    ensures result >= value && result <= value + 16u64 && result <= CORO_RETAINED_BYTES_U64_ALIGN_LIMIT
 {
     let remaining: u64 = value & 15u64;
     transition remaining == 0u64 {

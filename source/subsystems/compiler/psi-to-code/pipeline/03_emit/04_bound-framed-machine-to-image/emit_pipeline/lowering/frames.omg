@@ -291,7 +291,7 @@ machine count_prologue_step_budget(
             };
             let saved: u64 = count_callee_saved_regs(target_arch, callee_saved_mask) + include_lr;
             let chunks: u64 = ((frame_bytes - 1u64) / probe_interval) + 1u64;
-            match frame_bytes > |bound_ir|::MAX_FRAME_BYTES || chunks > 1000000000u64 {
+            match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || chunks > 1000000000u64 {
                 true -> 18446744073709551615u64,
                 false -> saved + (chunks * 3u64) + 2u64
             }
@@ -776,7 +776,7 @@ machine arm64_stack_parameter(
     };
     let carrier: |arithmetic|::ClosedIntegerDesc = parameter.carrier;
     let outcome: u64 = match {
-        register > 30 || frame_bytes > |bound_ir|::MAX_FRAME_BYTES || carrier.bits >(parameter.stack_bytes as u16) * 8 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED ->
+        register > 30 || frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || carrier.bits >(parameter.stack_bytes as u16) * 8 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED ->
             |text|::INVALID_OFFSET,
         spilled && (parameter.spill_slot as u64) > frame.spill_slot_count -> |text|::INVALID_OFFSET,
         !spilled && (parameter.spill_slot != |bound_ir|::SPILL_SLOT_NONE || (frame.callee_saved_mask & (1u32 << (register as u32))) == 0) ->
@@ -867,7 +867,7 @@ machine emit_parameter_moves(
                             // Slots are one-based. The saved return address sits
                             // between the realized frame and incoming slot zero.
                             let incoming_index: u64 = index - bank.register_count;
-                            match frame_bytes <= |bound_ir|::MAX_FRAME_BYTES && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE
+                            match frame_bytes <= |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE
                                     && incoming_index <= |bound_ir|::MAX_PARAMETERS {
                                 false -> |text|::INVALID_OFFSET,
                                 true -> {
@@ -1114,7 +1114,7 @@ machine grow_frame_with_probe_recorded(
             false -> granule
         };
         let outcome: u64 = match {
-            cursor > |text|::REL32_SPAN || saved > chunk || chunk > remaining || chunk > |bound_ir|::MAX_FRAME_BYTES -> |text|::INVALID_OFFSET,
+            cursor > |text|::REL32_SPAN || saved > chunk || chunk > remaining || chunk > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT -> |text|::INVALID_OFFSET,
             remaining == 0 -> cursor,
             chunk == 0 -> |text|::INVALID_OFFSET,
             _ -> {
@@ -1307,7 +1307,7 @@ machine emit_function_prologue_recorded(
     let outcome: u64 = match frame_bytes == 0u64 || text_length > |text|::REL32_SPAN {
         true -> text_length,
         false -> {
-            match frame_bytes > |bound_ir|::MAX_FRAME_BYTES || (frame_bytes & 7u64) != 0u64 {
+            match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (frame_bytes & 7u64) != 0u64 {
                 true -> |text|::INVALID_OFFSET,
                 false -> {
                     let include_lr: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
@@ -1477,7 +1477,7 @@ machine emit_function_epilogue_mode(
     let outcome: u64 = match frame_bytes == 0u64 || text_length > |text|::REL32_SPAN {
         true -> text_length,
         false ->
-            match frame_bytes > |bound_ir|::MAX_FRAME_BYTES || (frame_bytes & 7u64) != 0u64 {
+            match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (frame_bytes & 7u64) != 0u64 {
                 true -> |text|::INVALID_OFFSET,
                 false -> {
                     let include_lr: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
@@ -1656,7 +1656,7 @@ machine emit_spill_load(
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let slot_index: u32 = (spill_slot - 1u16) as u32;
@@ -1720,7 +1720,7 @@ machine emit_spill_store(
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let slot_index: u32 = (spill_slot - 1u16) as u32;
@@ -1793,7 +1793,7 @@ machine arm64_stack_immediate(
     let high: u32 = ((bytes >> 12) & 4095) as u32;
     let base: u32 = opcode | (31u32 << 5) | (destination as u32);
     let outcome: u64 = match {
-        position > |text|::REL32_SPAN || bytes > |bound_ir|::MAX_FRAME_BYTES || destination > 31 -> |text|::INVALID_OFFSET,
+        position > |text|::REL32_SPAN || bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || destination > 31 -> |text|::INVALID_OFFSET,
         high == 0 -> |text|::append_u32_le_text(base | (low << 10), position, text),
         _ -> {
             let next: u64 = |text|::append_u32_le_text(base | |opcodes|::ARM64_IMM12_SHIFT_12 | (high << 10), position, text);

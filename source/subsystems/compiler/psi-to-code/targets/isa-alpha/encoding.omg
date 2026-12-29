@@ -155,7 +155,7 @@ public machine encode_with_imports(
             match {
                 !generate(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, labels, functions) ->
                     Outcome::Unsupported,
-                tag.length > |tape|::MAX_BYTES || tag.length > out.length -> Outcome::BufferTooSmall,
+                tag.length > |tape|::TAPE_CODE_REGION_BYTES || tag.length > out.length -> Outcome::BufferTooSmall,
                 _ -> {
                     let length: u64 = tag.length;
                     tag.length = 0;
@@ -218,7 +218,7 @@ public machine encode_package(
     mutable no_patches: [AlphaCallPatch; 0];
     mutable patch_cursor: PatchCursor;
     let outcome: PackageOutcome = match {
-        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
+        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::TAPE_CODE_REGION_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             PackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> PackageOutcome::SymbolBufferTooSmall,
         _ -> {
@@ -246,7 +246,8 @@ public machine encode_package(
             match {
                 !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64, labels, function_offsets) ->
                     PackageOutcome::Unsupported,
-                tag.length < base_address || tag.length > |tape|::MAX_BYTES || tag.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
+                tag.length < base_address || tag.length > |tape|::TAPE_CODE_REGION_BYTES || tag.length - base_address > out.length ->
+                    PackageOutcome::BufferTooSmall,
                 _ -> {
                     let end_address: u64 = tag.length;
                     let length: u64 = end_address - base_address;
@@ -384,13 +385,13 @@ public machine encode_package_relocatable_with_external_literals(
     let ext_lit_count: u64 = program.literals.external_count;
     let ext_lit_ok: bool8 = match ext_lit_count > 0u64 {
         true ->
-            program.literals.count == 0u64 && external_literal_base >= |tape|::ENTRY_STUB_BYTES && external_literal_base <= |tape|::MAX_BYTES
-                && ext_lit_count <= |tape|::MAX_BYTES - external_literal_base && external_literal_base + ext_lit_count <= base_address,
+            program.literals.count == 0u64 && external_literal_base >= |tape|::ENTRY_STUB_BYTES && external_literal_base <= |tape|::TAPE_CODE_REGION_BYTES
+                && ext_lit_count <= |tape|::TAPE_CODE_REGION_BYTES - external_literal_base && external_literal_base + ext_lit_count <= base_address,
         false -> external_literal_base == 0u64
     };
     let outcome: RelocatablePackageOutcome = match {
         !ext_lit_ok -> RelocatablePackageOutcome::Unsupported,
-        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
+        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::TAPE_CODE_REGION_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             RelocatablePackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> RelocatablePackageOutcome::SymbolBufferTooSmall,
         _ -> {
@@ -420,7 +421,8 @@ public machine encode_package_relocatable_with_external_literals(
                 !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64, labels, function_offsets) ->
                     RelocatablePackageOutcome::Unsupported,
                 tag.length < base_address -> RelocatablePackageOutcome::Unsupported,
-                tag.length > |tape|::MAX_BYTES || tag.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: tag.length },
+                tag.length > |tape|::TAPE_CODE_REGION_BYTES || tag.length - base_address > out.length ->
+                    RelocatablePackageOutcome::BufferTooSmall { required: tag.length },
                 patch_cursor.count > pending_patches.length -> RelocatablePackageOutcome::PatchBufferTooSmall,
                 _ -> {
                     let end_address: u64 = tag.length;
@@ -495,7 +497,7 @@ public machine patch_package_calls(
     symbols: @[AlphaPackageSymbol]
 ) -> bool8 {
     let order: SymbolOrder = check_symbols(symbols);
-    let outcome: bool8 = match base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !validate_call_patches(
+    let outcome: bool8 = match base_address > |tape|::TAPE_CODE_REGION_BYTES || order in SymbolOrder::Invalid || !validate_call_patches(
             tape.length,
             base_address,
             patches,
@@ -516,7 +518,7 @@ public machine encode_entry_stub(
     out: @mutable [u8]
 ) -> Outcome {
     let outcome: Outcome = match {
-        entry_address < |tape|::ENTRY_STUB_BYTES || entry_address >= |tape|::MAX_BYTES -> Outcome::Unsupported,
+        entry_address < |tape|::ENTRY_STUB_BYTES || entry_address >= |tape|::TAPE_CODE_REGION_BYTES -> Outcome::Unsupported,
         out.length < |tape|::ENTRY_STUB_BYTES -> Outcome::BufferTooSmall,
         _ -> {
             mutable tag: |tape|::Tape;
@@ -604,7 +606,7 @@ machine check_symbols(
             false -> {
                 let entry: AlphaPackageSymbol = rows[index];
                 match {
-                    entry.address >= |tape|::MAX_BYTES || (entry.parameter_count as u64) > |bound|::MAX_PARAMETERS -> SymbolOrder::Invalid,
+                    entry.address >= |tape|::TAPE_CODE_REGION_BYTES || (entry.parameter_count as u64) > |bound|::MAX_PARAMETERS -> SymbolOrder::Invalid,
                     index == 0u64 || (prefix in SymbolOrder::Increasing && rows[index - 1u64].machine_id < entry.machine_id) ->
                         check(rows, index + 1u64, prefix),
                     find_import(@rows[..index], prefix, entry.machine_id).found -> SymbolOrder::Invalid,

@@ -22,8 +22,8 @@ public const SPILL_SLOT_NONE: u16 = 0u16;
 // 127 slots of headroom for LR, callee-saved GPRs, alignment, shadow, and
 // incoming stack parameters inside u16. AArch64 uses single-instruction imm12
 // up to slot 4,096 (32 KiB) and materializes SP + hi_pages<<12 in X17/X16 above that.
-public const MAX_FRAME_SLOTS: u64 = 65408;
-public const MAX_FRAME_BYTES: u64 = MAX_FRAME_SLOTS * 8u64;
+public const FRAME_HOME_SLOTS_U16_LIMIT: u64 = 65408;
+public const FRAME_HOME_BYTES_U16_LIMIT: u64 = FRAME_HOME_SLOTS_U16_LIMIT * 8u64;
 // Alpha computes every frame displacement with a 64-bit immediate against R1,
 // without AArch64's imm12 ceiling. Keep the frame within 2 GiB so u32 local
 // byte offsets stay representable without wrap.
@@ -37,7 +37,7 @@ public machine max_frame_slots_for_arch(
 {
     transition arch == BOUND_ARCH_ALPHA {
         true -> ALPHA_FRAME_SLOTS_LIMIT,
-        false -> MAX_FRAME_SLOTS
+        false -> FRAME_HOME_SLOTS_U16_LIMIT
     }
 }
 
@@ -48,7 +48,7 @@ public machine max_frame_bytes_for_arch(
 {
     transition arch == BOUND_ARCH_ALPHA {
         true -> ALPHA_FRAME_BYTES_LIMIT,
-        false -> MAX_FRAME_BYTES
+        false -> FRAME_HOME_BYTES_U16_LIMIT
     }
 }
 
