@@ -206,12 +206,31 @@ impl<V> PtrMap<V> {
 /// index (`< graph_axiom_count`) referenced by `node`. Returns `false` if a
 /// rule with non-standard indexing is present so the caller keeps the full
 /// hypotheses intact.
+#[inline(always)]
+fn mark_bit(bits: &mut [u64], index: usize) {
+    bits[index >> 6] |= 1u64 << (index & 63);
+}
+
+#[inline]
+fn extract_set_bits(bits: &[u64], out: &mut Vec<usize>) {
+    out.clear();
+    for (word_index, &word) in bits.iter().enumerate() {
+        let mut active = word;
+        let base = word_index << 6;
+        while active != 0 {
+            let bit = active.trailing_zeros() as usize;
+            out.push(base + bit);
+            active &= active - 1;
+        }
+    }
+}
+
 fn collect_referenced_indices(
     node: &terminal_psi::ProofNode,
     ambient_count: usize,
     graph_axiom_count: usize,
-    assumptions: &mut Vec<usize>,
-    axioms: &mut Vec<usize>,
+    assumption_bits: &mut [u64],
+    axiom_bits: &mut [u64],
     seen: &mut PtrMap<bool>,
 ) -> bool {
     use terminal_psi::ProofRule;
@@ -220,15 +239,15 @@ fn collect_referenced_indices(
         return ok;
     }
     let visit = |child: &terminal_psi::ProofNode,
-                 assumptions: &mut Vec<usize>,
-                 axioms: &mut Vec<usize>,
+                 assumption_bits: &mut [u64],
+                 axiom_bits: &mut [u64],
                  seen: &mut PtrMap<bool>| {
         collect_referenced_indices(
             child,
             ambient_count,
             graph_axiom_count,
-            assumptions,
-            axioms,
+            assumption_bits,
+            axiom_bits,
             seen,
         )
     };
@@ -238,30 +257,30 @@ fn collect_referenced_indices(
         | ProofRule::Primitive(_) => true,
         ProofRule::Assumption { index } => {
             if *index < ambient_count {
-                assumptions.push(*index);
+                mark_bit(assumption_bits, *index);
             }
             true
         }
         ProofRule::SemanticAxiom { index } => {
             if *index < graph_axiom_count {
-                axioms.push(*index);
+                mark_bit(axiom_bits, *index);
             }
             true
         }
         ProofRule::FloatIntegerConversion { premise, computed } => {
-            visit(premise, assumptions, axioms, seen)
-                && !computed
-                    .as_deref()
-                    .is_some_and(|computed_node| !visit(computed_node, assumptions, axioms, seen))
+            visit(premise, assumption_bits, axiom_bits, seen)
+                && !computed.as_deref().is_some_and(|computed_node| {
+                    !visit(computed_node, assumption_bits, axiom_bits, seen)
+                })
         }
         ProofRule::ValueEqualityTransport {
             premise,
             equalities,
         } => {
-            visit(premise, assumptions, axioms, seen)
+            visit(premise, assumption_bits, axiom_bits, seen)
                 && equalities
                     .iter()
-                    .all(|equality| visit(equality, assumptions, axioms, seen))
+                    .all(|equality| visit(equality, assumption_bits, axiom_bits, seen))
         }
         ProofRule::PredicateDenotation { premise }
         | ProofRule::ConjunctionElimination {
@@ -279,21 +298,21 @@ fn collect_referenced_indices(
             relation: premise, ..
         }
         | ProofRule::IntegerPowerOfTwoOrder { order: premise } => {
-            visit(premise, assumptions, axioms, seen)
+            visit(premise, assumption_bits, axiom_bits, seen)
         }
         ProofRule::ConjunctionIntroduction(nodes)
         | ProofRule::IeeeFloatOrderChain(nodes)
         | ProofRule::FloatMeaningNormalization(nodes) => nodes
             .iter()
-            .all(|sub_node| visit(sub_node, assumptions, axioms, seen)),
+            .all(|sub_node| visit(sub_node, assumption_bits, axiom_bits, seen)),
         ProofRule::DisjunctionElimination {
             disjunction,
             branches,
         } => {
-            visit(disjunction, assumptions, axioms, seen)
+            visit(disjunction, assumption_bits, axiom_bits, seen)
                 && branches
                     .iter()
-                    .all(|branch| visit(branch, assumptions, axioms, seen))
+                    .all(|branch| visit(branch, assumption_bits, axiom_bits, seen))
         }
         ProofRule::ImplicationElimination {
             implication: first,
@@ -331,15 +350,18 @@ fn collect_referenced_indices(
             relation: first,
             equality: second,
             ..
-        } => visit(first, assumptions, axioms, seen) && visit(second, assumptions, axioms, seen),
+        } => {
+            visit(first, assumption_bits, axiom_bits, seen)
+                && visit(second, assumption_bits, axiom_bits, seen)
+        }
         ProofRule::IntegerSubtractAntitone {
             smaller,
             larger,
             order,
         } => {
-            visit(smaller, assumptions, axioms, seen)
-                && visit(larger, assumptions, axioms, seen)
-                && visit(order, assumptions, axioms, seen)
+            visit(smaller, assumption_bits, axiom_bits, seen)
+                && visit(larger, assumption_bits, axiom_bits, seen)
+                && visit(order, assumption_bits, axiom_bits, seen)
         }
         ProofRule::IntegerAffineBound {
             root_bound,
@@ -347,15 +369,15 @@ fn collect_referenced_indices(
         } => {
             for &axiom_index in &witness.definition_axioms {
                 if axiom_index < graph_axiom_count {
-                    axioms.push(axiom_index);
+                    mark_bit(axiom_bits, axiom_index);
                 }
             }
             for axiom_index in witness.literal_axioms.iter().flatten().copied() {
                 if axiom_index < graph_axiom_count {
-                    axioms.push(axiom_index);
+                    mark_bit(axiom_bits, axiom_index);
                 }
             }
-            visit(root_bound, assumptions, axioms, seen)
+            visit(root_bound, assumption_bits, axiom_bits, seen)
         }
         ProofRule::IntegerExactAddDefinitionBound {
             left_bound,
@@ -368,10 +390,10 @@ fn collect_referenced_indices(
             definition_axiom,
         } => {
             if *definition_axiom < graph_axiom_count {
-                axioms.push(*definition_axiom);
+                mark_bit(axiom_bits, *definition_axiom);
             }
-            visit(left_bound, assumptions, axioms, seen)
-                && visit(right_bound, assumptions, axioms, seen)
+            visit(left_bound, assumption_bits, axiom_bits, seen)
+                && visit(right_bound, assumption_bits, axiom_bits, seen)
         }
         ProofRule::IntegerCastBound {
             root_bound,
@@ -379,14 +401,14 @@ fn collect_referenced_indices(
         } => {
             for &axiom_index in &witness.definition_axioms {
                 if axiom_index < graph_axiom_count {
-                    axioms.push(axiom_index);
+                    mark_bit(axiom_bits, axiom_index);
                 }
             }
-            visit(root_bound, assumptions, axioms, seen)
+            visit(root_bound, assumption_bits, axiom_bits, seen)
         }
         ProofRule::IntegerMathRemainderZero(premises) => premises
             .iter()
-            .all(|premise| visit(premise, assumptions, axioms, seen)),
+            .all(|premise| visit(premise, assumption_bits, axiom_bits, seen)),
         ProofRule::IntegerCorrelatedForbiddenRoots { .. } => false,
     };
     seen.insert(node_address, ok);
@@ -398,12 +420,15 @@ type RemappedProofNodes = PtrMap<(
     std::sync::Arc<terminal_psi::ProofNode>,
 )>;
 
+#[allow(clippy::too_many_arguments)]
 fn remap_shared_proof_node(
     child: &mut std::sync::Arc<terminal_psi::ProofNode>,
     old_ambient: usize,
     old_graph_axioms: usize,
-    kept_assumptions: &[usize],
-    kept_axioms: &[usize],
+    new_ambient: usize,
+    new_graph_axioms: usize,
+    assumption_remap: &[usize],
+    axiom_remap: &[usize],
     remapped: &mut RemappedProofNodes,
 ) {
     // A unique child has no other incoming edge to remap. Its conclusion
@@ -413,8 +438,10 @@ fn remap_shared_proof_node(
             node,
             old_ambient,
             old_graph_axioms,
-            kept_assumptions,
-            kept_axioms,
+            new_ambient,
+            new_graph_axioms,
+            assumption_remap,
+            axiom_remap,
             remapped,
         );
         return;
@@ -433,8 +460,10 @@ fn remap_shared_proof_node(
             &mut inner,
             old_ambient,
             old_graph_axioms,
-            kept_assumptions,
-            kept_axioms,
+            new_ambient,
+            new_graph_axioms,
+            assumption_remap,
+            axiom_remap,
             remapped,
         );
         let replacement = std::sync::Arc::new(inner);
@@ -443,31 +472,34 @@ fn remap_shared_proof_node(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn remap_proof_indices(
     node: &mut terminal_psi::ProofNode,
     old_ambient: usize,
     old_graph_axioms: usize,
-    kept_assumptions: &[usize],
-    kept_axioms: &[usize],
+    new_ambient: usize,
+    new_graph_axioms: usize,
+    assumption_remap: &[usize],
+    axiom_remap: &[usize],
     remapped: &mut RemappedProofNodes,
 ) {
     use terminal_psi::ProofRule;
     let map_assumption = |index: &mut usize| {
         if *index < old_ambient {
-            *index = kept_assumptions
-                .binary_search(index)
-                .expect("collected ambient assumption index");
+            let mapped = assumption_remap[*index];
+            debug_assert_ne!(mapped, usize::MAX);
+            *index = mapped;
         } else {
-            *index = kept_assumptions.len() + (*index - old_ambient);
+            *index = new_ambient + (*index - old_ambient);
         }
     };
     let map_axiom = |index: &mut usize| {
         if *index < old_graph_axioms {
-            *index = kept_axioms
-                .binary_search(index)
-                .expect("collected graph axiom index");
+            let mapped = axiom_remap[*index];
+            debug_assert_ne!(mapped, usize::MAX);
+            *index = mapped;
         } else {
-            *index = kept_axioms.len() + (*index - old_graph_axioms);
+            *index = new_graph_axioms + (*index - old_graph_axioms);
         }
     };
     let mut remap = |child: &mut std::sync::Arc<terminal_psi::ProofNode>| {
@@ -475,8 +507,10 @@ fn remap_proof_indices(
             child,
             old_ambient,
             old_graph_axioms,
-            kept_assumptions,
-            kept_axioms,
+            new_ambient,
+            new_graph_axioms,
+            assumption_remap,
+            axiom_remap,
             remapped,
         );
     };
@@ -637,43 +671,330 @@ fn retain_sorted_indices<T>(items: &mut Vec<T>, kept: &[usize]) {
     });
 }
 
-fn referenced_compaction(
+enum InlineBitset {
+    Inline([u64; 8], usize),
+    Heap(Vec<u64>),
+}
+
+impl InlineBitset {
+    #[inline]
+    fn new(bit_count: usize) -> Self {
+        let words = bit_count.div_ceil(64);
+        if words <= 8 {
+            Self::Inline([0; 8], words)
+        } else {
+            Self::Heap(vec![0; words])
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u64] {
+        match self {
+            Self::Inline(buf, len) => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [u64] {
+        match self {
+            Self::Inline(buf, len) => &mut buf[..*len],
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+}
+
+enum InlineRemap {
+    Small([usize; 16]),
+    Heap(Vec<usize>),
+}
+
+impl InlineRemap {
+    #[inline]
+    fn new(len: usize) -> Self {
+        if len <= 16 {
+            Self::Small([usize::MAX; 16])
+        } else {
+            Self::Heap(vec![usize::MAX; len])
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::Small(buf) => buf.as_slice(),
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [usize] {
+        match self {
+            Self::Small(buf) => buf.as_mut_slice(),
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+}
+
+fn compact_proof_indices_in_place(
     old_ambient: usize,
     old_graph_axioms: usize,
-    proof: &terminal_psi::ProofNode,
+    proof: &mut terminal_psi::ProofNode,
 ) -> Option<(Vec<usize>, Vec<usize>)> {
     if old_ambient == 0 && old_graph_axioms == 0 {
         return None;
     }
-    let mut kept_assumptions = Vec::new();
-    let mut kept_axioms = Vec::new();
+    // 5-cycle leaf-proof fast path: skips InlineBitset, InlineRemap, PtrMap,
+    // and RemappedProofNodes entirely for single-node primitive/assumption/axiom leaves.
+    match &mut proof.rule {
+        terminal_psi::ProofRule::Primitive(_)
+        | terminal_psi::ProofRule::IntegerFloatExact
+        | terminal_psi::ProofRule::StructuralCaseExhaustion => {
+            return Some((Vec::new(), Vec::new()));
+        }
+        terminal_psi::ProofRule::Assumption { index } => {
+            if *index < old_ambient {
+                if old_ambient == 1 && old_graph_axioms == 0 {
+                    return None;
+                }
+                let kept = *index;
+                *index = 0;
+                return Some((vec![kept], Vec::new()));
+            }
+            *index -= old_ambient;
+            return Some((Vec::new(), Vec::new()));
+        }
+        terminal_psi::ProofRule::SemanticAxiom { index } => {
+            if *index < old_graph_axioms {
+                if old_ambient == 0 && old_graph_axioms == 1 {
+                    return None;
+                }
+                let kept = *index;
+                *index = 0;
+                return Some((Vec::new(), vec![kept]));
+            }
+            *index -= old_graph_axioms;
+            return Some((Vec::new(), Vec::new()));
+        }
+        terminal_psi::ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+        | terminal_psi::ProofRule::FloatIntegerConversion { .. }
+        | terminal_psi::ProofRule::ValueEqualityTransport { .. }
+        | terminal_psi::ProofRule::PredicateDenotation { .. }
+        | terminal_psi::ProofRule::ConjunctionElimination { .. }
+        | terminal_psi::ProofRule::DisjunctionIntroduction { .. }
+        | terminal_psi::ProofRule::ImplicationIntroduction { .. }
+        | terminal_psi::ProofRule::EqualitySymmetry { .. }
+        | terminal_psi::ProofRule::IntegerOrderWeakening { .. }
+        | terminal_psi::ProofRule::IntegerOrderDiscreteness { .. }
+        | terminal_psi::ProofRule::IntegerMathOrderTranslation { .. }
+        | terminal_psi::ProofRule::IntegerPowerOfTwoOrder { .. }
+        | terminal_psi::ProofRule::ConjunctionIntroduction(..)
+        | terminal_psi::ProofRule::IeeeFloatOrderChain(..)
+        | terminal_psi::ProofRule::FloatMeaningNormalization(..)
+        | terminal_psi::ProofRule::IntegerMathRemainderZero(..)
+        | terminal_psi::ProofRule::DisjunctionElimination { .. }
+        | terminal_psi::ProofRule::ImplicationElimination { .. }
+        | terminal_psi::ProofRule::EqualityTransitivity { .. }
+        | terminal_psi::ProofRule::IntegerMultiplyOrder { .. }
+        | terminal_psi::ProofRule::IntegerOrderAntisymmetry { .. }
+        | terminal_psi::ProofRule::IntegerSubtractOrder { .. }
+        | terminal_psi::ProofRule::IntegerAddOrder { .. }
+        | terminal_psi::ProofRule::IntegerLessOrEqualTransitivity { .. }
+        | terminal_psi::ProofRule::IntegerStrictOrderTransitivity { .. }
+        | terminal_psi::ProofRule::IntegerOrderSubstitution { .. }
+        | terminal_psi::ProofRule::IntegerSubtractAntitone { .. }
+        | terminal_psi::ProofRule::IntegerAffineBound { .. }
+        | terminal_psi::ProofRule::IntegerExactAddDefinitionBound { .. }
+        | terminal_psi::ProofRule::IntegerExactSubtractDefinitionBound { .. }
+        | terminal_psi::ProofRule::IntegerCastBound { .. } => {}
+    }
+    let mut assumption_bits = InlineBitset::new(old_ambient);
+    let mut axiom_bits = InlineBitset::new(old_graph_axioms);
     let mut seen = PtrMap::default();
     if !collect_referenced_indices(
         proof,
         old_ambient,
         old_graph_axioms,
-        &mut kept_assumptions,
-        &mut kept_axioms,
+        assumption_bits.as_mut_slice(),
+        axiom_bits.as_mut_slice(),
         &mut seen,
     ) {
         return None;
     }
-    if kept_assumptions.len() > 1 {
-        if !kept_assumptions.is_sorted() {
-            kept_assumptions.sort_unstable();
-        }
-        kept_assumptions.dedup();
-    }
-    if kept_axioms.len() > 1 {
-        if !kept_axioms.is_sorted() {
-            kept_axioms.sort_unstable();
-        }
-        kept_axioms.dedup();
-    }
-    if kept_assumptions.len() == old_ambient && kept_axioms.len() == old_graph_axioms {
+    let kept_assumption_count: usize = assumption_bits
+        .as_slice()
+        .iter()
+        .map(|word| word.count_ones() as usize)
+        .sum();
+    let kept_axiom_count: usize = axiom_bits
+        .as_slice()
+        .iter()
+        .map(|word| word.count_ones() as usize)
+        .sum();
+    if kept_assumption_count == old_ambient && kept_axiom_count == old_graph_axioms {
         return None;
     }
+    let mut kept_assumptions = Vec::with_capacity(kept_assumption_count);
+    extract_set_bits(assumption_bits.as_slice(), &mut kept_assumptions);
+    let mut kept_axioms = Vec::with_capacity(kept_axiom_count);
+    extract_set_bits(axiom_bits.as_slice(), &mut kept_axioms);
+
+    let mut assumption_remap = InlineRemap::new(old_ambient);
+    let assumption_remap_slice = assumption_remap.as_mut_slice();
+    for (new_idx, &old_idx) in kept_assumptions.iter().enumerate() {
+        assumption_remap_slice[old_idx] = new_idx;
+    }
+    let mut axiom_remap = InlineRemap::new(old_graph_axioms);
+    let axiom_remap_slice = axiom_remap.as_mut_slice();
+    for (new_idx, &old_idx) in kept_axioms.iter().enumerate() {
+        axiom_remap_slice[old_idx] = new_idx;
+    }
+    let mut remapped = RemappedProofNodes::default();
+    remap_proof_indices(
+        proof,
+        old_ambient,
+        old_graph_axioms,
+        kept_assumptions.len(),
+        kept_axioms.len(),
+        assumption_remap.as_slice(),
+        axiom_remap.as_slice(),
+        &mut remapped,
+    );
     Some((kept_assumptions, kept_axioms))
+}
+
+/// Inspect `proof_evidence` read-only first and clone + remap it ONLY when
+/// compaction actually drops at least one unused assumption or axiom.
+fn compact_proof_evidence_if_smaller(
+    old_ambient: usize,
+    old_graph_axioms: usize,
+    proof_evidence: &ProofEvidenceEnvelope,
+) -> Option<(Vec<usize>, Vec<usize>, ProofEvidenceEnvelope)> {
+    if old_ambient == 0 && old_graph_axioms == 0 {
+        return None;
+    }
+    match &proof_evidence.proof.rule {
+        terminal_psi::ProofRule::Primitive(_)
+        | terminal_psi::ProofRule::IntegerFloatExact
+        | terminal_psi::ProofRule::StructuralCaseExhaustion => {
+            return Some((Vec::new(), Vec::new(), proof_evidence.clone()));
+        }
+        terminal_psi::ProofRule::Assumption { index } => {
+            if *index < old_ambient {
+                if old_ambient == 1 && old_graph_axioms == 0 {
+                    return None;
+                }
+                let mut cloned = proof_evidence.clone();
+                cloned.proof.rule = terminal_psi::ProofRule::Assumption { index: 0 };
+                return Some((vec![*index], Vec::new(), cloned));
+            }
+            let mut cloned = proof_evidence.clone();
+            cloned.proof.rule = terminal_psi::ProofRule::Assumption {
+                index: *index - old_ambient,
+            };
+            return Some((Vec::new(), Vec::new(), cloned));
+        }
+        terminal_psi::ProofRule::SemanticAxiom { index } => {
+            if *index < old_graph_axioms {
+                if old_ambient == 0 && old_graph_axioms == 1 {
+                    return None;
+                }
+                let mut cloned = proof_evidence.clone();
+                cloned.proof.rule = terminal_psi::ProofRule::SemanticAxiom { index: 0 };
+                return Some((Vec::new(), vec![*index], cloned));
+            }
+            let mut cloned = proof_evidence.clone();
+            cloned.proof.rule = terminal_psi::ProofRule::SemanticAxiom {
+                index: *index - old_graph_axioms,
+            };
+            return Some((Vec::new(), Vec::new(), cloned));
+        }
+        terminal_psi::ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+        | terminal_psi::ProofRule::FloatIntegerConversion { .. }
+        | terminal_psi::ProofRule::ValueEqualityTransport { .. }
+        | terminal_psi::ProofRule::PredicateDenotation { .. }
+        | terminal_psi::ProofRule::ConjunctionElimination { .. }
+        | terminal_psi::ProofRule::DisjunctionIntroduction { .. }
+        | terminal_psi::ProofRule::ImplicationIntroduction { .. }
+        | terminal_psi::ProofRule::EqualitySymmetry { .. }
+        | terminal_psi::ProofRule::IntegerOrderWeakening { .. }
+        | terminal_psi::ProofRule::IntegerOrderDiscreteness { .. }
+        | terminal_psi::ProofRule::IntegerMathOrderTranslation { .. }
+        | terminal_psi::ProofRule::IntegerPowerOfTwoOrder { .. }
+        | terminal_psi::ProofRule::ConjunctionIntroduction(..)
+        | terminal_psi::ProofRule::IeeeFloatOrderChain(..)
+        | terminal_psi::ProofRule::FloatMeaningNormalization(..)
+        | terminal_psi::ProofRule::IntegerMathRemainderZero(..)
+        | terminal_psi::ProofRule::DisjunctionElimination { .. }
+        | terminal_psi::ProofRule::ImplicationElimination { .. }
+        | terminal_psi::ProofRule::EqualityTransitivity { .. }
+        | terminal_psi::ProofRule::IntegerMultiplyOrder { .. }
+        | terminal_psi::ProofRule::IntegerOrderAntisymmetry { .. }
+        | terminal_psi::ProofRule::IntegerSubtractOrder { .. }
+        | terminal_psi::ProofRule::IntegerAddOrder { .. }
+        | terminal_psi::ProofRule::IntegerLessOrEqualTransitivity { .. }
+        | terminal_psi::ProofRule::IntegerStrictOrderTransitivity { .. }
+        | terminal_psi::ProofRule::IntegerOrderSubstitution { .. }
+        | terminal_psi::ProofRule::IntegerSubtractAntitone { .. }
+        | terminal_psi::ProofRule::IntegerAffineBound { .. }
+        | terminal_psi::ProofRule::IntegerExactAddDefinitionBound { .. }
+        | terminal_psi::ProofRule::IntegerExactSubtractDefinitionBound { .. }
+        | terminal_psi::ProofRule::IntegerCastBound { .. } => {}
+    }
+    let mut assumption_bits = InlineBitset::new(old_ambient);
+    let mut axiom_bits = InlineBitset::new(old_graph_axioms);
+    let mut seen = PtrMap::default();
+    if !collect_referenced_indices(
+        &proof_evidence.proof,
+        old_ambient,
+        old_graph_axioms,
+        assumption_bits.as_mut_slice(),
+        axiom_bits.as_mut_slice(),
+        &mut seen,
+    ) {
+        return None;
+    }
+    let kept_assumption_count: usize = assumption_bits
+        .as_slice()
+        .iter()
+        .map(|word| word.count_ones() as usize)
+        .sum();
+    let kept_axiom_count: usize = axiom_bits
+        .as_slice()
+        .iter()
+        .map(|word| word.count_ones() as usize)
+        .sum();
+    if kept_assumption_count == old_ambient && kept_axiom_count == old_graph_axioms {
+        return None;
+    }
+    let mut kept_assumptions = Vec::with_capacity(kept_assumption_count);
+    extract_set_bits(assumption_bits.as_slice(), &mut kept_assumptions);
+    let mut kept_axioms = Vec::with_capacity(kept_axiom_count);
+    extract_set_bits(axiom_bits.as_slice(), &mut kept_axioms);
+
+    let mut assumption_remap = InlineRemap::new(old_ambient);
+    let assumption_remap_slice = assumption_remap.as_mut_slice();
+    for (new_idx, &old_idx) in kept_assumptions.iter().enumerate() {
+        assumption_remap_slice[old_idx] = new_idx;
+    }
+    let mut axiom_remap = InlineRemap::new(old_graph_axioms);
+    let axiom_remap_slice = axiom_remap.as_mut_slice();
+    for (new_idx, &old_idx) in kept_axioms.iter().enumerate() {
+        axiom_remap_slice[old_idx] = new_idx;
+    }
+    let mut cloned = proof_evidence.clone();
+    let mut remapped = RemappedProofNodes::default();
+    remap_proof_indices(
+        &mut cloned.proof,
+        old_ambient,
+        old_graph_axioms,
+        kept_assumptions.len(),
+        kept_axioms.len(),
+        assumption_remap.as_slice(),
+        axiom_remap.as_slice(),
+        &mut remapped,
+    );
+    Some((kept_assumptions, kept_axioms, cloned))
 }
 
 /// Keep the premise rows cited by this proof evidence and renumber their
@@ -689,29 +1010,20 @@ pub(super) fn compact_premise_rows<'a>(
     let old_ambient = assumption_rows.len();
     let old_graph_axioms = axiom_rows.len();
     let Some((kept_assumptions, kept_axioms)) =
-        referenced_compaction(old_ambient, old_graph_axioms, &proof_evidence.proof)
+        compact_proof_indices_in_place(old_ambient, old_graph_axioms, &mut proof_evidence.proof)
     else {
         return (
             std::borrow::Cow::Borrowed(assumption_rows),
             std::borrow::Cow::Borrowed(axiom_rows),
         );
     };
-    let mut remapped = RemappedProofNodes::default();
-    remap_proof_indices(
-        &mut proof_evidence.proof,
-        old_ambient,
-        old_graph_axioms,
-        &kept_assumptions,
-        &kept_axioms,
-        &mut remapped,
-    );
     let kept_assumption_rows = kept_assumptions
-        .into_iter()
-        .map(|assumption_index| assumption_rows[assumption_index])
+        .iter()
+        .map(|&assumption_index| assumption_rows[assumption_index])
         .collect();
     let kept_axiom_rows = kept_axioms
-        .into_iter()
-        .map(|axiom_index| axiom_rows[axiom_index])
+        .iter()
+        .map(|&axiom_index| axiom_rows[axiom_index])
         .collect();
     (
         std::borrow::Cow::Owned(kept_assumption_rows),
@@ -728,16 +1040,7 @@ pub(super) fn compact_premises<Assumption, Axiom>(
     let old_ambient = assumptions.len();
     let old_graph_axioms = axioms.len();
     let (kept_assumptions, kept_axioms) =
-        referenced_compaction(old_ambient, old_graph_axioms, &proof_evidence.proof)?;
-    let mut remapped = RemappedProofNodes::default();
-    remap_proof_indices(
-        &mut proof_evidence.proof,
-        old_ambient,
-        old_graph_axioms,
-        &kept_assumptions,
-        &kept_axioms,
-        &mut remapped,
-    );
+        compact_proof_indices_in_place(old_ambient, old_graph_axioms, &mut proof_evidence.proof)?;
     retain_sorted_indices(assumptions, &kept_assumptions);
     retain_sorted_indices(axioms, &kept_axioms);
     Some((kept_assumptions, kept_axioms))
@@ -2575,25 +2878,14 @@ fn verify_with_premises<Assumption, Axiom>(
 )> {
     let old_ambient = hypotheses.assumptions.len();
     let old_graph_axioms = hypotheses.axioms.len();
-    let compacted = if let Some((kept_assumptions, kept_axioms)) =
-        referenced_compaction(old_ambient, old_graph_axioms, &proof_evidence.proof)
-    {
-        let mut compacted_proof_evidence = proof_evidence.clone();
-        let mut remapped = RemappedProofNodes::default();
-        remap_proof_indices(
-            &mut compacted_proof_evidence.proof,
-            old_ambient,
-            old_graph_axioms,
-            &kept_assumptions,
-            &kept_axioms,
-            &mut remapped,
+    let compacted =
+        compact_proof_evidence_if_smaller(old_ambient, old_graph_axioms, &proof_evidence).map(
+            |(kept_assumptions, kept_axioms, compacted_proof_evidence)| {
+                retain_sorted_indices(&mut hypotheses.assumptions, &kept_assumptions);
+                retain_sorted_indices(&mut hypotheses.axioms, &kept_axioms);
+                compacted_proof_evidence
+            },
         );
-        retain_sorted_indices(&mut hypotheses.assumptions, &kept_assumptions);
-        retain_sorted_indices(&mut hypotheses.axioms, &kept_axioms);
-        Some(compacted_proof_evidence)
-    } else {
-        None
-    };
     let assumptions = materialize_assumptions(hypotheses.assumptions);
     let axioms = materialize_axioms(hypotheses.axioms);
     let checked_proof = compacted.as_ref().unwrap_or(&proof_evidence);
@@ -4733,15 +5025,23 @@ struct BatchVerifyScratch {
     union_assumptions: Vec<Proposition>,
     union_assumption_hashes: Vec<u64>,
     union_assumption_slots: Vec<u32>,
+    union_assumption_epochs: Vec<u32>,
+    union_assumption_epoch: u32,
     union_axioms: Vec<Proposition>,
     union_axiom_hashes: Vec<u64>,
     union_axiom_slots: Vec<u32>,
-    assumption_maps: Vec<Vec<usize>>,
-    axiom_maps: Vec<Vec<usize>>,
+    union_axiom_epochs: Vec<u32>,
+    union_axiom_epoch: u32,
+    assumption_map_data: Vec<usize>,
+    assumption_map_offsets: Vec<usize>,
+    axiom_map_data: Vec<usize>,
+    axiom_map_offsets: Vec<usize>,
     chunk_interner: ChunkProofInterner,
     unique_items: Vec<usize>,
     unique_hashes: Vec<u64>,
     unique_slots: Vec<u32>,
+    unique_slot_epochs: Vec<u32>,
+    unique_slot_epoch: u32,
     duplicates: Vec<(usize, usize)>,
     seen_leaf_proofs: PtrMap<()>,
     remapped_refs: PtrMap<std::sync::Arc<terminal_psi::ProofNode>>,
@@ -4754,15 +5054,23 @@ impl Default for BatchVerifyScratch {
             union_assumptions: Vec::new(),
             union_assumption_hashes: Vec::new(),
             union_assumption_slots: Vec::new(),
+            union_assumption_epochs: Vec::new(),
+            union_assumption_epoch: 0,
             union_axioms: Vec::new(),
             union_axiom_hashes: Vec::new(),
             union_axiom_slots: Vec::new(),
-            assumption_maps: Vec::new(),
-            axiom_maps: Vec::new(),
+            union_axiom_epochs: Vec::new(),
+            union_axiom_epoch: 0,
+            assumption_map_data: Vec::new(),
+            assumption_map_offsets: Vec::new(),
+            axiom_map_data: Vec::new(),
+            axiom_map_offsets: Vec::new(),
             chunk_interner: ChunkProofInterner::new(),
             unique_items: Vec::new(),
             unique_hashes: Vec::new(),
             unique_slots: Vec::new(),
+            unique_slot_epochs: Vec::new(),
+            unique_slot_epoch: 0,
             duplicates: Vec::new(),
             seen_leaf_proofs: PtrMap::default(),
             remapped_refs: PtrMap::default(),
@@ -4781,18 +5089,24 @@ impl BatchVerifyScratch {
             self.union_assumptions = Vec::new();
             self.union_assumption_hashes = Vec::new();
             self.union_assumption_slots = Vec::new();
+            self.union_assumption_epochs = Vec::new();
+            self.union_assumption_epoch = 0;
         }
         if self.union_axioms.capacity() > 2048 {
             self.union_axioms = Vec::new();
             self.union_axiom_hashes = Vec::new();
             self.union_axiom_slots = Vec::new();
+            self.union_axiom_epochs = Vec::new();
+            self.union_axiom_epoch = 0;
         }
         if self.chunk_interner.nodes.capacity() > 4096 {
             self.chunk_interner = ChunkProofInterner::new();
         }
-        if self.assumption_maps.capacity() > 512 {
-            self.assumption_maps = Vec::new();
-            self.axiom_maps = Vec::new();
+        if self.assumption_map_data.capacity() > 8192 {
+            self.assumption_map_data = Vec::new();
+            self.assumption_map_offsets = Vec::new();
+            self.axiom_map_data = Vec::new();
+            self.axiom_map_offsets = Vec::new();
         }
     }
 }
@@ -4921,22 +5235,32 @@ fn verify_machine_bucket_into<'a>(
     };
     let fan_out_route = fan_out_batch_route;
 
+    #[inline]
+    fn advance_epoch(epochs: &mut [u32], cur_epoch: &mut u32) {
+        *cur_epoch = cur_epoch.wrapping_add(1);
+        if *cur_epoch == 0 {
+            epochs.fill(0);
+            *cur_epoch = 1;
+        }
+    }
+
     fn intern_prop(
         prop: &Proposition,
         pool: &mut Vec<Proposition>,
         hashes: &mut Vec<u64>,
         slots: &mut Vec<u32>,
+        epochs: &mut Vec<u32>,
+        cur_epoch: u32,
     ) -> usize {
         let hash = arena::BuildIndexHasher.hash_one(prop);
         if !slots.is_empty() {
             let mask = slots.len() - 1;
             let mut probe = (hash as usize) & mask;
             loop {
-                let entry = slots[probe];
-                if entry == EMPTY_SLOT {
+                if epochs[probe] != cur_epoch {
                     break;
                 }
-                let idx = entry as usize;
+                let idx = slots[probe] as usize;
                 if hashes[idx] == hash && &pool[idx] == prop {
                     return idx;
                 }
@@ -4945,31 +5269,34 @@ fn verify_machine_bucket_into<'a>(
         }
         if slots.is_empty() || (pool.len() + 1) * 10 >= slots.len() * 7 {
             let next_cap = if slots.is_empty() {
-                32
+                64
             } else {
                 slots.len() * 2
             };
-            let mut next = vec![EMPTY_SLOT; next_cap];
+            slots.resize(next_cap, 0);
+            epochs.clear();
+            epochs.resize(next_cap, 0);
             let mask = next_cap - 1;
             for (idx, &existing_hash) in hashes.iter().enumerate() {
                 let mut probe = (existing_hash as usize) & mask;
-                while next[probe] != EMPTY_SLOT {
+                while epochs[probe] == cur_epoch {
                     probe = (probe + 1) & mask;
                 }
-                next[probe] = idx as u32;
+                slots[probe] = idx as u32;
+                epochs[probe] = cur_epoch;
             }
-            *slots = next;
         }
-        let new_idx = pool.len();
-        pool.push(prop.clone());
-        hashes.push(hash);
+        let idx = pool.len();
         let mask = slots.len() - 1;
         let mut probe = (hash as usize) & mask;
-        while slots[probe] != EMPTY_SLOT {
+        while epochs[probe] == cur_epoch {
             probe = (probe + 1) & mask;
         }
-        slots[probe] = new_idx as u32;
-        new_idx
+        slots[probe] = idx as u32;
+        epochs[probe] = cur_epoch;
+        pool.push(prop.clone());
+        hashes.push(hash);
+        idx
     }
 
     let BatchVerifyScratch {
@@ -4977,15 +5304,23 @@ fn verify_machine_bucket_into<'a>(
         union_assumptions,
         union_assumption_hashes,
         union_assumption_slots,
+        union_assumption_epochs,
+        union_assumption_epoch,
         union_axioms,
         union_axiom_hashes,
         union_axiom_slots,
-        assumption_maps,
-        axiom_maps,
+        union_axiom_epochs,
+        union_axiom_epoch,
+        assumption_map_data,
+        assumption_map_offsets,
+        axiom_map_data,
+        axiom_map_offsets,
         chunk_interner,
         unique_items,
         unique_hashes,
         unique_slots,
+        unique_slot_epochs,
+        unique_slot_epoch,
         duplicates,
         seen_leaf_proofs,
         remapped_refs,
@@ -4994,7 +5329,6 @@ fn verify_machine_bucket_into<'a>(
     let (max_items, max_premises, max_nodes) = caps_for_bucket(bucket_idx);
     unique_items.clear();
     unique_hashes.clear();
-    unique_slots.clear();
     duplicates.clear();
     if bucket.len() == 1 {
         let item_idx = bucket[0];
@@ -5002,7 +5336,12 @@ fn verify_machine_bucket_into<'a>(
         return;
     }
     let initial_slots = (bucket.len() * 2).next_power_of_two().max(16);
-    unique_slots.resize(initial_slots, EMPTY_SLOT);
+    if unique_slots.len() < initial_slots {
+        unique_slots.resize(initial_slots, 0);
+        unique_slot_epochs.resize(initial_slots, 0);
+    }
+    advance_epoch(unique_slot_epochs, unique_slot_epoch);
+    let cur_unique_epoch = *unique_slot_epoch;
     let dedup_mask = initial_slots - 1;
     for &item_idx in bucket {
         let item = item_at(item_idx);
@@ -5021,11 +5360,10 @@ fn verify_machine_bucket_into<'a>(
         let mut probe = (hash as usize) & dedup_mask;
         let mut found_rep: Option<usize> = None;
         loop {
-            let entry = unique_slots[probe];
-            if entry == EMPTY_SLOT {
+            if unique_slot_epochs[probe] != cur_unique_epoch {
                 break;
             }
-            let unique_pos = entry as usize;
+            let unique_pos = unique_slots[probe] as usize;
             if unique_hashes[unique_pos] == hash {
                 let prior_idx = unique_items[unique_pos];
                 let prior = item_at(prior_idx);
@@ -5046,6 +5384,7 @@ fn verify_machine_bucket_into<'a>(
             unique_items.push(item_idx);
             unique_hashes.push(hash);
             unique_slots[probe] = unique_pos as u32;
+            unique_slot_epochs[probe] = cur_unique_epoch;
         }
     }
 
@@ -5072,12 +5411,18 @@ fn verify_machine_bucket_into<'a>(
         }
         union_assumptions.clear();
         union_assumption_hashes.clear();
-        union_assumption_slots.clear();
+        advance_epoch(union_assumption_epochs, union_assumption_epoch);
+        let cur_assumption_epoch = *union_assumption_epoch;
         union_axioms.clear();
         union_axiom_hashes.clear();
-        union_axiom_slots.clear();
-        assumption_maps.clear();
-        axiom_maps.clear();
+        advance_epoch(union_axiom_epochs, union_axiom_epoch);
+        let cur_axiom_epoch = *union_axiom_epoch;
+        assumption_map_data.clear();
+        assumption_map_offsets.clear();
+        assumption_map_offsets.push(0);
+        axiom_map_data.clear();
+        axiom_map_offsets.clear();
+        axiom_map_offsets.push(0);
 
         let chunk_start = cursor;
         let mut chunk_nodes = 1usize;
@@ -5100,26 +5445,28 @@ fn verify_machine_bucket_into<'a>(
             {
                 break;
             }
-            let mut a_map = Vec::with_capacity(item.assumptions.len());
             for prop in item.assumptions.iter() {
-                a_map.push(intern_prop(
+                assumption_map_data.push(intern_prop(
                     prop,
                     union_assumptions,
                     union_assumption_hashes,
                     union_assumption_slots,
+                    union_assumption_epochs,
+                    cur_assumption_epoch,
                 ));
             }
-            let mut x_map = Vec::with_capacity(item_full_axioms.len());
+            assumption_map_offsets.push(assumption_map_data.len());
             for prop in item_full_axioms.iter() {
-                x_map.push(intern_prop(
+                axiom_map_data.push(intern_prop(
                     prop,
                     union_axioms,
                     union_axiom_hashes,
                     union_axiom_slots,
+                    union_axiom_epochs,
+                    cur_axiom_epoch,
                 ));
             }
-            assumption_maps.push(a_map);
-            axiom_maps.push(x_map);
+            axiom_map_offsets.push(axiom_map_data.len());
             chunk_nodes = chunk_nodes.saturating_add(item.node_count);
             cursor += 1;
             if union_assumptions.len() + union_axioms.len() >= max_premises
@@ -5184,8 +5531,9 @@ fn verify_machine_bucket_into<'a>(
                 item.assumptions.len(),
                 item.full_axioms().len(),
                 new_ambient,
-                &assumption_maps[local_pos],
-                &axiom_maps[local_pos],
+                &assumption_map_data
+                    [assumption_map_offsets[local_pos]..assumption_map_offsets[local_pos + 1]],
+                &axiom_map_data[axiom_map_offsets[local_pos]..axiom_map_offsets[local_pos + 1]],
                 remapped_refs,
                 chunk_interner,
             ) else {
@@ -5253,8 +5601,9 @@ fn verify_machine_bucket_into<'a>(
                     item.assumptions.len(),
                     item.full_axioms().len(),
                     new_ambient,
-                    &assumption_maps[local_pos],
-                    &axiom_maps[local_pos],
+                    &assumption_map_data
+                        [assumption_map_offsets[local_pos]..assumption_map_offsets[local_pos + 1]],
+                    &axiom_map_data[axiom_map_offsets[local_pos]..axiom_map_offsets[local_pos + 1]],
                     remapped_refs,
                     chunk_interner,
                 ) else {
@@ -5715,5 +6064,67 @@ mod tests {
         assert_eq!(rows_first_proof, propositions_first_proof);
         assert_eq!(assumptions, vec![cited_assumption]);
         assert_eq!(axioms, vec![cited_axiom]);
+    }
+}
+
+#[cfg(test)]
+mod leaf_compaction_tests {
+    use super::*;
+
+    #[test]
+    fn compact_proof_indices_leaf_fast_path_handles_all_leaf_cases() {
+        let mut prim = terminal_psi::ProofNode {
+            conclusion: Proposition::Truth,
+            rule: terminal_psi::ProofRule::Primitive(
+                proof_admission::PrimitiveJudgment::ClosedIntegerRelation,
+            ),
+        };
+        assert_eq!(compact_proof_indices_in_place(0, 0, &mut prim), None);
+        assert_eq!(
+            compact_proof_indices_in_place(3, 2, &mut prim),
+            Some((Vec::new(), Vec::new()))
+        );
+
+        let mut asm = terminal_psi::ProofNode {
+            conclusion: Proposition::Truth,
+            rule: terminal_psi::ProofRule::Assumption { index: 2 },
+        };
+        assert_eq!(
+            compact_proof_indices_in_place(5, 2, &mut asm),
+            Some((vec![2], Vec::new()))
+        );
+        assert!(matches!(
+            asm.rule,
+            terminal_psi::ProofRule::Assumption { index: 0 }
+        ));
+        // Already minimal: 1 assumption, 0 axioms -> None.
+        assert_eq!(compact_proof_indices_in_place(1, 0, &mut asm), None);
+        // Out-of-range (scoped) assumption index shifts by old_ambient.
+        let mut scoped_asm = terminal_psi::ProofNode {
+            conclusion: Proposition::Truth,
+            rule: terminal_psi::ProofRule::Assumption { index: 7 },
+        };
+        assert_eq!(
+            compact_proof_indices_in_place(5, 1, &mut scoped_asm),
+            Some((Vec::new(), Vec::new()))
+        );
+        assert!(matches!(
+            scoped_asm.rule,
+            terminal_psi::ProofRule::Assumption { index: 2 }
+        ));
+
+        let mut ax = terminal_psi::ProofNode {
+            conclusion: Proposition::Truth,
+            rule: terminal_psi::ProofRule::SemanticAxiom { index: 1 },
+        };
+        assert_eq!(
+            compact_proof_indices_in_place(2, 4, &mut ax),
+            Some((Vec::new(), vec![1]))
+        );
+        assert!(matches!(
+            ax.rule,
+            terminal_psi::ProofRule::SemanticAxiom { index: 0 }
+        ));
+        assert_eq!(compact_proof_indices_in_place(0, 1, &mut ax), None);
     }
 }

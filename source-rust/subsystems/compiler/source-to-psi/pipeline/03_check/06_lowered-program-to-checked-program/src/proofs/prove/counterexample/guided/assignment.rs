@@ -47,7 +47,12 @@ impl Prover<'_> {
                 ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
             }
         };
-        let mut values = prep.base_values.clone();
+        let mut values = self.definitions.sparse_like(None);
+        for (id, literal) in &prep.base_literals {
+            if let Some(slot) = values.get_mut(*id) {
+                *slot = Some(literal.clone());
+            }
+        }
         let mut read_values: Vec<(StructuralReadKey, ScalarTerm)> = Vec::new();
         let relaxed_intervals = (!hints.var_orders.is_empty()).then(|| {
             let mut work = hints.intervals.clone();
