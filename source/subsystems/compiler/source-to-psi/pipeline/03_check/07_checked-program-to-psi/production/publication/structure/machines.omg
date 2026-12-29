@@ -577,9 +577,8 @@ machine translate_machines(
                     let block_count: u64 = lowered_machine.block_count as u64;
                     let program_blocks: u64 = program.block_count as u64;
                     let local_entry_block: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, lowered_machine.entry_block);
-                    let blocks_in_range: bool8 = block_count > 0u64 && block_count <= |scalar_body|::MAX_BLOCKS && block_start <= program_blocks
-                        && block_count <= program_blocks - block_start && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start
-                        && local_entry_block != 0u64;
+                    let blocks_in_range: bool8 = block_count > 0u64 && block_count <= 2147483647u64 && block_start <= program_blocks && block_count <= program_blocks - block_start
+                        && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start && local_entry_block != 0u64;
                     match !blocks_in_range || (shape.storage != 0 && result_place == 0) {
                         true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
                         false -> {
@@ -598,12 +597,9 @@ machine translate_machines(
                                 true -> emitted_blocks,
                                 false -> block_count
                             };
-                            match emitted_blocks == 0 || reachable_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block
-                                    || emitted_blocks < reachable_blocks || !|cleanup|::reset(
-                                    @mutable arenas.ownership,
-                                    ownership_blocks,
-                                    workspace.input.block_ext_count
-                                ) {
+                            match emitted_blocks == 0 || reachable_blocks == 0 || first_output_block > workspace.input.blocks.rows.length || emitted_blocks > workspace.input.blocks.rows.length - first_output_block
+                                    || first_output_block > 4294967295u64 || emitted_blocks > 4294967295u64 - first_output_block || emitted_blocks < reachable_blocks
+                                    || !|cleanup|::reset(@mutable arenas.ownership, ownership_blocks, workspace.input.block_ext_count) {
                                 true -> |publisher|::CANONICAL_PUB_CAPACITY,
                                 false -> {
                                     let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {

@@ -1784,7 +1784,7 @@ machine verify_scalar_program_bodies(
         false -> {
             let total_blocks: u64 = match module_summary.counts.machine_count <= catalog_machines.length {
                 true -> count_catalog_blocks(catalog_machines, module_summary.counts.machine_count, 0u64, 0u64),
-                false -> |scalar_body|::MAX_BLOCKS
+                false -> |scalar_body|::DEFAULT_BLOCK_SLOTS
             };
             match {
                 module_summary.counts.machine_count <= 64u64 && total_blocks <= 256u64 -> {
@@ -2450,7 +2450,7 @@ machine audit_machine_cfg(
     let outcome: u32 = match {
         count == 0 || blocks.count > block_rows.length || first > blocks.count || count > blocks.count - first -> |control_graph|::ERR_MISSING_ENTRY,
         !ordered(@block_rows[first..first + count], 0) -> |control_graph|::ERR_DUPLICATE_BLOCK,
-        |scalar_body|::block_index(block_rows, body, body.entry_block, count) >= |scalar_body|::MAX_BLOCKS -> |control_graph|::ERR_MISSING_ENTRY,
+        |scalar_body|::block_index(block_rows, body, body.entry_block, count) == |scalar_body|::NO_BLOCK_SLOT -> |control_graph|::ERR_MISSING_ENTRY,
         |scalar_body|::classify_blocks(blocks, block_rows, body).valid -> |control_graph|::ERR_OK,
         !known_targets(blocks, block_rows, body, @block_rows[first..first + count], 0) -> |control_graph|::ERR_UNKNOWN_TARGET,
         _ -> |control_graph|::ERR_UNREACHABLE_BLOCK
@@ -2489,14 +2489,14 @@ machine audit_machine_cfg(
                 let row: |scalar_body|::ScalarBlock = rows[index];
                 let valid: bool8 = match row.exit {
                     |scalar_body|::ScalarExit::Jump { successor } ->
-                        |scalar_body|::block_index(block_rows, body, successor.target, body.block_count) < |scalar_body|::MAX_BLOCKS,
+                        |scalar_body|::block_index(block_rows, body, successor.target, body.block_count) != |scalar_body|::NO_BLOCK_SLOT,
                     |scalar_body|::ScalarExit::Conditional { when_true, when_false,.. } ->
-                        |scalar_body|::block_index(block_rows, body, when_true.target, body.block_count) < |scalar_body|::MAX_BLOCKS && |scalar_body|::block_index(
+                        |scalar_body|::block_index(block_rows, body, when_true.target, body.block_count) != |scalar_body|::NO_BLOCK_SLOT && |scalar_body|::block_index(
                             block_rows,
                             body,
                             when_false.target,
                             body.block_count
-                        ) < |scalar_body|::MAX_BLOCKS,
+                        ) != |scalar_body|::NO_BLOCK_SLOT,
                     |scalar_body|::ScalarExit::Return { .. } -> true,
                     |scalar_body|::ScalarExit::ReturnUnit { .. } -> true,
                     |scalar_body|::ScalarExit::ReturnStructural { .. } -> true,
@@ -2525,7 +2525,7 @@ machine audit_machine_cfg(
         let outcome: bool8 = match {
             remaining == 0 -> true,
             first_arm >= blocks.cases.count || first_arm >= blocks.cases.arms.length -> false,
-            |scalar_body|::block_index(block_rows, body, blocks.cases.arms[first_arm].target, body.block_count) >= |scalar_body|::MAX_BLOCKS -> false,
+            |scalar_body|::block_index(block_rows, body, blocks.cases.arms[first_arm].target, body.block_count) == |scalar_body|::NO_BLOCK_SLOT -> false,
             _ -> known_case_targets(blocks, block_rows, body, first_arm + 1, remaining - 1)
         };
         outcome

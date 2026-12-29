@@ -566,7 +566,7 @@ machine alloc_saved_block_bufs(
 ) -> SavedBlockBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SavedBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarBlock>(|scalar_body|::MAX_BLOCKS) {
+    let outcome: SavedBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarBlock>(|scalar_body|::DEFAULT_BLOCK_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> SavedBlockBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as br_buf } ->
             match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,

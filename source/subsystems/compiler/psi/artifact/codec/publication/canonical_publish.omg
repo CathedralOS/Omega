@@ -75,7 +75,7 @@ use streaming_columns.omg;
 public const BUILD_MAX_CALL_SITES: u64 = 16384u64;
 // Publication includes semantic (128 MiB), metadata (65,536 * 128 B), and
 // evidence (16 MiB) reserves plus a 4 KiB envelope and optimization page.
-public const CANONICAL_MAX_ARTIFACT_BYTES: u64 = 134217728u64 + 65536u64 * 128u64 + 16777216u64 + 4096u64;
+public const DEFAULT_ARTIFACT_BYTES: u64 = 134217728u64 + 65536u64 * 128u64 + 16777216u64 + 4096u64;
 // The system Build alone supplies over 20,000 locator bytes. Every
 // occurrence needs an operand, including repeated references to one value.
 // One module can select hundreds of native imports, each with
@@ -85,10 +85,9 @@ public const CANONICAL_MAX_ARTIFACT_BYTES: u64 = 134217728u64 + 65536u64 * 128u6
 // uses the same parameter budget as its mixed declaration.
 // Each fixed array and each enclosing constructor produces its own place.
 // Existing host and Build companion tables use this request budget.
-public const CANONICAL_MAX_STRUCT_OPS: u64 = 65536u64;
+public const DEFAULT_STRUCT_OP_SLOTS: u64 = 65536u64;
 // A single selection can emit both a preparation and a commit. Each
 // dispatch uses one operation slot and one structural payload row.
-public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
 public const NAME_PUSH_FAILED: u64 = 18446744073709551615u64;
 
 // Sentinel `ScalarOperation.kind` dispatching through `input.struct_ops[op.constant]`.
@@ -3915,7 +3914,7 @@ public machine push_block_place(
     let place: u64 = input.structural_place_count;
     let outcome: u64 = match {
         !has_room(input, place, input.structural_places.length) -> 0,
-        block_id == 0 || block_id > |scalar|::MAX_BLOCKS || place >= input.structural_places.length -> 0,
+        block_id == 0 || block_id > 4294967295u64 || place >= input.structural_places.length -> 0,
         _ -> {
             input.structural_places[place] = PublishedStructuralPlace {
                 place_id: place + 1,
@@ -3965,7 +3964,7 @@ public machine push_structural_return(
     let at: u64 = input.block_ext_count;
     let outcome: bool8 = match {
         !has_room(input, at, input.block_exts.length) -> false,
-        block_slot_index >= |scalar|::MAX_BLOCKS || place == 0 || edge == 0 || at >= input.block_exts.length -> false,
+        block_slot_index > 4294967295u64 || place == 0 || edge == 0 || at >= input.block_exts.length -> false,
         _ -> {
             input.block_exts[at] = PublishedBlockExt {
                 block_slot: block_slot_index as u32,

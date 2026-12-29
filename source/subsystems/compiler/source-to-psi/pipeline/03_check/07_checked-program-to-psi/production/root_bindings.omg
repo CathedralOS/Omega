@@ -278,7 +278,7 @@ public machine intern_name(
 }
 
 public data Bindings {
-    rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
+    rows: [Binding; |codec|::DEFAULT_STRUCT_OP_SLOTS];
     count: u64;
 }
 
