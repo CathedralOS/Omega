@@ -613,6 +613,7 @@ fn route_defect(detail: &str) -> Diagnostic {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
     #[test]
     fn an_unsupported_contract_goal_identifies_its_proof_limit() {
@@ -1127,7 +1128,10 @@ machine pause() suspends? {}
                 top_level_bindings: Vec::new(),
             })
             .expect("fixture must lower");
-        crate::SideTableTestCompilation::from_elaboration(elaboration)
+        TerminalCompilation::Prepared(PreparedCompilation::new(
+            RootPurpose::Execution,
+            elaboration,
+        ))
     }
 
     #[test]
@@ -1375,9 +1379,10 @@ machine pause() suspends? {}
         let selections =
             PsiOptimizationSelections::new([PsiOptimization::ControlFlowCleanup]).unwrap();
         judge_publication(
-            crate::SideTableTestCompilation::from_elaboration(
+            TerminalCompilation::Prepared(PreparedCompilation::new(
+                RootPurpose::Execution,
                 crate::test_pipeline::lower_entry_with_core(valid_source),
-            ),
+            )),
             PublicationJudgmentRequest {
                 selections: selections.clone(),
                 ..Default::default()
@@ -1389,9 +1394,10 @@ machine pause() suspends? {}
         let invalid_source = valid_source.replace("valid: 1u64", "valid: 0u64");
         assert!(
             judge_publication(
-                crate::SideTableTestCompilation::from_elaboration(
+                TerminalCompilation::Prepared(PreparedCompilation::new(
+                    RootPurpose::Execution,
                     crate::test_pipeline::lower_entry_with_core(&invalid_source)
-                ),
+                )),
                 PublicationJudgmentRequest {
                     selections,
                     ..Default::default()
@@ -1496,7 +1502,10 @@ machine entry() terminates? reaches none {
             PsiOptimizationSelections::new(PsiOptimization::ALL).unwrap(),
         ] {
             judge_publication(
-                crate::SideTableTestCompilation::from_elaboration(elaboration.clone()),
+                TerminalCompilation::Prepared(PreparedCompilation::new(
+                    RootPurpose::Execution,
+                    elaboration.clone(),
+                )),
                 PublicationJudgmentRequest {
                     selections,
                     ..Default::default()

@@ -400,16 +400,11 @@ mod symbol_index_tests {
     #[test]
     fn owner_law_bucket_index_syncs_incrementally_and_preserves_earliest_match() {
         use super::{Law, LawCase, LawProof, OwnerLawBucketIndex};
-        use crate::source_symbols::SymbolTableBuilder;
-        use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+        use symbols::SymbolHandle;
 
-        let mut builder = SymbolTableBuilder::new();
-        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let range = builder.insert_children(
-            root,
-            (0..24).map(|_| (SymbolKind::Machine, SymbolNameRef::Static("owner"))),
-        );
-        let handles: Vec<SymbolHandle> = (0..24).map(|i| range.handle_at(i)).collect();
+        let handles: Vec<SymbolHandle> = (1..=24)
+            .map(|index| SymbolHandle::from_parts(index, 1))
+            .collect();
 
         let make_law = |machine: SymbolHandle, statement: u32| Law {
             machine,

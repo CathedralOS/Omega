@@ -700,6 +700,7 @@ pub(crate) fn freeze_accepted_prelude(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
     const HELPER: &str = r#"
 machine helper_leaf(value: u64) -> u64
@@ -912,7 +913,10 @@ requires input < 50u64
         use crate::publication as owner;
         let judge = |preludes: &VerifiedBuildPreludes, elaboration: &Elaboration, advisories| {
             let outcome = owner::judge_compilation_judgment(
-                crate::SideTableTestCompilation::from_elaboration(elaboration.clone()).program,
+                TerminalCompilation::Prepared(PreparedCompilation::new(
+                    RootPurpose::Execution,
+                    elaboration.clone(),
+                )),
                 owner::CompilationJudgmentRequest {
                     verified_prelude: Some(VerifiedPreludeRequest {
                         preludes,
@@ -962,9 +966,9 @@ requires input < 50u64
         let preludes = VerifiedBuildPreludes::default();
         let refuse = |advisories| {
             let Err(refused) = crate::judge_publication(
-                crate::SideTableTestCompilation::from_elaboration(lower(
-                    HELPER,
-                    &ENTRY.replace("input < 50u64", "input < 500u64"),
+                TerminalCompilation::Prepared(PreparedCompilation::new(
+                    RootPurpose::Execution,
+                    lower(HELPER, &ENTRY.replace("input < 50u64", "input < 500u64")),
                 )),
                 crate::PublicationJudgmentRequest {
                     advisories,

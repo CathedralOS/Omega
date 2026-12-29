@@ -27,7 +27,7 @@ use syntax_trees::types::{
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
 
-use super::{SideTableContext, SideTableLoweringInput, lower_from_side_tables};
+use super::{SideTableContext, SideTableLoweringInput, lower_side_table_compilation};
 
 pub(super) fn fixture_span(start: usize, end: usize) -> SourceSpan {
     SourceSpan {
@@ -207,14 +207,18 @@ pub(super) fn lower_with_specialization(
     prepared: &PreparedSideTable,
     entry_specialization: Option<SpecId>,
 ) -> super::Checked<super::Elaboration> {
-    lower_from_side_tables(SideTableLoweringInput {
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        prepared,
-        entry_specialization,
-    })
+    lower_side_table_compilation(
+        SideTableLoweringInput {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+            entry_specialization,
+        },
+        Default::default(),
+    )
+    .map(|lowered| lowered.elaboration)
 }
 
 pub(super) fn data_definition(name: Identifier, members: HandleSpan<DataMember>) -> DataDefinition {

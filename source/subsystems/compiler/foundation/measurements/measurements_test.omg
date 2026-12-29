@@ -356,7 +356,7 @@ public machine test_product_stages_describe_the_live_judgments(
     crashes? Trap
 {
     let resolved: @[u8] = "Product/resolve: SyntaxTrees -> ResolvedSyntaxProgram";
-    let judged: @[u8] = "Product/judge: SideTableLoweredCompilation -> CheckedPublication";
+    let judged: @[u8] = "Product/judge: TerminalCompilation -> CheckedPublication";
     let emitted: @[u8] = "Product/publish: CheckedPublication -> PublishedPsi";
     require_true(|ms|::stage_matches_label(|ms|::STAGE_RESOLVE_SOURCE, resolved, 0u64, resolved.length));
     require_true(|ms|::stage_matches_label(|ms|::STAGE_JUDGE_SOURCE, judged, 0u64, judged.length));

@@ -26,10 +26,7 @@ use syntax_trees::statement::{
 use terminal_check_tables::obligations::ObligationKind;
 use typed_trees::side_table::{TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable};
 
-use super::{
-    SideTableLoweringInput, SideTableLoweringRequest, lower_from_side_tables,
-    lower_side_table_compilation,
-};
+use super::{SideTableLoweringInput, SideTableLoweringRequest, lower_side_table_compilation};
 
 use super::test_inputs::{
     SideTableBundle, bare_call, bind_expression_type, bind_type, build_side_tables,
@@ -1779,14 +1776,14 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
         found_type: Some(TypeId::BOOL),
     });
     assert!(
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &clean_prepared,
-            entry_specialization: None,
-        })
+        lower_with_specialization(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &typed,
+            &clean_prepared,
+            None
+        )
         .is_err()
     );
 
@@ -1800,14 +1797,14 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
         type_lookup: None,
     });
     assert!(
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &clean_typed,
-            prepared: &clean_prepared,
-            entry_specialization: None,
-        })
+        lower_with_specialization(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &clean_typed,
+            &clean_prepared,
+            None
+        )
         .is_err()
     );
 
@@ -5264,14 +5261,14 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
     );
     neg_typed.bind_type_reference_type(neg_dense.type_reference_slot(box_ref).unwrap(), box_type);
     register_monomorphic_specialization(&mut neg_prepared, &neg_dense, neg_machine_sym);
-    let refusal = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &neg_syntax,
-        dense_index: &neg_dense,
-        resolved: &neg_resolved,
-        typed: &neg_typed,
-        prepared: &neg_prepared,
-        entry_specialization: None,
-    })
+    let refusal = lower_with_specialization(
+        &neg_syntax,
+        &neg_dense,
+        &neg_resolved,
+        &neg_typed,
+        &neg_prepared,
+        None,
+    )
     .expect_err("uninstantiated non-existential `data Box<T>` must fail closed");
     assert_eq!(
         refusal.reason,
@@ -5560,14 +5557,14 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
             application_id: length.raw()
         }
     ));
-    let refusal = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &neg_syntax,
-        dense_index: &neg_dense,
-        resolved: &neg_resolved,
-        typed: &neg_typed,
-        prepared: &neg_prepared,
-        entry_specialization: None,
-    })
+    let refusal = lower_with_specialization(
+        &neg_syntax,
+        &neg_dense,
+        &neg_resolved,
+        &neg_typed,
+        &neg_prepared,
+        None,
+    )
     .expect_err("uninstantiated generic boundary call must fail closed");
     assert_eq!(
         refusal.reason,

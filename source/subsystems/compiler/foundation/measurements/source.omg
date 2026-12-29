@@ -47,7 +47,7 @@ machine stage_label(
         stage_id == STAGE_ADVISORIES -> "advisories: AcceptedTerminalSource -> Diagnostics",
         stage_id == STAGE_PUBLISH -> "Psi 07: CheckedPublicationModule -> TerminalProgramProduct",
         stage_id == STAGE_RESOLVE_SOURCE -> "Product/resolve: SyntaxTrees -> ResolvedSyntaxProgram",
-        stage_id == STAGE_JUDGE_SOURCE -> "Product/judge: SideTableLoweredCompilation -> CheckedPublication",
+        stage_id == STAGE_JUDGE_SOURCE -> "Product/judge: TerminalCompilation -> CheckedPublication",
         stage_id == STAGE_EMIT_PSI -> "Product/publish: CheckedPublication -> PublishedPsi",
         stage_id == STAGE_ADMIT_POLICY -> "Product/admit policy: ProductPolicyInputs -> AdmittedProductPolicy",
         stage_id == STAGE_RESOLVE_NATIVE -> "Product/native selections: NativeBindingInputs -> NativeBuildSupplies",

@@ -58,47 +58,6 @@ mod frontend_fixture;
 #[cfg(test)]
 pub(crate) mod test_pipeline;
 
-/// Source-free `CompilationForPublication` wrapper over a single side-table
-/// `Elaboration` for Stage 06 unit tests.
-#[cfg(test)]
-pub(crate) struct SideTableTestCompilation {
-    program: terminal_check_tables::TerminalCompilation,
-}
-
-#[cfg(test)]
-impl SideTableTestCompilation {
-    pub(crate) fn from_elaboration(elaboration: Elaboration) -> Self {
-        let prepared = terminal_check_tables::compilation::PreparedCompilation {
-            root_purpose: terminal_check_tables::RootPurpose::Execution,
-            synchronization_providers: Vec::new(),
-            closure: Ok(elaboration),
-            further: Vec::new(),
-            arrivals: Vec::new(),
-            forms: Vec::new(),
-            witnesses: Vec::new(),
-            specializations: arena::IdTable::default(),
-            selection_witnesses: Vec::new(),
-            mathematics: Default::default(),
-        };
-        Self {
-            program: terminal_check_tables::TerminalCompilation::Prepared(prepared),
-        }
-    }
-
-    pub(crate) fn into_program(self) -> terminal_check_tables::TerminalCompilation {
-        self.program
-    }
-}
-
-#[cfg(test)]
-impl terminal_check_tables::compilation::CompilationForPublication for SideTableTestCompilation {
-    type Source = ();
-
-    fn into_program_and_source(self) -> (terminal_check_tables::TerminalCompilation, Self::Source) {
-        (self.program, ())
-    }
-}
-
 /// Lowers a parsed `ResolutionRequest` through the additive side-table pipeline
 /// (`Stages 02 -> 03 -> 04 -> 05`) directly into a Terminal Psi [`Elaboration`],
 /// dropping all frontend tables at the Stage 05 translation cliff.
@@ -153,14 +112,18 @@ pub(crate) fn lower_request_via_side_tables(
             })
             .collect());
     }
-    lowering::lower_from_side_tables(lowering::SideTableLoweringInput {
-        syntax: &typed_program.ast,
-        dense_index: &typed_program.dense_index,
-        resolved: &typed_program.resolved,
-        typed: &typed_program.typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
+    lowering::lower_side_table_compilation(
+        lowering::SideTableLoweringInput {
+            syntax: &typed_program.ast,
+            dense_index: &typed_program.dense_index,
+            resolved: &typed_program.resolved,
+            typed: &typed_program.typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        },
+        Default::default(),
+    )
+    .map(|lowered| lowered.elaboration)
     .map_err(|refusal| {
         vec![diagnostics::Diagnostic::error(format!(
             "side-table lowering refused ({:?})",

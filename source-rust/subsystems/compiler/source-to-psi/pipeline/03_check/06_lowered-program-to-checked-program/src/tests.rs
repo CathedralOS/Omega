@@ -9,6 +9,7 @@ use proof_admission::{
 use semantic_vocabulary::PropositionContext;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm};
 use terminal_check_tables::obligations::ObligationKind;
+use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
 fn judge_entry(source: &str) -> RouteVerdict {
     let elaboration = lower_entry_with_core(source);
@@ -492,14 +493,16 @@ machine entry() -> u32 {
 fn judge_publication_accepts_valid_side_table_compilation_and_rejects_unproved() {
     let valid =
         lower_entry_with_core("machine entry(x: u32) -> u32 requires x <= 10u32 { x + 1u32 }");
-    let compilation = crate::SideTableTestCompilation::from_elaboration(valid);
+    let compilation =
+        TerminalCompilation::Prepared(PreparedCompilation::new(RootPurpose::Execution, valid));
     assert!(
         judge_publication(compilation, Default::default()).is_ok(),
         "valid side-table compilation must publish"
     );
 
     let invalid = lower_entry_with_core("machine entry(x: u32) -> u32 { x + 1u32 }");
-    let bad_compilation = crate::SideTableTestCompilation::from_elaboration(invalid);
+    let bad_compilation =
+        TerminalCompilation::Prepared(PreparedCompilation::new(RootPurpose::Execution, invalid));
     assert!(
         judge_publication(bad_compilation, Default::default()).is_err(),
         "unproved arithmetic overflow must fail publication"

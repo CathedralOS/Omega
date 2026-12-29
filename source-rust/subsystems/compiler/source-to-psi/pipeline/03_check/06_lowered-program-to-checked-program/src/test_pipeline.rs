@@ -6,9 +6,7 @@ use std::sync::Arc;
 use diagnostics::Diagnostic;
 use prepared_source::side_table::SpecId;
 use terminal_check_tables::RootPurpose;
-use terminal_check_tables::compilation::{
-    CompilationForPublication, PreparedCompilation, TerminalCompilation,
-};
+use terminal_check_tables::compilation::{PreparedCompilation, TerminalCompilation};
 use terminal_check_tables::mathematics::MathematicalSignature;
 use terminal_check_tables::program::Elaboration;
 
@@ -310,16 +308,9 @@ pub(crate) fn prepare_compilation_from_request(
     let (elaboration, mathematics, forms) =
         lower_request_for_entry(request, entry_name, publication)?;
     Ok(TerminalCompilation::Prepared(PreparedCompilation {
-        root_purpose,
-        synchronization_providers: Vec::new(),
-        closure: Ok(elaboration),
-        further: Vec::new(),
-        arrivals: Vec::new(),
         forms,
-        witnesses: Vec::new(),
-        specializations: arena::IdTable::default(),
-        selection_witnesses: Vec::new(),
         mathematics,
+        ..PreparedCompilation::new(root_purpose, elaboration)
     }))
 }
 
@@ -463,16 +454,6 @@ pub(crate) fn lower_source_with_core_checked(
         },
     )
     .map(|lowered| lowered.elaboration)
-}
-
-pub(crate) fn side_table_compilation_from_request(
-    request: crate::resolution::ResolutionRequest,
-    entry_name: Option<&str>,
-) -> impl CompilationForPublication<Source = ()> {
-    let program =
-        prepare_compilation_from_request(request, entry_name, None, RootPurpose::Execution)
-            .expect("prepare side-table compilation");
-    crate::SideTableTestCompilation { program }
 }
 
 pub(crate) fn lower_generic_entry_with_core(source: &str, name: &str) -> Elaboration {

@@ -33,11 +33,8 @@ pub const PUBLISH: StageMeta = StageMeta::new(
 );
 pub const RESOLVE_SOURCE: StageMeta =
     StageMeta::new("Product/resolve", "SyntaxTrees", "ResolvedSyntaxProgram");
-pub const JUDGE_SOURCE: StageMeta = StageMeta::new(
-    "Product/judge",
-    "SideTableLoweredCompilation",
-    "CheckedPublication",
-);
+pub const JUDGE_SOURCE: StageMeta =
+    StageMeta::new("Product/judge", "TerminalCompilation", "CheckedPublication");
 pub const EMIT_PSI: StageMeta =
     StageMeta::new("Product/publish", "CheckedPublication", "PublishedPsi");
 pub const ADMIT_POLICY: StageMeta = StageMeta::new(
